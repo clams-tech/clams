@@ -1,0 +1,173 @@
+#![doc = r" Postings fold: owned-account Bitcoin journal postings in time order become lots, transfers and disposals."]
+
+mod apply;
+mod plan;
+mod provenance;
+
+pub use provenance::{acquisition_journal_id, journal_evidence_id};
+
+use clams_ledger::{Amount, DateTime, Decimal, EntrySide, Utc};
+
+use crate::{
+    DisposalOutcome, EvidenceRef, Inventory, InventoryLimits, LotError, PoolScope, SelectionPolicy,
+};
+
+#[doc = r" One Bitcoin posting of a journal, classified by the caller."]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostingInput {
+    #[doc = r" Custody the posting's account and connection identify."]
+    pub custody: String,
+    #[doc = r" Debit increases an owned asset account and credit decreases it."]
+    pub side: EntrySide,
+    #[doc = r" Satoshis at precision three."]
+    pub amount: Amount,
+    #[doc = r" Whether the posting's account holds owned Bitcoin."]
+    pub owned: bool,
+    #[doc = r" Whether the journal recorded the posting as a fee."]
+    pub fee: bool,
+}
+
+#[doc = r" One journal's Bitcoin postings, in the order journals are applied."]
+#[derive(Debug, Clone)]
+pub struct JournalInput {
+    #[doc = r" Stable journal identity; ties on `at` break by this text."]
+    pub id: String,
+    #[doc = r" Journal timestamp, used as causal and recognition time."]
+    pub at: DateTime<Utc>,
+    #[doc = r" Bitcoin postings only."]
+    pub postings: Vec<PostingInput>,
+    #[doc = r" Total basis-asset cost the same journal settles, when it carries one."]
+    pub settled: Option<Amount>,
+    #[doc = r" Basis-asset value the same journal receives net of basis-asset fees, when it carries one."]
+    pub proceeds: Option<Amount>,
+    #[doc = "User-selected fiat price per BTC, taking precedence over settled values when supplied."]
+    pub price_override: Option<Decimal>,
+    #[doc = "User-selected fiat price per BTC for the journal's fee legs, kept when its principal is valued another way."]
+    pub fee_price: Option<Decimal>,
+}
+
+#[doc = r" How the basis of newly acquired bitcoin is known."]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Valuation {
+    #[doc = r" Fiat per bitcoin at the acquisition time."]
+    Price(Decimal),
+    #[doc = r" No usable valuation; the reference explains the gap."]
+    Unknown(EvidenceRef),
+}
+
+#[doc = r" Which part of a payment a disposal covers."]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Leg {
+    #[doc = r" Bitcoin sent or paid out."]
+    Principal,
+    #[doc = r" Fee postings; their tax treatment is the report's to decide."]
+    Fee,
+}
+
+#[doc = r" One accepted disposal leg with its selected lots."]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Disposed {
+    #[doc = r" Principal or fee."]
+    pub leg: Leg,
+    #[doc = r" Selection and totals."]
+    pub outcome: DisposalOutcome,
+    #[doc = r" Basis-asset proceeds the journal itself records for this leg, when it has any: a share of"]
+    #[doc = r" a sale's proceeds or the manual price for principal, or the fee price for a fee leg."]
+    pub proceeds: Option<Amount>,
+}
+
+#[doc = r" Bitcoin a journal spent that no earlier posting funded, recorded as unknown-basis inventory."]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gap {
+    #[doc = r" Journal that spent the missing bitcoin."]
+    pub journal: String,
+    #[doc = r" Quantity not funded by earlier postings."]
+    pub quantity: Amount,
+}
+
+#[doc = r" Why a journal could not be folded."]
+#[derive(Debug, thiserror::Error)]
+pub enum FoldError<E: std::error::Error + 'static> {
+    #[doc = r" The inventory rejected an event; journals must arrive in time order."]
+    #[error(transparent)]
+    Lot(#[from] LotError),
+    #[doc = r" A posting was not satoshis at precision three."]
+    #[error("journal {0} has a bitcoin posting that is not satoshis at precision three")]
+    Precision(String),
+    #[doc = r" The caller's valuation failed."]
+    #[error("valuation failed: {0}")]
+    Valuation(#[source] E),
+}
+
+#[doc = r" Streaming fold over journals; apply them in `(at, id)` order."]
+#[derive(Debug)]
+pub struct LotFold {
+    inventory: Inventory,
+    gaps: Vec<Gap>,
+}
+
+impl LotFold {
+    #[doc = r" Starts from zero inventory under the chosen selection policy."]
+    #[must_use]
+    pub fn new(
+        scope: PoolScope,
+        policy: SelectionPolicy,
+        reference: EvidenceRef,
+        limits: InventoryLimits,
+    ) -> Self {
+        Self {
+            inventory: Inventory::new(scope, policy, reference, limits),
+            gaps: Vec::new(),
+        }
+    }
+
+    #[doc = r" The inventory after every applied journal."]
+    #[must_use]
+    pub const fn inventory(&self) -> &Inventory {
+        &self.inventory
+    }
+
+    #[doc = "The inventory for applying departure-first transfer endpoints between journals."]
+    pub const fn inventory_mut(&mut self) -> &mut Inventory {
+        &mut self.inventory
+    }
+
+    #[doc = r" Spends that exceeded the postings seen so far."]
+    #[must_use]
+    pub fn gaps(&self) -> &[Gap] {
+        &self.gaps
+    }
+
+    #[doc = r" Applies one journal. A net increase across owned accounts is an acquisition valued by"]
+    #[doc = r" `value` (called only then) or by the journal's own settled cost; a net decrease is a"]
+    #[doc = r" disposal of principal and fee legs; matching increases and decreases are transfers"]
+    #[doc = r" that keep their lots and basis. When a pure disposal carries journal proceeds they are"]
+    #[doc = r" shared over its principal legs pro rata by quantity, the last leg taking the remainder;"]
+    #[doc = r" fee legs never take a share. A journal's fee price values its fee legs."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns out-of-order or inconsistent events, non-satoshi postings or a failed valuation."]
+    pub fn apply<E: std::error::Error + 'static>(
+        &mut self,
+        journal: &JournalInput,
+        value: impl FnOnce() -> Result<Valuation, E>,
+    ) -> Result<Vec<Disposed>, FoldError<E>> {
+        let plan = plan::plan(journal)?;
+        apply::apply(self, journal, &plan, value)
+    }
+}
+
+#[doc = r" `quantity` satoshis at `price` fiat per bitcoin, truncated toward zero to `precision` digits."]
+#[doc = "# Errors"]
+#[doc = "Returns exact amount overflow or precision errors."]
+pub fn fiat_value(quantity: Amount, price: Decimal, precision: u8) -> Result<Amount, LotError> {
+    let product = quantity
+        .value()
+        .checked_mul(price)
+        .and_then(|value| value.checked_mul(Decimal::new(1, 8)))
+        .ok_or(clams_ledger::AmountError::Overflow { precision })?;
+    Ok(Amount::new(
+        product.trunc_with_scale(u32::from(precision)),
+        precision,
+    )?)
+}

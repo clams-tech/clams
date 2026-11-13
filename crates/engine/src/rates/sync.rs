@@ -1,0 +1,97 @@
+#![doc = "Rate sync request and its bounded execution against the local rate store."]
+
+use super::{RateCoverage, RatesError, lookup::coverage_of, store::SqliteRateStore};
+use crate::Engine;
+use clams_rates::{
+    Cancel, Client, CurrencyPair, Endpoints, Limits, SyncError, SyncReport, UtcHour,
+};
+
+#[doc = r" Most distinct pairs one sync may track."]
+pub const MAX_TRACKED_PAIRS: usize = 32;
+
+#[doc = r" Explicit inputs for one rate sync. Nothing here derives from transactions."]
+#[derive(Clone, Debug)]
+pub struct RateSyncRequest {
+    #[doc = r" The rate server. Use `Endpoints::clams()` for the public server `https://exchange-rates.clams.tech`."]
+    pub endpoints: Endpoints,
+    #[doc = r" Per-request timeout and body bounds."]
+    pub limits: Limits,
+    #[doc = r" Tracked reporting pairs, a user setting. Between one and [`MAX_TRACKED_PAIRS`], distinct."]
+    pub pairs: Vec<CurrencyPair>,
+    #[doc = r" The caller's clock in Unix seconds. The engine floors it to the UTC hour."]
+    pub now_unix_seconds: i64,
+}
+
+impl RateSyncRequest {
+    #[doc = "Validates the requested pairs and clock, returning the planned UTC hour without I/O."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects empty, oversized or duplicate pair sets and out-of-range timestamps."]
+    pub fn validate(&self) -> Result<UtcHour, RatesError> {
+        let mut distinct = self.pairs.clone();
+        distinct.sort();
+        distinct.dedup();
+        if self.pairs.is_empty()
+            || self.pairs.len() > MAX_TRACKED_PAIRS
+            || distinct.len() != self.pairs.len()
+        {
+            return Err(RatesError::InvalidPairs {
+                max: MAX_TRACKED_PAIRS,
+            });
+        }
+        Ok(UtcHour::floor_unix_seconds(self.now_unix_seconds)?)
+    }
+}
+
+#[doc = r" What a sync did and the coverage it left behind."]
+#[derive(Debug)]
+pub struct RateSyncReceipt {
+    #[doc = r" The hour the sync planned against."]
+    pub now: UtcHour,
+    #[doc = r" Every attempted request with its outcome. Network failures appear here, not as errors."]
+    pub report: SyncReport,
+    #[doc = r" Coverage of each requested pair after the sync, in request order."]
+    pub coverage: Vec<RateCoverage>,
+}
+
+impl Engine {
+    #[doc = r" Brings stored rates for the tracked pairs up to `now`: plan from local coverage, fetch,"]
+    #[doc = r" persist each batch atomically, and replan, at most eight rounds."]
+    #[doc = r""]
+    #[doc = r" Requests depend only on stored rate coverage and the clock. Network failures stop the"]
+    #[doc = r" sync early and are reported in the receipt; rates already stored are untouched, so"]
+    #[doc = r" reports keep working offline. Run on a blocking thread. `cancel` is checked before each"]
+    #[doc = r" request and between body chunks."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Rejects an invalid pair set or an out-of-range clock, and returns storage failures."]
+    pub fn sync_rates(
+        &mut self,
+        request: &RateSyncRequest,
+        cancel: &Cancel,
+    ) -> Result<RateSyncReceipt, RatesError> {
+        let now = request.validate()?;
+        let client = Client::new(request.endpoints.clone(), request.limits);
+        let report = clams_rates::sync(
+            &mut SqliteRateStore(&mut self.store),
+            &request.pairs,
+            now,
+            &client,
+            cancel,
+        )
+        .map_err(|error| match error {
+            SyncError::Model(model) => RatesError::Model(model),
+            SyncError::Store(store) => store,
+        })?;
+        let coverage = request
+            .pairs
+            .iter()
+            .map(|pair| coverage_of(&self.store.rate_coverage(&pair.to_string())?, pair))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(RateSyncReceipt {
+            now,
+            report,
+            coverage,
+        })
+    }
+}

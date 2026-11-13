@@ -1,0 +1,105 @@
+#![doc = "Serializes typed holdings receipts with exact quantities and explicit unknown values."]
+
+use clams_lots::Basis;
+use clams_reports::holdings::{HoldingGain, HoldingsValuation};
+use serde_json::{Value, json};
+
+use crate::report::lots::json::{amount_json, coverage_json, key_json, origin_json, scope_json};
+
+pub(super) fn receipt(receipt: &clams_engine::HoldingsReceipt) -> Value {
+    let report = &receipt.report;
+    let context = report.context();
+    json!({
+        "network": receipt.network,
+        "fiat": receipt.fiat.as_str(),
+        "market_rate": market_rate_json(&receipt.market_rate),
+        "scope": scope_json(report.scope()),
+        "selection_policy": report.policy().as_str(),
+        "origin": origin_json(report.origin()),
+        "cursor": report.cursor().map(key_json),
+        "generation": receipt.generation.generation,
+        "history_gaps": receipt.history_gaps,
+        "snapshot": context.snapshot.as_str(),
+        "cutoff": context.as_of.to_rfc3339(),
+        "status": report.history_status().as_str(),
+        "coverage": coverage_json(&context.coverage),
+        "root_revision": receipt.root_revision,
+        "valuation": report.valuation().map(valuation_json),
+        "rows": report.rows().iter().map(row_json).collect::<Vec<_>>(),
+        "custody": report.custody().iter().map(|position| json!({
+            "custody_id": position.custody_id.as_str(),
+            "quantity": amount_json(position.quantity),
+        })).collect::<Vec<_>>(),
+        "totals": totals_json(report.totals()),
+    })
+}
+
+fn row_json(row: &clams_reports::holdings::HoldingRow) -> Value {
+    let acquisition = row.lot().acquisition();
+    json!({
+        "acquisition": {
+            "key": key_json(acquisition.key()),
+            "recognized_at": acquisition.recognized_at().to_rfc3339(),
+            "pool_id": acquisition.pool().as_str(),
+            "evidence": acquisition.evidence().as_str(),
+            "custody_id": acquisition.custody_id().as_str(),
+            "quantity": amount_json(acquisition.quantity()),
+            "basis": basis_json(acquisition.basis()),
+        },
+        "remaining_quantity": amount_json(row.lot().remaining_quantity()),
+        "remaining_basis": basis_json(row.basis()),
+        "value": row.value().map(amount_json),
+        "gain": row.gain().map(gain_json),
+    })
+}
+
+fn totals_json(totals: &clams_reports::holdings::HoldingsTotals) -> Value {
+    json!({
+        "quantity": amount_json(totals.quantity()),
+        "known_basis": amount_json(totals.known_basis()),
+        "unknown_basis_quantity": amount_json(totals.unknown_basis_quantity()),
+        "custody_quantity": amount_json(totals.custody_quantity()),
+        "in_transit_quantity": amount_json(totals.in_transit_quantity()),
+        "total_value": totals.total_value().map(amount_json),
+        "unknown_basis_value": totals.unknown_basis_value().map(amount_json),
+        "known_gain": totals.known_gain().map(gain_json),
+        "known_gain_quantity": amount_json(totals.known_gain_quantity()),
+    })
+}
+
+fn valuation_json(value: &HoldingsValuation) -> Value {
+    json!({
+        "scope": scope_json(&value.scope), "quantity": amount_json(value.quantity),
+        "as_of": value.as_of.to_rfc3339(), "snapshot": value.snapshot.as_str(),
+        "total": amount_json(value.total), "evidence": value.evidence.as_str(),
+    })
+}
+
+fn basis_json(basis: &Basis) -> Value {
+    match basis {
+        Basis::Known(amount) => json!({"kind": "known", "amount": amount_json(*amount)}),
+        Basis::Unknown { reference } => {
+            json!({"kind": "unknown", "evidence": reference.as_str()})
+        }
+    }
+}
+
+fn gain_json(gain: HoldingGain) -> Value {
+    match gain {
+        HoldingGain::Gain(amount) => json!({"kind": "gain", "amount": amount_json(amount)}),
+        HoldingGain::Loss(amount) => json!({"kind": "loss", "amount": amount_json(amount)}),
+    }
+}
+
+fn market_rate_json(lookup: &clams_engine::rates::RateLookup) -> Value {
+    use clams_engine::rates::RateLookup;
+    match lookup {
+        RateLookup::Found(rate) => {
+            json!({"status": "found", "rate": crate::rates::rate_json(rate), "age_hours": null})
+        }
+        RateLookup::Stale { rate, age_hours } => {
+            json!({"status": "stale", "rate": crate::rates::rate_json(rate), "age_hours": age_hours})
+        }
+        RateLookup::Missing => json!({"status": "missing", "rate": null, "age_hours": null}),
+    }
+}

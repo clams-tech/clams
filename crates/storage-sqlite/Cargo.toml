@@ -1,0 +1,29 @@
+[package]
+name = "clams-storage-sqlite"
+description = "SQLite persistence adapter for Clams local data"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+bitcoin.workspace = true
+elements = { workspace = true, features = ["serde"] }
+clams-bitcoin = { path = "../bitcoin" }
+clams-chart = { path = "../chart" }
+clams-journal = { path = "../journal" }
+clams-liquid-wallet = { path = "../liquid-wallet" }
+clams-ledger = { path = "../ledger" }
+clams-source = { path = "../source", features = ["lnd-grpc"] }
+rusqlite.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json = "1.0"
+sha2 = "0.10.8"
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

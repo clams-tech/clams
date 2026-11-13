@@ -1,0 +1,109 @@
+# Custom build setup steps for cargo-dist.
+# Installs protoc 28.3 which supports proto3 optional fields by default.
+# Required for lnd-rs proto compilation.
+- name: Install protoc
+  shell: bash
+  run: |
+    set -euo pipefail
+    PROTOC_VERSION="28.3"
+
+    # Detect OS and architecture
+    case "$(uname -s)" in
+        Linux*)   OS="linux" ;;
+        Darwin*)  OS="osx" ;;
+        MINGW*|MSYS*|CYGWIN*) OS="win64" ;;
+        *)
+            echo "Unsupported OS: $(uname -s)"
+            exit 1
+            ;;
+    esac
+
+    case "$(uname -m)" in
+        x86_64|amd64)
+            if [ "$OS" = "win64" ]; then
+                ARCH=""
+            else
+                ARCH="x86_64"
+            fi
+            ;;
+        aarch64|arm64)
+            ARCH="aarch_64"
+            ;;
+        *)
+            echo "Unsupported architecture: $(uname -m)"
+            exit 1
+            ;;
+    esac
+
+    # Construct download URL
+    if [ "$OS" = "win64" ]; then
+        FILENAME="protoc-${PROTOC_VERSION}-win64.zip"
+        EXE_SUFFIX=".exe"
+    elif [ "$OS" = "osx" ]; then
+        FILENAME="protoc-${PROTOC_VERSION}-osx-universal_binary.zip"
+        EXE_SUFFIX=""
+    else
+        FILENAME="protoc-${PROTOC_VERSION}-${OS}-${ARCH}.zip"
+        EXE_SUFFIX=""
+    fi
+
+    URL="https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/${FILENAME}"
+
+    echo "Installing protoc ${PROTOC_VERSION} for ${OS} ${ARCH:-native}"
+    echo "Downloading from: ${URL}"
+
+    # Use RUNNER_TEMP for cross-platform temp directory, fallback to mktemp
+    TEMP_DIR="${RUNNER_TEMP:-$(mktemp -d)}/protoc-install"
+    mkdir -p "$TEMP_DIR"
+
+    # Download and extract
+    curl -fsSL "$URL" -o "$TEMP_DIR/protoc.zip"
+    case "$FILENAME" in
+        protoc-28.3-linux-x86_64.zip)
+            EXPECTED_SHA256="0ad949f04a6a174da83cdcbdb36dee0a4925272a5b6d83f79a6bf9852076d53f"
+            ;;
+        protoc-28.3-linux-aarch_64.zip)
+            EXPECTED_SHA256="1de522032a8b194002fe35cab86d747848238b5e4de4f99648372079f5b46f9a"
+            ;;
+        protoc-28.3-osx-universal_binary.zip)
+            EXPECTED_SHA256="52df502b263da20f3311b23b5c6553d10cc25c6ebb85df381d80a2806b6a698b"
+            ;;
+        protoc-28.3-win64.zip)
+            EXPECTED_SHA256="ce64f49bdeddef49ce4bd313a8f59bcf92fcf67b5831efbf66170386d2e66948"
+            ;;
+        *)
+            echo "No checksum configured for ${FILENAME}"
+            exit 1
+            ;;
+    esac
+    python -c 'import hashlib, pathlib, sys; actual = hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest(); expected = sys.argv[2]; sys.exit(0 if actual == expected else f"checksum mismatch: expected {expected}, got {actual}")' "$TEMP_DIR/protoc.zip" "$EXPECTED_SHA256"
+    unzip -q "$TEMP_DIR/protoc.zip" -d "$TEMP_DIR/protoc"
+
+    # Install to a platform-appropriate location
+    if [ "$OS" = "win64" ]; then
+        # On Windows, use a simple path under USERPROFILE
+        INSTALL_DIR="$USERPROFILE/protoc"
+        mkdir -p "$INSTALL_DIR/bin"
+        cp "$TEMP_DIR/protoc/bin/protoc.exe" "$INSTALL_DIR/bin/"
+        # Convert to Windows path for GITHUB_PATH
+        WIN_PATH=$(cygpath -w "$INSTALL_DIR/bin")
+        echo "$WIN_PATH" >> "$GITHUB_PATH"
+        # Also set PROTOC env var for prost-build (Windows path)
+        PROTOC_PATH=$(cygpath -w "$INSTALL_DIR/bin/protoc.exe")
+        echo "PROTOC=$PROTOC_PATH" >> "$GITHUB_ENV"
+    else
+        INSTALL_DIR="$HOME/.local"
+        mkdir -p "$INSTALL_DIR/bin"
+        cp "$TEMP_DIR/protoc/bin/protoc" "$INSTALL_DIR/bin/"
+        chmod +x "$INSTALL_DIR/bin/protoc"
+        echo "$INSTALL_DIR/bin" >> "$GITHUB_PATH"
+        # Also set PROTOC env var for prost-build
+        echo "PROTOC=$INSTALL_DIR/bin/protoc" >> "$GITHUB_ENV"
+    fi
+
+    # Verify installation
+    echo "Installed protoc version:"
+    "$TEMP_DIR/protoc/bin/protoc${EXE_SUFFIX}" --version
+
+    # Cleanup
+    rm -rf "$TEMP_DIR"

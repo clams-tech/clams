@@ -1,0 +1,31 @@
+[package]
+name = "clams-ratesd"
+description = "Public, unauthenticated exchange-rate archive server for exchange-rates.clams.tech"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "clams-ratesd"
+path = "src/main.rs"
+
+[dependencies]
+bytes = "=1.12.1"
+chrono.workspace = true
+clams-rates = { path = "../rates" }
+http-body-util = "=0.1.5"
+hyper = { version = "=1.11.1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "=0.1.20", default-features = false, features = ["tokio"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+thiserror.workspace = true
+tokio = { version = "=1.53.1", default-features = false, features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+[lints]
+workspace = true

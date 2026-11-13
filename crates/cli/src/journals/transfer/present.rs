@@ -1,0 +1,120 @@
+#![doc = "Presents retained transfer decisions, resolved eligibility and mutation receipts."]
+
+use std::fmt::Write as _;
+
+use clams_journal::decisions::TransferLinkStatus;
+use clams_storage_sqlite::api::{
+    Page,
+    transfer_links::{ResolvedTransferLink, TransferLink, TransferLinkCursor},
+};
+use serde_json::{Value, json};
+
+use crate::{
+    storage::{CliResult, Output, output, record_output},
+    table,
+    write_status::WriteStatus,
+};
+
+pub(super) fn list(page: &Page<ResolvedTransferLink, TransferLinkCursor>) -> CliResult<Output> {
+    let links = &page.items;
+    let rows = links
+        .iter()
+        .map(|decision| {
+            let link = &decision.link;
+            vec![
+                link.id.to_string(),
+                link.from.journal_id.to_string(),
+                link.from.line_id.to_string(),
+                link.to.journal_id.to_string(),
+                link.to.line_id.to_string(),
+                eligibility_text(decision.status),
+            ]
+        })
+        .collect::<Vec<_>>();
+    let mut message = table::render(
+        &[
+            "LINK",
+            "FROM JOURNAL",
+            "FROM LINE",
+            "TO JOURNAL",
+            "TO LINE",
+            "ELIGIBILITY",
+        ],
+        &rows,
+    );
+    if let Some(next) = &page.next {
+        crate::presentation::push_continuation(&mut message, &serde_json::to_string(next)?);
+    }
+    output(
+        message,
+        json!({"schema":"clams.journals-transfer-list.v1", "items":links.iter().map(|decision| decision_json(&decision.link, Some(decision.status))).collect::<Vec<_>>(), "next": page.next}),
+    )
+}
+
+#[doc = r" Reports a transfer `link` or `delete` result under the `clams.journals-transfer-ACTION.v1` schema."]
+pub(super) fn mutation(
+    action: &str,
+    status: WriteStatus,
+    link: Option<&TransferLink>,
+    eligibility: Option<TransferLinkStatus>,
+) -> CliResult<Output> {
+    let mut message = format!("Transfer {action}: {}.", status.as_str());
+    if let WriteStatus::DryRun { would_change } = status {
+        write!(
+            message,
+            " Would change: {would_change}. Nothing was written."
+        )?;
+    }
+    if let Some(link) = link {
+        write!(
+            message,
+            "\nLink: {}\nFrom journal: {}\nFrom line: {}\nTo journal: {}\nTo line: {}\nAsserted: {}",
+            link.id,
+            link.from.journal_id,
+            link.from.line_id,
+            link.to.journal_id,
+            link.to.line_id,
+            link.asserted_at.to_rfc3339()
+        )?;
+        let text =
+            eligibility.map_or_else(|| "Not evaluated for deletion".to_owned(), eligibility_text);
+        write!(message, "\nEligibility: {text}")?;
+    } else {
+        message.push_str(" No retained assertion.");
+    }
+    let decision = link.map(|link| decision_json(link, eligibility));
+    record_output(
+        message,
+        status.with(
+            json!({"schema":format!("clams.journals-transfer-{action}.v1"), "decision":decision}),
+        ),
+    )
+}
+
+fn decision_json(link: &TransferLink, status: Option<TransferLinkStatus>) -> Value {
+    json!({"id":link.id.to_string(),
+        "from":{"journal_id":link.from.journal_id.as_str(),"line_id":link.from.line_id.as_str()},
+        "to":{"journal_id":link.to.journal_id.as_str(),"line_id":link.to.line_id.as_str()},
+        "asserted_at":link.asserted_at.to_rfc3339(),
+        "eligibility":status.map_or(Value::Null, eligibility_json)})
+}
+
+fn eligibility_json(status: TransferLinkStatus) -> Value {
+    match status {
+        TransferLinkStatus::Active(terms) => {
+            json!({"status":"active","asset_id":terms.asset.to_string(),
+            "principal":terms.principal.to_string(),"precision":terms.principal.precision(),
+            "clearing_account_id":terms.clearing_account.to_string()})
+        }
+        TransferLinkStatus::Inactive(reason) => {
+            json!({"status":"inactive","reason":reason,"message":reason.to_string()})
+        }
+    }
+}
+
+fn eligibility_text(status: TransferLinkStatus) -> String {
+    match status {
+        TransferLinkStatus::Active(_) => "Active".to_owned(),
+        TransferLinkStatus::Inactive(reason) => format!("Inactive: {reason}"),
+    }
+}

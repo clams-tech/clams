@@ -1,0 +1,124 @@
+#![doc = r" Arguments of the connection commands."]
+
+use super::{Args, PathBuf, Subcommand};
+
+pub(crate) mod configure;
+pub(crate) mod custom;
+pub(crate) mod delete;
+pub(crate) mod get;
+pub(crate) mod phoenix;
+pub(crate) mod policy;
+pub(crate) mod records;
+pub(crate) mod sync;
+pub(crate) mod sync_timeout;
+
+#[derive(Subcommand)]
+pub(crate) enum ConnectionCommand {
+    #[doc = "Browse retained source records without contacting a provider."]
+    Records(records::RecordsArgs),
+    #[doc = "Update a connection's display label, keeping its provider settings and stored history."]
+    Update(UpdateArgs),
+    #[doc = "Delete a connection and its archive rows, retaining orphaned user decisions."]
+    Delete(delete::DeleteArgs),
+    #[doc = "List connection kinds with short descriptions and example configuration JSON."]
+    #[command(
+        after_help = "Reads local metadata without opening a book or contacting a provider. Output goes to stdout. --json returns {schema: clams.connection-kinds.v1, kinds: [{kind, summary, example_configuration}]}; example_configuration is null for import-only kinds. --plain prints one tab-separated row per kind with compact JSON in the third column. Replace placeholders and example endpoints before using a configuration with connection configure --connection UUID --config FILE. Credentials are supplied separately when syncing."
+    )]
+    Kinds,
+    #[doc = r" Register a local connection for normal journal processing, without credentials or network access."]
+    Add(AddArgs),
+    #[doc = r" List registered connections by label, including their last stored sync time."]
+    #[command(
+        long_about = "List connections in case-sensitive label order. Connections without a label come first. The table includes the last stored sync time in UTC, exact Unix seconds outside the calendar range, or Unknown when unavailable. JSON uses schema clams.connection-list.v1 with items and next; pass next to --cursor for another page. Requires an existing book; a missing book fails with exit 1 and is not created."
+    )]
+    List(ListArgs),
+    #[doc = r" Save the settings used by a connection's sync workflow."]
+    Configure(configure::ConfigureArgs),
+    #[doc = r" Acquire and retain data from a configured connection."]
+    Sync(sync::SyncArgs),
+    #[doc = r" Retain source-native data for a registered connection."]
+    Import(ImportArgs),
+    #[doc = r" Inspect one connection's stored summary without network access."]
+    Get(get::GetArgs),
+    #[doc = r" Get or replace optional accounting choices for a connection."]
+    #[command(
+        long_about = "Choose how Clams turns a connection's stored activity into journal entries. A policy supplies optional accounting instructions, such as which income account receives money from an unknown counterparty or how a missing receipt fee is allocated. Most connections can use the defaults. Provider settings are saved with connection configure."
+    )]
+    Policy(policy::PolicyArgs),
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "Example:\n  clams-cli connection add --kind river --label 'River account' --json\n\nCreates the book when it is absent. Each connection receives a generated UUID, printed as connection_id. Labels are unique among live connections; a label another connection holds is rejected, naming that connection, and deleting a connection frees its label. JSON uses schema clams.connection-add.v1 with connection_id, kind, root_revision and status=applied. Results go to stdout; errors go to stderr. Exit 0 means registered, 1 means an unknown kind, an invalid or taken label or storage failure, and 2 means invalid arguments."
+)]
+pub(crate) struct AddArgs {
+    #[doc = r" Stable adapter kind. Run `connection kinds` for accepted values."]
+    #[arg(long)]
+    pub kind: String,
+    #[doc = r" Local display label, unique among live connections; credentials are not accepted."]
+    #[arg(long)]
+    pub label: String,
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "Examples:\n  clams-cli connection update --connection 'My wallet' --label 'Savings wallet'\n  clams-cli connection update --connection UUID --label 'Savings wallet' --json\n\nAccepts a UUID or case-sensitive exact label. Changes only the display label; stored provider settings, credentials, history and journal freshness are retained. Repeating the same label writes nothing; a label another live connection holds is rejected, naming that connection. No provider is contacted. JSON uses schema clams.connection-update.v1 with connection_id, label and status: applied for a new label, unchanged for the current one. Results go to stdout and errors to stderr. Exit 0 means updated or already labelled, 1 means an invalid or taken label, unknown or inactive connection, ambiguous selector or storage failure, and 2 means invalid arguments."
+)]
+pub(crate) struct UpdateArgs {
+    #[doc = "Registered active connection UUID or case-sensitive exact label."]
+    #[arg(long, value_name = "UUID_OR_LABEL")]
+    pub connection: String,
+    #[doc = "New nonempty display label, at most 512 bytes, without control characters, unique among live connections."]
+    #[arg(long)]
+    pub label: String,
+}
+
+#[derive(Args)]
+pub(crate) struct ListArgs {
+    #[doc = r" Maximum rows returned in this page (1-1000)."]
+    #[arg(long, default_value_t = 100)]
+    pub limit: u32,
+    #[doc = r" JSON continuation returned by the previous page."]
+    #[arg(long)]
+    pub cursor: Option<String>,
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "Each import prints a receipt with source, history_coverage, archive_id, imported, revision, imported_at_millis, event_ids, review_rows and outcomes. --json prints it as JSON with schema clams.connection-import.v1 and --plain as key/value lines (event_ids.0). Repeating an imported file changes nothing and reports imported=false."
+)]
+pub(crate) struct ImportArgs {
+    #[command(subcommand)]
+    pub command: ImportCommand,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ImportCommand {
+    #[doc = r" Retain a mapped Custom CSV and its explicit accounting context."]
+    Custom(custom::CustomImportArgs),
+    #[doc = r" Retain a River Account Activity CSV and its explicit accounting context."]
+    River(RiverImportArgs),
+    #[doc = r" Retain a Phoenix payment-history CSV and its explicit accounting context."]
+    Phoenix(phoenix::PhoenixImportArgs),
+    #[doc = r" Retain a Phoenixd server-exported payment-history CSV and its explicit context."]
+    Phoenixd(phoenix::PhoenixImportArgs),
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "Uses the automatically registered BTC asset and Bitcoin mainnet. Supported activity is accounted for during journals process; malformed or unsupported rows remain for review."
+)]
+pub(crate) struct RiverImportArgs {
+    #[doc = r" Registered River connection UUID or case-sensitive exact label."]
+    #[arg(long, value_name = "UUID_OR_LABEL")]
+    pub connection: String,
+    #[doc = r" River Account Activity CSV. Exact original bytes are retained."]
+    #[arg(long)]
+    pub input: PathBuf,
+    #[doc = r" Optional USD asset UUID, denominated in USD at precision 2; without it every trade is retained for review."]
+    #[arg(long, value_name = "UUID")]
+    pub usd_asset: Option<String>,
+    #[doc = r" Explicit source correction in `EVENT_ID=REVISION` form; repeat as needed."]
+    #[arg(long = "correction", value_name = "EVENT_ID=REVISION")]
+    pub corrections: Vec<String>,
+}

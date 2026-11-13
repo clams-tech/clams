@@ -1,0 +1,23 @@
+[package]
+name = "clams-journal"
+description = "Deterministic wallet journal generation with configurable account mappings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+liquid = ["dep:elements"]
+
+[dependencies]
+bitcoin.workspace = true
+clams-ledger = { path = "../ledger" }
+elements = { workspace = true, optional = true }
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

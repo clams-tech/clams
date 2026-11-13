@@ -1,0 +1,108 @@
+#![doc = "`EngineRead`: one repeatable committed read view tied to the engine root lease."]
+
+use clams_ledger::ConnectionId;
+use clams_storage_sqlite::SqliteReadView;
+use clams_storage_sqlite::api::journal::JournalReadLimits;
+use clams_storage_sqlite::api::{
+    ConnectionCursor, ConnectionRecord, MetadataRecord, Page, PageLimit, PublishedGeneration,
+    RootInfo, StorageError,
+};
+
+use crate::{Engine, EngineJournalRead, journal_read::JournalReadError};
+
+#[doc = r" One repeatable committed view tied to the lifetime of its engine root lease."]
+#[doc = r""]
+#[doc = r" Related calls through this value observe the same database revision. Holding"]
+#[doc = r" the engine borrow also keeps the root's shared process lease alive."]
+pub struct EngineRead<'engine> {
+    view: SqliteReadView,
+    engine: &'engine Engine,
+}
+
+impl<'engine> EngineRead<'engine> {
+    pub(crate) const fn new(view: SqliteReadView, engine: &'engine Engine) -> Self {
+        Self { view, engine }
+    }
+
+    pub(crate) const fn view(&self) -> &SqliteReadView {
+        &self.view
+    }
+
+    pub(crate) const fn engine(&self) -> &'engine Engine {
+        self.engine
+    }
+
+    #[doc = r" Returns a connection's archive revision, advanced by every stored checkpoint."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Reports a missing dependency for an unknown connection and storage errors otherwise."]
+    pub fn connection_data_revision(
+        &self,
+        connection: clams_ledger::ConnectionId,
+    ) -> Result<u64, StorageError> {
+        self.view.connection_data_revision(connection)
+    }
+
+    #[doc = r" Opens the current journals from this committed database view."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns invalid read limits, absent or stale publication evidence, or backend errors."]
+    pub fn journals(
+        &self,
+        read_limits: JournalReadLimits,
+    ) -> Result<EngineJournalRead<'_>, JournalReadError> {
+        EngineJournalRead::open(self, read_limits)
+    }
+
+    #[doc = r" Returns the root identity and revisions represented by this view."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns malformed stored root metadata or backend errors."]
+    pub fn root_info(&self) -> Result<RootInfo, StorageError> {
+        self.view.root_info()
+    }
+
+    #[doc = r" Looks up one connection, including a deleted connection."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns malformed stored connection data or backend errors."]
+    pub fn connection(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<Option<ConnectionRecord>, StorageError> {
+        self.view.connection(connection_id)
+    }
+
+    #[doc = r" Lists connections in stable identity order."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns invalid request, cursor, budget, stored-data decoding, or backend errors"]
+    #[doc = r" reported by the underlying snapshot read."]
+    pub fn connections(
+        &self,
+        cursor: Option<&ConnectionCursor>,
+        limit: PageLimit,
+    ) -> Result<Page<ConnectionRecord, ConnectionCursor>, StorageError> {
+        self.view.connections(cursor, limit)
+    }
+
+    #[doc = r" Reads metadata records in request order, including explicit misses."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns batch row/byte limits, stored-metadata decoding, or backend errors."]
+    pub fn metadata_batch(
+        &self,
+        ids: &[String],
+        limit: PageLimit,
+    ) -> Result<Vec<Option<MetadataRecord>>, StorageError> {
+        self.view.metadata_batch(ids, limit)
+    }
+
+    #[doc = r" Returns the active immutable journal generation."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns malformed stored publication evidence or backend errors."]
+    pub fn active_generation(&self) -> Result<Option<PublishedGeneration>, StorageError> {
+        self.view.active_generation()
+    }
+}

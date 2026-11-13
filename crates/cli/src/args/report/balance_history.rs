@@ -1,0 +1,69 @@
+#![doc = "Calendar, subtree and output arguments for native-asset balance history."]
+
+use clams_reports::balance_history::CalendarInterval;
+use clap::{Args, ValueEnum};
+
+#[derive(Clone, Copy, ValueEnum)]
+#[doc = "Local calendar boundaries between the exact inclusive history endpoints."]
+pub(crate) enum HistoryInterval {
+    #[doc = "Every local midnight."]
+    Day,
+    #[doc = "Local midnight on Mondays."]
+    Week,
+    #[doc = "Local midnight on each month's first day."]
+    Month,
+}
+
+impl From<HistoryInterval> for CalendarInterval {
+    fn from(value: HistoryInterval) -> Self {
+        match value {
+            HistoryInterval::Day => Self::Day,
+            HistoryInterval::Week => Self::Week,
+            HistoryInterval::Month => Self::Month,
+        }
+    }
+}
+
+#[derive(Args)]
+#[command(after_help = r#"Examples:
+  clams-cli report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day
+  clams-cli report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval week --tz +10:00 --json
+  clams-cli report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day --account ACCOUNT_UUID --output history.csv
+  clams-cli report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval month --output - > history.csv
+
+Reads a fresh accepted journal generation offline. This command does not sync, process journals or fetch rates. It assumes an explicit known-zero opening before recorded history. All supporting history before --from contributes to the first sample. Missing coverage, retained issues and inactive user transfer links keep incomplete or unknown status explicit; they do not become zero balances.
+
+--from and --to are required RFC 3339 timestamps with timezones. Both endpoints are sampled inclusively and exactly once; equal endpoints produce one point. Calendar interiors are local midnights, Mondays for weeks and the first day for months. All journals at a cutoff, including timestamp ties, are included. --tz accepts UTC or a signed HH:MM fixed offset such as +10:00 or -04:00, defaults to UTC and does not apply daylight-saving changes or accept named IANA zones. Cutoffs are printed in UTC. Reversed ranges and date-only timestamps are rejected.
+
+Reports all chart account kinds and native asset units separately for every retained source network; there is no combined network total or fiat conversion. --account (UUID or exact label) presents that account and its descendants and counts only their postings; --connection and --asset count only postings from that connection or in that asset. Omitted filters keep all postings. Direct and inclusive subtree views overlap; do not add them together. Missing direct rows stay absent. Observed quantities remain available when absolute closing balances are unknown.
+
+Default output is a table per network and cutoff; --plain uses tab-separated columns. --json emits clams.balance-history.v1 with network samples, explicit coverage/origin/status, observed accounts, closing_accounts (null when unavailable), provenance and retained issues. --output FILE writes one CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends the CSV to stdout and the receipt to stderr; --json formats that receipt as clams.balance-history-csv.v1. CSV record_type is sample or account; view distinguishes overlapping direct/subtree rows. Blank closing amounts mean unavailable; explicit zero amounts mean known zero. CSV timestamps use ISO 8601 UTC including extended years, and raw labels are escaped without spreadsheet-formula rewriting.
+
+At most 10,000 calendar cutoffs per network, including empty points, can be returned. Encoded output limits also apply. Reduce the range, use a coarser interval or select an account subtree when a limit is reached. All samples and encoded output are staged before stdout; a late calculation or encoding error prints no report prefix. Reports leave the book unchanged.
+
+Results go to stdout; errors go to stderr. Exit 0 means a report was produced, including incomplete or unknown status, so inspect each sample. Exit 1 means invalid values, missing books or catalogue facts, stale/unavailable journals, limits or output failures. Exit 2 means invalid command arguments. Ctrl-C interrupts the command with exit 130.
+"#)]
+pub(crate) struct BalanceHistoryArgs {
+    #[doc = "First inclusive RFC 3339 sample instant."]
+    #[arg(long, value_name = "RFC3339")]
+    pub from: String,
+    #[doc = "Final inclusive RFC 3339 sample instant."]
+    #[arg(long, value_name = "RFC3339")]
+    pub to: String,
+    #[doc = "Local calendar boundaries between the exact endpoints."]
+    #[arg(long, value_enum, value_name = "INTERVAL")]
+    pub interval: HistoryInterval,
+    #[command(flatten)]
+    pub postings: super::PostingFilters,
+    #[doc = "Reporting timezone: UTC or signed HH:MM fixed offset."]
+    #[arg(
+        long,
+        default_value = "UTC",
+        allow_hyphen_values = true,
+        value_name = "OFFSET"
+    )]
+    pub tz: String,
+    #[doc = "Write CSV to FILE, or - for stdout with the receipt on stderr."]
+    #[arg(long, value_name = "FILE")]
+    pub output: Option<std::path::PathBuf>,
+}

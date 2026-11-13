@@ -1,0 +1,32 @@
+app = "exchange-rates-clams-tech"
+primary_region = "iad"
+
+[build]
+  dockerfile = "crates/ratesd/Dockerfile"
+
+[env]
+  RATESD_DATA_DIR = "/data"
+  RATESD_LISTEN = "0.0.0.0:8080"
+  RATESD_CLIENT_IP_HEADER = "fly-client-ip"
+
+[[mounts]]
+  source = "exchange_rates"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_start_machines = true
+  auto_stop_machines = false
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "10m"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

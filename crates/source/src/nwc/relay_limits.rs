@@ -1,0 +1,11 @@
+#![doc = "Byte limits for NWC relay handshakes and exchanges."]
+#[doc = r" Maximum plaintext WebSocket handshake bytes in each direction."]
+pub const MAX_RELAY_HANDSHAKE_BYTES: usize = 64 * 1024;
+#[doc = r" Maximum plaintext WebSocket bytes read during one protocol exchange."]
+pub const MAX_EXCHANGE_READ_BYTES: usize = 1024 * 1024;
+#[doc = r" Maximum plaintext WebSocket bytes written during one protocol exchange."]
+pub const MAX_EXCHANGE_WRITE_BYTES: usize = 256 * 1024;
+#[doc = r" Maximum calls made by one relay session, including bootstrap."]
+pub const MAX_SESSION_CALLS: u16 = 128;
+#[doc = r" Maximum relays one NWC connection names."]
+pub const MAX_RELAYS: usize = 4;

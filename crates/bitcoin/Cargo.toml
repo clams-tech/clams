@@ -1,0 +1,20 @@
+[package]
+name = "clams-bitcoin"
+description = "Pure Bitcoin wallet ownership evidence and previous-transaction resolution"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+bitcoin.workspace = true
+clams-ledger = { path = "../ledger" }
+clams-source = { path = "../source" }
+serde.workspace = true
+serde_json = "1.0"
+thiserror.workspace = true
+
+[lints]
+workspace = true

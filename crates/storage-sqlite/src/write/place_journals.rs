@@ -1,0 +1,149 @@
+#![doc = "Places planned journals and unit issues directly into the journal tables inside the process transaction."]
+
+use crate::api::StorageError;
+use clams_journal::JournalEnvelope;
+use clams_journal::artifact::{DirtyUnits, UnitIssue};
+use clams_journal::frame::encoded_journal_frame_len;
+
+use super::replace_units::{Unit, artifact, dirty, insert_journal, replace_unit_issues, unit_of};
+use crate::SqliteStorage;
+use crate::codec::map_sql_error;
+use crate::journal::FRAME_LIMITS;
+
+const JOURNAL_INDEXES: &str = include_str!("../journals_indexes.sql");
+
+const INDEX_BUILD_CACHE_KIB: i64 = 8 * 1024;
+
+const INDEX_BUILD_THREADS: i64 = 4;
+
+impl SqliteStorage {
+    #[doc = "Drops the secondary indexes of the journal tables so a full build inserts into bare tables."]
+    #[doc = "Inside the process transaction, a failed build rolls the drop back."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns a storage error when a drop fails."]
+    pub fn drop_journal_indexes(&self) -> Result<(), StorageError> {
+        self.connection
+            .execute_batch("DROP INDEX IF EXISTS journals_origin")
+            .map_err(|error| map_sql_error("dropping the redundant journal origin index", error))?;
+        for statement in JOURNAL_INDEXES.split(';') {
+            if let Some(name) = statement
+                .split_whitespace()
+                .skip_while(|word| *word != "INDEX")
+                .nth(1)
+            {
+                self.connection
+                    .execute_batch(&format!("DROP INDEX IF EXISTS {name}"))
+                    .map_err(|error| map_sql_error("dropping a journal index", error))?;
+            }
+        }
+        Ok(())
+    }
+
+    #[doc = "Builds the secondary indexes of the journal tables over the journals now stored. Each index is"]
+    #[doc = "written in sorted order, so the page cache is shrunk while it builds: SQLite sizes its sort"]
+    #[doc = "buffer by the cache, and the full-size buffer cost hundreds of megabytes at a million journals."]
+    #[doc = "The sorts run on a fixed number of worker threads."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns a storage error when the build fails."]
+    pub fn create_journal_indexes(&self) -> Result<(), StorageError> {
+        let cache: i64 = self
+            .connection
+            .pragma_query_value(None, "cache_size", |row| row.get(0))
+            .map_err(|error| map_sql_error("reading the page cache size", error))?;
+        self.connection
+            .pragma_update(None, "cache_size", -INDEX_BUILD_CACHE_KIB)
+            .and_then(|()| {
+                self.connection
+                    .pragma_update(None, "threads", INDEX_BUILD_THREADS)
+            })
+            .map_err(|error| map_sql_error("configuring the index build", error))?;
+        let built = self
+            .connection
+            .execute_batch(JOURNAL_INDEXES)
+            .map_err(|error| map_sql_error("building the journal indexes", error));
+        let restored = self
+            .connection
+            .pragma_update(None, "cache_size", cache)
+            .and_then(|()| self.connection.pragma_update(None, "threads", 0))
+            .map_err(|error| map_sql_error("restoring the index build settings", error));
+        built.and(restored)
+    }
+
+    #[doc = "Deletes every stored journal and posting, so a full build can place its journals one by one."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns a storage error when a delete fails."]
+    pub fn clear_journals(&self) -> Result<(), StorageError> {
+        self.connection
+            .execute_batch("DELETE FROM postings; DELETE FROM posting_lines; DELETE FROM journals;")
+            .map_err(|error| map_sql_error("clearing journals for replacement", error))
+    }
+
+    #[doc = "Deletes every stored journal and posting of the dirty units."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns a storage error when a delete fails."]
+    pub fn delete_dirty_journals(&self, dirty: &DirtyUnits) -> Result<(), StorageError> {
+        dirty::delete_units(&self.connection, dirty)
+    }
+
+    #[doc = "Inserts one planned journal with its postings. With `dirty` set, a journal outside the dirty units is"]
+    #[doc = "not inserted. Returns whether the journal was inserted. A journal id that is already stored is an error."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns an error when the journal exceeds the frame limits or the insert fails."]
+    pub fn place_journal(
+        &self,
+        envelope: &JournalEnvelope,
+        dirty: Option<&DirtyUnits>,
+    ) -> Result<bool, StorageError> {
+        self.place_journal_lines(envelope, None, dirty, &mut std::collections::HashMap::new())
+    }
+
+    #[doc = "Inserts one planned journal, reusing posting line keys remembered in `lines`."]
+    #[doc = ""]
+    #[doc = "A line id is stored in `lines` only when that line already existed. Pass an empty map"]
+    #[doc = "after deleting posting lines. `unit` supplies the source unit when known; otherwise it is derived."]
+    #[doc = "With `dirty` set, a journal outside the dirty units is"]
+    #[doc = "not inserted. Returns whether the journal was inserted."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns an error when the journal exceeds the frame limits or the insert fails."]
+    pub fn place_journal_lines(
+        &self,
+        envelope: &JournalEnvelope,
+        unit: Option<(i64, &[u8])>,
+        dirty: Option<&DirtyUnits>,
+        lines: &mut std::collections::HashMap<String, i64>,
+    ) -> Result<bool, StorageError> {
+        let encoded_bytes =
+            encoded_journal_frame_len(envelope, FRAME_LIMITS).map_err(|e| artifact(&e))?;
+        let unit = match unit {
+            Some((kind, key)) => Unit {
+                kind,
+                key: key.to_vec(),
+            },
+            None => unit_of(&self.connection, envelope)?,
+        };
+        if dirty.is_some_and(|units| !dirty::contains(units, envelope, &unit)) {
+            return Ok(false);
+        }
+        insert_journal(&self.connection, lines, envelope, encoded_bytes, &unit)?;
+        Ok(true)
+    }
+
+    #[doc = "Replaces the stored unit issues with `issues`: all of them without `dirty`, otherwise only those of the"]
+    #[doc = "dirty units. Rejects the result when a saved account override names a posting line the journals lack."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns a storage error when a write fails."]
+    pub fn place_unit_issues(
+        &self,
+        issues: &[UnitIssue],
+        dirty: Option<&DirtyUnits>,
+    ) -> Result<(), StorageError> {
+        replace_unit_issues(&self.connection, issues, dirty)
+    }
+}

@@ -1,0 +1,48 @@
+#![doc = r" The single writer: immediate write transactions and root revision bumps."]
+
+use crate::api::{IntegrityReport, MetadataChangeSet, PreparedConnection, StorageError};
+use clams_ledger::ConnectionId;
+use clams_ledger::Revision;
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+
+use crate::codec::{connection_blob, map_sql_error};
+use crate::read::connection_state_code;
+use crate::{SqliteReadView, SqliteStorage, read_root};
+
+mod connection;
+mod deletion;
+mod event_tags;
+mod generation;
+mod integrity;
+mod metadata;
+mod metadata_adjustments;
+mod place_journals;
+mod process_transaction;
+mod replace_units;
+mod settings;
+mod transaction;
+mod transfer_links;
+use transaction::bump_journal_metadata_revision;
+pub(crate) use transaction::{
+    begin_scoped, begin_write, bump_chart_revision, bump_revision, checked_next, commit_traced,
+    to_sql_u64,
+};
+
+impl SqliteStorage {
+    #[doc = r" Inspects immutable root identity and current revisions."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns adapter access or corruption errors when root identity or counters cannot be read."]
+    pub fn root_info(&self) -> Result<crate::api::RootInfo, StorageError> {
+        read_root(&self.connection)
+    }
+
+    #[doc = r" Starts one consistent committed read view."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns an adapter error if a repeatable committed read snapshot cannot be opened."]
+    pub fn read_view(&self) -> Result<SqliteReadView, StorageError> {
+        let view = SqliteReadView::open(&self.path, self.config, &self.readers)?;
+        Ok(view)
+    }
+}

@@ -1,0 +1,58 @@
+#![doc = "Arguments for filtered journal browsing, counts and single-journal inspection."]
+
+use clams_ledger::AssetId;
+
+use super::super::Args;
+
+#[derive(Args)]
+pub(crate) struct JournalFilters {
+    #[doc = "Inclusive RFC 3339 lower timestamp bound, with timezone."]
+    #[arg(long, value_name = "RFC3339")]
+    pub from: Option<String>,
+    #[doc = "Exclusive RFC 3339 upper timestamp bound, with timezone."]
+    #[arg(long, value_name = "RFC3339")]
+    pub to: Option<String>,
+    #[doc = "Require a posting from this connection UUID or case-sensitive exact label."]
+    #[arg(long, value_name = "UUID_OR_LABEL")]
+    pub connection: Option<String>,
+    #[doc = "Require an effective posting account, by UUID or exact label."]
+    #[arg(long, value_name = "UUID_OR_LABEL")]
+    pub account: Option<String>,
+    #[doc = "Exact stored journal kind."]
+    #[arg(long)]
+    pub kind: Option<String>,
+    #[doc = "Require a posting with any supplied asset UUID; repeat as needed."]
+    #[arg(long = "asset", value_name = "UUID")]
+    pub assets: Vec<AssetId>,
+    #[doc = "Require every supplied source-event tag; repeat as needed."]
+    #[arg(long = "tag", value_name = "TAG")]
+    pub tags: Vec<String>,
+    #[doc = "Case-insensitive substring of the source-event note."]
+    #[arg(long)]
+    pub note_contains: Option<String>,
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "Examples:\n  clams-cli journals list --limit 20\n  clams-cli journals list --tag business --note-contains invoice --json\n\nReads the fresh published generation offline. Includes excluded events for inspection; reports omit them. Filters select whole journals using effective accounts and live source-event annotations. Results are oldest first. --from includes its instant and --to excludes it. Omitted bounds are unbounded.\n\nEach journal shows its source event_id (EVENT in the table), the identity accepted by event tag, note, exclude, include and rate edits.\n\nJSON uses schema clams.journals-list.v1 with items (each with journal_id and event_id) and next. Pass the compact JSON next object to --cursor with the same filters. Each page returns up to --limit whole journals; continue while next is present. Cursors expire when journals or event decisions change. Results go to stdout; errors go to stderr. Exit 0 includes empty results, 1 means invalid values or unavailable/stale journals, and 2 means invalid arguments."
+)]
+pub(crate) struct JournalListArgs {
+    #[command(flatten)]
+    pub filters: JournalFilters,
+    #[doc = "Maximum whole journals in this page, from 1 through 1000."]
+    #[arg(long, default_value_t = 100)]
+    pub limit: u32,
+    #[doc = "JSON next object from the preceding page; retain the same filters."]
+    #[arg(long)]
+    pub cursor: Option<String>,
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "Example:\n  clams-cli journals get --journal ID --json\n\nReads one whole journal from the fresh published generation offline, including excluded journals. Shows stable line IDs, original and effective accounts, native amounts, assets and posting connections, plus source-event metadata. Only active links change effective accounts. event_id is the source event identity accepted by event tag, note, exclude, include and rate edits. JSON uses schema clams.journals-get.v1 with the journal summary and its postings. Results go to stdout. Unknown IDs and unavailable/stale journals exit 1 with an error on stderr; invalid arguments exit 2."
+)]
+pub(crate) struct JournalGetArgs {
+    #[doc = "Journal ID returned by journals list."]
+    #[arg(long, value_name = "ID")]
+    pub journal: String,
+}

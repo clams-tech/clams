@@ -1,0 +1,43 @@
+[package]
+name = "clams-nwc"
+description = "Bounded read-only Nostr Wallet Connect authentication and evidence"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+relay = [
+    "dep:futures-util",
+    "dep:hickory-resolver",
+    "dep:tokio",
+    "dep:tokio-rustls",
+    "dep:tokio-socks",
+    "dep:tokio-tungstenite",
+    "dep:tokio-util",
+    "dep:webpki-roots",
+    "serde_json/raw_value",
+]
+
+[dependencies]
+futures-util = { version = "=0.3.34", optional = true, default-features = false, features = ["async-await", "sink", "std"] }
+hickory-resolver = { version = "=0.25.2", optional = true, default-features = false, features = ["tokio", "system-config"] }
+tokio = { version = "=1.53.1", optional = true, default-features = false, features = ["io-util", "net", "rt", "sync", "time"] }
+tokio-rustls = { version = "=0.26.5", optional = true, default-features = false, features = ["ring", "tls12"] }
+tokio-socks = { version = "=0.5.3", optional = true }
+tokio-tungstenite = { version = "=0.30.0", optional = true, default-features = false, features = ["handshake"] }
+tokio-util = { version = "=0.7.19", optional = true, default-features = false }
+webpki-roots = { version = "=1.0.10", optional = true }
+
+clams-source = { path = "../source" }
+nostr = { version = "=0.45.5", default-features = false, features = ["std", "nip44", "os-rng"] }
+serde.workspace = true
+serde_json = "1.0"
+thiserror.workspace = true
+zeroize = "1.8"
+
+[lints]
+workspace = true

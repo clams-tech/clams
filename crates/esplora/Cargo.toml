@@ -1,0 +1,20 @@
+[package]
+name = "clams-esplora"
+description = "Bounded read-only Esplora Bitcoin and Liquid data fetch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+liquid = ["clams-source/liquid"]
+
+[dependencies]
+clams-http = { path = "../http" }
+clams-source = { path = "../source" }
+thiserror.workspace = true
+
+[lints]
+workspace = true

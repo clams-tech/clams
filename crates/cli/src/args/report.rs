@@ -1,0 +1,214 @@
+#![doc = r" Arguments of the report commands."]
+
+use clams_lots::SelectionPolicy;
+use clap::ValueEnum;
+
+use super::{Args, PathBuf, Subcommand};
+
+mod balance_history;
+mod lightning_pnl;
+pub(crate) use lightning_pnl::LightningPnlArgs;
+mod portfolio_history;
+mod postings;
+pub(crate) use balance_history::BalanceHistoryArgs;
+pub(crate) use portfolio_history::{PortfolioHistoryArgs, PortfolioMetric};
+pub(crate) use postings::PostingFilters;
+
+#[doc = r" Lot selection method for disposals."]
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum LotMethod {
+    #[doc = r" Consume the earliest acquisition first."]
+    Fifo,
+    #[doc = r" Consume the latest acquisition first."]
+    Lifo,
+    #[doc = r" Consume the highest unit cost first."]
+    Hifo,
+    #[doc = r" Consume the lowest unit cost first."]
+    Lofo,
+    #[doc = r" Dispose of the average cost pro rata across open lots."]
+    #[value(name = "average-cost", alias = "average_cost")]
+    AverageCost,
+}
+
+impl From<LotMethod> for SelectionPolicy {
+    fn from(method: LotMethod) -> Self {
+        match method {
+            LotMethod::Fifo => Self::Fifo,
+            LotMethod::Lifo => Self::Lifo,
+            LotMethod::Hifo => Self::Hifo,
+            LotMethod::Lofo => Self::Lofo,
+            LotMethod::AverageCost => Self::AverageCost,
+        }
+    }
+}
+
+#[doc = "Network selection and lot method shared by Bitcoin lot reports."]
+#[derive(Args)]
+pub(crate) struct LotSelectionArgs {
+    #[doc = r" Select one retained source network; omitted reports each network separately."]
+    #[arg(long, value_name = "NETWORK")]
+    pub network: Option<String>,
+    #[doc = r" Lot selection method, overriding the saved choice; otherwise saved method or FIFO."]
+    #[arg(long, value_enum, value_name = "METHOD")]
+    pub method: Option<LotMethod>,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ReportCommand {
+    #[doc = "Show node operating profit, time-weighted capital and annualized yield from saved policy choices."]
+    LightningPnl(LightningPnlArgs),
+    #[doc = "Show native account balances at inclusive calendar cutoffs."]
+    BalanceHistory(BalanceHistoryArgs),
+    #[doc = "Show Bitcoin quantities, basis and value at inclusive calendar cutoffs."]
+    PortfolioHistory(PortfolioHistoryArgs),
+    #[doc = r" Show native-unit balances and statement totals through an inclusive cutoff."]
+    #[doc = r""]
+    #[doc = r" Reports every asset the journals reference, with the code, unit and precision registered"]
+    #[doc = r" in the asset catalogue."]
+    BalanceSheet(BalanceSheetArgs),
+    #[doc = r" Show complete whole-journal rows in a half-open timestamp range."]
+    JournalEntries(JournalEntriesArgs),
+    #[doc = r" Show remaining Bitcoin lots folded from the accepted journal generation."]
+    Holdings(HoldingsArgs),
+    #[doc = r" Show realized gains from lots folded from the accepted journal generation, valued from each trade's own proceeds or else stored exchange rates."]
+    RealizedGains(RealizedGainsArgs),
+}
+
+#[derive(Args)]
+#[command(after_help = r#"Examples:
+  clams-cli report realized-gains
+  clams-cli report realized-gains --fiat AUD --method average-cost --json
+  clams-cli report realized-gains --from 2026-07-01T00:00:00Z --to 2027-07-01T00:00:00Z
+  clams-cli report realized-gains --output gains.csv --json
+  clams-cli report realized-gains --output -
+
+Reads a fresh accepted journal generation in an existing book. Use setup to initialize a missing book, then journals process to build or refresh journals. This command does not sync connections, process journals or fetch exchange rates.
+
+Bitcoin is selected automatically. --fiat defaults to the reporting currency selected by setup and selects an already registered native-fiat asset in currency units at precision 2. It never creates a missing currency. BTC quantities are satoshis at precision 3; cost, net proceeds and gains are in the selected fiat currency.
+
+--from is inclusive and --to is exclusive, by disposal recognition time. Omitted bounds are unbounded. Timestamps need RFC 3339 timezones; reversed ranges are rejected. The report always uses the whole supporting history to establish acquisition basis, including acquisitions before --from. Bitcoin and Liquid networks keep separate lot pools. A bound peg is a trade valued at the Liquid confirmation price. Each leg keeps its own confirmation time; the received asset gets a new basis and acquisition date.
+
+A matching manual source-event rate set by event rate set takes precedence for acquisition basis and principal disposal proceeds. Bitcoin fee disposals retain their cached-rate valuation. Without an override, purchases use their recorded fiat cost including fiat fees; sales use recorded net fiat proceeds. Other acquisitions and disposals use historical cached BTC-fiat rates. Run rates sync to populate that cache. Missing or stale rates, unfunded history and unknown basis remain explicit. Bitcoin fees have separate disposal rows with unresolved gain treatment; no tax treatment is assumed. An incomplete report may exit successfully, so read its overall status as well as row statuses and known subtotals.
+
+JSON and CSV distinguish acquisition_lot_id/disposal_lot_id from retained source event IDs accepted by event edits. Matching manual prices affect basis and principal proceeds; inspect them with journals get. Source notes and owned Bitcoin posting connection details come from the report snapshot. An unfunded synthetic acquisition has no source event; its unknown-basis evidence explains the gap. Connection provenance describes source postings, not the custodian from which an economic lot was selected.
+
+Without --output, displays a human table or JSON with schema clams.realized-gains.v1. --output FILE writes CSV by atomic replacement, preserving existing output at preserved_previous in its receipt. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.realized-gains-csv.v1 rather than turning CSV into JSON. CSV contains selected lot rows only; keep its receipt for the overall report status, per-network totals and generation. Output and scan limits apply; narrow the disposal period if a limit is reached.
+
+Invalid flags exit 2. Invalid values, missing books or currencies, stale journals and output failures exit 1, with errors on stderr.
+"#)]
+pub(crate) struct RealizedGainsArgs {
+    #[command(flatten)]
+    pub selection: LotSelectionArgs,
+    #[doc = "Registered reporting currency for costs and proceeds."]
+    #[arg(long, value_name = "CODE")]
+    pub fiat: Option<String>,
+    #[doc = r" Inclusive RFC 3339 lower bound on disposal recognition time."]
+    #[arg(long, value_name = "RFC3339")]
+    pub from: Option<String>,
+    #[doc = r" Exclusive RFC 3339 upper bound on disposal recognition time."]
+    #[arg(long, value_name = "RFC3339")]
+    pub to: Option<String>,
+    #[doc = "Write CSV to FILE, or - for stdout with the receipt on stderr."]
+    #[arg(long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
+}
+
+#[derive(Args)]
+#[command(after_help = r#"Examples:
+  clams-cli report journal-entries
+  clams-cli report journal-entries --from 2026-11-01T00:00:00Z --to 2026-11-02T00:00:00Z --json
+  clams-cli report journal-entries --tag business --tag reviewed --json
+  clams-cli report journal-entries --connection "My node" --kind lightning.send --note-contains invoice
+  clams-cli report journal-entries --output journals.csv
+  clams-cli report journal-entries --output - --json
+
+Reads a fresh accepted journal generation in an existing book. Use setup to initialize a missing book, then journals process to build or refresh its journals. This command does not sync connections or process journals.
+
+Ranges include --from and exclude --to. Omitted bounds are unbounded; timestamps must be RFC 3339 with a timezone. The one-day example includes November 1 and stops before November 2. A reversed range is rejected. --connection, --account, --kind, --asset, --tag and --note-contains select whole journals exactly as journals list does: a posting from the connection, an effective posting account, the exact journal kind, a posting in any supplied asset, every supplied source-event tag and a case-insensitive note substring. All postings of a selected journal stay together.
+
+Amounts use the exact native asset unit and precision from the catalogue. JSON and CSV posting rows include event_id, the retained source event ID accepted by event edits. Journals from the same event share its note and tags. CSV leaves event_id empty when no retained origin is available; it never substitutes a journal ID.
+
+Without --output, displays human text or JSON with schema clams.journal-entries.v1, range, rows, status, coverage, provenance and issues; --plain prints the same fields as key/value lines. Display size is bounded: narrow the range or use --output for large reports. CSV also has output and scan limits and includes posting, report, issue and summary records distinguished by record_type.
+
+--output FILE writes CSV and prints a status receipt. An existing destination is preserved at the receipt's preserved_previous path before replacement. --output - sends CSV to stdout and the status to stderr without preserving a temporary backup. --json formats the status receipt as clams.journal-entries-csv.v1; it does not turn CSV into JSON. Other errors go to stderr.
+
+Exit 0 means the report was produced, including incomplete or unknown status; inspect status and coverage. Exit 1 means invalid input, a missing book, an unavailable/stale generation, an output failure or exceeded report limits. Exit 2 means invalid command arguments."#)]
+pub(crate) struct JournalEntriesArgs {
+    #[command(flatten)]
+    pub filters: super::journals::JournalFilters,
+    #[doc = r" Write the complete selected report as CSV instead of bounded display output."]
+    #[doc = r" `-` writes the CSV to stdout and the status to stderr."]
+    #[arg(long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
+}
+
+#[derive(Args)]
+#[command(after_help = r#"Examples:
+  clams-cli report holdings
+  clams-cli report holdings --fiat EUR --json
+  clams-cli report holdings --as-of 2026-11-01T00:00:00Z --network bitcoin --method lifo
+  clams-cli report holdings --output holdings.csv
+  clams-cli report holdings --output - --json
+
+Reads Bitcoin acquisition lots remaining at an inclusive cutoff in an existing book. Use setup to initialize a book and journals process to build or refresh its journals. BTC is selected automatically. --fiat defaults to the reporting currency selected by setup and selects the registered fiat asset by code. That asset must use currency units, precision 2 and native-fiat valuation; register it with asset add first. This read never creates a book or asset.
+
+--as-of defaults to the current UTC time. Explicit values must be RFC 3339 timestamps with a timezone. Cached rate hours support 2009-01-01 through 2100-01-01. The resolved cutoff is printed in every network section. Without --network, each lot pool has its own holdings and totals. L-BTC stays in its Liquid network pool. A bound peg uses the Liquid confirmation price for both legs. The received asset gets that value as its basis and its own confirmation time as its acquisition date.
+
+--method chooses which acquisition lots a disposal consumes: fifo uses the oldest, lifo the newest, hifo the highest cost, lofo the lowest cost, and average-cost the pooled average. An explicit --method overrides the saved settings choice; without either, the default is fifo. A matching manual source-event rate set by event rate set takes precedence for acquisition basis. Without an override, trade acquisition cost includes its own fiat leg and fees; other acquisitions use cached historical rates. Missing costs stay unknown.
+
+Market value and unrealized gain use only a cached BTC-to-fiat rate whose coverage includes the cutoff hour. A missing or stale rate leaves market values unpriced; future rates are never substituted. Run rates sync --fiat CODE separately to obtain prices. This command never contacts a server. Unknown cost basis and incomplete history remain explicit even when a market price is available.
+
+Human output shows quantities in satoshis, cost basis, market value, unrealized gains and remaining lots. --json emits schema clams.holdings.v1 with network sections, fiat, cutoff, status, coverage, market_rate, valuation, rows and totals. --plain prints the same fields as key/value lines with numbered array elements (networks.0.totals.quantity.value). Market-rate status is found, stale or missing; unavailable values are null. Status describes history, so inspect unknown_basis_quantity and market_rate separately. Results go to stdout; errors go to stderr.
+
+--output FILE writes CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.holdings-csv.v1. CSV has one lot record per remaining lot and one total record per network (record_type), each repeating network, fiat, cutoff_utc, status, coverage, selection_policy, market_rate_status and market_price. Amounts are exact decimals; a blank field means unavailable or not applicable (unknown cost basis, unpriced value, unknown gain), never zero. Losses are negative.
+
+Exit 0 means the report was produced, including incomplete history, unknown basis or unpriced holdings. Exit 1 means invalid input, missing or incompatible catalogue data, missing/stale journals, report limits or a storage failure. Exit 2 means invalid command arguments."#)]
+pub(crate) struct HoldingsArgs {
+    #[command(flatten)]
+    pub selection: LotSelectionArgs,
+    #[doc = "Registered fiat currency code used for cost basis and cached market prices."]
+    #[arg(long, value_name = "CODE")]
+    pub fiat: Option<String>,
+    #[doc = "Inclusive RFC 3339 cutoff; defaults to the current UTC time."]
+    #[arg(long, value_name = "RFC3339")]
+    pub as_of: Option<String>,
+    #[doc = "Write CSV to FILE, or - for stdout with the receipt on stderr."]
+    #[arg(long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
+}
+
+#[derive(Args)]
+#[command(after_help = r#"Examples:
+  clams-cli report balance-sheet
+  clams-cli report balance-sheet --as-of 2026-11-07T00:00:00Z --json
+  clams-cli report balance-sheet --connection-breakdown
+  clams-cli report balance-sheet --connection "My node" --asset ASSET_UUID --json
+  clams-cli report balance-sheet --output balance-sheet.csv
+  clams-cli report balance-sheet --output - --json
+
+Reads a fresh accepted journal generation in an existing book. Use setup to initialize a missing book, then journals process to build or refresh its journals. This command does not sync connections or process journals.
+
+Assumes a zero opening balance before the recorded history. Missing source coverage and unresolved accounting issues still make the report incomplete. --as-of defaults to the current UTC time; the resolved inclusive cutoff is printed in human output and each JSON network's as_of field. Explicit cutoffs must be RFC 3339 timestamps with a timezone, not dates alone.
+
+--account (UUID or exact label, with its descendants), --connection and --asset restrict which postings count toward every row and total; omitted filters keep all postings. Restricted totals describe only the selected postings, so they need not balance.
+
+Reports native asset units from the saved catalogue, separately for each network. It does not convert balances into a reporting currency. --connection-breakdown adds each connection's direct contribution beneath its account and asset. Direct, subtree and connection amounts are overlapping views; do not add them together.
+
+Results go to stdout; errors go to stderr. JSON uses schema clams.balance-sheet.v1 with selection, networks, provenance and issues. Each network includes as_of, status, coverage, origin, accounts and totals. --plain prints the same fields as key/value lines.
+
+--output FILE writes CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.balance-sheet-csv.v1. CSV record_type is account or total. Account records carry view direct, subtree or connection (with --connection-breakdown); total records carry view assets, liabilities, equity, unclosed_earnings or residual. Amounts are exact native decimals. A blank opening means unknown, a blank side means a zero net, and absent direct rows stay absent.
+
+Exit 0 means a report was produced, including incomplete or unknown status; inspect status and coverage. Exit 1 means invalid input, a missing book or an unavailable/stale generation. Exit 2 means invalid command arguments."#)]
+pub(crate) struct BalanceSheetArgs {
+    #[command(flatten)]
+    pub postings: PostingFilters,
+    #[doc = r" Inclusive RFC 3339 report cutoff; defaults to the current UTC time."]
+    #[arg(long, value_name = "RFC3339")]
+    pub as_of: Option<String>,
+    #[doc = r" Show each connection's direct contribution to each account and asset balance."]
+    #[arg(long)]
+    pub connection_breakdown: bool,
+    #[doc = "Write CSV to FILE, or - for stdout with the receipt on stderr."]
+    #[arg(long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
+}

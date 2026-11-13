@@ -1,0 +1,322 @@
+#![doc = "SQLite persistence for the Clams local data root with an explicit relational schema; `api` holds its record, request, cursor and bound types. Every connection enables foreign keys, WAL and full synchronous fsync; mutations use short immediate transactions and read views own a repeatable deferred transaction. `SqliteStorage::backup_to` writes a consistent database copy with optional application credentials."]
+
+extern crate rusqlite;
+
+pub mod api;
+mod archive;
+mod backup;
+mod catalogue;
+mod codec;
+mod connection_material;
+mod event_metadata;
+mod journal;
+mod journal_counts;
+mod journal_members;
+
+mod journal_read;
+mod private_file;
+mod rates;
+mod read;
+mod reader_pool;
+mod review;
+mod schema;
+pub mod scratch;
+mod statement;
+mod write;
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use crate::api::{EngineKind, ROOT_FORMAT_VERSION, RootInfo, StorageError};
+use clams_ledger::Uuid;
+use rusqlite::{Connection, OpenFlags};
+
+pub use archive::{
+    AmpInvoice, BITCOIN_HEADER_BYTES, CLN_CHAIN_MOVE_STREAM, CLN_CHANNEL_MOVE_STREAM,
+    CLN_FORWARD_STREAM, CLN_INVOICE_STREAM, CLN_PAYMENT_STREAM, CLN_SYNC_STREAM, CLN_TIP_STREAM,
+    ChainArchiveCounts, ChainCheckpoint, ChainHeader, ChainPrevout, ChainTip, ChainTransaction,
+    ChangedMovement, CheckpointWrite, ClnCheckpoint, ClnCursor, ClnMove, ClnResume, ClnStream,
+    ClnSyncMark, ClnTip, ClnWalletOutput, ConnectionSource, ConnectionTransaction, Coverage,
+    FrontierMember, FrontierUpdate, FullPass, HistoryBlock, HistoryEntry, KeyedRows,
+    LN_CHAIN_MOVE_ORIGIN, LN_CHANNEL_MOVE_ORIGIN, LN_CHANNEL_ORIGIN, LN_FORWARD_ORIGIN,
+    LN_INVOICE_ORIGIN, LN_PAYMENT_ORIGIN, LND_FORWARD_STREAM, LND_INVOICE_STREAM,
+    LND_PAYMENT_STREAM, LND_SYNC_STREAM, LND_TRANSACTION_STREAM, LinkedMovement,
+    LinkedMovementCursor, LiquidCheckpoint, LiquidHeader, LiquidOpenedOutput, LiquidTransaction,
+    LndChannel, LndChannelSnapshot, LndChannelState, LndCheckpoint, LndClosedChannelFlows,
+    LndForward, LndForwardCursor, LndHtlc, LndInputAssertion, LndInvoice, LndInvoiceCursor,
+    LndInvoiceState, LndOutputAssertion, LndPayment, LndPaymentCursor, LndPaymentState,
+    LndRecordBytes, LndRecordEncoding, LndRecordKind, LndResume, LndSyncMark, LndTransactionCursor,
+    LndWalletRow, MAX_CHECKPOINT_ITEMS, MAX_CURSOR_BYTES, MAX_FRONTIER_MEMBERS,
+    MAX_LIQUID_HEADER_BYTES, MAX_LND_PROVIDER_ID_BYTES, MAX_LND_RECORD_BYTES,
+    MAX_NWC_CHECKPOINT_TRANSACTIONS, MAX_NWC_CURSOR_IDS, MAX_NWC_PAGE_ROWS, MAX_NWC_RECORD_BYTES,
+    MAX_PAGE_ROWS, MAX_PHOENIXD_CHECKPOINT_PAYMENTS, MAX_PHOENIXD_PAGE_ROWS,
+    MAX_PHOENIXD_RECORD_BYTES, MAX_SCRIPT_BYTES, MovementLinkKind, MovementRef,
+    NWC_TRANSACTION_ORIGIN, NwcBackfill, NwcBackfillUpdate, NwcCheckpoint, NwcCursor, NwcDirection,
+    NwcState, NwcTransaction, ONCHAIN_TRANSACTION_ORIGIN, PHOENIXD_PAYMENT_ORIGIN, PaymentHashKeys,
+    PhoenixdCheckpoint, PhoenixdCursor, PhoenixdDirection, PhoenixdPayment, PhoenixdProgress,
+    PhoenixdTraversal, PreparedMovement, RecordKeyOverride, RecordMovementSource, ScanCompletion,
+    SourceCursor, StopReason, StoredFrontier, StoredLndRecord, StoredSource, WatchedScript,
+};
+pub use backup::inspect_database;
+pub use connection_material::{ConnectionMaterial, ConnectionMaterialBinding};
+pub use event_metadata::EventMetadataScan;
+pub use journal::{
+    ISSUE_CODE_BITCOIN_FAILED, ISSUE_CODE_BITCOIN_NEEDS_REVIEW, ISSUE_CODE_LIGHTNING_FAILED,
+    ISSUE_CODE_LIGHTNING_NEEDS_REVIEW, ISSUE_CODE_LIGHTNING_SKIPPED,
+    ISSUE_CODE_LIQUID_ACCOUNT_REVIEW, ISSUE_CODE_LIQUID_NEEDS_EVIDENCE,
+    ISSUE_CODE_LIQUID_NEEDS_REVIEW, ISSUE_CODE_STATEMENT_REVIEW, IssueCounts, UNIT_KIND_BITCOIN_TX,
+    UNIT_KIND_LIGHTNING_HASH, UNIT_KIND_LIGHTNING_RECORD, UNIT_KIND_LIQUID_TRANSACTION,
+    UNIT_KIND_STATEMENT_EVENT, is_unit_issue_key, lightning_partition, movement_units,
+};
+pub use journal_read::{ActivitySpan, JournalChannelFacts, LightningChannel, SqliteJournalRead};
+#[doc = r" Current root-database schema version used by the `SQLite` adapter."]
+pub const SQLITE_SCHEMA_VERSION: u32 = schema::SQLITE_SCHEMA_VERSION;
+pub use read::SqliteReadView;
+#[doc = r" Conventional concrete `SQLite` adapter name."]
+pub type SqliteStore = SqliteStorage;
+
+#[doc = r" `SQLite` adapter tuning which does not affect logical storage semantics."]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SqliteConfig {
+    #[doc = r" Maximum `SQLite` busy wait for a bounded operation."]
+    pub busy_timeout: Duration,
+    #[doc = r" Automatic passive WAL checkpoint threshold in pages."]
+    pub wal_autocheckpoint_pages: u32,
+    #[doc = r" `SQLite` page-cache target in KiB."]
+    pub cache_kib: u32,
+}
+
+impl Default for SqliteConfig {
+    fn default() -> Self {
+        Self {
+            busy_timeout: Duration::from_secs(5),
+            wal_autocheckpoint_pages: 1_000,
+            cache_kib: 64 * 1024,
+        }
+    }
+}
+
+#[doc = r" A direct, cross-process `SQLite` handle for one Clams database file."]
+pub struct SqliteStorage {
+    pub(crate) path: PathBuf,
+    pub(crate) config: SqliteConfig,
+    pub(crate) connection: Connection,
+    pub(crate) readers: Arc<reader_pool::ReaderPool>,
+}
+
+impl SqliteStorage {
+    #[doc = r" Creates and initializes a new `SQLite` root database."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Fails if the file cannot be opened, durability settings cannot be applied,"]
+    #[doc = r" or the destination already contains an initialized root."]
+    pub fn create(
+        path: impl AsRef<Path>,
+        root_id: Uuid,
+        config: SqliteConfig,
+    ) -> Result<Self, StorageError> {
+        let path = path.as_ref().to_path_buf();
+        let mut connection = open_connection(&path, config)?;
+        schema::create(&mut connection, root_id)?;
+        Ok(Self {
+            path,
+            config,
+            connection,
+            readers: Arc::default(),
+        })
+    }
+
+    #[doc = r" Creates a root incarnation and its initial asset and account catalogues in one transaction."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Rejects a non-SQLite engine, unsupported root format, or initialized"]
+    #[doc = r" destination or invalid initial asset and account definitions. Any failure leaves"]
+    #[doc = r" the destination uninitialized. File access, durability configuration, and SQL failures propagate."]
+    pub fn create_with_info(
+        path: impl AsRef<Path>,
+        root: &RootInfo,
+        config: SqliteConfig,
+        assets: &[crate::api::catalogue::AssetDefinition],
+        accounts: &[crate::api::catalogue::AccountDefinition],
+    ) -> Result<Self, StorageError> {
+        if root.engine != EngineKind::Sqlite {
+            return Err(StorageError::InvalidInput(
+                "SQLite root creation requires EngineKind::Sqlite".to_owned(),
+            ));
+        }
+        let path = path.as_ref().to_path_buf();
+        let mut connection = open_connection(&path, config)?;
+        schema::create_with_info(&mut connection, root, assets, accounts)?;
+        Ok(Self {
+            path,
+            config,
+            connection,
+            readers: Arc::default(),
+        })
+    }
+
+    #[doc = r" Opens and validates an existing `SQLite` root database."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Fails for a missing or unreadable file, unsupported schema/root format,"]
+    #[doc = r" disabled foreign keys, a missing sync advancement index, or malformed root state."]
+    #[doc = r" No migration is attempted."]
+    pub fn open(path: impl AsRef<Path>, config: SqliteConfig) -> Result<Self, StorageError> {
+        let path = path.as_ref().to_path_buf();
+        let preflight = open_read_only_connection(&path, config)?;
+        schema::validate(&preflight)?;
+        drop(preflight);
+        let connection = open_existing_connection(&path, config)?;
+        schema::validate(&connection)?;
+        configure_durability(&connection, config)?;
+        Ok(Self {
+            path,
+            config,
+            connection,
+            readers: Arc::default(),
+        })
+    }
+
+    #[doc = r" Runs a blocking full WAL checkpoint and returns `(busy, log, checkpointed)` pages."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns database errors while checkpointing; concurrent readers may instead"]
+    #[doc = r" be reported by the successful result's busy-page count."]
+    pub fn checkpoint(&self) -> Result<(u32, u32, u32), StorageError> {
+        self.connection
+            .query_row("PRAGMA wal_checkpoint(FULL)", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .map_err(|error| codec::map_sql_error("checkpointing WAL", error))
+    }
+}
+
+pub(crate) fn open_connection(
+    path: &Path,
+    config: SqliteConfig,
+) -> Result<Connection, StorageError> {
+    match private_file::create(path) {
+        Ok(file) => drop(file),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => {
+            return Err(StorageError::backend(
+                "reserving private SQLite database",
+                error,
+            ));
+        }
+    }
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| codec::map_sql_error("opening SQLite database", error))?;
+    configure_connection(&connection, config)?;
+    Ok(connection)
+}
+
+pub(crate) fn open_existing_connection(
+    path: &Path,
+    config: SqliteConfig,
+) -> Result<Connection, StorageError> {
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| codec::map_sql_error("opening existing SQLite database", error))?;
+    configure_connection_local(&connection, config)?;
+    Ok(connection)
+}
+
+pub(crate) fn open_read_only_connection(
+    path: &Path,
+    config: SqliteConfig,
+) -> Result<Connection, StorageError> {
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| codec::map_sql_error("preflighting existing SQLite database", error))?;
+    configure_connection_local(&connection, config)?;
+    Ok(connection)
+}
+
+fn configure_connection(connection: &Connection, config: SqliteConfig) -> Result<(), StorageError> {
+    configure_connection_local(connection, config)?;
+    configure_durability(connection, config)
+}
+
+fn configure_connection_local(
+    connection: &Connection,
+    config: SqliteConfig,
+) -> Result<(), StorageError> {
+    connection
+        .busy_timeout(config.busy_timeout)
+        .map_err(|error| codec::map_sql_error("configuring busy timeout", error))?;
+    connection
+        .pragma_update(None, "foreign_keys", true)
+        .and_then(|()| connection.pragma_update(None, "trusted_schema", false))
+        .and_then(|()| {
+            connection.pragma_update(
+                None,
+                "cache_size",
+                i64::from(config.cache_kib).saturating_neg(),
+            )
+        })
+        .map_err(|error| codec::map_sql_error("configuring SQLite connection", error))
+}
+
+fn configure_durability(connection: &Connection, config: SqliteConfig) -> Result<(), StorageError> {
+    connection
+        .pragma_update(None, "journal_mode", "WAL")
+        .and_then(|()| connection.pragma_update(None, "synchronous", "FULL"))
+        .and_then(|()| connection.pragma_update(None, "fullfsync", true))
+        .and_then(|()| connection.pragma_update(None, "checkpoint_fullfsync", true))
+        .and_then(|()| {
+            connection.pragma_update(None, "wal_autocheckpoint", config.wal_autocheckpoint_pages)
+        })
+        .map_err(|error| codec::map_sql_error("configuring SQLite durability", error))
+}
+
+pub(crate) fn read_root(connection: &Connection) -> Result<RootInfo, StorageError> {
+    let root = connection
+        .query_row(
+            "SELECT root_id, format_version, instance_epoch, data_revision, journal_metadata_revision, chart_revision, reporting_currency FROM root_state WHERE singleton = 1",
+            [],
+            |row| {
+                let root_bytes: Vec<u8> = row.get(0)?;
+                let root_id = Uuid::from_slice(&root_bytes).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        16,
+                        rusqlite::types::Type::Blob,
+                        Box::new(error),
+                    )
+                })?;
+                Ok(RootInfo {
+                    reporting_currency: row.get::<_, Option<String>>(6)?.map(|value| value.parse()).transpose().map_err(|error| rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(error)))?,
+                    root_id,
+                    engine: EngineKind::Sqlite,
+                    format_version: row.get(1)?,
+                    instance_epoch: clams_ledger::Generation(row.get(2)?),
+                    data_revision: clams_ledger::Revision(row.get(3)?),
+                    journal_metadata_revision: clams_ledger::Revision(row.get(4)?),
+                    chart_revision: clams_ledger::Revision(row.get(5)?),
+                })
+            },
+        )
+        .map_err(|error| codec::map_sql_error("reading root state", error))?;
+    if root.format_version == ROOT_FORMAT_VERSION {
+        Ok(root)
+    } else {
+        Err(StorageError::UnsupportedFormat {
+            component: "root",
+            version: root.format_version,
+        })
+    }
+}
+
+

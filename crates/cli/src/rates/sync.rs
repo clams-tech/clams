@@ -1,0 +1,127 @@
+#![doc = r" Sync exchange rates from the rate source."]
+
+use std::time::Duration;
+
+use clams_engine::{
+    LocalEngine, LocalEngineFactory,
+    rates::{RateSyncReceipt, RateSyncRequest},
+};
+use clams_rates::{Cancel, Endpoints, Limits, Outcome, Request};
+use serde_json::{Value, json};
+
+use super::{coverage_json, coverage_text, now_unix_seconds, pair_for};
+use crate::{
+    args::rates::SyncRatesArgs,
+    storage::{CliResult, Output, output},
+};
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_RECENT_BYTES: usize = 1024 * 1024;
+
+pub(super) fn run(args: &SyncRatesArgs) -> CliResult<Output> {
+    let endpoints = Endpoints::new(&args.server)?;
+    let mut pairs = args
+        .fiat
+        .iter()
+        .map(|code| pair_for(code))
+        .collect::<CliResult<Vec<_>>>()?;
+    if pairs.is_empty() {
+        let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+        pairs.push(clams_rates::CurrencyPair::btc_to(
+            crate::setup::reporting_fiat(&engine.read()?, None)?,
+        ));
+    }
+    let server = args.server.as_str();
+    let request = RateSyncRequest {
+        endpoints,
+        limits: Limits::new(REQUEST_TIMEOUT, MAX_ARCHIVE_BYTES, MAX_RECENT_BYTES)?,
+        pairs,
+        now_unix_seconds: now_unix_seconds()?,
+    };
+    request.validate()?;
+    crate::presentation::notice(&format!("Syncing rates from {server}."))?;
+    let mut engine =
+        LocalEngine::open_or_create(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let receipt = engine.sync_rates(&request, &Cancel::new())?;
+    render(server, &receipt)
+}
+
+fn render(server: &str, receipt: &RateSyncReceipt) -> CliResult<Output> {
+    let attempts = receipt.report.outcomes();
+    let failures = attempts
+        .iter()
+        .filter(|(_request, outcome)| matches!(outcome, Outcome::Failed(_)))
+        .count();
+    let requests = attempts
+        .iter()
+        .map(|(request, outcome)| request_json(request, outcome))
+        .collect::<Vec<_>>();
+    let mut lines = vec![format!(
+        "Rate sync against {server} planned at hour {}: {} requests, {failures} failed",
+        receipt.now.unix_seconds(),
+        attempts.len(),
+    )];
+    lines.extend(
+        attempts
+            .iter()
+            .map(|(request, outcome)| request_text(request, outcome)),
+    );
+    lines.extend(receipt.coverage.iter().map(coverage_text));
+    let mut rendered = output(
+        lines.join("\n"),
+        json!({
+            "schema": "clams.rates-sync.v1",
+            "server": server,
+            "planned_hour": receipt.now.unix_seconds(),
+            "has_failures": receipt.report.has_failures(),
+            "requests": requests,
+            "coverage": receipt.coverage.iter().map(coverage_json).collect::<Vec<_>>(),
+        }),
+    )?;
+    if failures > 0 {
+        rendered.exit_code = 1;
+        rendered.diagnostic_outcome = if failures == attempts.len() {
+            crate::storage::DiagnosticOutcome::Failed
+        } else {
+            crate::storage::DiagnosticOutcome::Partial
+        };
+    }
+    Ok(rendered)
+}
+
+fn request_json(request: &Request, outcome: &Outcome) -> Value {
+    let (kind, pair, window) = describe(request);
+    let result = match outcome {
+        Outcome::Stored(count) => json!({"outcome": "stored", "rates": count}),
+        Outcome::Failed(error) => json!({"outcome": "failed", "error": error.to_string()}),
+    };
+    json!({
+        "kind": kind,
+        "pair": pair,
+        "from": window.map(|(from, _to)| from),
+        "to": window.map(|(_from, to)| to),
+        "result": result,
+    })
+}
+
+fn request_text(request: &Request, outcome: &Outcome) -> String {
+    let (kind, pair, window) = describe(request);
+    let span = window.map_or_else(String::new, |(from, to)| format!(" {from}..{to}"));
+    let result = match outcome {
+        Outcome::Stored(count) => format!("stored {count} rates"),
+        Outcome::Failed(error) => format!("failed ({error})"),
+    };
+    format!("  {kind} {pair}{span}: {result}")
+}
+
+fn describe(request: &Request) -> (&'static str, String, Option<(i64, i64)>) {
+    match request {
+        Request::Archive(archive) => ("archive", archive.pair().to_string(), None),
+        Request::Recent(recent) => (
+            "recent",
+            recent.pair().to_string(),
+            Some((recent.start().unix_seconds(), recent.end().unix_seconds())),
+        ),
+    }
+}

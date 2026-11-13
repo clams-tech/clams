@@ -1,0 +1,40 @@
+#![doc = "Stable identifiers for user decisions over published journals."]
+
+mod resolution;
+
+pub use resolution::{
+    TransferEndpointFacts, TransferLinkInactive, TransferLinkStatus, TransferTerms,
+    resolve_transfer_link,
+};
+
+use std::fmt;
+
+use clams_ledger::{JournalId, LineId};
+
+#[doc = "One original journal posting selected by its retained identities."]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct JournalLine {
+    #[doc = "The published journal identity."]
+    pub journal_id: JournalId,
+    #[doc = "The original posting line identity."]
+    pub line_id: LineId,
+}
+
+#[doc = "Which side of the asserted correspondence contains a source line."]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferDirection {
+    #[doc = "The debit principal counterleg of the sending journal."]
+    Departure,
+    #[doc = "The credit principal counterleg of the receiving journal."]
+    Arrival,
+}
+
+impl fmt::Display for TransferDirection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Departure => "departure",
+            Self::Arrival => "arrival",
+        })
+    }
+}

@@ -1,0 +1,73 @@
+#![doc = "Calendar and metric arguments for native Bitcoin portfolio history."]
+
+use clap::{Args, ValueEnum};
+
+use super::{LotSelectionArgs, balance_history::HistoryInterval};
+
+#[doc = "Already-calculated portfolio quantity selected for presentation."]
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum PortfolioMetric {
+    #[doc = "Economic inventory value in the registered fiat."]
+    Value,
+    #[doc = "Known total acquisition basis in the registered reporting fiat."]
+    Basis,
+    #[doc = "Economic inventory quantity in native satoshis."]
+    Quantity,
+}
+
+#[derive(Args)]
+#[command(after_help = r#"Examples:
+  clams-cli report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day
+  clams-cli report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval week --metric quantity --json
+  clams-cli report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day --metric basis --fiat AUD --tz +10:00
+  clams-cli report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day --metric quantity --plain
+  clams-cli report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval month --output - > portfolio.csv
+
+Reads native Bitcoin economic inventory from a fresh accepted journal generation, offline in one committed read. BTC is selected automatically. --fiat defaults to the registered reporting currency selected by setup or settings; it never creates a missing asset. An explicit --method overrides the saved settings choice, with FIFO used when neither is set. This command does not sync, process journals, fetch rates or write the book.
+
+--from and --to are required RFC 3339 timestamps with timezones. Both endpoints are sampled inclusively and exactly once; equal bounds produce one point. All supporting inception history before --from contributes, and all source journals tied at a cutoff are included. Calendar interiors use local midnights, Monday weeks and first-of-month boundaries. --tz defaults to UTC and accepts UTC or a signed HH:MM fixed offset such as +10:00 or -04:00; it does not apply daylight-saving changes or accept IANA zone names. Cutoffs are shown in UTC. Market-pricing hours use the existing supported 2009-01-01 through 2100-01-01 UTC range; unsupported hours are rejected.
+
+--metric defaults to value in the registered fiat. Basis also uses fiat; quantity uses satoshis at precision 3. Fiat basis and value use precision 2. Each lot pool is reported separately; --network selects one pool. L-BTC stays in its Liquid network pool. A bound peg uses the Liquid confirmation price for both legs. Each leg keeps its own confirmation time, and the received asset gets a new basis.
+
+Source completeness, unknown acquisition basis and missing market prices are separate facts. Known basis is an explicit subtotal when unknown_basis_quantity is nonzero; total basis is then unavailable. A Found market quote can value reached inventory with unknown acquisition basis. Stale and Missing never provide fiat value, even for zero inventory. Quotes retain their original precision and evidence, and future quotes are never substituted. Run rates sync separately to populate local prices.
+
+Unpaired Lightning legs and inactive user links fold as separate unknowns with partial coverage. Later activity still contributes to every sample.
+
+Default output is a table per network; --plain uses tab-separated columns. --json emits clams.portfolio-history.v1 with the requested calendar and metric, each network's source generation and revision, and scalar samples with explicit coverage, quantities, basis and original price states. Amounts use exact {value,precision} objects; null means unavailable.
+
+--output FILE writes CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.portfolio-history-csv.v1. CSV has one record per network sample with every metric (quantity_sats, known_basis, unknown_basis_quantity_sats, basis, value) regardless of --metric, plus market_rate_status, market_price and market_rate_age_hours. Amounts are exact decimals; a blank field means unavailable, never zero.
+
+At most 10,000 requested calendar cutoffs per network can be returned. Encoded output limits also apply. Reduce the range or use a coarser interval when a limit is reached. The complete result is calculated before stdout; errors go to stderr.
+
+Exit 0 means a report was produced, including partial, unknown or unpriced results; inspect each point's status and values. Exit 1 means invalid values, missing books/assets, stale journals, unsupported pricing hours, limits or output failures. Exit 2 means invalid command arguments. Ctrl-C interrupts with exit 130.
+"#)]
+pub(crate) struct PortfolioHistoryArgs {
+    #[command(flatten)]
+    pub selection: LotSelectionArgs,
+    #[doc = "Registered reporting currency for acquisition basis and fiat value."]
+    #[arg(long, value_name = "CODE")]
+    pub fiat: Option<String>,
+    #[doc = "First inclusive RFC 3339 sample instant."]
+    #[arg(long, value_name = "RFC3339")]
+    pub from: String,
+    #[doc = "Final inclusive RFC 3339 sample instant."]
+    #[arg(long, value_name = "RFC3339")]
+    pub to: String,
+    #[doc = "Local calendar boundaries between the exact endpoints."]
+    #[arg(long, value_enum, value_name = "INTERVAL")]
+    pub interval: HistoryInterval,
+    #[doc = "Reporting timezone: UTC or signed HH:MM fixed offset."]
+    #[arg(
+        long,
+        default_value = "UTC",
+        allow_hyphen_values = true,
+        value_name = "OFFSET"
+    )]
+    pub tz: String,
+    #[doc = "Select economic value, total known basis or native quantity."]
+    #[arg(long, value_enum, default_value = "value", value_name = "METRIC")]
+    pub metric: PortfolioMetric,
+    #[doc = "Write CSV to FILE, or - for stdout with the receipt on stderr."]
+    #[arg(long, value_name = "FILE")]
+    pub output: Option<std::path::PathBuf>,
+}

@@ -1,0 +1,10 @@
+CREATE INDEX journals_event ON journals(canonical_entity_id);
+CREATE INDEX journals_chronology
+    ON journals(timestamp_seconds,timestamp_nanos,kind);
+CREATE INDEX journals_kind_chronology
+    ON journals(kind,timestamp_seconds,timestamp_nanos);
+CREATE INDEX postings_account ON postings(account_id,journal_key);
+CREATE INDEX postings_connection ON postings(connection_id,journal_key);
+CREATE INDEX postings_asset ON postings(asset_id,journal_key);
+CREATE INDEX journals_by_unit ON journals(unit_kind,substr(unit_key,-16));
+CREATE UNIQUE INDEX journals_id ON journals(journal_id);

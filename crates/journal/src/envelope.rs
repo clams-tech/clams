@@ -1,0 +1,176 @@
+#![doc = r" Immutable classification carried alongside opaque ledger identities."]
+
+use clams_ledger::{DateTime, JournalGroup, JournalId, Utc};
+use thiserror::Error;
+
+use crate::ActivityKind;
+
+#[derive(Clone, Copy)]
+pub(crate) enum PlanEventKind {
+    Activity(ActivityKind),
+    PaymentPart,
+    Payment,
+    Invoice,
+    Forward,
+    Deposit,
+    Withdrawal,
+    Charges,
+}
+
+#[doc = r" A validated caller-owned immutable event classification."]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct JournalKind(String);
+
+#[doc = r" Stable canonical event identity and type which produced a journal."]
+#[doc = r""]
+#[doc = r" Canonical event identity is deliberately independent of the opaque journal"]
+#[doc = r" identity because one canonical event may produce more than one journal."]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct JournalOrigin {
+    canonical_entity_id: String,
+    canonical_kind: String,
+}
+
+#[doc = r" An invalid canonical journal origin."]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error(
+    "journal origin fields must contain 1 to 4096 bytes without surrounding whitespace or control characters"
+)]
+pub struct JournalOriginError;
+
+impl JournalOrigin {
+    #[doc = r" Validates an explicit canonical event identity and type."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r""]
+    #[doc = r" Returns [`JournalOriginError`] when either field is empty, untrimmed,"]
+    #[doc = r" oversized, or contains a control character."]
+    pub fn new(
+        canonical_entity_id: impl Into<String>,
+        canonical_kind: impl Into<String>,
+    ) -> Result<Self, JournalOriginError> {
+        let canonical_entity_id = canonical_entity_id.into();
+        let canonical_kind = canonical_kind.into();
+        if [&canonical_entity_id, &canonical_kind]
+            .into_iter()
+            .any(|value| {
+                value.is_empty()
+                    || value.len() > 4_096
+                    || value.trim() != value
+                    || value.chars().any(char::is_control)
+            })
+        {
+            return Err(JournalOriginError);
+        }
+        Ok(Self {
+            canonical_entity_id,
+            canonical_kind,
+        })
+    }
+
+    #[doc = r" Returns the canonical entity identity."]
+    #[must_use]
+    pub fn canonical_entity_id(&self) -> &str {
+        &self.canonical_entity_id
+    }
+
+    #[doc = r" Returns the canonical entity kind."]
+    #[must_use]
+    pub fn canonical_kind(&self) -> &str {
+        &self.canonical_kind
+    }
+}
+
+#[doc = r" An empty, oversized, or control-character-containing classification."]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("journal kind must contain 1 to 256 bytes without control characters")]
+pub struct JournalKindError;
+
+impl JournalKind {
+    #[doc = r" Validates an explicit kind, independently of the journal identity."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns an error for empty, oversized, or control-character-containing kinds."]
+    pub fn new(kind: impl Into<String>) -> Result<Self, JournalKindError> {
+        let kind = kind.into();
+        if kind.is_empty() || kind.len() > 256 || kind.chars().any(char::is_control) {
+            return Err(JournalKindError);
+        }
+        Ok(Self(kind))
+    }
+
+    pub(crate) fn from_plan_kind(kind: PlanEventKind) -> Self {
+        let value = match kind {
+            PlanEventKind::Activity(activity) => activity.as_str(),
+            PlanEventKind::PaymentPart => "payment-part",
+            PlanEventKind::Payment => "payment",
+            PlanEventKind::Invoice => "invoice",
+            PlanEventKind::Forward => "forward",
+            PlanEventKind::Deposit => "deposit",
+            PlanEventKind::Withdrawal => "withdrawal",
+            PlanEventKind::Charges => "charges",
+        };
+        Self(value.to_owned())
+    }
+
+    #[doc = r" Returns the exact immutable classification."]
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[doc = r" A complete ledger journal with its explicit immutable event classification."]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalEnvelope {
+    journal: JournalGroup,
+    kind: JournalKind,
+    origin: JournalOrigin,
+}
+
+impl JournalEnvelope {
+    #[doc = r" Combines a balanced journal and a validated explicit kind."]
+    #[must_use]
+    pub const fn new(journal: JournalGroup, kind: JournalKind, origin: JournalOrigin) -> Self {
+        Self {
+            journal,
+            kind,
+            origin,
+        }
+    }
+    #[doc = r" Returns the complete immutable ledger journal."]
+    #[must_use]
+    pub const fn journal(&self) -> &JournalGroup {
+        &self.journal
+    }
+    #[doc = r" Returns the explicit immutable classification."]
+    #[must_use]
+    pub const fn kind(&self) -> &JournalKind {
+        &self.kind
+    }
+    #[doc = r" Returns the explicit canonical event origin."]
+    #[must_use]
+    pub const fn origin(&self) -> &JournalOrigin {
+        &self.origin
+    }
+    #[doc = r" Returns the opaque stable journal identity."]
+    #[must_use]
+    pub const fn id(&self) -> &JournalId {
+        self.journal.id()
+    }
+    #[doc = r" Returns the accounting event time."]
+    #[must_use]
+    pub const fn timestamp(&self) -> DateTime<Utc> {
+        self.journal.timestamp()
+    }
+    #[doc = r" Returns the complete posting group."]
+    #[must_use]
+    pub fn postings(&self) -> &[clams_ledger::Posting] {
+        self.journal.postings()
+    }
+    #[doc = r" Takes the ledger journal, explicitly discarding classification."]
+    #[must_use]
+    pub fn into_journal(self) -> JournalGroup {
+        self.journal
+    }
+}

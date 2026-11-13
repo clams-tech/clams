@@ -1,0 +1,93 @@
+#![doc = "Effectful local-root boundary used by the Clams CLI and future native application. It opens the storage backend recorded by the durable manifest, coordinates cross-process maintenance and orchestrates bounded sync, journal processing, report, backup and restore workflows. `Engine::process_journals` builds one journal generation from every eligible retained source without provider I/O. Sync runs keep an explicit standalone or connection execution scope."]
+
+mod account_lookup;
+mod asset_deletion;
+mod asset_registration;
+pub use account_lookup::AccountLookupError;
+pub use asset_registration::{AssetIdentityConflict, AssetRegistrationError};
+mod backup;
+pub mod balance_history;
+pub mod balance_sheet;
+mod catalogue;
+pub use catalogue::CatalogueCommit;
+mod cause;
+mod chart_edit;
+pub use cause::{CauseSource, Caused};
+pub use chart_edit::{ChartEdit, ChartEditError, ChartEditOutcome, NewAccount};
+mod connection_policy;
+pub mod connections;
+mod custom;
+mod effective_journal;
+mod engine_read;
+mod issue_resolution;
+pub use issue_resolution::{ArchivePurpose, IssueResolution};
+mod transfer_links;
+pub use effective_journal::{adjusted_journal, effective_journal};
+mod catalogue_write;
+mod event_annotations;
+pub mod journal_entries;
+mod journal_read;
+pub mod lightning_pnl;
+mod local;
+pub mod lots;
+mod nwc_receipt_policy;
+mod onchain_admission;
+mod paths;
+mod phoenix;
+mod projection;
+pub mod rates;
+pub mod report_csv;
+pub use catalogue_write::{CatalogueRecord, CatalogueWriteError};
+mod cancellation;
+mod review;
+mod river;
+mod root;
+mod runtime;
+mod seams;
+mod statement;
+
+pub use backup::{BackupReceipt, BackupRequest, RestoreReceipt, RestoreRequest};
+pub use cancellation::CancellationToken;
+pub use custom::{
+    CustomImportError, CustomImportRequest, CustomStatementPolicy, StandardCustomImportRequest,
+};
+pub use engine_read::EngineRead;
+pub use event_annotations::{
+    EventAnnotationEdit, EventAnnotationError, EventAnnotationOutcome, EventAnnotationPlan,
+    EventAnnotationRequest, OrphanedEventMetadataPage,
+};
+pub use journal_entries::{
+    JournalEntriesCsvReceipt, JournalEntriesCsvRequest, JournalEntriesReadError,
+    JournalEntriesReceipt, JournalEntriesRequest,
+};
+pub use journal_read::{EngineJournalPage, EngineJournalRead, JournalReadError};
+pub use local::{LocalEngine, LocalEngineFactory, LocalFactoryError};
+pub use lots::{
+    DisposalRate, HoldingsReceipt, HoldingsRequest, LotsError, PortfolioHistoryReceipt,
+    PortfolioHistoryRequest, RealizedGainsCsvNetwork, RealizedGainsCsvReceipt,
+    RealizedGainsCsvRequest, RealizedGainsError, RealizedGainsReceipt, RealizedGainsRequest,
+    RealizedGainsRow, RealizedGainsSource, RowStatus,
+};
+pub use phoenix::{
+    PHOENIX_PAYMENT_HISTORY_SOURCE, PHOENIXD_PAYMENT_HISTORY_SOURCE, PhoenixImportError,
+    PhoenixImportRequest, PhoenixStatementPolicy, PhoenixStatementProducer,
+    StandardPhoenixImportRequest,
+};
+pub use projection::issue_detail;
+pub use projection::{
+    BitcoinArchiveOptions, JournalCsvReceipt, JournalSource, JournalSourceCoverage,
+    JournalSourceOutcome, JournalSourcePending, JournalSourceStatus, ProcessJournalsReceipt,
+    ProcessJournalsRequest, ProcessPublicationStatus, ProjectionError,
+};
+pub use river::{
+    RiverImportError, RiverImportRequest, RiverStatementPolicy, StandardRiverImportRequest,
+};
+pub use root::{EngineKind, Root, RootError, RootManifest, RootMode};
+pub use runtime::{Engine, EngineError};
+pub use statement::{
+    BoundedEncodeError, StatementEventCorrection, StatementEventDisposition,
+    StatementImportOutcome, StatementImportReceipt,
+};
+
+mod settings;
+pub use settings::Settings;

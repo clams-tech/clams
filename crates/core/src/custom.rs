@@ -1,0 +1,191 @@
+#![doc = r" Pure Custom CSV statement composition. One immutable `stream_id` binds a source-ID selector, a timestamp selector and exact predicate patterns; each row must match exactly one pattern and the mapping never infers missing semantics."]
+
+mod serde_text;
+mod trade;
+mod transfer;
+
+use bitcoin::Network;
+use clams_journal::{
+    trade::{ManagedTrade, ManagedTradeError},
+    transfer::{
+        MAX_TRANSFER_ID_BYTES, ManagedTransferEndpoint, ManagedTransferError, TransferDirection,
+    },
+};
+use clams_ledger::{AssetId, ConnectionId, DateTime, JournalId, Utc};
+use clams_source::custom::{
+    CustomEvent, CustomReviewReason, CustomRow, CustomRowOutcome, MAX_CUSTOM_SOURCE_ID_BYTES,
+    MAX_CUSTOM_STREAM_ID_BYTES,
+};
+use serde::{Deserialize, Serialize};
+
+#[doc = r" Caller-established ownership, assets and activity network."]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomStatementContext {
+    #[doc = r" Explicitly owned managed connection."]
+    #[serde(with = "serde_text")]
+    pub owned_connection: ConnectionId,
+    #[doc = r" Caller-established BTC asset identity using satoshi units and msat precision."]
+    #[serde(with = "serde_text")]
+    pub bitcoin_asset: AssetId,
+    #[doc = r" Explicit Bitcoin network accepted by the managed endpoint."]
+    #[serde(with = "serde_text")]
+    pub network: Network,
+    #[doc = r" Optional USD binding required only by mapped trades."]
+    pub trade: Option<CustomTradeContext>,
+}
+
+#[doc = r" Explicit USD asset binding for managed BTC/USD trades."]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomTradeContext {
+    #[doc = r" Caller-established USD asset identity using dollar units and cent precision."]
+    #[serde(with = "serde_text")]
+    pub usd_asset: AssetId,
+}
+
+#[doc = r" One row's accounting eligibility."]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CustomRowComposition {
+    #[doc = r" Validated managed transfer endpoint."]
+    Endpoint(ManagedTransferEndpoint),
+    #[doc = r" Validated completed managed trade."]
+    Trade(ManagedTrade),
+    #[doc = r" Retained row cannot safely become accounting activity."]
+    Review(CustomCompositionReview),
+}
+
+#[doc = r" Evidence gap or contradiction preventing composition."]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CustomCompositionReview {
+    #[doc = r" Source decoder's malformed or ambiguous classification."]
+    Source(CustomReviewReason),
+    #[doc = r" Directly constructed facts do not carry a valid canonical Custom identity."]
+    InvalidSourceId,
+    #[doc = r" A trade row has no explicit USD binding."]
+    MissingUsdBinding,
+    #[doc = r" Directly constructed trade legs do not represent exactly BTC and USD."]
+    InvalidAssetBinding,
+    #[doc = r" Principal, fee, or checked account movement is contradictory."]
+    ContradictoryAmounts,
+    #[doc = r" A deposit names a fee that inventory cannot apply as a receipt charge."]
+    DepositFee,
+    #[doc = r" Source time cannot be represented by the ledger."]
+    InvalidTimestamp,
+}
+
+#[doc = r" Invalid application binding or planner construction."]
+#[derive(Debug, thiserror::Error)]
+pub enum CustomCompositionError {
+    #[doc = r" BTC and USD roles use the same asset identity."]
+    #[error("Custom statement context is invalid")]
+    InvalidContext,
+    #[doc = r" Persistence must supply a positive retained source revision."]
+    #[error("Custom source revision must be positive")]
+    InvalidRevision,
+    #[doc = r" The managed endpoint rejected supplied facts."]
+    #[error(transparent)]
+    Endpoint(#[from] ManagedTransferError),
+    #[doc = r" The managed trade rejected supplied facts."]
+    #[error(transparent)]
+    Trade(#[from] ManagedTradeError),
+}
+
+impl CustomStatementContext {
+    #[doc = r" Validates policy-level asset bindings independently of source rows."]
+    #[doc = r""]
+    #[doc = r" Every rust-bitcoin network is supported. Missing trade context is valid"]
+    #[doc = r" for transfer-only files and becomes a row review only when a trade occurs."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`CustomCompositionError::InvalidContext`] if BTC and USD roles"]
+    #[doc = r" share one asset identity."]
+    pub fn validate(&self) -> Result<(), CustomCompositionError> {
+        if self
+            .trade
+            .as_ref()
+            .is_some_and(|trade| trade.usd_asset == self.bitcoin_asset)
+        {
+            return Err(CustomCompositionError::InvalidContext);
+        }
+        Ok(())
+    }
+}
+
+#[doc = r" Composes one retained Custom row using explicit caller policy."]
+#[doc = r""]
+#[doc = r" Context validation occurs before row classification, including when every"]
+#[doc = r" row is already a review. Source identity is independent of pattern and kind;"]
+#[doc = r" provenance and file hashes never replace it."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Rejects invalid context, zero revision, or facts rejected by an owned planner."]
+pub fn compose_custom_row(
+    row: &CustomRow,
+    context: &CustomStatementContext,
+    revision: u64,
+) -> Result<CustomRowComposition, CustomCompositionError> {
+    context.validate()?;
+    if revision == 0 {
+        return Err(CustomCompositionError::InvalidRevision);
+    }
+    let event = match &row.outcome {
+        CustomRowOutcome::Review(reason) => {
+            return Ok(review(CustomCompositionReview::Source(reason.clone())));
+        }
+        CustomRowOutcome::Supported(event) => event,
+    };
+    let Some(source_id) = row
+        .source_id
+        .as_deref()
+        .filter(|value| valid_source_id(value))
+    else {
+        return Ok(review(CustomCompositionReview::InvalidSourceId));
+    };
+    match event {
+        CustomEvent::ManagedDeposit(value) => transfer::compose(
+            value,
+            TransferDirection::Deposit,
+            source_id,
+            context,
+            revision,
+        ),
+        CustomEvent::ManagedWithdrawal(value) => transfer::compose(
+            value,
+            TransferDirection::Withdrawal,
+            source_id,
+            context,
+            revision,
+        ),
+        CustomEvent::ManagedTrade(value) => trade::compose(value, source_id, context, revision),
+    }
+}
+
+pub(super) const fn timestamp(value: clams_source::Timestamp) -> Option<DateTime<Utc>> {
+    DateTime::<Utc>::from_timestamp(value.seconds(), value.nanoseconds())
+}
+
+pub(super) const fn review(reason: CustomCompositionReview) -> CustomRowComposition {
+    CustomRowComposition::Review(reason)
+}
+
+fn valid_source_id(value: &str) -> bool {
+    if value.len() > MAX_TRANSFER_ID_BYTES || JournalId::new(value).is_err() {
+        return false;
+    }
+    let Some((stream, native)) = value
+        .strip_prefix("custom:")
+        .and_then(|rest| rest.split_once(':'))
+    else {
+        return false;
+    };
+    !stream.is_empty()
+        && stream.len() <= MAX_CUSTOM_STREAM_ID_BYTES
+        && stream
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        && !native.is_empty()
+        && native.len() <= MAX_CUSTOM_SOURCE_ID_BYTES
+        && native.trim() == native
+        && !native.chars().any(char::is_control)
+}

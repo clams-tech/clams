@@ -1,0 +1,292 @@
+CREATE TABLE chain_transactions (
+    network TEXT NOT NULL,
+    txid BLOB NOT NULL CHECK (length(txid) = 32),
+    tx BLOB NOT NULL CHECK (length(tx) > 0),
+    PRIMARY KEY (network, txid)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE chain_headers (
+    network TEXT NOT NULL,
+    height INTEGER NOT NULL CHECK (height >= 0),
+    hash BLOB NOT NULL CHECK (length(hash) = 32),
+    time INTEGER NOT NULL CHECK (time >= 0),
+    header BLOB CHECK (header IS NULL OR length(header) = 80),
+    PRIMARY KEY (network, height)
+) STRICT;
+
+CREATE TABLE chain_prevouts (
+    network TEXT NOT NULL,
+    txid BLOB NOT NULL CHECK (length(txid) = 32),
+    vout INTEGER NOT NULL CHECK (vout >= 0),
+    value BLOB NOT NULL CHECK (length(value) = 8),
+    native_asset BLOB CHECK (native_asset IS NULL OR length(native_asset) = 32),
+    script BLOB NOT NULL,
+    PRIMARY KEY (network, txid, vout)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE connection_transactions (
+    connection_id BLOB NOT NULL REFERENCES connections(id),
+    txid BLOB NOT NULL CHECK (length(txid) = 32),
+    height INTEGER NOT NULL CHECK (height >= 0),
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    PRIMARY KEY (connection_id, txid)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX connection_transactions_by_height
+    ON connection_transactions(connection_id, height, txid);
+
+CREATE INDEX connection_transactions_by_revision
+    ON connection_transactions(connection_id, revision);
+
+CREATE TABLE watched_scripts (
+    connection_id BLOB NOT NULL REFERENCES connections(id),
+    member INTEGER NOT NULL CHECK (member >= 0),
+    idx INTEGER NOT NULL CHECK (idx >= 0),
+    script_hash BLOB NOT NULL CHECK (length(script_hash) = 32),
+    script BLOB NOT NULL,
+    status BLOB,
+    PRIMARY KEY (connection_id, member, idx)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX watched_scripts_by_script_hash
+    ON watched_scripts(script_hash);
+
+CREATE TABLE scan_frontier (
+    connection_id BLOB PRIMARY KEY REFERENCES connections(id),
+    tip_height INTEGER CHECK (tip_height IS NULL OR tip_height >= 0),
+    tip_hash BLOB CHECK (tip_hash IS NULL OR length(tip_hash) = 32),
+    coverage INTEGER NOT NULL CHECK (coverage IN (1, 2)),
+    stop_reason INTEGER NOT NULL CHECK (stop_reason >= 0),
+    completed_at INTEGER CHECK (completed_at IS NULL OR completed_at >= 0)
+) STRICT;
+
+CREATE TABLE scan_frontier_members (
+    connection_id BLOB NOT NULL REFERENCES scan_frontier(connection_id) ON DELETE CASCADE,
+    member INTEGER NOT NULL CHECK (member >= 0),
+    next_index INTEGER NOT NULL CHECK (next_index >= 0),
+    unused_gap INTEGER NOT NULL CHECK (unused_gap >= 0),
+    PRIMARY KEY (connection_id, member)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE source_cursors (
+    connection_id BLOB NOT NULL REFERENCES connections(id),
+    stream TEXT NOT NULL CHECK (length(stream) BETWEEN 1 AND 64),
+    cursor BLOB NOT NULL,
+    PRIMARY KEY (connection_id, stream)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE ln_invoices (
+    connection_id BLOB NOT NULL REFERENCES connections(id),
+    provider_id BLOB NOT NULL CHECK (length(provider_id) BETWEEN 1 AND 128),
+    payment_hash BLOB CHECK (payment_hash IS NULL OR length(payment_hash) = 32),
+    state INTEGER NOT NULL CHECK (state >= 0),
+    amount_msat INTEGER CHECK (amount_msat IS NULL OR amount_msat >= 0),
+    received_msat INTEGER CHECK (received_msat IS NULL OR received_msat >= 0),
+    created_at INTEGER NOT NULL CHECK (created_at >= 0),
+    settled_at INTEGER CHECK (settled_at IS NULL OR settled_at >= 0),
+    provider_index INTEGER CHECK (provider_index IS NULL OR provider_index >= 0),
+    amp_set_id BLOB CHECK (amp_set_id IS NULL OR length(amp_set_id) = 32),
+    amp_payment_address BLOB CHECK (amp_payment_address IS NULL OR (amp_set_id IS NOT NULL AND length(amp_payment_address) = 32)),
+    record BLOB NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    PRIMARY KEY (connection_id, provider_id)
+) STRICT;
+CREATE INDEX ln_invoices_by_revision ON ln_invoices(connection_id, revision);
+CREATE INDEX ln_invoices_open ON ln_invoices(connection_id, provider_index) WHERE state IN (0, 3) AND provider_index IS NOT NULL;
+
+CREATE TABLE ln_payments (
+    connection_id BLOB NOT NULL REFERENCES connections(id),
+    provider_id BLOB NOT NULL CHECK (length(provider_id) BETWEEN 1 AND 128),
+    payment_hash BLOB CHECK (payment_hash IS NULL OR length(payment_hash) = 32),
+    group_id BLOB,
+    part_id BLOB,
+    state INTEGER NOT NULL CHECK (state >= 0),
+    amount_msat INTEGER CHECK (amount_msat IS NULL OR amount_msat >= 0),
+    sent_msat INTEGER CHECK (sent_msat IS NULL OR sent_msat >= 0),
+    fee_msat INTEGER CHECK (fee_msat IS NULL OR fee_msat >= 0),
+    created_at INTEGER NOT NULL CHECK (created_at >= 0),
+    completed_at INTEGER CHECK (completed_at IS NULL OR completed_at >= 0),
+    provider_index INTEGER CHECK (provider_index IS NULL OR provider_index >= 0),
+    record BLOB NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    PRIMARY KEY (connection_id, provider_id)
+) STRICT;
+CREATE INDEX ln_payments_by_revision ON ln_payments(connection_id, revision);
+CREATE INDEX ln_payments_in_flight ON ln_payments(connection_id, provider_index) WHERE state IN (0) AND provider_index IS NOT NULL;
+
+CREATE TABLE ln_htlcs (
+    connection_id BLOB NOT NULL REFERENCES connections(id),
+    kind INTEGER NOT NULL CHECK (kind IN (0, 1)),
+    provider_id BLOB NOT NULL CHECK (length(provider_id) BETWEEN 1 AND 128),
+    position INTEGER NOT NULL CHECK (position >= 0),
+    channel_id BLOB NOT NULL CHECK (length(channel_id) BETWEEN 1 AND 128),
+    amount_msat INTEGER NOT NULL CHECK (amount_msat >= 0),
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    PRIMARY KEY (connection_id, kind, provider_id, position)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX ln_htlcs_by_channel ON ln_htlcs(connection_id, channel_id, revision);
+
+CREATE TABLE ln_forwards (
+    connection_id BLOB NOT NULL REFERENCES connections(id),
+    provider_id BLOB NOT NULL CHECK (length(provider_id) BETWEEN 1 AND 128),
+    state INTEGER NOT NULL CHECK (state >= 0),
+    in_channel BLOB,
+    out_channel BLOB,
+    in_msat INTEGER NOT NULL CHECK (in_msat >= 0),
+    out_msat INTEGER CHECK (out_msat IS NULL OR out_msat >= 0),
+    fee_msat INTEGER CHECK (fee_msat IS NULL OR fee_msat >= 0),
+    received_at INTEGER NOT NULL CHECK (received_at >= 0),
+    resolved_at INTEGER CHECK (resolved_at IS NULL OR resolved_at >= 0),
+    provider_index INTEGER CHECK (provider_index IS NULL OR provider_index >= 0),
+    record BLOB NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    PRIMARY KEY (connection_id, provider_id)
+) STRICT;
+CREATE INDEX ln_forwards_by_revision ON ln_forwards(connection_id, revision);
+CREATE INDEX ln_forwards_by_in_channel ON ln_forwards(connection_id, in_channel, revision);
+CREATE INDEX ln_forwards_by_out_channel ON ln_forwards(connection_id, out_channel, revision);
+
+CREATE TABLE ln_channel_moves (
+    connection_id BLOB NOT NULL REFERENCES connections(id),
+    provider_id BLOB NOT NULL CHECK (length(provider_id) BETWEEN 1 AND 128),
+    channel_id BLOB,
+    kind INTEGER NOT NULL CHECK (kind >= 0),
+    credit_msat INTEGER NOT NULL CHECK (credit_msat >= 0),
+    debit_msat INTEGER NOT NULL CHECK (debit_msat >= 0),
+    fee_msat INTEGER CHECK (fee_msat IS NULL OR fee_msat >= 0),
+    payment_hash BLOB CHECK (payment_hash IS NULL OR length(payment_hash) = 32),
+    group_id BLOB,
+    part_id BLOB,
+    occurred_at INTEGER NOT NULL CHECK (occurred_at >= 0),
+    provider_index INTEGER CHECK (provider_index IS NULL OR provider_index >= 0),
+    record BLOB NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    PRIMARY KEY (connection_id, provider_id)
+) STRICT;
+CREATE INDEX ln_channel_moves_by_revision ON ln_channel_moves(connection_id, revision);
+
+CREATE TABLE ln_chain_moves (
+    connection_id BLOB NOT NULL REFERENCES connections(id),
+    provider_id BLOB NOT NULL CHECK (length(provider_id) BETWEEN 1 AND 128),
+    kind INTEGER NOT NULL CHECK (kind >= 0),
+    credit_msat INTEGER NOT NULL CHECK (credit_msat >= 0),
+    debit_msat INTEGER NOT NULL CHECK (debit_msat >= 0),
+    txid BLOB CHECK (txid IS NULL OR length(txid) = 32),
+    vout INTEGER CHECK (vout IS NULL OR vout >= 0),
+    height INTEGER CHECK (height IS NULL OR height >= 0),
+    occurred_at INTEGER NOT NULL CHECK (occurred_at >= 0),
+    provider_index INTEGER CHECK (provider_index IS NULL OR provider_index >= 0),
+    record BLOB NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    PRIMARY KEY (connection_id, provider_id)
+) STRICT;
+CREATE INDEX ln_chain_moves_by_revision ON ln_chain_moves(connection_id, revision);
+
+CREATE TABLE ln_channels (
+    connection_id BLOB NOT NULL REFERENCES connections(id),
+    provider_id BLOB NOT NULL CHECK (length(provider_id) BETWEEN 1 AND 128),
+    state INTEGER NOT NULL CHECK (state >= 0),
+    funding_txid BLOB CHECK (funding_txid IS NULL OR length(funding_txid) = 32),
+    funding_vout INTEGER CHECK (funding_vout IS NULL OR funding_vout >= 0),
+    capacity_sat INTEGER CHECK (capacity_sat IS NULL OR capacity_sat >= 0),
+    opener INTEGER CHECK (opener IS NULL OR opener >= 0),
+    push_sat INTEGER CHECK (push_sat IS NULL OR push_sat >= 0),
+    opened_height INTEGER CHECK (opened_height IS NULL OR opened_height >= 0),
+    closed_height INTEGER CHECK (closed_height IS NULL OR closed_height >= 0),
+    closing_txid BLOB CHECK (closing_txid IS NULL OR length(closing_txid) = 32),
+    channel_id BLOB CHECK (channel_id IS NULL OR length(channel_id) BETWEEN 1 AND 128),
+    record BLOB NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    PRIMARY KEY (connection_id, provider_id)
+) STRICT;
+CREATE INDEX ln_channels_by_revision ON ln_channels(connection_id, revision);
+
+CREATE TABLE nwc_transactions (
+    connection_id BLOB NOT NULL REFERENCES connections(id),
+    provider_id BLOB NOT NULL CHECK (length(provider_id) BETWEEN 1 AND 256),
+    direction INTEGER NOT NULL CHECK (direction IN (1, 2, 3)),
+    state INTEGER NOT NULL CHECK (state BETWEEN 0 AND 6),
+    payment_hash BLOB CHECK (payment_hash IS NULL OR length(payment_hash) = 32),
+    amount_msat INTEGER NOT NULL CHECK (amount_msat >= 0),
+    fees_paid_msat INTEGER CHECK (fees_paid_msat IS NULL OR fees_paid_msat >= 0),
+    created_at INTEGER NOT NULL CHECK (created_at >= 0),
+    settled_at INTEGER CHECK (settled_at IS NULL OR settled_at >= 0),
+    record BLOB NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    PRIMARY KEY (connection_id, provider_id)
+) STRICT;
+CREATE INDEX nwc_transactions_by_revision ON nwc_transactions(connection_id, revision);
+CREATE INDEX nwc_transactions_open ON nwc_transactions(connection_id, created_at) WHERE state IN (0, 1);
+CREATE INDEX nwc_transactions_by_created ON nwc_transactions(connection_id, created_at, provider_id);
+CREATE INDEX nwc_transactions_unhashed ON nwc_transactions(connection_id, provider_id) WHERE payment_hash IS NULL;
+
+CREATE TABLE phoenixd_payments (
+    connection_id BLOB NOT NULL REFERENCES connections(id),
+    provider_id BLOB NOT NULL CHECK (length(provider_id) BETWEEN 1 AND 128),
+    direction INTEGER NOT NULL CHECK (direction IN (1, 2)),
+    subtype TEXT NOT NULL CHECK (length(subtype) BETWEEN 1 AND 64),
+    supported INTEGER NOT NULL CHECK (supported IN (0, 1)),
+    payment_hash BLOB CHECK (payment_hash IS NULL OR length(payment_hash) = 32),
+    amount_sat INTEGER NOT NULL CHECK (amount_sat >= 0),
+    fees_sat INTEGER CHECK (fees_sat IS NULL OR fees_sat >= 0),
+    created_at INTEGER NOT NULL CHECK (created_at >= 0),
+    completed_at INTEGER CHECK (completed_at IS NULL OR completed_at >= 0),
+    record BLOB NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    PRIMARY KEY (connection_id, provider_id)
+) STRICT;
+CREATE INDEX phoenixd_payments_by_revision ON phoenixd_payments(connection_id, revision);
+CREATE INDEX phoenixd_payments_unhashed ON phoenixd_payments(connection_id, provider_id) WHERE payment_hash IS NULL;
+
+CREATE TABLE liquid_transactions (
+    network TEXT NOT NULL,
+    txid BLOB NOT NULL CHECK (length(txid) = 32),
+    tx BLOB NOT NULL CHECK (length(tx) > 0),
+    PRIMARY KEY (network, txid)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE liquid_headers (
+    network TEXT NOT NULL,
+    height INTEGER NOT NULL CHECK (height >= 0),
+    hash BLOB NOT NULL CHECK (length(hash) = 32),
+    time INTEGER NOT NULL CHECK (time >= 0),
+    header BLOB,
+    PRIMARY KEY (network, height)
+) STRICT;
+
+CREATE TABLE liquid_watched_scripts (
+    connection_id BLOB NOT NULL REFERENCES connections(id),
+    member INTEGER NOT NULL CHECK (member >= 0),
+    idx INTEGER NOT NULL CHECK (idx >= 0),
+    script_hash BLOB NOT NULL CHECK (length(script_hash) = 32),
+    script BLOB NOT NULL,
+    status BLOB,
+    PRIMARY KEY (connection_id, member, idx)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE connection_policies (
+    connection_id BLOB PRIMARY KEY REFERENCES connections(id),
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    record BLOB NOT NULL
+) STRICT;
+
+CREATE TABLE movements (
+    movement_key INTEGER PRIMARY KEY,
+    connection_id BLOB NOT NULL REFERENCES connections(id),
+    movement_id BLOB NOT NULL CHECK (length(movement_id) BETWEEN 1 AND 257),
+    origin_kind INTEGER NOT NULL CHECK (origin_kind >= 0),
+    origin_override BLOB CHECK (origin_override IS NULL OR length(origin_override) BETWEEN 1 AND 256),
+    occurred_at INTEGER NOT NULL CHECK (occurred_at >= 0),
+    origin_id BLOB AS (COALESCE(origin_override, movement_id)) VIRTUAL,
+    UNIQUE (connection_id, movement_id)
+) STRICT;
+
+CREATE TABLE movement_link_keys (
+    movement_key INTEGER NOT NULL REFERENCES movements(movement_key) ON DELETE CASCADE,
+    key_kind INTEGER NOT NULL CHECK (key_kind >= 0),
+    key BLOB NOT NULL CHECK (length(key) BETWEEN 1 AND 128),
+    PRIMARY KEY (movement_key, key_kind, key)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX movement_link_keys_by_key
+    ON movement_link_keys(key_kind, key);

@@ -1,0 +1,60 @@
+#![doc = "Reads one explicit policy choice and presents the atomic issue-resolution result."]
+
+use clams_engine::{IssueResolution as PolicyChoice, LocalEngine};
+use serde_json::json;
+use std::path::Path;
+
+use crate::{
+    args::journals::ResolveIssueArgs,
+    connection::config_file,
+    failure::json_context,
+    storage::{CliResult, Output, record_output},
+    write_status::WriteStatus,
+};
+
+pub(super) fn run(engine: &mut LocalEngine, args: &ResolveIssueArgs) -> CliResult<Output> {
+    let resolution = choice(args)?;
+    let (revision, changed) = engine.resolve_issue(&args.issue, &resolution, args.dry_run)?;
+    let status = if args.dry_run {
+        WriteStatus::DryRun {
+            would_change: changed,
+        }
+    } else {
+        WriteStatus::committed(changed)
+    };
+    let current = if args.dry_run { "current " } else { "" };
+    record_output(
+        format!(
+            "{} --{} choice; would change: {changed}; {current}policy revision {}; run journals process to refresh accounting",
+            status.as_str(),
+            resolution.flag(),
+            revision.0
+        ),
+        status.with(json!({"schema": "clams.journals-issues-resolve.v1", "revision": revision, "change": resolution})),
+    )
+}
+
+#[doc = "The one remedy flag clap's required, exclusive `remedy` group admits."]
+fn choice(args: &ResolveIssueArgs) -> CliResult<PolicyChoice> {
+    Ok(if let Some(owned) = args.owned {
+        PolicyChoice::Ownership(owned)
+    } else if let Some(purpose) = args.purpose {
+        PolicyChoice::Purpose(purpose.into())
+    } else if let Some(complete) = args.complete {
+        PolicyChoice::ChannelCoverage(complete)
+    } else if let Some(file) = &args.spend_set {
+        PolicyChoice::SpendSet(read(file)?)
+    } else if let Some(file) = &args.allocation {
+        PolicyChoice::Allocation(read(file)?)
+    } else {
+        return Err("supply one remedy flag; see journals issues resolve --help".into());
+    })
+}
+
+fn read<T: serde::de::DeserializeOwned>(file: &Path) -> CliResult<T> {
+    let bytes =
+        config_file::read_bytes(file, "policy assertion", config_file::MAX_POLICY_FILE_BYTES)?;
+    serde_json::from_slice(&bytes).map_err(json_context(
+        "invalid policy assertion JSON; see journals issues resolve --help",
+    ))
+}

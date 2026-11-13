@@ -1,0 +1,70 @@
+#![doc = "Custom statement and mapping errors."]
+use super::types::CustomReviewReason;
+use crate::Cause;
+use crate::TimestampError;
+use crate::csv_statement::CsvFault;
+use crate::rfc3339::TimestampTextError;
+#[doc = r" Invalid mapping input or structure."]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum CustomMappingError {
+    #[doc = r" A raw or aggregate mapping bound was exceeded."]
+    #[error("Custom mapping exceeds {0} limit: {1}")]
+    Limit(&'static str, Cause),
+    #[doc = r" Mapping bytes are not strict supported JSON."]
+    #[error("Custom mapping JSON is invalid: {0}")]
+    Syntax(Cause),
+    #[doc = r" Mapping fields contradict the v1 contract."]
+    #[error("Custom mapping structure is invalid: {0}")]
+    Invalid(&'static str),
+}
+
+#[doc = r" Whole-file decoding failures; no partial statement is returned."]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum CustomDecodeError {
+    #[doc = r" The supplied mapping is invalid."]
+    #[error(transparent)]
+    Mapping(#[from] CustomMappingError),
+    #[doc = r" A caller-selected or hard statement bound was exceeded."]
+    #[error("Custom CSV exceeds {0} limit: {1}")]
+    Limit(&'static str, Cause),
+    #[doc = r" Required referenced headers are missing, empty, or duplicated."]
+    #[error(
+        "Custom CSV has invalid headers; make every column the mapping names present exactly once in the header row. Nothing was imported"
+    )]
+    Headers,
+    #[doc = r" A valid header had no data rows; this does not prove empty history."]
+    #[error("Custom CSV has no data rows; add the rows to import. Nothing was imported")]
+    EmptyStatement,
+    #[doc = r" Input is invalid UTF-8 or malformed fixed-dialect CSV."]
+    #[error(
+        "Custom CSV syntax is invalid: {0}; re-export the file as UTF-8 CSV. Nothing was imported"
+    )]
+    Syntax(Cause),
+}
+
+impl From<CsvFault> for CustomDecodeError {
+    fn from(fault: CsvFault) -> Self {
+        match fault {
+            CsvFault::Syntax(cause) => Self::Syntax(cause),
+            CsvFault::Limit(name, cause) => Self::Limit(name, cause),
+        }
+    }
+}
+
+impl From<TimestampTextError> for CustomReviewReason {
+    fn from(_: TimestampTextError) -> Self {
+        Self::InvalidTimestamp
+    }
+}
+
+impl From<TimestampError> for CustomReviewReason {
+    fn from(_: TimestampError) -> Self {
+        Self::InvalidTimestamp
+    }
+}
+
+impl From<std::num::TryFromIntError> for CustomReviewReason {
+    fn from(_: std::num::TryFromIntError) -> Self {
+        Self::InvalidTimestamp
+    }
+}

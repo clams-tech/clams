@@ -1,0 +1,74 @@
+#![doc = "JSON presentation of scalar portfolio samples and their shared source boundary."]
+
+use clams_engine::{PortfolioHistoryReceipt, PortfolioHistoryRequest};
+use clams_reports::portfolio_history::{PortfolioPrice, PortfolioSample};
+use serde_json::{Value, json};
+
+use super::selection;
+use crate::{
+    args::report::PortfolioHistoryArgs,
+    report::{
+        bounded::bounded_render,
+        history,
+        lots::json::{amount_json, coverage_json, key_json, origin_json, scope_json},
+    },
+    storage::CliResult,
+};
+
+pub(super) fn render(
+    receipts: &[PortfolioHistoryReceipt],
+    request: &PortfolioHistoryRequest,
+    args: &PortfolioHistoryArgs,
+) -> CliResult<String> {
+    bounded_render(&json!({
+        "schema": "clams.portfolio-history.v1",
+        "range": {"from": request.from.to_rfc3339(), "to": request.to.to_rfc3339(), "endpoints_inclusive": true},
+        "interval": request.interval.as_str(),
+        "timezone": history::timezone_text(request.timezone),
+        "metric": selection::metric_name(args.metric),
+        "networks": receipts.iter().map(|receipt| json!({
+            "network": receipt.network,
+            "fiat": receipt.fiat.as_str(),
+            "unit": selection::unit(args.metric, &receipt.fiat),
+            "selection_policy": receipt.method.as_str(),
+            "scope": scope_json(&receipt.report.scope),
+            "origin": origin_json(&receipt.origin),
+            "generation": receipt.generation,
+            "root_revision": receipt.root_revision,
+            "through": receipt.through.as_ref().map(key_json),
+            "samples": receipt.report.samples.iter().map(|sample| point(sample, args)).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    })).map_err(crate::failure::context("portfolio history output is too large or could not be encoded; reduce the range or use a coarser interval"))
+}
+
+fn point(sample: &PortfolioSample, args: &PortfolioHistoryArgs) -> Value {
+    json!({
+        "as_of": sample.as_of.to_rfc3339(),
+        "status": sample.status().as_str(),
+        "coverage": coverage_json(&sample.coverage),
+        "market_rate": market_rate(&sample.price),
+        "amount": selection::amount(sample, args.metric).map(amount_json),
+        "totals": {
+            "quantity": amount_json(sample.totals.quantity),
+            "known_basis": amount_json(sample.totals.known_basis),
+            "unknown_basis_quantity": amount_json(sample.totals.unknown_basis_quantity),
+            "basis": sample.basis.map(amount_json),
+            "value": sample.value.map(amount_json),
+        },
+    })
+}
+
+fn market_rate(price: &PortfolioPrice) -> Value {
+    let (per_btc, evidence, age_hours) = match price {
+        PortfolioPrice::Found { per_btc, evidence } => {
+            (Some(*per_btc), Some(evidence.as_str()), None)
+        }
+        PortfolioPrice::Stale {
+            per_btc,
+            evidence,
+            age_hours,
+        } => (Some(*per_btc), Some(evidence.as_str()), Some(*age_hours)),
+        PortfolioPrice::Missing => (None, None, None),
+    };
+    json!({"status": selection::price_name(price), "per_btc": per_btc.map(amount_json), "evidence": evidence, "age_hours": age_hours})
+}

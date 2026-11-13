@@ -1,0 +1,113 @@
+#![doc = "Resolves the owned Bitcoin position and values remaining holdings from the local rate cache."]
+
+use clams_ledger::{DateTime, Revision, Utc};
+use clams_lots::{EvidenceRef, SelectionPolicy, fiat_value};
+use clams_rates::{CurrencyPair, FiatCode, UtcHour};
+use clams_reports::holdings::{
+    HoldingsContext, HoldingsLimits, HoldingsReport, HoldingsValuation, build_holdings_report,
+};
+use clams_storage_sqlite::api::{PublishedGeneration, journal::JournalReadLimits};
+
+use super::folded::snapshot;
+use super::{LotsError, LotsRequest, rate_reference};
+use crate::{
+    EngineRead,
+    rates::{RateLookup, RatesError},
+};
+
+#[doc = "Reads registered Bitcoin holdings in one fiat currency through an inclusive cutoff."]
+#[derive(Clone, Debug)]
+pub struct HoldingsRequest {
+    #[doc = "Currency whose registered native-fiat asset supplies the cost and value unit."]
+    pub fiat: FiatCode,
+    #[doc = "Lot selection method for disposals before the cutoff."]
+    pub method: SelectionPolicy,
+    #[doc = "Exact retained source network, or absent to select the only network present."]
+    pub network: Option<String>,
+    #[doc = "Inclusive report cutoff, also used for cached market pricing."]
+    pub as_of: DateTime<Utc>,
+    #[doc = "Per-page journal read bounds."]
+    pub read_limits: JournalReadLimits,
+    #[doc = r" Holdings output collection bounds."]
+    pub limits: HoldingsLimits,
+}
+
+#[doc = r" Holdings report bound to one journal generation and lot method."]
+#[derive(Debug)]
+pub struct HoldingsReceipt {
+    #[doc = "Reporting currency of cost basis and market value."]
+    pub fiat: FiatCode,
+    #[doc = "Cached market price classified without substituting stale or future rates."]
+    pub market_rate: RateLookup,
+    #[doc = r" Exact source network, or unscoped when no source network was retained."]
+    pub network: String,
+    #[doc = r" Pure read-only holdings projection."]
+    pub report: HoldingsReport,
+    #[doc = r" Journal generation the lots were folded from."]
+    pub generation: PublishedGeneration,
+    #[doc = r" Bitcoin spent that no earlier posting funded."]
+    pub history_gaps: u64,
+    #[doc = r" Root revision observed by the repeatable report view."]
+    pub root_revision: Revision,
+}
+
+impl EngineRead<'_> {
+    #[doc = r" Folds the active journal generation and projects the remaining lots without mutation."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = "Returns missing catalogue assets, invalid metadata, stale journals, invalid rate hours,"]
+    #[doc = "read failures, exact valuation arithmetic errors or report bounds."]
+    pub fn holdings(&self, request: &HoldingsRequest) -> Result<HoldingsReceipt, LotsError> {
+        let lots = LotsRequest::registered(
+            self,
+            &request.fiat,
+            request.method,
+            request.network.clone(),
+            Some(request.as_of),
+            request.read_limits,
+        )?;
+        let folded = self.fold_lots(&lots, &[], &crate::CancellationToken::default())?;
+        let context = HoldingsContext {
+            as_of: request.as_of,
+            snapshot: EvidenceRef::try_new(&snapshot(
+                &folded.generation,
+                request.method,
+                &folded.network,
+            ))?,
+            coverage: folded.coverage,
+        };
+        let pair = CurrencyPair::btc_to(request.fiat.clone());
+        let hour =
+            UtcHour::floor_unix_seconds(request.as_of.timestamp()).map_err(RatesError::from)?;
+        let market_rate = self.exchange_rate(&pair, hour)?;
+        let valuation = match &market_rate {
+            RateLookup::Found(rate) => {
+                let quantity = folded.inventory.totals().quantity;
+                Some(HoldingsValuation {
+                    scope: folded.scope.clone(),
+                    quantity,
+                    as_of: request.as_of,
+                    snapshot: context.snapshot.clone(),
+                    total: fiat_value(quantity, rate.price(), folded.scope.basis_precision())?,
+                    evidence: rate_reference(&pair, rate)?,
+                })
+            }
+            RateLookup::Stale { .. } | RateLookup::Missing => None,
+        };
+        let report = build_holdings_report(
+            &folded.inventory,
+            &context,
+            valuation.as_ref(),
+            request.limits,
+        )?;
+        Ok(HoldingsReceipt {
+            fiat: request.fiat.clone(),
+            market_rate,
+            network: folded.network,
+            report,
+            generation: folded.generation,
+            history_gaps: u64::try_from(folded.gaps.len()).unwrap_or(u64::MAX),
+            root_revision: folded.root_revision,
+        })
+    }
+}

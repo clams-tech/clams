@@ -1,0 +1,48 @@
+[package]
+name = "clams-engine"
+description = "Local root lifecycle and storage workflow orchestration for Clams"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+clams-nwc = { path = "../nwc", features = ["relay"] }
+clams-phoenixd = { path = "../phoenixd" }
+tokio = { version = "=1.53.1", default-features = false, features = ["io-util", "net", "rt", "sync", "time"] }
+tokio-util = { version = "=0.7.19", default-features = false }
+elements = { workspace = true, features = ["serde"] }
+fs4.workspace = true
+bitcoin.workspace = true
+chrono.workspace = true
+clams-bitcoin = { path = "../bitcoin" }
+clams-bitcoin-wallet = { path = "../bitcoin-wallet" }
+clams-liquid-wallet = { path = "../liquid-wallet" }
+clams-esplora = { path = "../esplora", features = ["liquid"] }
+clams-electrum = { path = "../electrum", features = ["liquid"] }
+clams-bitcoind = { path = "../bitcoind" }
+clams-cln = { path = "../cln" }
+clams-lnd = { path = "../lnd" }
+clams-rates = { path = "../rates" }
+clams-source = { path = "../source", features = ["liquid", "lnd-grpc"] }
+clams-ledger = { path = "../ledger" }
+clams-lots = { path = "../lots" }
+clams-chart = { path = "../chart" }
+clams-core = { path = "../core", features = ["liquid"] }
+clams-journal = { path = "../journal", features = ["liquid"] }
+clams-reports = { path = "../reports" }
+clams-storage-sqlite = { path = "../storage-sqlite" }
+csv.workspace = true
+rust_decimal.workspace = true
+serde_json = "1"
+serde.workspace = true
+sha2 = "0.10"
+thiserror.workspace = true
+toml.workspace = true
+tracing.workspace = true
+uuid = { workspace = true, features = ["v4", "serde"] }
+
+[lints]
+workspace = true

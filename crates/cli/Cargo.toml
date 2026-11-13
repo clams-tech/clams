@@ -1,0 +1,39 @@
+[package]
+name = "clams-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[package.metadata.dist]
+dist = true
+
+[[bin]]
+name = "clams-cli"
+path = "src/main.rs"
+
+[dependencies]
+clams-diagnostics = { path = "../diagnostics" }
+bitcoin.workspace = true
+clap.workspace = true
+clap_complete.workspace = true
+ctrlc = "=3.5.2"
+clams-chart = { path = "../chart" }
+clams-core = { path = "../core" }
+clams-journal = { path = "../journal" }
+clams-rates = { path = "../rates" }
+clams-reports = { path = "../reports" }
+clams-engine = { path = "../engine" }
+clams-ledger = { path = "../ledger" }
+clams-lots = { path = "../lots" }
+clams-source = { path = "../source" }
+clams-storage-sqlite = { path = "../storage-sqlite" }
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,69 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.99.0"
+license = "AGPL-3.0-only"
+repository = "https://github.com/clams-tech/clams"
+publish = false
+
+[workspace.dependencies]
+base64 = { version = "0.22", default-features = false, features = ["std"] }
+bitcoin = { version = "0.32.10", default-features = false, features = ["std", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+clap = { version = "4.6", features = ["derive"] }
+clap_complete = "4.6"
+csv = "1.4"
+fs4 = { version = "1.1", default-features = false, features = ["sync"] }
+lnd-rs = { git = "https://github.com/lnbc1QWFyb24/lnd-rs", rev = "224f9626f468e43efca96b469cf036accc2d0f50", version = "=0.2.0", default-features = false }
+elements = { version = "0.26.1", default-features = false }
+elements-miniscript = { version = "0.4.0", default-features = false }
+miniscript = { version = "12.3.7", default-features = false, features = ["std"] }
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+rust_decimal = { version = "1.42", default-features = false, features = ["std"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0", default-features = false, features = ["std"] }
+thiserror = "2"
+toml = { version = "1.1", default-features = false, features = ["std", "parse", "display", "serde"] }
+tracing = { version = "0.1.44", default-features = false, features = ["std", "release_max_level_off"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "registry"] }
+uuid = { version = "1.23", default-features = false, features = ["std"] }
+
+[workspace.lints.rust]
+warnings = "deny"
+unsafe_code = "forbid"
+missing_docs = "forbid"
+forbidden_lint_groups = "forbid"
+unreachable_pub = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+arithmetic_side_effects = "deny"
+as_conversions = "deny"
+cognitive_complexity = "deny"
+dbg_macro = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+let_underscore_must_use = "deny"
+let_underscore_untyped = "deny"
+map_err_ignore = "deny"
+mem_forget = "deny"
+missing_assert_message = "deny"
+panic = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+unwrap_used = "deny"
+use_debug = "deny"
+wildcard_enum_match_arm = "deny"
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+debug-assertions = false

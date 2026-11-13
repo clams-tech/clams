@@ -1,0 +1,32 @@
+#![doc = "Pure accounting foundation: exact amounts, validated journal groups, balance projections, caller-supplied source coverage and half-open UTC time ranges. `JournalGroup::try_new` checks the accounting invariants and returns a validated group or a typed error. The caller supplies every external fact (identifiers, timestamps, accounts, assets, wallet attribution); the crate reads no wallets, looks up no rates and performs no I/O."]
+
+mod amount;
+pub mod balances;
+mod counters;
+mod coverage;
+mod currency;
+mod exact_ratio;
+mod ids;
+mod journal;
+mod time_range;
+
+pub use amount::{Amount, AmountError, MAX_PRECISION, MSATS_PER_SAT, sats_to_msats};
+pub use chrono::{DateTime, FixedOffset, Utc};
+pub use counters::{Generation, MAX_DURABLE_COUNTER, Revision};
+pub use coverage::{
+    CoverageError, InputCoverage, MAX_ISSUE_TEXT_BYTES, ReportCoverage, ReportIssue,
+    ReportIssueKind, ReportIssueSummary, ReportStatus,
+};
+pub use currency::is_fiat_currency_code;
+pub use exact_ratio::{ExactRatio, RatioError};
+pub use ids::{
+    AccountId, AccountIdTag, AssetId, AssetIdTag, ConnectionId, ConnectionIdTag, IdError,
+    JournalId, JournalIdError, LineId, OnchainSourceId, OnchainSourceIdTag, PostingId, UuidId,
+    UuidIdTag,
+};
+pub use journal::{
+    AssetTotals, EntrySide, JournalError, JournalGroup, Posting, PostingRole, sort_groups,
+};
+pub use rust_decimal::Decimal;
+pub use time_range::{TimeRange, TimeRangeError};
+pub use uuid::Uuid;

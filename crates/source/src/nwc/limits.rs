@@ -1,0 +1,11 @@
+#![doc = "Byte limits for NWC plaintext, encrypted and signed payloads."]
+#[doc = r" Largest decrypted NWC plaintext admitted by the source decoder."]
+pub const MAX_PLAINTEXT_BYTES: usize = super::MAX_RESPONSE_BYTES;
+#[doc = r" Exact NIP-44 v2 Base64 length for a 65,536-byte plaintext."]
+pub const MAX_NIP44_ENCODED_BYTES: usize = 87_476;
+#[doc = r" Maximum exact signed-event JSON retained by this boundary."]
+pub const MAX_SIGNED_EVENT_BYTES: usize = 96 * 1024;
+#[doc = r" Maximum tags accepted on one NWC event."]
+pub const MAX_EVENT_TAGS: usize = 16;
+pub(super) const MAX_TAG_ELEMENTS: usize = 4;
+pub(super) const MAX_TAG_ELEMENT_BYTES: usize = 512;

@@ -1,0 +1,229 @@
+#![doc = "Custom CSV column mapping decoding."]
+use super::{
+    CustomAmountMapping, CustomAmountSelector, CustomAmountSign, CustomAmountUnit,
+    CustomColumnSelector, CustomCsvMapping, CustomEventMapping, CustomMappingError,
+    MAX_CUSTOM_FIELD_BYTES, MAX_CUSTOM_MAPPING_BYTES, MAX_CUSTOM_PATTERNS,
+    MAX_CUSTOM_PREDICATES_PER_PATTERN, MAX_CUSTOM_STREAM_ID_BYTES,
+};
+use crate::Cause;
+use std::collections::BTreeSet;
+use std::io::{self, Write};
+
+const MAX_NAME_BYTES: usize = 128;
+
+#[doc = r" Decodes and validates one strict bounded Custom mapping JSON document."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Returns a typed error for excessive bytes, malformed JSON, unknown fields,"]
+#[doc = r" or contradictory mapping semantics."]
+pub fn decode_custom_mapping(bytes: &[u8]) -> Result<CustomCsvMapping, CustomMappingError> {
+    if bytes.len() > MAX_CUSTOM_MAPPING_BYTES {
+        return Err(CustomMappingError::Limit("bytes", Cause::Rejected));
+    }
+    let mapping = serde_json::from_slice::<CustomCsvMapping>(bytes)
+        .map_err(|error| CustomMappingError::Syntax(Cause::from(error)))?;
+    mapping.validate()?;
+    Ok(mapping)
+}
+
+impl CustomCsvMapping {
+    #[doc = r" Validates identity, selector, pattern, asset-unit, and aggregate bounds."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns a typed mapping error when any v1 invariant is violated."]
+    pub fn validate(&self) -> Result<(), CustomMappingError> {
+        stream(&self.stream_id)?;
+        selector(&self.source_id)?;
+        selector(&self.timestamp.selector)?;
+        if self.patterns.is_empty() || self.patterns.len() > MAX_CUSTOM_PATTERNS {
+            return Err(invalid("patterns"));
+        }
+        let mut names = BTreeSet::new();
+        for pattern in &self.patterns {
+            name(&pattern.name)?;
+            if !names.insert(pattern.name.as_str()) {
+                return Err(invalid("duplicate pattern name"));
+            }
+            if pattern.all_of.len() > MAX_CUSTOM_PREDICATES_PER_PATTERN
+                || (pattern.all_of.is_empty() && self.patterns.len() != 1)
+            {
+                return Err(invalid("pattern predicates"));
+            }
+            let mut columns = BTreeSet::new();
+            for predicate in &pattern.all_of {
+                name(&predicate.column)?;
+                if predicate.equals.len() > MAX_CUSTOM_FIELD_BYTES {
+                    return Err(CustomMappingError::Limit(
+                        "predicate bytes",
+                        Cause::Rejected,
+                    ));
+                }
+                if !columns.insert(predicate.column.as_str()) {
+                    return Err(invalid("duplicate predicate column"));
+                }
+            }
+            event(&pattern.event)?;
+        }
+        encoded_bound(self)
+    }
+
+    pub(super) fn referenced_columns(&self) -> Vec<&str> {
+        let mut columns = BTreeSet::from([
+            self.source_id.column.as_str(),
+            self.timestamp.selector.column.as_str(),
+        ]);
+        for pattern in &self.patterns {
+            for predicate in &pattern.all_of {
+                columns.insert(&predicate.column);
+            }
+            for mapping in amounts(&pattern.event) {
+                if let CustomAmountSelector::Column(value) = &mapping.selector {
+                    columns.insert(&value.column);
+                }
+            }
+        }
+        columns.into_iter().collect()
+    }
+}
+
+fn stream(value: &str) -> Result<(), CustomMappingError> {
+    if value.is_empty()
+        || value.len() > MAX_CUSTOM_STREAM_ID_BYTES
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+    {
+        return Err(invalid("stream identity"));
+    }
+    Ok(())
+}
+
+fn name(value: &str) -> Result<(), CustomMappingError> {
+    if value.is_empty()
+        || value.len() > MAX_NAME_BYTES
+        || value.trim() != value
+        || value.chars().any(char::is_control)
+    {
+        return Err(invalid("name"));
+    }
+    Ok(())
+}
+
+fn selector(value: &CustomColumnSelector) -> Result<(), CustomMappingError> {
+    name(&value.column)
+}
+
+fn event(value: &CustomEventMapping) -> Result<(), CustomMappingError> {
+    match value {
+        CustomEventMapping::ManagedDeposit {
+            gross_principal,
+            fee,
+        }
+        | CustomEventMapping::ManagedWithdrawal {
+            principal_excluding_fee: gross_principal,
+            fee,
+        } => {
+            principal(gross_principal)?;
+            fee_mapping(fee)?;
+            if !btc(gross_principal.unit) || !btc(fee.unit) {
+                return Err(invalid("managed transfer units"));
+            }
+        }
+        CustomEventMapping::ManagedTrade {
+            gross_sold,
+            gross_bought,
+            fee,
+        } => {
+            principal(gross_sold)?;
+            principal(gross_bought)?;
+            fee_mapping(fee)?;
+            if btc(gross_sold.unit) == btc(gross_bought.unit)
+                || (!same_family(fee.unit, gross_sold.unit)
+                    && !same_family(fee.unit, gross_bought.unit))
+            {
+                return Err(invalid("managed trade units"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn principal(value: &CustomAmountMapping) -> Result<(), CustomMappingError> {
+    match &value.selector {
+        CustomAmountSelector::Column(selector_value) => selector(selector_value),
+        CustomAmountSelector::LiteralZero => Err(invalid("principal literal")),
+    }
+}
+
+fn fee_mapping(value: &CustomAmountMapping) -> Result<(), CustomMappingError> {
+    match &value.selector {
+        CustomAmountSelector::Column(selector_value) => selector(selector_value),
+        CustomAmountSelector::LiteralZero if value.sign == CustomAmountSign::Unsigned => Ok(()),
+        CustomAmountSelector::LiteralZero => Err(invalid("literal zero sign")),
+    }
+}
+
+pub(super) fn amounts(value: &CustomEventMapping) -> Vec<&CustomAmountMapping> {
+    match value {
+        CustomEventMapping::ManagedDeposit {
+            gross_principal,
+            fee,
+        }
+        | CustomEventMapping::ManagedWithdrawal {
+            principal_excluding_fee: gross_principal,
+            fee,
+        } => vec![gross_principal, fee],
+        CustomEventMapping::ManagedTrade {
+            gross_sold,
+            gross_bought,
+            fee,
+        } => vec![gross_sold, gross_bought, fee],
+    }
+}
+
+pub(super) const fn btc(unit: CustomAmountUnit) -> bool {
+    matches!(
+        unit,
+        CustomAmountUnit::Btc | CustomAmountUnit::Sat | CustomAmountUnit::Msat
+    )
+}
+
+const fn same_family(left: CustomAmountUnit, right: CustomAmountUnit) -> bool {
+    btc(left) == btc(right)
+}
+
+fn encoded_bound(value: &CustomCsvMapping) -> Result<(), CustomMappingError> {
+    let mut writer = BoundedWriter::new(MAX_CUSTOM_MAPPING_BYTES);
+    serde_json::to_writer(&mut writer, value)
+        .map_err(|error| CustomMappingError::Limit("bytes", Cause::from(error)))
+}
+
+struct BoundedWriter {
+    bytes: usize,
+    maximum: usize,
+}
+
+impl BoundedWriter {
+    const fn new(maximum: usize) -> Self {
+        Self { bytes: 0, maximum }
+    }
+}
+
+impl Write for BoundedWriter {
+    fn write(&mut self, value: &[u8]) -> io::Result<usize> {
+        self.bytes = self
+            .bytes
+            .checked_add(value.len())
+            .filter(|total| *total <= self.maximum)
+            .ok_or_else(|| io::Error::other("Custom mapping exceeds bound"))?;
+        Ok(value.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+const fn invalid(message: &'static str) -> CustomMappingError {
+    CustomMappingError::Invalid(message)
+}

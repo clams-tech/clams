@@ -1,0 +1,91 @@
+#![doc = "Canonical entity identifiers for normalized records."]
+use super::{
+    BitcoinNetwork, CanonicalEntityId, DecodedFact, DecodedRecord, IdentityError,
+    NormalizationContext, encode_component, hex,
+};
+
+#[doc = r" Builds the stable canonical identity for a decoded source fact."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r""]
+#[doc = r" Returns an identity error when a caller-supplied participant, source identity,"]
+#[doc = r" or fact component cannot form a valid canonical identity."]
+pub fn canonical_entity_id(
+    context: &NormalizationContext,
+    record: &DecodedRecord,
+) -> Result<CanonicalEntityId, IdentityError> {
+    let participant = encode_component(context.participant.as_str());
+    let identity = match &record.fact {
+        DecodedFact::Payment(value) => format!(
+            "ce:v1:{}:lightning-payment:{participant}:lnd-payment-index:{}",
+            context.network.label(),
+            value.payment_index
+        ),
+        DecodedFact::PaymentPart(value) => format!(
+            "ce:v1:{}:lightning-payment-part:{participant}:{}",
+            context.network.label(),
+            value.created_index
+        ),
+        DecodedFact::Invoice(_) => format!(
+            "ce:v1:{}:lightning-invoice:{participant}:{}",
+            context.network.label(),
+            encode_component(record.source_id.as_str())
+        ),
+        DecodedFact::Forward(_) => format!(
+            "ce:v1:{}:lightning-forward:{participant}:{}",
+            context.network.label(),
+            encode_component(record.source_id.as_str())
+        ),
+        DecodedFact::NativeMovement(value) => format!(
+            "ce:v1:{}:lightning-native-movement:{participant}:{}:{}",
+            context.network.label(),
+            match value.kind() {
+                crate::movements::MovementKind::Channel => "channel",
+                crate::movements::MovementKind::Chain => "chain",
+            },
+            value.created_index()
+        ),
+        DecodedFact::Channel(value) => {
+            let (txid, output_index) =
+                value
+                    .funding_txid
+                    .zip(value.funding_output_index)
+                    .ok_or(IdentityError::Empty {
+                        kind: "channel funding outpoint",
+                    })?;
+            return lightning_channel_id(context.network, txid, output_index);
+        }
+        DecodedFact::Transaction(value) => {
+            return onchain_transaction_id(context.network, value.txid);
+        }
+    };
+    CanonicalEntityId::new(&identity)
+}
+
+#[doc = r" Builds the stable canonical identity for an on-chain transaction."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r""]
+#[doc = r" Returns an identity error if the constructed versioned identity is invalid."]
+pub fn onchain_transaction_id(
+    network: BitcoinNetwork,
+    txid: [u8; 32],
+) -> Result<CanonicalEntityId, IdentityError> {
+    CanonicalEntityId::new(&format!(
+        "ce:v1:{}:onchain-transaction:{}",
+        network.label(),
+        hex(&txid)
+    ))
+}
+
+fn lightning_channel_id(
+    network: BitcoinNetwork,
+    funding_txid: [u8; 32],
+    funding_output_index: u32,
+) -> Result<CanonicalEntityId, IdentityError> {
+    CanonicalEntityId::new(&format!(
+        "ce:v1:{}:lightning-channel:{}:{funding_output_index}",
+        network.label(),
+        hex(&funding_txid)
+    ))
+}

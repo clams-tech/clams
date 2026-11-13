@@ -1,0 +1,326 @@
+#![doc = r" The report command: balance sheets and histories, holdings, journal entries and realized gains."]
+
+mod balance_history;
+mod balance_sheet_csv;
+mod bounded;
+mod catalogue;
+mod csv_export;
+mod evidence;
+mod history;
+mod holdings;
+mod human;
+pub(crate) mod journal_entries;
+mod lightning_pnl;
+mod lots;
+mod portfolio_history;
+mod postings;
+mod realized_gains;
+
+use clams_chart::{AccountKind, NormalBalance, Provenance};
+use clams_engine::{CancellationToken, LocalEngine, LocalEngineFactory};
+use clams_ledger::{
+    DateTime, EntrySide, Utc,
+    balances::{BalanceBasis, BalanceOrigin, BalanceStatus, JournalCoverage, NetBalance},
+};
+use clams_reports::{
+    AssetMetadata,
+    account_balances::{
+        AccountAssetRow, AccountBalanceMetadata, AccountBalanceOptions, AccountBalanceRow,
+        AccountConnectionRow, BalanceQuantities, ConnectionBreakdown,
+    },
+};
+use clams_storage_sqlite::api::journal::JournalReadLimits;
+use serde_json::{Value, json};
+
+use crate::{
+    args::report::{BalanceSheetArgs, ReportCommand},
+    chart::persisted_chart_with_history,
+    storage::CliResult,
+};
+
+pub(crate) fn run(
+    command: ReportCommand,
+    json_output: bool,
+    cancellation: &CancellationToken,
+) -> CliResult<String> {
+    match command {
+        ReportCommand::LightningPnl(args) => lightning_pnl::run(&args, json_output, cancellation),
+        ReportCommand::BalanceHistory(args) => {
+            balance_history::run(&args, json_output, cancellation)
+        }
+        ReportCommand::PortfolioHistory(args) => {
+            portfolio_history::run(&args, json_output, cancellation)
+        }
+        ReportCommand::BalanceSheet(args) => balance_sheet(&args, json_output),
+        ReportCommand::JournalEntries(args) => journal_entries::run(&args, json_output),
+        ReportCommand::Holdings(args) => holdings::run(&args, json_output),
+        ReportCommand::RealizedGains(args) => realized_gains::run(&args, json_output),
+    }
+}
+
+fn balance_sheet(args: &BalanceSheetArgs, json_output: bool) -> CliResult<String> {
+    let as_of = match args.as_of.as_deref() {
+        Some(value) => DateTime::parse_from_rfc3339(value)
+            .map_err(|error| format!("--as-of must be an RFC 3339 timestamp: {error}"))?
+            .with_timezone(&Utc),
+        None => std::time::SystemTime::now().into(),
+    };
+    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let read = engine.read()?;
+    let request = clams_engine::balance_sheet::BalanceSheetRequest {
+        as_of,
+        basis: BalanceBasis::Inception,
+        account_options: account_options(args.connection_breakdown),
+        postings: postings::selection(&args.postings, &engine, &read)?,
+        read_limits: JournalReadLimits::default(),
+    };
+    let cancellation = CancellationToken::default();
+    let prepared = read.prepare_balance_sheet(&request, &cancellation)?;
+    let generation_metadata = prepared.generation_report_metadata()?;
+    let chart = persisted_chart_with_history(&read, &generation_metadata.account_definitions)?;
+    let assets = catalogue::assets(&generation_metadata)?;
+    let metadata = AccountBalanceMetadata::try_new(
+        assets.clone(),
+        catalogue::connections(&generation_metadata, args.connection_breakdown)?,
+    )?;
+    let receipt = prepared.calculate(&chart, &metadata, &cancellation)?;
+    if let Some(output) = &args.output {
+        let records = balance_sheet_csv::records(&receipt);
+        csv_export::export(
+            &read,
+            output,
+            "clams.balance-sheet-csv.v1",
+            json_output,
+            |writer| clams_engine::report_csv::write_csv_records(writer, records),
+        )
+    } else if json_output {
+        Ok(crate::presentation::format_json(&json_receipt(
+            &receipt, &assets,
+        ))?)
+    } else if crate::presentation::plain() {
+        Ok(crate::presentation::plain_record(&json_receipt(
+            &receipt, &assets,
+        )))
+    } else {
+        human::receipt(&receipt, &assets)
+    }
+}
+
+const fn account_options(connection_breakdown: bool) -> AccountBalanceOptions {
+    AccountBalanceOptions {
+        connection_breakdown: if connection_breakdown {
+            ConnectionBreakdown::Include
+        } else {
+            ConnectionBreakdown::Omit
+        },
+    }
+}
+
+fn json_receipt(
+    receipt: &clams_engine::balance_sheet::BalanceSheetReceipt,
+    assets: &[AssetMetadata],
+) -> Value {
+    json!({
+        "schema": "clams.balance-sheet.v1",
+        "selection": catalogue::selection_json(assets),
+        "networks": receipt.networks.iter().map(network_json).collect::<Vec<_>>(),
+        "provenance": balance_sheet_provenance_json(receipt),
+        "issues": receipt.issues,
+    })
+}
+
+fn network_json(section: &clams_engine::balance_sheet::NetworkBalanceSheet) -> Value {
+    let report = &section.report;
+    let balances = report.account_balances();
+    json!({
+        "network": section.network,
+        "as_of": balances.as_of().to_rfc3339(),
+        "status": balance_status(balances.status()),
+        "coverage": journal_coverage(balances.coverage()),
+        "origin": origin_json(balances.origin()),
+        "views_overlap": true,
+        "accounts": balances.accounts().iter().map(account_json).collect::<Vec<_>>(),
+        "totals": report.totals().iter().map(balance_sheet_total_json).collect::<Vec<_>>(),
+    })
+}
+
+fn account_json(row: &AccountBalanceRow) -> Value {
+    let account = row.account();
+    let id = account.id().to_string();
+    let key = account.key().as_str();
+    let label = account.label().as_str();
+    let kind = account_kind(account.kind());
+    let normal_balance = normal_balance(account.normal_balance());
+    let provenance = provenance(account.provenance());
+    let parent_id = account.parent_id().map(|id| id.to_string());
+    let assets = row
+        .assets()
+        .iter()
+        .map(account_asset_json)
+        .collect::<Vec<_>>();
+    ::serde_json::json!({
+        "id": id,
+        "key": key,
+        "label": label,
+        "kind": kind,
+        "normal_balance": normal_balance,
+        "provenance": provenance,
+        "parent_id": parent_id,
+        "assets": assets,
+    })
+}
+
+fn account_asset_json(row: &AccountAssetRow) -> Value {
+    let asset = asset_json(row.asset());
+    let direct = row.direct().map(quantities_json);
+    let subtree = quantities_json(row.subtree());
+    let connections = row
+        .connections()
+        .iter()
+        .map(account_connection_json)
+        .collect::<Vec<_>>();
+    ::serde_json::json!({
+        "asset": asset,
+        "views_overlap": true,
+        "connection_rows_are_direct_alternatives": true,
+        "direct": direct,
+        "subtree": subtree,
+        "connections": connections,
+    })
+}
+
+fn account_connection_json(row: &AccountConnectionRow) -> Value {
+    let connection = row.connection();
+    let id = connection.id().to_string();
+    let label = connection.label();
+    let deleted = connection.is_deleted();
+    let quantities = quantities_json(row.quantities());
+    ::serde_json::json!({
+        "id": id,
+        "label": label,
+        "deleted": deleted,
+        "quantities": quantities,
+    })
+}
+
+fn balance_sheet_total_json(
+    total: &clams_reports::balance_sheet::BalanceSheetAssetTotals,
+) -> Value {
+    let asset = asset_json(total.asset());
+    let assets = net_json(total.assets());
+    let liabilities = net_json(total.liabilities());
+    let equity = net_json(total.equity());
+    let unclosed_earnings = net_json(total.unclosed_earnings());
+    let residual = net_json(total.residual());
+    ::serde_json::json!({
+        "asset": asset,
+        "assets": assets,
+        "liabilities": liabilities,
+        "equity": equity,
+        "unclosed_earnings": unclosed_earnings,
+        "residual": residual,
+    })
+}
+
+fn balance_sheet_provenance_json(
+    receipt: &clams_engine::balance_sheet::BalanceSheetReceipt,
+) -> Value {
+    let generation = &receipt.generation;
+    let root_revision = receipt.root_revision;
+    let stream = ::serde_json::json!({
+        "journals": receipt.stream.journals,
+        "samples": receipt.stream.samples,
+        "emitted_rows": receipt.stream.emitted_rows,
+        "balance_keys": receipt.stream.balance_keys,
+    });
+    let scanned_journals = receipt.scanned_journals;
+    let excluded_journals = receipt.excluded_journals;
+    let issue_evidence_complete = receipt.issue_evidence_complete;
+    ::serde_json::json!({
+        "generation": generation,
+        "root_revision": root_revision,
+        "stream": stream,
+        "scanned_journals": scanned_journals,
+        "excluded_journals": excluded_journals,
+        "issue_evidence_complete": issue_evidence_complete,
+    })
+}
+
+fn quantities_json(quantities: BalanceQuantities) -> Value {
+    json!({
+        "movement": {
+            "debit": quantities.movement_debits().to_string(),
+            "credit": quantities.movement_credits().to_string(),
+        },
+        "opening": quantities.opening().map(net_json),
+        "observed_net": net_json(quantities.observed_net()),
+    })
+}
+
+fn net_json(net: NetBalance) -> Value {
+    json!({
+        "side": net.side().map(EntrySide::as_str),
+        "amount": net.amount().to_string(),
+    })
+}
+
+fn asset_json(asset: &AssetMetadata) -> Value {
+    json!({
+        "id": asset.id().to_string(),
+        "code": asset.code(),
+        "unit": asset.unit(),
+        "precision": asset.precision(),
+    })
+}
+
+const fn account_kind(kind: AccountKind) -> &'static str {
+    match kind {
+        AccountKind::Asset => "asset",
+        AccountKind::Liability => "liability",
+        AccountKind::Equity => "equity",
+        AccountKind::Income => "income",
+        AccountKind::Expense => "expense",
+    }
+}
+
+const fn normal_balance(balance: NormalBalance) -> &'static str {
+    match balance {
+        NormalBalance::Debit => "debit",
+        NormalBalance::Credit => "credit",
+    }
+}
+
+const fn provenance(value: Provenance) -> &'static str {
+    match value {
+        Provenance::System => "system",
+        Provenance::Custom => "custom",
+    }
+}
+
+const fn journal_coverage(coverage: JournalCoverage) -> &'static str {
+    match coverage {
+        JournalCoverage::Complete => "complete",
+        JournalCoverage::Partial => "partial",
+        JournalCoverage::Unknown => "unknown",
+    }
+}
+
+const fn balance_status(status: BalanceStatus) -> &'static str {
+    match status {
+        BalanceStatus::Complete => "complete",
+        BalanceStatus::Incomplete => "incomplete",
+        BalanceStatus::Unknown => "unknown",
+    }
+}
+
+fn origin_json(origin: &BalanceOrigin) -> Value {
+    match origin {
+        BalanceOrigin::Inception => json!({ "kind": "inception" }),
+        BalanceOrigin::Opening { reference, as_of } => json!({
+            "kind": "opening",
+            "reference": reference.as_str(),
+            "as_of": as_of.to_rfc3339(),
+        }),
+        BalanceOrigin::Unknown => json!({ "kind": "unknown" }),
+    }
+}

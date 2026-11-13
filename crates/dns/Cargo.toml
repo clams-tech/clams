@@ -1,0 +1,12 @@
+[package]
+name = "clams-dns"
+description = "Bounded caller-facing DNS resolution for read-only transports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

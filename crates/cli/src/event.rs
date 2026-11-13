@@ -1,0 +1,222 @@
+#![doc = r" Source-event decisions (tags, notes, exclusion, manual rate) and structured presentation of proposed or committed records."]
+
+use clams_engine::{
+    EventAnnotationEdit, EventAnnotationOutcome, EventAnnotationRequest, LocalEngine,
+    LocalEngineFactory,
+};
+use clams_rates::{CurrencyPair, FiatCode, parse_price};
+use clams_source::EventId;
+use clams_storage_sqlite::api::event_metadata::{
+    EventBtcFiatOverride, EventMetadata, EventNote, EventTag,
+};
+use serde_json::json;
+
+use crate::{
+    args::event::{
+        EventCommand, EventNoteCommand, EventRateCommand, EventRemovalArgs, EventTagCommand,
+        EventTargetArgs,
+    },
+    storage::{CliResult, Output, record_output},
+    write_status::WriteStatus,
+};
+
+pub(crate) fn run(command: EventCommand) -> CliResult<Output> {
+    let planned = match command {
+        EventCommand::Tag(args) => match args.command {
+            EventTagCommand::Add(args) => Planned::additive(
+                &args.target,
+                EventAnnotationEdit::AddTag(EventTag::parse(&args.tag)?),
+                "clams.event-tag-add.v1",
+            )?,
+            EventTagCommand::Remove(args) => {
+                let tag = EventTag::parse(&args.tag)?;
+                let action = format!("removing tag {tag}");
+                Planned::removal(
+                    &args.target,
+                    EventAnnotationEdit::RemoveTag(tag),
+                    "clams.event-tag-remove.v1",
+                    &action,
+                )?
+            }
+        },
+        EventCommand::Note(args) => match args.command {
+            EventNoteCommand::Set(args) => Planned::additive(
+                &args.target,
+                EventAnnotationEdit::SetNote(EventNote::parse(&args.text)?),
+                "clams.event-note-set.v1",
+            )?,
+            EventNoteCommand::Delete(target) => Planned::removal(
+                &target,
+                EventAnnotationEdit::ClearNote,
+                "clams.event-note-delete.v1",
+                "deleting the note",
+            )?,
+        },
+        EventCommand::Exclude(target) => Planned::additive(
+            &target,
+            EventAnnotationEdit::SetExcluded(true),
+            "clams.event-exclude.v1",
+        )?,
+        EventCommand::Include(target) => Planned::additive(
+            &target,
+            EventAnnotationEdit::SetExcluded(false),
+            "clams.event-include.v1",
+        )?,
+        EventCommand::Rate(args) => match args.command {
+            EventRateCommand::Set(args) => Planned::additive(
+                &args.target,
+                EventAnnotationEdit::SetBtcFiatRate(EventBtcFiatOverride {
+                    pair: CurrencyPair::btc_to(FiatCode::parse(&args.fiat)?).to_string(),
+                    rate: parse_price(&args.rate)?,
+                }),
+                "clams.event-rate-set.v1",
+            )?,
+            EventRateCommand::Clear(target) => Planned::removal(
+                &target,
+                EventAnnotationEdit::ClearBtcFiatRate,
+                "clams.event-rate-clear.v1",
+                "clearing the manual rate",
+            )?,
+        },
+    };
+    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    apply(
+        &mut engine,
+        &planned.event_id,
+        planned.edit,
+        write_mode(planned.dry_run),
+        planned.schema,
+    )
+}
+
+#[doc = "One validated event edit, confirmed when it removes data."]
+struct Planned {
+    event_id: EventId,
+    dry_run: bool,
+    edit: EventAnnotationEdit,
+    schema: &'static str,
+}
+
+impl Planned {
+    fn additive(
+        target: &EventTargetArgs,
+        edit: EventAnnotationEdit,
+        schema: &'static str,
+    ) -> CliResult<Self> {
+        Ok(Self {
+            event_id: EventId::new(&target.event_id)?,
+            dry_run: target.dry_run,
+            edit,
+            schema,
+        })
+    }
+
+    fn removal(
+        target: &EventRemovalArgs,
+        edit: EventAnnotationEdit,
+        schema: &'static str,
+        action: &str,
+    ) -> CliResult<Self> {
+        let event_id = EventId::new(&target.event_id)?;
+        crate::presentation::confirm_removal(
+            target.removal,
+            &format!("{action} on event {event_id}"),
+        )?;
+        Ok(Self {
+            event_id,
+            dry_run: target.removal.dry_run,
+            edit,
+            schema,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum WriteMode {
+    Apply,
+    Preview,
+}
+
+pub(crate) fn write_mode(dry_run: bool) -> WriteMode {
+    if dry_run {
+        WriteMode::Preview
+    } else {
+        WriteMode::Apply
+    }
+}
+
+#[doc = r" Applies or previews one annotation edit and reports the record under the command's `schema`."]
+pub(crate) fn apply(
+    engine: &mut LocalEngine,
+    event_id: &EventId,
+    edit: EventAnnotationEdit,
+    mode: WriteMode,
+    schema: &str,
+) -> CliResult<Output> {
+    let request = EventAnnotationRequest {
+        event_id: event_id.clone(),
+        edit,
+    };
+    let (status, metadata) = match mode {
+        WriteMode::Preview => {
+            let plan = engine.read()?.plan_event_annotation(&request)?;
+            (
+                WriteStatus::DryRun {
+                    would_change: plan.changed,
+                },
+                plan.metadata,
+            )
+        }
+        WriteMode::Apply => match engine.edit_event_annotation(&request)? {
+            EventAnnotationOutcome::Applied { metadata, .. } => (WriteStatus::Applied, metadata),
+            EventAnnotationOutcome::Unchanged { metadata } => (WriteStatus::Unchanged, metadata),
+        },
+    };
+    let mut value = serde_json::Map::from_iter([("schema".to_owned(), json!(schema))]);
+    value.extend(metadata_json(&metadata));
+    let action = match mode {
+        WriteMode::Preview => format!("dry run (proposed revision {})", metadata.revision.0),
+        WriteMode::Apply => format!("{} (revision {})", status.as_str(), metadata.revision.0),
+    };
+    record_output(
+        format!(
+            "Event {}: {action}; tags: [{}]; note: {}",
+            metadata.event_id,
+            metadata.tags.join(", "),
+            metadata.note.as_deref().unwrap_or("none"),
+        ),
+        status.with(serde_json::Value::Object(value)),
+    )
+}
+
+#[doc = r" JSON form of one stored annotation record."]
+pub(crate) fn metadata_json(
+    metadata: &EventMetadata,
+) -> serde_json::Map<String, serde_json::Value> {
+    serde_json::Map::from_iter([
+        ("event_id".to_owned(), json!(metadata.event_id.as_str())),
+        ("revision".to_owned(), json!(metadata.revision.0)),
+        ("tags".to_owned(), json!(metadata.tags)),
+        ("note".to_owned(), json!(metadata.note)),
+        ("excluded".to_owned(), json!(metadata.excluded)),
+        (
+            "btc_fiat_override".to_owned(),
+            rate_override_json(metadata.btc_fiat_override.as_ref()),
+        ),
+        (
+            "account_adjustments".to_owned(),
+            json!(metadata.account_adjustments.iter().map(|adjustment| json!({
+                "journal_id": adjustment.journal_id.as_str(), "line_id": adjustment.line_id.as_str(),
+                "account_id": adjustment.account_id.to_string(), "changed_at": adjustment.changed_at.to_rfc3339(),
+            })).collect::<Vec<_>>()),
+        ),
+    ])
+}
+
+#[doc = "Presents an optional manual rate with its exact decimal price as text."]
+fn rate_override_json(value: Option<&EventBtcFiatOverride>) -> serde_json::Value {
+    value.map_or(
+        serde_json::Value::Null,
+        |value| json!({"pair": value.pair, "rate": value.rate.to_string()}),
+    )
+}

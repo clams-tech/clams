@@ -1,0 +1,25 @@
+[package]
+name = "clams-electrum"
+description = "Bounded read-only Electrum JSON-RPC fetch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+liquid = ["clams-source/liquid"]
+
+[dependencies]
+clams-dns = { path = "../dns" }
+clams-source = { path = "../source" }
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+rustls-pki-types = "1"
+thiserror.workspace = true
+url = { version = "2.5.4", default-features = false, features = ["std"] }
+webpki-roots = "0.26"
+
+[lints]
+workspace = true

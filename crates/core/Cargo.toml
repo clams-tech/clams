@@ -1,0 +1,26 @@
+[package]
+name = "clams-core"
+description = "Application composition for Clams accounting libraries"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+liquid = ["clams-journal/liquid"]
+
+[dependencies]
+bitcoin.workspace = true
+clams-bitcoin = { path = "../bitcoin" }
+clams-chart = { path = "../chart" }
+clams-journal = { path = "../journal" }
+clams-ledger = { path = "../ledger" }
+clams-reports = { path = "../reports" }
+clams-source = { path = "../source" }
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

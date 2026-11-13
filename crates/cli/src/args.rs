@@ -1,0 +1,200 @@
+#![doc = r" Command-line argument definitions of the whole CLI."]
+
+pub(crate) mod asset;
+pub(crate) mod chart;
+pub(crate) mod connection;
+pub(crate) mod event;
+pub(crate) mod journals;
+pub(crate) mod onchain;
+mod parsing;
+pub(crate) mod rates;
+pub(crate) mod removal;
+pub(crate) mod report;
+pub(crate) mod settings;
+pub(crate) mod setup;
+pub(crate) mod storage;
+pub(crate) mod tag;
+
+pub(crate) use parsing::parse;
+
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+#[derive(Parser)]
+#[command(
+    name = "clams-cli",
+    version,
+    propagate_version = true,
+    about = crate::helptext::ABOUT,
+    before_help = crate::helptext::BEFORE_HELP,
+    after_help = crate::helptext::GLOBAL_OPTIONS,
+    arg_required_else_help = true,
+    disable_help_subcommand = false
+)]
+pub(crate) struct Cli {
+    #[doc = r" Local data-root directory."]
+    #[doc = r""]
+    #[doc = r" Defaults to `$CLAMS_ROOT`, then `$HOME/.clams/data`, then `./.clams/data`."]
+    #[arg(long, global = true, value_name = "DIR")]
+    pub root: Option<PathBuf>,
+    #[command(flatten)]
+    pub output: OutputFlags,
+    #[command(flatten)]
+    pub style: StyleFlags,
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+impl Cli {
+    #[doc = "Selects command-specific output and rejects incompatible global options."]
+    #[doc = "# Errors"]
+    #[doc = "Returns a conflict for combined output modes or restore with an explicit --root."]
+    pub(crate) fn validate(mut self) -> Result<Self, clap::Error> {
+        self.output.json |= matches!(self.command, Command::Spec);
+        self.output.quiet |= matches!(self.command, Command::Completions { .. });
+        let conflict = if self.output.json && self.output.plain {
+            Some("the argument '--json' cannot be used with '--plain'; choose one output format")
+        } else if self.output.json && matches!(self.command, Command::Completions { .. }) {
+            Some("completions writes a shell script; remove --json")
+        } else if self.root.is_some() && matches!(self.command, Command::Restore(_)) {
+            Some("--root cannot be used with restore; use --destination to select the new book")
+        } else {
+            None
+        };
+        if let Some(message) = conflict {
+            use clap::CommandFactory as _;
+            return Err(Self::command().error(clap::error::ErrorKind::ArgumentConflict, message));
+        }
+        Ok(self)
+    }
+}
+
+#[derive(Args)]
+pub(crate) struct OutputFlags {
+    #[doc = r" Print results and errors as JSON; conflicts with --plain. Help and version remain text."]
+    #[arg(long, global = true)]
+    pub json: bool,
+    #[doc = r" Print tables as tab-separated columns and other results as key/value lines; conflicts with --json."]
+    #[arg(long, global = true)]
+    pub plain: bool,
+    #[doc = r" Suppress progress notices and automatic paging. Results and errors are still printed."]
+    #[arg(short, long, global = true)]
+    pub quiet: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct StyleFlags {
+    #[doc = r" Disable colored error text."]
+    #[arg(long, global = true)]
+    pub no_color: bool,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum Command {
+    #[doc = "Write a completion script for the selected shell without opening a book."]
+    #[command(
+        after_help = "Examples:\n  clams-cli completions --shell bash > clams-cli.bash\n  clams-cli completions --shell zsh > _clams-cli\n\nWrites the selected shell's script to stdout without opening a book or contacting a provider. Output is never paged. --plain is accepted; --json conflicts with this script-only command. Errors go to stderr. Exit 0 means generated, 1 means output failed, and 2 means invalid arguments."
+    )]
+    Completions {
+        #[doc = "Shell that will load the generated completion script."]
+        #[arg(long, value_enum)]
+        shell: clap_complete::Shell,
+    },
+    #[doc = "Print the command tree and declared argument choices as JSON, without opening a book."]
+    #[command(
+        after_help = "Examples:\n  clams-cli spec > clams-spec.json\n  clams-cli spec --json\n\nAlways writes JSON with schema clams.spec.v1 to stdout and never opens a book or contacts a provider. Each command has name, about, args and subcommands. Arguments have name, about, required and possible_values. Names are parser identifiers. possible_values lists the parser's declared choices and is empty when no choices are declared. required records the argument's declaration; it does not expand alternative argument groups. Missing descriptions are null. --json is optional; --plain conflicts with this JSON-only command. Errors go to stderr. Exit 0 means the spec was written, 1 means output failed, and 2 means invalid arguments."
+    )]
+    Spec,
+    #[doc = "Set up Bitcoin, the standard chart, a reporting fiat and a Bitcoin data source; guides terminal users through missing choices."]
+    Setup(setup::SetupArgs),
+    #[doc = "Show, set and unset per-book reporting defaults and proxy choices."]
+    Settings(settings::SettingsArgs),
+    #[doc = r" Register, configure, sync and import connections."]
+    Connection(ConnectionArgs),
+    #[doc = r" Publish journals from synced wallets."]
+    Journals(JournalsArgs),
+    #[doc = r" Register and inspect local Bitcoin onchain data sources."]
+    Onchain(onchain::OnchainArgs),
+    #[doc = r" Generate accounting reports from the accepted journal generation."]
+    Report(ReportArgs),
+    #[doc = r" Download and inspect exchange rates used by gain reports."]
+    Rates(RatesArgs),
+    #[doc = r" Manage asset identities, quantity units and valuation policies."]
+    Asset(asset::AssetArgs),
+    #[doc = r" Inspect chart accounts and edit their labels, descriptions and custom subaccounts."]
+    Chart(chart::ChartArgs),
+    #[doc = r" Tag, annotate, exclude or value one source event and all its journals."]
+    Event(event::EventArgs),
+    #[doc = r" Rename, delete and inspect tags across every source event."]
+    Tag(tag::TagArgs),
+    #[doc = r" Write a consistent copy of the data root database to a new file. The backup holds every stored fact, including archived sources, statement files and published journals. An existing file is never overwritten."]
+    Backup(storage::BackupArgs),
+    #[doc = r" Create a new data root from a backup file. Backups that are not Clams v1 root databases are rejected, and an existing destination is never replaced. Published journals are retained; fresh journals can be reported immediately."]
+    Restore(storage::RestoreArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct RatesArgs {
+    #[command(subcommand)]
+    pub command: rates::RatesCommand,
+}
+
+#[derive(Args)]
+pub(crate) struct ConnectionArgs {
+    #[command(subcommand)]
+    pub command: connection::ConnectionCommand,
+}
+
+#[derive(Args)]
+pub(crate) struct JournalsArgs {
+    #[command(subcommand)]
+    pub command: journals::JournalsCommand,
+}
+
+#[derive(Args)]
+pub(crate) struct ReportArgs {
+    #[command(subcommand)]
+    pub command: report::ReportCommand,
+}
+
+#[doc = r" Resolves the effective data-root path."]
+#[doc = r""]
+#[doc = r" The `--root` of the parsed command wins, then `CLAMS_ROOT`, then"]
+#[doc = r" `$HOME/.clams/data`, then `./.clams/data`, leaving the rest of `.clams` to"]
+#[doc = r" installed binaries."]
+pub(crate) fn data_root() -> PathBuf {
+    if let Some(root) = crate::presentation::explicit_root() {
+        return root;
+    }
+    if let Some(root) = std::env::var_os("CLAMS_ROOT") {
+        return PathBuf::from(root);
+    }
+    default_root()
+}
+
+fn default_root() -> PathBuf {
+    home_dir()
+        .map_or_else(|| PathBuf::from(".clams"), |dir| dir.join(".clams"))
+        .join("data")
+}
+
+fn home_dir() -> Option<PathBuf> {
+    let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(variable).map(PathBuf::from)
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum Protocol {
+    Cln,
+    Lnd,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum Network {
+    Bitcoin,
+    Testnet,
+    Testnet4,
+    Signet,
+    Regtest,
+}

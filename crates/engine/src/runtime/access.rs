@@ -1,0 +1,74 @@
+#![doc = "Engine accessors for root path, manifest and read views."]
+
+use super::{
+    ConnectionCursor, ConnectionRecord, Engine, EngineKind, EngineRead, Page, PageLimit, Path,
+    RootInfo, StorageError,
+};
+
+impl Engine {
+    #[doc = r" Returns the canonical local-root path."]
+    #[must_use]
+    pub fn root_path(&self) -> &Path {
+        self.root.path()
+    }
+
+    #[doc = r" Returns the durable root selector used for inspection and diagnostics."]
+    #[must_use]
+    pub const fn root_manifest(&self) -> &crate::RootManifest {
+        self.root.manifest()
+    }
+
+    #[doc = r" Returns the physical engine used by this root."]
+    #[must_use]
+    pub const fn engine_kind(&self) -> EngineKind {
+        EngineKind::Sqlite
+    }
+
+    #[doc = r" Starts one repeatable committed read view under this root's process lease."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r""]
+    #[doc = r" Returns a storage error if the snapshot cannot be opened."]
+    pub fn read(&self) -> Result<EngineRead<'_>, StorageError> {
+        Ok(EngineRead::new(self.store.read_view()?, self))
+    }
+
+    #[doc = r" Reads one filled journal page in a bounded request snapshot."]
+    #[doc = r""]
+    #[doc = r" The returned cursor is bound to the immutable journal generation and journal-metadata"]
+    #[doc = r" revision. A later service call may therefore open a fresh request snapshot and continue"]
+    #[doc = r" after unrelated source or catalogue writes without retaining a long-lived WAL reader."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r""]
+    #[doc = r" Returns an active-generation selection, query, cursor, limit, or storage error."]
+    pub fn journal_page(
+        &self,
+        read_limits: clams_storage_sqlite::api::journal::JournalReadLimits,
+        query: &clams_storage_sqlite::api::journal::JournalPageQuery,
+    ) -> Result<crate::EngineJournalPage, crate::JournalReadError> {
+        self.read()?.journals(read_limits)?.page(query)
+    }
+
+    #[doc = r" Inspects current root revisions through the selected adapter."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r""]
+    #[doc = r" Returns a storage error if the adapter cannot produce a consistent view."]
+    pub fn root_info(&self) -> Result<RootInfo, StorageError> {
+        self.store.root_info()
+    }
+
+    #[doc = r" Returns one bounded, revision-bound connection page."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r""]
+    #[doc = r" Returns explicit invalid-cursor, limit, corruption, or backend errors."]
+    pub fn connections(
+        &self,
+        cursor: Option<&ConnectionCursor>,
+        limit: PageLimit,
+    ) -> Result<Page<ConnectionRecord, ConnectionCursor>, StorageError> {
+        self.read()?.connections(cursor, limit)
+    }
+}

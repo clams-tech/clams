@@ -1,0 +1,252 @@
+#![doc = "Builds pure Liquid planning inputs from retained transaction and output facts."]
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use clams_journal::liquid::{
+    LiquidAssetBinding, LiquidConfirmation, LiquidError, LiquidOwnership, LiquidPlanOutcome,
+    LiquidPlanningFacts, LiquidPlanningInput, LiquidPlanningOutput, OutputValue,
+    plan_liquid_transaction,
+};
+use clams_journal::{JournalEnvelope, JournalOrigin, apply_account_rules, rules::AccountRules};
+use clams_ledger::{ConnectionId, DateTime};
+use clams_storage_sqlite::{
+    ISSUE_CODE_LIQUID_ACCOUNT_REVIEW, ISSUE_CODE_LIQUID_NEEDS_REVIEW,
+    api::archive::LiquidHistoryRow,
+};
+use elements::{BlockHash, OutPoint, Transaction, TxOut, Txid, hashes::Hash as _};
+
+use super::helpers::{invalid, review};
+use crate::{EngineRead, ProjectionError, projection::liquid_reason_text};
+
+pub(super) struct Accounting<'a> {
+    pub read: &'a EngineRead<'a>,
+    pub connection: ConnectionId,
+    pub network: BlockHash,
+    pub owned: &'a BTreeMap<Vec<u8>, ConnectionId>,
+    pub wallets: &'a BTreeSet<ConnectionId>,
+    pub rules: &'a AccountRules,
+    pub bindings: &'a [LiquidAssetBinding],
+}
+
+pub(super) enum Outcome {
+    Journal(
+        Box<JournalEnvelope>,
+        Option<clams_journal::artifact::UnitIssue>,
+    ),
+    Review(clams_journal::artifact::UnitIssue),
+    NoValue,
+}
+
+impl Accounting<'_> {
+    pub(super) fn prepare(&self, row: LiquidHistoryRow) -> Result<Outcome, ProjectionError> {
+        let txid = Txid::from_byte_array(row.txid);
+        let canonical = self
+            .read
+            .view()
+            .liquid_transaction_connections(row.txid)
+            .map_err(ProjectionError::SourceStorage)?
+            .into_iter()
+            .find(|connection| self.wallets.contains(connection));
+        if canonical != Some(self.connection) {
+            return Ok(Outcome::NoValue);
+        }
+        let transaction = self
+            .transaction(row.txid)?
+            .ok_or(invalid("Liquid transaction bytes are missing"))?;
+        let header = self
+            .read
+            .view()
+            .liquid_archive_header(&self.network.to_string(), row.height)
+            .map_err(ProjectionError::SourceStorage)?
+            .ok_or(invalid("Liquid transaction confirmation is missing"))?;
+        let time = DateTime::from_timestamp(i64::from(header.time), 0)
+            .ok_or(invalid("Liquid confirmation time is out of range"))?;
+        let facts = LiquidPlanningFacts {
+            network: self.network,
+            txid,
+            confirmation: Some(LiquidConfirmation::new(
+                BlockHash::from_byte_array(header.hash),
+                row.height,
+                time,
+            )),
+            inputs: transaction
+                .input
+                .iter()
+                .enumerate()
+                .map(|(vin, input)| {
+                    self.input(
+                        u32::try_from(vin).map_err(ProjectionError::invalid_because(
+                            "Liquid input index is invalid",
+                        ))?,
+                        input,
+                    )
+                })
+                .collect::<Result<_, _>>()?,
+            outputs: self.outputs(txid, &transaction)?,
+        };
+        let plan = match plan_liquid_transaction(&facts,self.bindings,None) {
+            Ok(LiquidPlanOutcome::Planned(plan)) => plan,
+            Ok(LiquidPlanOutcome::NoWalletValue) => return Ok(Outcome::NoValue),
+            Ok(LiquidPlanOutcome::NeedsReview(reason)) => return self.review(txid,ISSUE_CODE_LIQUID_NEEDS_REVIEW,liquid_reason_text::ordinary_text(&reason)),
+            Err(LiquidError::MissingAsset(asset)) => return self.review(txid,ISSUE_CODE_LIQUID_NEEDS_REVIEW,&format!("native asset {asset} has no unique registered asset mapping; add its asset reference or set liquid.asset_bindings")),
+            Err(error) => return Err(ProjectionError::invalid_because("Liquid acquired facts could not be planned")(error)),
+        };
+        match apply_account_rules(&plan, self.rules) {
+            Ok(journalized) => {
+                let origin = JournalOrigin::new(
+                    super::helpers::event_id(self.network, txid),
+                    "liquid-transaction",
+                )
+                .map_err(ProjectionError::invalid_because(
+                    "Liquid journal origin is invalid",
+                ))?;
+                let policy = self
+                    .read
+                    .connection_policy(self.connection)
+                    .map_err(ProjectionError::SourceStorage)?
+                    .and_then(|stored| stored.policy.liquid)
+                    .unwrap_or_default();
+                let unbound = policy.unbound_peg(&txid.to_string(), &transaction);
+                let issue = unbound.then(|| super::helpers::review(self.network, self.connection, txid, ISSUE_CODE_LIQUID_NEEDS_REVIEW, "Liquid peg endpoint is unbound; set liquid.pegs in the connection policy")).transpose()?;
+                Ok(Outcome::Journal(
+                    Box::new(journalized.into_envelope(origin)),
+                    issue,
+                ))
+            }
+            Err(error) => self.review(txid, ISSUE_CODE_LIQUID_ACCOUNT_REVIEW, &error.to_string()),
+        }
+    }
+
+    fn transaction(&self, txid: [u8; 32]) -> Result<Option<Transaction>, ProjectionError> {
+        self.read
+            .view()
+            .liquid_archive_transaction(&self.network.to_string(), txid)
+            .map_err(ProjectionError::SourceStorage)?
+            .map(|bytes| {
+                elements::encode::deserialize(&bytes).map_err(ProjectionError::invalid_because(
+                    "Liquid archived transaction is malformed",
+                ))
+            })
+            .transpose()
+    }
+
+    fn owner(&self, output: &TxOut) -> LiquidOwnership {
+        self.owned
+            .get(output.script_pubkey.as_bytes())
+            .map_or(LiquidOwnership::External, |wallet| {
+                LiquidOwnership::Owned(*wallet)
+            })
+    }
+
+    fn value(
+        &self,
+        outpoint: OutPoint,
+        output: &TxOut,
+    ) -> Result<Option<OutputValue>, ProjectionError> {
+        if let (Some(asset), Some(atoms)) = (output.asset.explicit(), output.value.explicit()) {
+            return Ok(Some(OutputValue::new(asset, atoms)));
+        }
+        let opened = self
+            .read
+            .view()
+            .liquid_opened_output(
+                &self.network.to_string(),
+                bitcoin::Txid::from_byte_array(outpoint.txid.to_byte_array()),
+                outpoint.vout,
+            )
+            .map_err(ProjectionError::SourceStorage)?;
+        opened
+            .map(|value| {
+                let asset = elements::AssetId::from_slice(&value.asset).map_err(
+                    ProjectionError::invalid_because("Liquid archived asset identity is invalid"),
+                )?;
+                Ok(OutputValue::new(asset, value.value))
+            })
+            .transpose()
+    }
+
+    fn input(
+        &self,
+        vin: u32,
+        input: &elements::TxIn,
+    ) -> Result<LiquidPlanningInput, ProjectionError> {
+        let parent = if input.is_pegin {
+            None
+        } else {
+            self.transaction(input.previous_output.txid.to_byte_array())?
+        };
+        let index = usize::try_from(input.previous_output.vout).map_err(
+            ProjectionError::invalid_because("Liquid previous output index is invalid"),
+        )?;
+        let output = parent.as_ref().and_then(|parent| parent.output.get(index));
+        let (ownership, value) = match output {
+            Some(output) => (
+                self.owner(output),
+                self.value(input.previous_output, output)?,
+            ),
+            None if input.is_pegin => (LiquidOwnership::External, None),
+            None if input.is_coinbase() => (LiquidOwnership::External, None),
+            None => (LiquidOwnership::Unknown, None),
+        };
+        let issued = if input.has_issuance() {
+            let (asset, token) = input.issuance_ids();
+            [
+                (asset, input.asset_issuance.amount),
+                (token, input.asset_issuance.inflation_keys),
+            ]
+            .into_iter()
+            .filter(|(_, value)| !matches!(value, elements::confidential::Value::Null))
+            .map(|(asset, value)| value.explicit().map(|atoms| OutputValue::new(asset, atoms)))
+            .collect()
+        } else {
+            Vec::new()
+        };
+        Ok(LiquidPlanningInput {
+            vin,
+            outpoint: input.previous_output,
+            ownership,
+            value,
+            issued,
+            has_issuance: !input.asset_issuance.is_null(),
+            pegin: input.is_pegin,
+        })
+    }
+
+    fn outputs(
+        &self,
+        txid: Txid,
+        transaction: &Transaction,
+    ) -> Result<Vec<LiquidPlanningOutput>, ProjectionError> {
+        let mut outputs = Vec::new();
+        for (vout, output) in transaction.output.iter().enumerate() {
+            if output.value.explicit() == Some(0) && output.script_pubkey.is_provably_unspendable()
+            {
+                continue;
+            }
+            let vout = u32::try_from(vout).map_err(ProjectionError::invalid_because(
+                "Liquid output index is invalid",
+            ))?;
+            let fee = output.is_fee();
+            let pegout = output.pegout_data().is_some_and(|pegout| pegout.value > 0);
+            outputs.push(LiquidPlanningOutput {
+                vout,
+                ownership: self.owner(output),
+                value: self.value(OutPoint::new(txid, vout), output)?,
+                fee,
+                pegout,
+                burn: !fee && !pegout && output.script_pubkey.is_provably_unspendable(),
+            });
+        }
+        Ok(outputs)
+    }
+
+    fn review(&self, txid: Txid, code: i64, detail: &str) -> Result<Outcome, ProjectionError> {
+        Ok(Outcome::Review(review(
+            self.network,
+            self.connection,
+            txid,
+            code,
+            detail,
+        )?))
+    }
+}

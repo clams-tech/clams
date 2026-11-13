@@ -1,0 +1,24 @@
+#![doc = r" Validated, deterministic wallet definitions."]
+
+mod identity;
+use identity::member_id;
+pub use identity::{DerivedScript, MemberId};
+mod bounds;
+use bounds::check_encoded_len;
+pub use bounds::{DefinitionLimits, DerivationRange};
+mod xpub;
+pub use xpub::{ScriptType, XpubSpec, XpubWildcard};
+mod members;
+pub use members::WalletMember;
+mod derivation;
+mod watch;
+pub use watch::{WatchIdentity, WatchKind};
+mod wallet;
+pub use wallet::WalletDefinition;
+mod errors;
+pub use errors::DefinitionError;
+mod descriptors;
+use descriptors::{
+    descriptor_expansion_count, expand_descriptor, validate_descriptor_network_and_derivation,
+};
+

@@ -1,0 +1,104 @@
+#![doc = r" Bounded references and custody kinds."]
+
+use super::LotError;
+use clams_ledger::{DateTime, Utc};
+use std::fmt;
+use std::marker::PhantomData;
+
+#[doc = r" Maximum UTF-8 byte length of an inventory identifier or evidence reference."]
+pub const MAX_REFERENCE_BYTES: usize = 512;
+
+fn validate(value: &str) -> Result<(), LotError> {
+    if value.is_empty()
+        || value.len() > MAX_REFERENCE_BYTES
+        || value.trim() != value
+        || value.chars().any(char::is_control)
+    {
+        return Err(LotError::InvalidReference);
+    }
+    Ok(())
+}
+
+#[doc = r" Bounded opaque caller text; `Kind` keeps different reference meanings distinct."]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Reference<Kind> {
+    text: String,
+    kind: PhantomData<Kind>,
+}
+impl<Kind> Reference<Kind> {
+    #[doc = r" Validates bounded, nonempty, trimmed text without control characters."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`LotError::InvalidReference`] for invalid text."]
+    pub fn try_new(value: &str) -> Result<Self, LotError> {
+        validate(value)?;
+        Ok(Self {
+            text: value.to_owned(),
+            kind: PhantomData,
+        })
+    }
+    #[doc = r" Returns the opaque reference text."]
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+}
+impl<Kind> fmt::Display for Reference<Kind> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.text.fmt(formatter)
+    }
+}
+
+#[doc = r" Marker for [`CustodyId`]."]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CustodyKind {}
+#[doc = r" An opaque caller assertion of one custody location, independent of source connections."]
+pub type CustodyId = Reference<CustodyKind>;
+
+#[doc = r" Marker for [`PoolId`]."]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PoolKind {}
+#[doc = r" An opaque caller assertion of one economic owner pool."]
+pub type PoolId = Reference<PoolKind>;
+
+#[doc = r" Marker for [`EventId`]."]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EventKind {}
+#[doc = r" An immutable event identity, globally unique within the caller stream."]
+pub type EventId = Reference<EventKind>;
+
+#[doc = r" Marker for [`TransferId`]."]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TransferKind {}
+#[doc = r" A stable transfer identity, independent of evidence revisions."]
+pub type TransferId = Reference<TransferKind>;
+
+#[doc = r" Marker for [`EvidenceRef`]."]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EvidenceKind {}
+#[doc = r" An opaque reference to evidence retained by the caller."]
+pub type EvidenceRef = Reference<EvidenceKind>;
+
+#[doc = r" Causal inventory order, breaking timestamp ties by stable event identity."]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct EventKey {
+    at: DateTime<Utc>,
+    id: EventId,
+}
+impl EventKey {
+    #[doc = r" Constructs a causal key from a supplied timestamp and stable identity."]
+    #[must_use]
+    pub const fn new(at: DateTime<Utc>, id: EventId) -> Self {
+        Self { at, id }
+    }
+    #[doc = r" Returns the caller-supplied causal timestamp."]
+    #[must_use]
+    pub const fn at(&self) -> DateTime<Utc> {
+        self.at
+    }
+    #[doc = r" Returns the stable event identity."]
+    #[must_use]
+    pub const fn id(&self) -> &EventId {
+        &self.id
+    }
+}

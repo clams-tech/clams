@@ -1,0 +1,21 @@
+[workspace]
+members = ["cargo:."]
+
+[dist]
+dist = false
+cargo-dist-version = "0.30.3"
+ci = "github"
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+]
+installers = ["shell", "powershell"]
+install-path = "~/.clams/bin"
+install-updater = false
+github-attestations = true
+source-tarball = true
+pr-run-mode = "skip"
+github-build-setup = "setup-protoc.steps"
