@@ -19,7 +19,7 @@ clap = { version = "4.6", features = ["derive"] }
 clap_complete = "4.6"
 csv = "1.4"
 fs4 = { version = "1.1", default-features = false, features = ["sync"] }
-lnd-rs = { git = "https://github.com/lnbc1QWFyb24/lnd-rs", rev = "224f9626f468e43efca96b469cf036accc2d0f50", version = "=0.2.0", default-features = false }
+lnd-rs = { git = "https://github.com/lnbc1QWFyb24/lnd-rs", rev = "b5b74ea027b59889a34c709bd9fcb5bb237f80c5", version = "=0.2.0", default-features = false }
 elements = { version = "0.26.1", default-features = false }
 elements-miniscript = { version = "0.4.0", default-features = false }
 pdf-writer = "0.15.0"

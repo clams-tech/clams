@@ -2526,7 +2526,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 [[package]]
 name = "lnd-rs"
 version = "0.2.0"
-source = "git+https://github.com/lnbc1QWFyb24/lnd-rs?rev=224f9626f468e43efca96b469cf036accc2d0f50#224f9626f468e43efca96b469cf036accc2d0f50"
+source = "git+https://github.com/lnbc1QWFyb24/lnd-rs?rev=b5b74ea027b59889a34c709bd9fcb5bb237f80c5#b5b74ea027b59889a34c709bd9fcb5bb237f80c5"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
