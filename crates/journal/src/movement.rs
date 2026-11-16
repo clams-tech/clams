@@ -40,7 +40,7 @@ impl Custody {
         match self {
             Self::Onchain => AccountRole::WalletAsset,
             Self::Lightning => AccountRole::LightningAsset,
-            Self::Managed => AccountRole::ManagedAsset,
+            Self::Managed => AccountRole::Managed(crate::ManagedHolding::Custody),
             Self::Liquid => AccountRole::LiquidAsset,
             Self::ChannelClaim => AccountRole::ChannelClaim,
         }

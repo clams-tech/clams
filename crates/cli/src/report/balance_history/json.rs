@@ -32,7 +32,7 @@ pub(super) fn render(
             "samples": network.samples.iter().map(sample).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "provenance": {"generation": receipt.generation, "root_revision": receipt.root_revision, "scanned_journals": receipt.scanned_journals, "excluded_journals": receipt.excluded_journals, "issue_evidence_complete": receipt.issue_evidence_complete},
-        "issues": receipt.issues,
+        "issues": crate::report::issues_json(&receipt.issues)?,
     })).map_err(crate::failure::context("balance history output is too large or could not be encoded; reduce the range, use a coarser interval or select an account subtree"))
 }
 

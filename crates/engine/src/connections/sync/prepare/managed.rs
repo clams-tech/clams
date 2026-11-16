@@ -82,6 +82,7 @@ pub(super) fn records(
             ca: super::selection::ca_role(&source.descriptor).and_then(bytes),
             rpc_cookie: bytes(RuntimeMaterialRole::RpcCookie),
             liquid_viewing: bytes(RuntimeMaterialRole::LiquidViewing),
+            plugin_secret: None,
         };
         if has_material(&record) {
             records.push(record);

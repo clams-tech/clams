@@ -4,7 +4,7 @@ use super::{Args, PathBuf};
 
 #[derive(Args)]
 #[command(
-    after_help = "The connection's stored kind selects how the settings file is read. Configuration contacts no provider and rejects unknown fields. Only nwc and liquid-descriptor store private material, kept apart from the public settings. A flag the kind does not accept is rejected before anything is written. Run connection kinds for example settings.
+    after_help = "The connection's stored kind selects how the settings file is read. Configuration contacts no provider and rejects unknown fields. Only nwc and liquid-descriptor store private material, kept apart from the public settings. A flag the kind does not accept is rejected before anything is written. Plugin connections have no settings to configure; authorize them with connection authorize. Run connection kinds for example settings.
 
 core-ln:
   Settings JSON requires sync_profile, transport, endpoint, node_id and network. transport accepts rest or commando. REST uses an HTTPS URL. Commando uses node_id@host:port, with the endpoint node ID matching node_id; it uses Noise and rejects --ca-file at sync. sync_profile accepts settlement_history, settlement_and_native_movements, settlement_and_native_movements_and_peer_channels, or native_history. Page sizes, response limits and the request timeout are fixed. Supply the read-only rune at sync time.

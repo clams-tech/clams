@@ -20,6 +20,7 @@ pub(super) enum Records {
     Archive(Box<ProcessArchivedPlan>),
     Nwc,
     Phoenixd,
+    Plugin,
 }
 
 #[doc = r" The on-chain half of a source."]
@@ -153,7 +154,8 @@ fn posts_statements(descriptor: &crate::connections::ConnectionDescriptor) -> bo
         | ConnectionKind::LiquidDescriptor
         | ConnectionKind::CoreLn
         | ConnectionKind::Lnd
-        | ConnectionKind::Nwc => false,
+        | ConnectionKind::Nwc
+        | ConnectionKind::Plugin => false,
     }
 }
 
@@ -174,6 +176,7 @@ fn eligible(
         ConnectionKind::Lnd => lnd(engine, read, id, settings),
         ConnectionKind::Nwc => nwc(engine, id, settings),
         ConnectionKind::Phoenixd => phoenixd(engine, id, settings),
+        ConnectionKind::Plugin => plugin(engine, id, settings),
         ConnectionKind::Phoenix
         | ConnectionKind::Custom
         | ConnectionKind::River
@@ -285,6 +288,29 @@ fn lnd(
         }
         row.bitcoin = Some(Bitcoin::Source(Box::new(source)));
     }
+    Ok(Some(row))
+}
+
+#[doc = r" A configured plugin connection with a stored cursor; its history is complete once the plugin has"]
+#[doc = r" returned a last page, which is when the cursor is stored."]
+fn plugin(
+    engine: &Engine,
+    id: ConnectionId,
+    settings: Option<&ConnectionSettings>,
+) -> Result<Option<Row>, ProjectionError> {
+    let Some(ConnectionSettings::Plugin) = settings else {
+        return Ok(None);
+    };
+    if engine
+        .store
+        .source_cursor(id, clams_storage_sqlite::PLUGIN_STREAM)
+        .map_err(ProjectionError::SourceStorage)?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let mut row = Row::new(JournalSource::Plugin, id, JournalSourceCoverage::Complete);
+    row.records = Records::Plugin;
     Ok(Some(row))
 }
 

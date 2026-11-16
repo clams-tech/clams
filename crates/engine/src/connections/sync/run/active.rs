@@ -6,7 +6,7 @@ use super::super::{
         ConnectionSyncAction, ConnectionSyncError, ConnectionSyncFamilyDetail,
         ConnectionSyncStatus, FullPassOutcome,
     },
-    native, onchain,
+    native, onchain, plugin,
     prepare::{PreparedFamily, SourceDrive},
 };
 use super::FamilyDriveOutcome;
@@ -60,6 +60,7 @@ fn pass_outcome(outcome: &FamilyDriveOutcome) -> FullPassOutcome {
                 ConnectionSyncFamilyDetail::CoreLnArchive { completed, .. }
                 | ConnectionSyncFamilyDetail::LndArchive { completed, .. },
             ) => *completed,
+            Some(ConnectionSyncFamilyDetail::Plugin { stats, .. }) => stats.completed,
             Some(
                 ConnectionSyncFamilyDetail::Nwc { .. }
                 | ConnectionSyncFamilyDetail::Phoenixd { .. },
@@ -89,6 +90,7 @@ fn drive_family(
         PreparedFamily::Archive(prepared) => onchain::archive::drive(engine, *prepared, drive),
         PreparedFamily::Liquid(prepared) => onchain::liquid::drive(engine, *prepared, drive),
         PreparedFamily::Lightning(prepared) => lightning::drive(engine, *prepared, drive),
+        PreparedFamily::Plugin(prepared) => plugin::drive(engine, *prepared, drive),
     }
 }
 

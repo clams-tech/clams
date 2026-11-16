@@ -224,9 +224,10 @@ const fn manual_outcome(source: &super::prepare::PreparedSource) -> Option<Famil
             stop: None,
             error_code: None,
         }),
-        PreparedFamily::Archive(_) | PreparedFamily::Liquid(_) | PreparedFamily::Lightning(_) => {
-            None
-        }
+        PreparedFamily::Archive(_)
+        | PreparedFamily::Liquid(_)
+        | PreparedFamily::Lightning(_)
+        | PreparedFamily::Plugin(_) => None,
     }
 }
 

@@ -1,6 +1,7 @@
 #![doc = r" Reads of connection records and root information."]
 
 use crate::api::{ConnectionCursor, ConnectionRecord, Page, PageLimit, RootInfo, StorageError};
+use clams_journal::plugin::PluginId;
 use clams_ledger::ConnectionId;
 use clams_ledger::Generation;
 use rusqlite::{OptionalExtension, params};
@@ -55,6 +56,30 @@ impl SqliteReadView {
             )
             .optional()
             .map_err(|error| map_sql_error("reading connection", error))
+    }
+
+    #[doc = r" The plugin a plugin connection syncs through; `None` for another kind or an unknown connection."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns adapter access errors, or corruption when the stored plugin id is invalid."]
+    pub fn connection_plugin(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<Option<PluginId>, StorageError> {
+        let stored: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT plugin_id FROM connections WHERE id = ?1",
+                params![connection_blob(connection_id)],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| map_sql_error("reading connection plugin", error))?
+            .flatten();
+        stored
+            .map(|text| text.parse())
+            .transpose()
+            .map_err(StorageError::corrupt_because("stored plugin id is invalid"))
     }
 
     #[doc = r" Lists active and deleting connection generations with a bounded keyset page."]

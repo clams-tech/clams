@@ -1,6 +1,7 @@
 #![doc = "Connection commands for identity, labels, settings, sync, imports, source records and policy."]
 
 mod address;
+mod authorize;
 pub(crate) mod config_file;
 mod configure;
 mod core_ln;
@@ -53,6 +54,8 @@ pub(crate) fn run(
         ConnectionCommand::Add(args) => add(args),
         ConnectionCommand::List(args) => listing::list(args),
         ConnectionCommand::Configure(args) => configure::run(&args),
+        ConnectionCommand::Authorize(args) => authorize::authorize(&args),
+        ConnectionCommand::Deauthorize(args) => authorize::deauthorize(&args),
         ConnectionCommand::Sync(args) => {
             crate::presentation::notice("Syncing connections.")?;
             sync::run(&args, cancellation)
@@ -81,20 +84,38 @@ fn update(args: &UpdateArgs) -> CliResult<Output> {
 
 fn add(args: AddArgs) -> CliResult<Output> {
     let kind: ConnectionKind = args.kind.parse()?;
+    let plugin = match (kind, args.plugin.as_deref()) {
+        (ConnectionKind::Plugin, Some(plugin)) => {
+            Some(plugin.parse::<clams_journal::plugin::PluginId>()?)
+        }
+        (ConnectionKind::Plugin, None) => {
+            return Err(
+                "a plugin connection must name its plugin; add --plugin ID (see plugin list)"
+                    .into(),
+            );
+        }
+        (_, Some(_)) => return Err(not_accepted("--plugin", &[ConnectionKind::Plugin], kind)),
+        (_, None) => None,
+    };
     let connection = ConnectionId::try_from(Uuid::new_v4())?;
     let mut engine =
         LocalEngine::open_or_create(&crate::args::data_root(), &LocalEngineFactory::default())?;
-    let root_revision = engine.register_connection(&RegisterConnectionRequest {
+    let request = RegisterConnectionRequest {
         connection_id: connection,
         kind,
         label: args.label,
-    })?;
+    };
+    let root_revision = match &plugin {
+        Some(plugin) => engine.register_plugin_connection(&request, plugin)?,
+        None => engine.register_connection(&request)?,
+    };
     record_output(
         format!("Registered {} connection {}", kind.as_str(), connection),
         WriteStatus::Applied.with(json!({
             "schema": "clams.connection-add.v1",
             "connection_id": connection.to_string(),
             "kind": kind,
+            "plugin": plugin.as_ref().map(clams_journal::plugin::PluginId::as_str),
             "root_revision": root_revision,
         })),
     )

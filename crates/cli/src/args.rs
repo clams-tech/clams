@@ -7,6 +7,7 @@ pub(crate) mod event;
 pub(crate) mod journals;
 pub(crate) mod onchain;
 mod parsing;
+pub(crate) mod plugin;
 pub(crate) mod rates;
 pub(crate) mod removal;
 pub(crate) mod report;
@@ -57,7 +58,9 @@ impl Cli {
             Some("the argument '--json' cannot be used with '--plain'; choose one output format")
         } else if self.output.json && matches!(self.command, Command::Completions { .. }) {
             Some("completions writes a shell script; remove --json")
-        } else if self.root.is_some() && matches!(self.command, Command::Restore(_)) {
+        } else if self.root.is_some()
+            && matches!(self.command, Command::Book(BookCommand::Restore(_)))
+        {
             Some("--root cannot be used with restore; use --destination to select the new book")
         } else {
             None
@@ -116,10 +119,20 @@ pub(crate) enum Command {
     Journals(JournalsArgs),
     #[doc = r" Register and inspect local Bitcoin onchain data sources."]
     Onchain(onchain::OnchainArgs),
+    #[doc = r" Install, list and remove the connector plugins that plugin connections sync through."]
+    Plugin(plugin::PluginArgs),
     #[doc = r" Generate accounting reports from the accepted journal generation."]
     Report(ReportArgs),
     #[doc = r" Download and inspect exchange rates used by gain reports."]
     Rates(RatesArgs),
+    #[command(flatten)]
+    Book(BookCommand),
+}
+
+#[doc = "The commands that edit the book's assets, chart, events and tags, or copy the whole book;"]
+#[doc = "they appear among the top-level commands."]
+#[derive(Subcommand)]
+pub(crate) enum BookCommand {
     #[doc = r" Manage asset identities, quantity units and valuation policies."]
     Asset(asset::AssetArgs),
     #[doc = r" Inspect chart accounts and edit their labels, descriptions and custom subaccounts."]
@@ -173,10 +186,18 @@ pub(crate) fn data_root() -> PathBuf {
     default_root()
 }
 
+#[doc = r" The directory of the connector plugins installed on this machine: `$HOME/.clams/plugins`, else"]
+#[doc = r" `./.clams/plugins`."]
+pub(crate) fn plugins_dir() -> PathBuf {
+    clams_home().join("plugins")
+}
+
 fn default_root() -> PathBuf {
-    home_dir()
-        .map_or_else(|| PathBuf::from(".clams"), |dir| dir.join(".clams"))
-        .join("data")
+    clams_home().join("data")
+}
+
+fn clams_home() -> PathBuf {
+    home_dir().map_or_else(|| PathBuf::from(".clams"), |dir| dir.join(".clams"))
 }
 
 fn home_dir() -> Option<PathBuf> {

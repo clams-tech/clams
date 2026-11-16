@@ -23,7 +23,8 @@ pub(super) fn sync_status(
         }
         ConnectionSettings::BitcoinAddress(_)
         | ConnectionSettings::BitcoinXpub(_)
-        | ConnectionSettings::BitcoinDescriptor(_) => Value::Null,
+        | ConnectionSettings::BitcoinDescriptor(_)
+        | ConnectionSettings::Plugin => Value::Null,
     })
 }
 
@@ -44,6 +45,7 @@ pub(super) fn network(
         ConnectionSettings::BitcoinAddress(value) => serde_json::to_value(value.network)?,
         ConnectionSettings::BitcoinXpub(value) => serde_json::to_value(value.network)?,
         ConnectionSettings::BitcoinDescriptor(value) => serde_json::to_value(value.network)?,
+        ConnectionSettings::Plugin => Value::Null,
     })
 }
 

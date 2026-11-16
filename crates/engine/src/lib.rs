@@ -34,6 +34,7 @@ mod nwc_receipt_policy;
 mod onchain_admission;
 mod paths;
 mod phoenix;
+pub mod plugins;
 mod projection;
 pub mod rates;
 pub mod report_csv;

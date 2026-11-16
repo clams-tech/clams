@@ -1,5 +1,6 @@
 #![doc = "Mapping from account roles to accounts."]
 use super::{AccountId, AccountRole};
+use crate::ManagedHolding;
 
 #[doc = r" Optional account mappings supplied by one rule."]
 #[doc = r""]
@@ -13,6 +14,10 @@ pub struct AccountMapping {
     pub lightning_asset_account: Option<AccountId>,
     #[doc = r" Mapping for managed-custody asset postings."]
     pub managed_asset_account: Option<AccountId>,
+    #[doc = r" Mapping for managed deposit account postings."]
+    pub managed_deposit_account: Option<AccountId>,
+    #[doc = r" Mapping for managed credit account postings."]
+    pub managed_credit_account: Option<AccountId>,
     #[doc = r" Mapping for Liquid wallet asset postings."]
     pub liquid_asset_account: Option<AccountId>,
     #[doc = r" Mapping for claims represented by Lightning channels."]
@@ -40,11 +45,22 @@ pub struct AccountMapping {
 }
 
 impl AccountMapping {
-    pub(super) const fn accounts(self) -> [(AccountRole, Option<AccountId>); 15] {
+    pub(super) const fn accounts(self) -> [(AccountRole, Option<AccountId>); 17] {
         [
             (AccountRole::WalletAsset, self.wallet_asset_account),
             (AccountRole::LightningAsset, self.lightning_asset_account),
-            (AccountRole::ManagedAsset, self.managed_asset_account),
+            (
+                AccountRole::Managed(ManagedHolding::Custody),
+                self.managed_asset_account,
+            ),
+            (
+                AccountRole::Managed(ManagedHolding::Deposit),
+                self.managed_deposit_account,
+            ),
+            (
+                AccountRole::Managed(ManagedHolding::Credit),
+                self.managed_credit_account,
+            ),
             (AccountRole::LiquidAsset, self.liquid_asset_account),
             (AccountRole::ChannelClaim, self.channel_claim_account),
             (AccountRole::TradeClearing, self.trade_clearing_account),
@@ -74,7 +90,7 @@ impl AccountMapping {
         match role {
             AccountRole::WalletAsset => self.wallet_asset_account,
             AccountRole::LightningAsset => self.lightning_asset_account,
-            AccountRole::ManagedAsset => self.managed_asset_account,
+            AccountRole::Managed(holding) => self.managed_account(holding),
             AccountRole::LiquidAsset => self.liquid_asset_account,
             AccountRole::ChannelClaim => self.channel_claim_account,
             AccountRole::TradeClearing => self.trade_clearing_account,
@@ -87,6 +103,14 @@ impl AccountMapping {
             AccountRole::ReceivedPush => self.received_push_account,
             AccountRole::Burn => self.burn_account,
             AccountRole::ChannelCloseClearing => self.channel_close_clearing_account,
+        }
+    }
+
+    const fn managed_account(self, holding: ManagedHolding) -> Option<AccountId> {
+        match holding {
+            ManagedHolding::Custody => self.managed_asset_account,
+            ManagedHolding::Deposit => self.managed_deposit_account,
+            ManagedHolding::Credit => self.managed_credit_account,
         }
     }
 

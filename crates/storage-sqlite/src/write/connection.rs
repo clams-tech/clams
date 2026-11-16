@@ -4,18 +4,56 @@ use super::{
     PreparedConnection, Revision, SqliteStorage, StorageError, begin_write, bump_revision,
     connection_blob, connection_state_code, map_sql_error, params, to_sql_u64,
 };
+use crate::api::ConnectionKind;
 use crate::api::catalogue::ConnectionConfigurationRecord;
+use clams_journal::plugin::PluginId;
 
 impl SqliteStorage {
     #[doc = r" Creates a never-before-used active connection identity and returns the new root revision."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r" Returns validation or conflict errors for invalid or reused identities, and adapter errors if persistence fails."]
+    #[doc = r" Returns validation or conflict errors for invalid or reused identities or a plugin kind,"]
+    #[doc = r" and adapter errors if persistence fails."]
     pub fn create_connection(
         &mut self,
         prepared: &PreparedConnection,
     ) -> Result<Revision, StorageError> {
+        self.insert_connection(prepared, None)
+    }
+
+    #[doc = r" Creates a never-before-used active plugin connection that syncs through `plugin`, and"]
+    #[doc = r" returns the new root revision."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns the errors of `create_connection`, or invalid input when the kind is not plugin."]
+    pub fn create_plugin_connection(
+        &mut self,
+        prepared: &PreparedConnection,
+        plugin: &PluginId,
+    ) -> Result<Revision, StorageError> {
+        self.insert_connection(prepared, Some(plugin))
+    }
+
+    fn insert_connection(
+        &mut self,
+        prepared: &PreparedConnection,
+        plugin: Option<&PluginId>,
+    ) -> Result<Revision, StorageError> {
         prepared.validate()?;
+        match (prepared.connection.kind == ConnectionKind::Plugin, plugin) {
+            (true, None) => {
+                return Err(StorageError::InvalidInput(
+                    "a plugin connection must name its plugin; add it with connection add --kind plugin --plugin ID"
+                        .to_owned(),
+                ));
+            }
+            (false, Some(_)) => {
+                return Err(StorageError::InvalidInput(
+                    "only a plugin connection names a plugin".to_owned(),
+                ));
+            }
+            (true, Some(_)) | (false, None) => {}
+        }
         let transaction = begin_write(&mut self.connection, "creating connection")?;
         let exists =
             crate::catalogue::retained_connection_exists(&transaction, prepared.connection.id)
@@ -28,13 +66,14 @@ impl SqliteStorage {
         }
         transaction
             .execute(
-                "INSERT INTO connections(id, kind, config_reference, generation, state) VALUES(?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO connections(id, kind, config_reference, generation, state, plugin_id) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     connection_blob(prepared.connection.id),
                     prepared.connection.kind.as_str(),
                     prepared.connection.config_reference,
                     to_sql_u64(prepared.connection.generation.0, "connection generation")?,
-                    connection_state_code(prepared.connection.state)
+                    connection_state_code(prepared.connection.state),
+                    plugin.map(PluginId::as_str)
                 ],
             )
             .map_err(|error| map_sql_error("inserting connection", error))?;

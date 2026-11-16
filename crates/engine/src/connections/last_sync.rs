@@ -53,7 +53,10 @@ impl EngineRead<'_> {
             ConnectionKind::Phoenix | ConnectionKind::Custom | ConnectionKind::River => {
                 import_seconds(store, connection_id)?
             }
-            ConnectionKind::CoreLn | ConnectionKind::Lnd | ConnectionKind::LiquidDescriptor => None,
+            ConnectionKind::CoreLn
+            | ConnectionKind::Lnd
+            | ConnectionKind::LiquidDescriptor
+            | ConnectionKind::Plugin => None,
         };
         seconds.map(timestamp).transpose()
     }

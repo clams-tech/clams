@@ -69,6 +69,7 @@ impl Engine {
             ca: None,
             rpc_cookie: None,
             liquid_viewing: Some(viewing),
+            plugin_secret: None,
         };
         self.store
             .configure_connection_with_material(

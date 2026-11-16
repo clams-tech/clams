@@ -40,6 +40,7 @@ pub(super) fn find(engine: &Engine, covered_revision: u64) -> Result<Pending, Pr
     };
     let sources = pending.sources.clone();
     let mut old = Vec::new();
+    super::managed::extend(engine, &mut pending)?;
     for source in &sources {
         if needs_every_unit(source, covered_revision) {
             old.extend(every_unit(engine, &mut pending, source)?);

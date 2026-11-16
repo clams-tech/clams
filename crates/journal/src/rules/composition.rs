@@ -64,7 +64,7 @@ impl RuleConfig {
                         wallet_rules.insert(wallet, mapping);
                     }
                     Some(existing) => {
-                        let merged = merge_disjoint_mappings(existing, mapping)
+                        let merged = merge_disjoint_mappings(&existing, &mapping)
                             .map_err(|role| RulesError::DuplicateWalletRole { wallet, role })?;
                         wallet_rules.insert(wallet, merged);
                     }

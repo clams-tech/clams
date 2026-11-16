@@ -15,6 +15,8 @@ pub enum AssetAccount {
     Liquid,
     #[doc = r" Assets held by a managed custodian."]
     ManagedCustody,
+    #[doc = r" Fiat balances held in deposit accounts at a bank or other managed provider."]
+    Cash,
     #[doc = r" Claims arising from Lightning channel state."]
     ChannelClaims,
     #[doc = r" Parent for debit-normal technical clearing accounts."]
@@ -35,6 +37,7 @@ impl AssetAccount {
             | Self::Lightning
             | Self::Liquid
             | Self::ManagedCustody
+            | Self::Cash
             | Self::ChannelClaims
             | Self::AssetClearing => Some(StandardAccount::Asset(Self::Root)),
             Self::InternalTransferClearing | Self::TradeClearing | Self::ChannelCloseClearing => {
@@ -49,6 +52,8 @@ impl AssetAccount {
 pub enum LiabilityAccount {
     #[doc = r" The liability root."]
     Root,
+    #[doc = r" Balances owed on credit cards and other managed credit accounts."]
+    CreditCards,
     #[doc = r" Parent for credit-normal technical clearing accounts."]
     LiabilityClearing,
     #[doc = r" Unclassified external counterlegs that are not specifically receipts or sends."]
@@ -61,7 +66,9 @@ impl LiabilityAccount {
     pub(super) const fn parent(self) -> Option<StandardAccount> {
         match self {
             Self::Root => None,
-            Self::LiabilityClearing => Some(StandardAccount::Liability(Self::Root)),
+            Self::CreditCards | Self::LiabilityClearing => {
+                Some(StandardAccount::Liability(Self::Root))
+            }
             Self::CounterpartyClearing | Self::OverpaymentClearing => {
                 Some(StandardAccount::Liability(Self::LiabilityClearing))
             }

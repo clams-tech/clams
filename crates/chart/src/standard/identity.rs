@@ -8,7 +8,7 @@ use super::accounts::{
 impl StandardAccount {
     #[doc = r" Every account in version 1, in declaration order: the five roots, then each"]
     #[doc = r" family's remaining accounts."]
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 39] = [
         Asset(AssetAccount::Root),
         Liability(LiabilityAccount::Root),
         Equity(EquityAccount::Root),
@@ -18,11 +18,13 @@ impl StandardAccount {
         Asset(AssetAccount::Lightning),
         Asset(AssetAccount::Liquid),
         Asset(AssetAccount::ManagedCustody),
+        Asset(AssetAccount::Cash),
         Asset(AssetAccount::ChannelClaims),
         Asset(AssetAccount::AssetClearing),
         Asset(AssetAccount::InternalTransferClearing),
         Asset(AssetAccount::TradeClearing),
         Asset(AssetAccount::ChannelCloseClearing),
+        Liability(LiabilityAccount::CreditCards),
         Liability(LiabilityAccount::LiabilityClearing),
         Liability(LiabilityAccount::CounterpartyClearing),
         Liability(LiabilityAccount::OverpaymentClearing),
@@ -93,6 +95,7 @@ impl AssetAccount {
             Self::Lightning => ("assets.lightning", "Lightning"),
             Self::Liquid => ("assets.liquid", "Liquid"),
             Self::ManagedCustody => ("assets.managed_custody", "Managed Custody"),
+            Self::Cash => ("assets.cash", "Cash"),
             Self::ChannelClaims => ("assets.channel_claims", "Channel Claims"),
             Self::AssetClearing => ("assets.clearing", "Asset Clearing"),
             Self::InternalTransferClearing => (
@@ -113,6 +116,7 @@ impl AssetAccount {
             Self::Lightning => 0x0189_0be1_0000_7000_8000_0000_0000_0102,
             Self::Liquid => 0x0189_0be1_0000_7000_8000_0000_0000_0103,
             Self::ManagedCustody => 0x0189_0be1_0000_7000_8000_0000_0000_0104,
+            Self::Cash => 0x0189_0be1_0000_7000_8000_0000_0000_0106,
             Self::ChannelClaims => 0x0189_0be1_0000_7000_8000_0000_0000_0105,
             Self::AssetClearing => 0x0189_0be1_0000_7000_8000_0000_0000_0110,
             Self::InternalTransferClearing => 0x0189_0be1_0000_7000_8000_0000_0000_0112,
@@ -126,6 +130,7 @@ impl LiabilityAccount {
     const fn names(self) -> (&'static str, &'static str) {
         match self {
             Self::Root => ("liabilities", "Liabilities"),
+            Self::CreditCards => ("liabilities.credit_cards", "Credit Cards"),
             Self::LiabilityClearing => ("liabilities.clearing", "Liability Clearing"),
             Self::CounterpartyClearing => {
                 ("liabilities.clearing.counterparty", "Counterparty Clearing")
@@ -139,6 +144,7 @@ impl LiabilityAccount {
     const fn id_number(self) -> u128 {
         match self {
             Self::Root => 0x0189_0be1_0000_7000_8000_0000_0000_0002,
+            Self::CreditCards => 0x0189_0be1_0000_7000_8000_0000_0000_0124,
             Self::LiabilityClearing => 0x0189_0be1_0000_7000_8000_0000_0000_0120,
             Self::CounterpartyClearing => 0x0189_0be1_0000_7000_8000_0000_0000_0122,
             Self::OverpaymentClearing => 0x0189_0be1_0000_7000_8000_0000_0000_0123,

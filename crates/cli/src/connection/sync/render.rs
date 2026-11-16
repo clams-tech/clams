@@ -1,8 +1,8 @@
 #![doc = r" Rendering of sync summaries and failures."]
 
 use clams_engine::connections::{
-    ConnectionSyncDisposition, ConnectionSyncError, ConnectionSyncRow, ConnectionSyncStatus,
-    ConnectionSyncSummary, SyncRequestReason, SyncStop,
+    ConnectionSyncDisposition, ConnectionSyncError, ConnectionSyncFamilyDetail, ConnectionSyncRow,
+    ConnectionSyncStatus, ConnectionSyncSummary, SyncRequestReason, SyncStop,
 };
 use clams_ledger::ConnectionId;
 use serde_json::{Map, Value, json};
@@ -90,6 +90,7 @@ fn row_outcome(row: &ConnectionSyncRow, source_label: Option<&str>) -> String {
             row.connection_id
         ),
         ConnectionSyncStatus::Failed => match row.error_code {
+            Some(_) if let Some(failure) = plugin_failure(row) => format!("failed: {failure}"),
             Some(error) => {
                 let message = source_label.map_or_else(
                     || error.to_string(),
@@ -103,6 +104,16 @@ fn row_outcome(row: &ConnectionSyncRow, source_label: Option<&str>) -> String {
             None => "failed".to_owned(),
         },
     }
+}
+
+#[doc = r" The redacted failure text a plugin connection's row carries, naming the plugin or the"]
+#[doc = r" authorization the connection needs."]
+fn plugin_failure(row: &ConnectionSyncRow) -> Option<&str> {
+    let Some(ConnectionSyncFamilyDetail::Plugin { failure, .. }) = row.family_detail.as_ref()
+    else {
+        return None;
+    };
+    failure.as_deref()
 }
 
 pub(super) fn setup_error(error_code: &'static str, cancelled: bool) -> CliResult<Output> {

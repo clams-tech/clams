@@ -70,6 +70,9 @@ pub enum ConnectionSettings {
     BitcoinXpub(BitcoinXpubConnectionConfiguration),
     #[doc = r" Public Bitcoin descriptor wallet discovery."]
     BitcoinDescriptor(BitcoinDescriptorConnectionConfiguration),
+    #[doc = r" A plugin connection whose account-server refresh handle is stored as connection material;"]
+    #[doc = r" its plugin is the connection's own `plugin_id`."]
+    Plugin,
 }
 
 impl ConnectionSettings {
@@ -83,6 +86,7 @@ impl ConnectionSettings {
             Self::BitcoinAddress(configuration) => configuration.validate()?,
             Self::BitcoinXpub(configuration) => configuration.validate()?,
             Self::BitcoinDescriptor(configuration) => configuration.validate()?,
+            Self::Plugin => {}
         }
         let maximum = u64::try_from(MAX_CONNECTION_SETTINGS_BYTES).map_err(
             StorageError::invalid_because("connection settings byte bound is not representable"),
@@ -112,6 +116,7 @@ impl fmt::Debug for ConnectionSettings {
             Self::BitcoinAddress(_) => formatter.write_str("BitcoinAddress(<redacted>)"),
             Self::BitcoinXpub(_) => formatter.write_str("BitcoinXpub(<redacted>)"),
             Self::BitcoinDescriptor(_) => formatter.write_str("BitcoinDescriptor(<redacted>)"),
+            Self::Plugin => formatter.write_str("Plugin"),
         }
     }
 }

@@ -1,8 +1,9 @@
-#![doc = "The wall-time deadline, cancellation token and selected source of one connection-sync invocation."]
+#![doc = "The wall-time deadline, cancellation token, selected source and loaded plugins of one connection-sync invocation."]
 
 use std::time::Instant;
 
 use crate::CancellationToken;
+use crate::plugins::InstalledPlugins;
 use clams_ledger::ConnectionId;
 use serde::Serialize;
 use thiserror::Error;
@@ -47,11 +48,13 @@ pub enum SyncAdmissionError {
     },
 }
 
-#[doc = "One invocation's absolute deadline, cancellation token and currently selected source."]
+#[doc = "One invocation's absolute deadline, cancellation token, currently selected source and the"]
+#[doc = "installed plugins its plugin connections sync through, each compiled at most once per invocation."]
 pub struct SyncExecution<'a> {
     deadline: Instant,
     cancellation: &'a CancellationToken,
     current_source: Option<ConnectionId>,
+    plugins: Option<InstalledPlugins>,
 }
 
 impl<'a> SyncExecution<'a> {
@@ -62,7 +65,21 @@ impl<'a> SyncExecution<'a> {
             deadline,
             cancellation,
             current_source: None,
+            plugins: None,
         }
+    }
+
+    #[doc = "Lets this invocation sync plugin connections through the plugins `plugins` holds. Without it a"]
+    #[doc = "plugin connection fails as not installed."]
+    #[must_use]
+    pub fn with_plugins(mut self, plugins: InstalledPlugins) -> Self {
+        self.plugins = Some(plugins);
+        self
+    }
+
+    #[doc = "The installed plugins of this invocation, shared by every plugin connection it syncs."]
+    pub(crate) const fn plugins_mut(&mut self) -> Option<&mut InstalledPlugins> {
+        self.plugins.as_mut()
     }
 
     #[doc = "Returns the absolute deadline shared by every source."]

@@ -22,6 +22,7 @@ pub use composition::{
     AccountReferenceError, MissingStandardAccountError, StandardAccountDefinitionError,
     StandardRuleConnections, StandardRulesError, build_standard_bitcoin_rules,
     build_standard_channel_rules, build_standard_lightning_rules, build_standard_liquid_rules,
-    build_standard_managed_trade_rules, build_standard_rules, validate_account_references,
+    build_standard_managed_balance_rules, build_standard_managed_trade_rules, build_standard_rules,
+    validate_account_references,
 };
 pub use prepared::Disposition;

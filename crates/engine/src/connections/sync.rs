@@ -7,6 +7,7 @@ mod material;
 mod model;
 mod native;
 mod onchain;
+mod plugin;
 mod prepare;
 mod run;
 
@@ -103,7 +104,8 @@ fn check_proxy(
             prepare::PreparedFamily::Liquid(liquid) => Some(liquid.source.settings.target()),
             prepare::PreparedFamily::ImportRequired
             | prepare::PreparedFamily::Unconfigured
-            | prepare::PreparedFamily::Lightning(_) => None,
+            | prepare::PreparedFamily::Lightning(_)
+            | prepare::PreparedFamily::Plugin(_) => None,
         };
         let native = match &source.native {
             native::PreparedNative::Provider(provider) => Some(provider.source.settings.target()),

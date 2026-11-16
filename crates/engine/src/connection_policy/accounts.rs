@@ -57,11 +57,11 @@ pub(super) fn validate(
     Ok(())
 }
 
-fn rule(activity: ActivityKind, connection: ConnectionId, mapping: AccountMapping) -> AccountRule {
+fn rule(activity: ActivityKind, connection: ConnectionId, mapping: &AccountMapping) -> AccountRule {
     AccountRule {
         activity,
         wallet: Some(connection),
-        mapping,
+        mapping: *mapping,
     }
 }
 
@@ -93,51 +93,51 @@ pub(crate) fn user_rules<'a>(
             rules.push(rule(
                 ActivityKind::Bitcoin(BitcoinActivityKind::Receive),
                 connection,
-                counterparty(receipts),
+                &counterparty(receipts),
             ));
             rules.push(rule(
                 ActivityKind::Lightning(LightningActivityKind::Receive),
                 connection,
-                counterparty(receipts),
+                &counterparty(receipts),
             ));
             rules.push(rule(
                 ActivityKind::Liquid(LiquidActivityKind::Receive),
                 connection,
-                counterparty(receipts),
+                &counterparty(receipts),
             ));
             rules.push(rule(
                 ActivityKind::Managed(ManagedActivityKind::Receive),
                 connection,
-                counterparty(receipts),
+                &counterparty(receipts),
             ));
         }
         if sends.is_some() {
             rules.push(rule(
                 ActivityKind::Bitcoin(BitcoinActivityKind::Send),
                 connection,
-                counterparty(sends),
+                &counterparty(sends),
             ));
             rules.push(rule(
                 ActivityKind::Lightning(LightningActivityKind::Send),
                 connection,
-                counterparty(sends),
+                &counterparty(sends),
             ));
             rules.push(rule(
                 ActivityKind::Liquid(LiquidActivityKind::Send),
                 connection,
-                counterparty(sends),
+                &counterparty(sends),
             ));
             rules.push(rule(
                 ActivityKind::Managed(ManagedActivityKind::Send),
                 connection,
-                counterparty(sends),
+                &counterparty(sends),
             ));
         }
         if receipts.is_some() || sends.is_some() {
             rules.push(rule(
                 ActivityKind::Channel(ChannelActivityKind::Push),
                 connection,
-                AccountMapping {
+                &AccountMapping {
                     counterparty_account: sends,
                     received_push_account: receipts,
                     ..AccountMapping::default()

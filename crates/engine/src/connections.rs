@@ -80,7 +80,8 @@ use crate::{Engine, EngineRead};
 use clams_ledger::ConnectionId;
 use clams_ledger::{Generation, Revision};
 use clams_storage_sqlite::api::catalogue::{
-    ConnectionConfiguration, ConnectionConfigurationRecord, MAX_CONNECTION_LABEL_BYTES,
+    ConnectionConfiguration, ConnectionConfigurationRecord, ConnectionSettings,
+    MAX_CONNECTION_LABEL_BYTES,
 };
 use clams_storage_sqlite::api::{
     ConnectionCursor, ConnectionKind, ConnectionRecord, ConnectionState, Page, PageLimit,
@@ -135,6 +136,33 @@ impl Engine {
         &mut self,
         request: &RegisterConnectionRequest,
     ) -> Result<Revision, ConnectionRegistrationError> {
+        let prepared = self.registration(request)?;
+        Ok(self.create_connection(&prepared)?)
+    }
+
+    #[doc = r" Registers a plugin connection that syncs through the installed connector `plugin`,"]
+    #[doc = r" as [`Self::register_connection`] registers other kinds. The plugin need not be installed"]
+    #[doc = r" yet; sync names it when it is missing, and asks for authorization until a credential is saved."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns the errors of [`Self::register_connection`], and invalid input when `request`"]
+    #[doc = r" is not of the plugin kind."]
+    pub fn register_plugin_connection(
+        &mut self,
+        request: &RegisterConnectionRequest,
+        plugin: &clams_journal::plugin::PluginId,
+    ) -> Result<Revision, ConnectionRegistrationError> {
+        let mut prepared = self.registration(request)?;
+        if let Some(configuration) = prepared.configuration.as_mut() {
+            configuration.settings = Some(ConnectionSettings::Plugin);
+        }
+        Ok(self.store.create_plugin_connection(&prepared, plugin)?)
+    }
+
+    fn registration(
+        &self,
+        request: &RegisterConnectionRequest,
+    ) -> Result<PreparedConnection, ConnectionRegistrationError> {
         if request.label.len() > MAX_CONNECTION_LABEL_BYTES {
             return Err(StorageError::LimitExceeded {
                 resource: "connection label bytes",
@@ -163,7 +191,7 @@ impl Engine {
                 settings: None,
             }),
         };
-        Ok(self.create_connection(&prepared)?)
+        Ok(prepared)
     }
 }
 
@@ -238,4 +266,11 @@ mod nwc;
 pub use nwc::{
     ConfigureNwcConnectionRequest, NwcConnectionError, NwcHistoryCoverage, NwcSyncSession,
     NwcSyncStatus, PreparedNwcSyncAccess, derive_nwc_client_pubkey,
+};
+
+pub(crate) mod plugin;
+pub use plugin::{
+    AUTHORIZATION_POLL_INTERVAL, MAX_ACCOUNT_KEY_BYTES, MAX_PLUGIN_SECRET_BYTES,
+    PendingAuthorization, PluginAuthorizationError, PluginConnectionError, PluginSyncStats,
+    Revocation,
 };

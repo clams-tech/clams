@@ -15,6 +15,7 @@ mod interrupt;
 mod journals;
 mod limits;
 mod onchain;
+mod plugin;
 mod presentation;
 mod rates;
 mod report;
@@ -34,7 +35,7 @@ use std::{
     },
 };
 
-use args::{Cli, Command};
+use args::{BookCommand, Cli, Command};
 
 const EXIT_CANCELLED: u8 = 130;
 const EXIT_DIAGNOSTIC_LOST: u8 = 74;
@@ -146,14 +147,21 @@ fn dispatch_command(
         }
         Command::Journals(options) => run_output(journals::run(options.command), json),
         Command::Onchain(options) => run_output(onchain::run(options.command), json),
+        Command::Plugin(options) => run_output(plugin::run(options.command), json),
         Command::Report(options) => rendered(report::run(options.command, json, cancellation)),
         Command::Rates(options) => run_output(rates::run(options.command), json),
-        Command::Asset(options) => run_output(asset::run(options), json),
-        Command::Chart(options) => run_output(chart::run(options.command), json),
-        Command::Event(options) => run_output(event::run(options.command), json),
-        Command::Tag(options) => run_output(tag::run(options.command), json),
-        Command::Backup(options) => run_output(storage::backup(options), json),
-        Command::Restore(options) => run_output(storage::restore(options), json),
+        Command::Book(command) => run_output(book_command(command), json),
+    }
+}
+
+fn book_command(command: BookCommand) -> storage::CliResult<storage::Output> {
+    match command {
+        BookCommand::Asset(options) => asset::run(options),
+        BookCommand::Chart(options) => chart::run(options.command),
+        BookCommand::Event(options) => event::run(options.command),
+        BookCommand::Tag(options) => tag::run(options.command),
+        BookCommand::Backup(options) => storage::backup(options),
+        BookCommand::Restore(options) => storage::restore(options),
     }
 }
 

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::api::ConnectionState;
 
-const ARCHIVE_TABLES: [&str; 16] = [
+const ARCHIVE_TABLES: [&str; 17] = [
     "connection_material",
     "connection_transactions",
     "watched_scripts",
@@ -24,6 +24,7 @@ const ARCHIVE_TABLES: [&str; 16] = [
     "nwc_transactions",
     "phoenixd_payments",
     "liquid_watched_scripts",
+    "plugin_records",
 ];
 
 impl SqliteStorage {

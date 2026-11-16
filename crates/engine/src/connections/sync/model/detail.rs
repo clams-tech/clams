@@ -1,6 +1,7 @@
 #![doc = "Closed typed family detail of a connection sync row."]
 
-use crate::connections::{NativeSyncProgress, NwcSyncStatus, PhoenixdSyncStatus};
+use crate::connections::{NativeSyncProgress, NwcSyncStatus, PhoenixdSyncStatus, PluginSyncStats};
+use clams_journal::plugin::PluginId;
 
 #[doc = "Closed typed state used by legacy family adapters and omitted from generic JSON.\n"]
 pub enum ConnectionSyncFamilyDetail {
@@ -39,4 +40,28 @@ pub enum ConnectionSyncFamilyDetail {
         #[doc = "Last actual Phoenixd operation result, when one was returned.\n"]
         progress: Option<NativeSyncProgress>,
     },
+    #[doc = "Result of one plugin connection's sync through its installed plugin.\n"]
+    Plugin {
+        #[doc = "The plugin the connection syncs through.\n"]
+        plugin: PluginId,
+        #[doc = "What the sync re-mapped and committed, up to where it stopped.\n"]
+        stats: PluginSyncStats,
+        #[doc = "Why the sync failed, naming the plugin, with the connection's credential removed.\n"]
+        failure: Option<String>,
+    },
+}
+
+impl ConnectionSyncFamilyDetail {
+    #[doc = "The family's own failure text, when its sync failed with one.\n"]
+    #[must_use]
+    pub fn failure(&self) -> Option<&str> {
+        match self {
+            Self::Plugin { failure, .. } => failure.as_deref(),
+            Self::Archive { .. }
+            | Self::CoreLnArchive { .. }
+            | Self::LndArchive { .. }
+            | Self::Nwc { .. }
+            | Self::Phoenixd { .. } => None,
+        }
+    }
 }

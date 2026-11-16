@@ -3,6 +3,7 @@
 mod any_endpoint;
 mod endpoint;
 mod lightning;
+pub mod managed_balance;
 mod movement;
 pub use any_endpoint::TransferEndpoint;
 pub use lightning::{

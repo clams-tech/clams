@@ -26,6 +26,8 @@ impl SyncTimeout {
                     "--timeout-seconds exceeds the representable invocation deadline",
                 )
             })?;
-        Ok(SyncExecution::new(deadline, cancellation))
+        Ok(SyncExecution::new(deadline, cancellation).with_plugins(
+            clams_engine::plugins::InstalledPlugins::new(crate::args::plugins_dir()),
+        ))
     }
 }

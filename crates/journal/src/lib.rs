@@ -20,6 +20,7 @@ pub mod lightning_policy;
 pub mod liquid;
 pub mod managed;
 pub mod movement;
+pub mod plugin;
 pub mod rules;
 pub mod statement;
 pub mod trade;
@@ -27,7 +28,8 @@ pub mod transfer;
 
 pub use activity::{
     AccountRole, ActivityKind, ActivityKindError, BitcoinActivityKind, ChannelActivityKind,
-    JournalPlan, LightningActivityKind, LiquidActivityKind, ManagedActivityKind, PostingIntent,
+    JournalPlan, LightningActivityKind, LiquidActivityKind, ManagedActivityKind, ManagedHolding,
+    PostingIntent,
 };
 pub(crate) use envelope::PlanEventKind;
 pub use envelope::{

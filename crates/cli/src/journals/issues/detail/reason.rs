@@ -40,6 +40,11 @@ pub(in crate::journals::issues) fn summary(detail: &IssueDetail, source: Option<
             format!("Node wallet requires review: {}", review.code)
         }
         IssueDetail::Bitcoin(outcome) => bitcoin(outcome),
+        IssueDetail::ManagedBalance(review) => format!(
+            "Activity {}: {}",
+            review.provider_id,
+            review.reasons.join("; ")
+        ),
     }
 }
 

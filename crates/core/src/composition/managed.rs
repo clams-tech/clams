@@ -1,9 +1,11 @@
-#![doc = "Standard rule set for managed trading wallets."]
+#![doc = "Standard rule sets for managed trading wallets and for managed providers' deposit and credit accounts."]
 use clams_chart::{
-    AssetAccount, ChartOfAccounts, ExpenseAccount, IncomeAccount, StandardAccount,
-    validate_standard_accounts,
+    AssetAccount, ChartOfAccounts, ExpenseAccount, IncomeAccount, LiabilityAccount,
+    StandardAccount, validate_standard_accounts,
 };
-use clams_journal::rules::{ManagedDefaults, RuleConfig, TradeDefaults, WalletAccounts};
+use clams_journal::rules::{
+    ManagedAccountDefaults, ManagedDefaults, RuleConfig, TradeDefaults, WalletAccounts,
+};
 use clams_ledger::ConnectionId;
 
 use super::validation::validate_config_references;
@@ -44,6 +46,60 @@ pub fn build_standard_managed_trade_rules(
     wallets: &[ConnectionId],
 ) -> Result<RuleConfig, StandardRulesError> {
     validate_wallet_count(wallets.len())?;
+    let managed = managed_rules(wallets)?;
+    let trade = RuleConfig::trade_defaults(TradeDefaults {
+        trade_clearing: StandardAccount::Asset(AssetAccount::TradeClearing).id(),
+        fee: StandardAccount::Expense(ExpenseAccount::TradeFees).id(),
+    })?;
+    let rules = RuleConfig::combine(&[managed, trade])?;
+
+    validate_standard_accounts(chart, &STANDARD_MANAGED_ACCOUNTS)?;
+    validate_config_references(chart, &rules)?;
+    Ok(rules)
+}
+
+const STANDARD_MANAGED_BALANCE_ACCOUNTS: [StandardAccount; 9] = [
+    StandardAccount::Asset(AssetAccount::ManagedCustody),
+    StandardAccount::Asset(AssetAccount::Cash),
+    StandardAccount::Liability(LiabilityAccount::CreditCards),
+    StandardAccount::Income(IncomeAccount::UncategorizedIncome),
+    StandardAccount::Income(IncomeAccount::MiningIncome),
+    StandardAccount::Income(IncomeAccount::InterestIncome),
+    StandardAccount::Expense(ExpenseAccount::UncategorizedExpense),
+    StandardAccount::Asset(AssetAccount::InternalTransferClearing),
+    StandardAccount::Expense(ExpenseAccount::ManagedFees),
+];
+
+#[doc = r" Builds complete standard rules for the deposit and credit accounts managed providers report."]
+#[doc = r""]
+#[doc = r" Deposit accounts post to `assets.cash` and credit accounts to `liabilities.credit_cards`,"]
+#[doc = r" each account staying an instrument on the posting. Income, expenses, interest, fees and"]
+#[doc = r" transfer clearing use the managed-custody defaults of"]
+#[doc = r" [`build_standard_managed_trade_rules`], which the connection policy can replace."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r""]
+#[doc = r" Returns [`StandardRulesError`] for excessive or duplicate connections, invalid generated"]
+#[doc = r" rules, missing or redefined standard accounts, or an account reference outside `chart`."]
+pub fn build_standard_managed_balance_rules(
+    chart: &ChartOfAccounts,
+    wallets: &[ConnectionId],
+) -> Result<RuleConfig, StandardRulesError> {
+    validate_wallet_count(wallets.len())?;
+    let accounts = RuleConfig::managed_account_defaults(
+        ManagedAccountDefaults {
+            deposit: StandardAccount::Asset(AssetAccount::Cash).id(),
+            credit: StandardAccount::Liability(LiabilityAccount::CreditCards).id(),
+        },
+        wallets,
+    )?;
+    let rules = RuleConfig::combine(&[managed_rules(wallets)?, accounts])?;
+    validate_standard_accounts(chart, &STANDARD_MANAGED_BALANCE_ACCOUNTS)?;
+    validate_config_references(chart, &rules)?;
+    Ok(rules)
+}
+
+fn managed_rules(wallets: &[ConnectionId]) -> Result<RuleConfig, StandardRulesError> {
     let wallet_accounts = wallets
         .iter()
         .copied()
@@ -67,13 +123,5 @@ pub fn build_standard_managed_trade_rules(
         },
         &wallet_accounts,
     )?;
-    let trade = RuleConfig::trade_defaults(TradeDefaults {
-        trade_clearing: StandardAccount::Asset(AssetAccount::TradeClearing).id(),
-        fee: StandardAccount::Expense(ExpenseAccount::TradeFees).id(),
-    })?;
-    let rules = RuleConfig::combine(&[managed, trade])?;
-
-    validate_standard_accounts(chart, &STANDARD_MANAGED_ACCOUNTS)?;
-    validate_config_references(chart, &rules)?;
-    Ok(rules)
+    Ok(managed)
 }

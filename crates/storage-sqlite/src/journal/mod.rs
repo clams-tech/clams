@@ -14,7 +14,9 @@ pub(crate) use unit::{
     bitcoin_issue_unit, issue_unit_is_dirty, lightning_issue_key, onchain_network,
     record_unit_of_observation, unit_of_journal,
 };
-pub use unit::{lightning_partition, movement_units};
+pub use unit::{
+    lightning_partition, managed_balance_link_key, managed_balance_unit, movement_units,
+};
 
 #[doc = "Unit kind of the journal planned from one statement event; its unit key is the event identity."]
 pub const UNIT_KIND_STATEMENT_EVENT: i64 = 1;
@@ -26,6 +28,10 @@ pub const UNIT_KIND_LIGHTNING_RECORD: i64 = 3;
 pub const UNIT_KIND_LIQUID_TRANSACTION: i64 = 4;
 #[doc = "Unit kind of one on-chain transaction on one network; its issues are keyed `network:txid` and its journals by the displayed txid."]
 pub const UNIT_KIND_BITCOIN_TX: i64 = 5;
+#[doc = "Unit kind of the journals and issues of managed-balance activities; its unit key is the transfer link key"]
+#[doc = "every side of a transfer shares, or else the one activity's connection and provider id."]
+#[doc = "See [`managed_balance_unit`]."]
+pub const UNIT_KIND_MANAGED_BALANCE: i64 = 6;
 #[doc = "Issue code of a statement event that needs review."]
 pub const ISSUE_CODE_STATEMENT_REVIEW: i64 = 1;
 #[doc = "Issue code of a Lightning record that needs no journal."]
@@ -44,6 +50,8 @@ pub const ISSUE_CODE_LIQUID_NEEDS_REVIEW: i64 = 8;
 pub const ISSUE_CODE_BITCOIN_NEEDS_REVIEW: i64 = 9;
 #[doc = "Issue code of on-chain facts that could not be prepared or journalized."]
 pub const ISSUE_CODE_BITCOIN_FAILED: i64 = 10;
+#[doc = "Issue code of a managed-balance activity with an accounting unknown, such as an unclassified leg or an unmatched transfer."]
+pub const ISSUE_CODE_MANAGED_BALANCE_REVIEW: i64 = 11;
 
 #[doc = "Whether `id` is the key of an issue in the issues table: a numeric issue code, a numeric unit kind, then the unit."]
 #[must_use]

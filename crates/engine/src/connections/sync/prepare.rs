@@ -31,6 +31,7 @@ pub(super) enum PreparedFamily {
     Archive(Box<super::onchain::archive::PreparedArchive>),
     Liquid(Box<super::onchain::liquid::PreparedLiquid>),
     Lightning(Box<super::lightning::PreparedLightning>),
+    Plugin(Box<super::plugin::PreparedPlugin>),
 }
 
 pub(super) use source_drive::SourceDrive;
@@ -137,6 +138,9 @@ fn prepare_family(
         ConnectionKind::Phoenix | ConnectionKind::Custom | ConnectionKind::River => {
             PreparedFamily::ImportRequired
         }
+        ConnectionKind::Plugin => PreparedFamily::Plugin(Box::new(super::plugin::prepare(
+            engine, descriptor, request,
+        )?)),
     };
     Ok(family)
 }
@@ -166,6 +170,9 @@ fn recheck_source(
         PreparedFamily::Archive(value) => super::onchain::archive::recheck(engine, value)?,
         PreparedFamily::Liquid(value) => super::onchain::liquid::recheck(engine, value)?,
         PreparedFamily::Lightning(value) => super::lightning::recheck(engine, value)?,
+        PreparedFamily::Plugin(value) => {
+            super::plugin::recheck(engine, current.connection.id, value)?;
+        }
     }
     super::native::recheck(engine, current.connection.id, &source.native)
 }

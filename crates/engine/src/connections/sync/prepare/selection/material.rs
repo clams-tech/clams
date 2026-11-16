@@ -80,7 +80,8 @@ pub(in super::super) fn validate_material_reference(
         | ConnectionKind::LiquidDescriptor
         | ConnectionKind::Phoenix
         | ConnectionKind::Custom
-        | ConnectionKind::River => no_materials(reference),
+        | ConnectionKind::River
+        | ConnectionKind::Plugin => no_materials(reference),
     };
     if valid {
         Ok(occurrences)
@@ -145,6 +146,7 @@ pub(in super::super) fn ca_role(descriptor: &ConnectionDescriptor) -> Option<Run
         ConnectionSettings::BitcoinAddress(_)
         | ConnectionSettings::BitcoinXpub(_)
         | ConnectionSettings::BitcoinDescriptor(_)
-        | ConnectionSettings::LiquidDescriptor(_) => None,
+        | ConnectionSettings::LiquidDescriptor(_)
+        | ConnectionSettings::Plugin => None,
     }
 }

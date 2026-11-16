@@ -104,7 +104,7 @@ impl ActivityKind {
             AccountRole::ReceivedPush => self.supports_received_push(),
             AccountRole::WalletAsset
             | AccountRole::LightningAsset
-            | AccountRole::ManagedAsset
+            | AccountRole::Managed(_)
             | AccountRole::LiquidAsset
             | AccountRole::ChannelCloseClearing
             | AccountRole::ChannelClaim
@@ -147,6 +147,27 @@ impl FromStr for ActivityKind {
             })
     }
 }
+#[doc = r" What a managed provider holds for the owner, each with its own account role."]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ManagedHolding {
+    #[doc = r" Assets a custodian holds, such as an exchange or custodial wallet balance."]
+    Custody,
+    #[doc = r" One deposit account, such as a bank checking or savings account."]
+    Deposit,
+    #[doc = r" One credit account, such as a credit card, whose balance the owner owes."]
+    Credit,
+}
+
+impl ManagedHolding {
+    const fn role_label(self) -> &'static str {
+        match self {
+            Self::Custody => "managed_asset",
+            Self::Deposit => "managed_deposit",
+            Self::Credit => "managed_credit",
+        }
+    }
+}
+
 #[doc = r" The account assignment needed by a posting, independent of its chosen account."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AccountRole {
@@ -154,8 +175,8 @@ pub enum AccountRole {
     WalletAsset,
     #[doc = r" A wallet's Lightning channel asset movement."]
     LightningAsset,
-    #[doc = r" A managed custodian balance movement."]
-    ManagedAsset,
+    #[doc = r" A balance movement at a managed provider: custody, a deposit account or a credit account."]
+    Managed(ManagedHolding),
     #[doc = r" A Liquid wallet asset movement."]
     LiquidAsset,
     #[doc = r" An unsettled on-chain claim originating from a Lightning channel."]
@@ -188,7 +209,7 @@ impl AccountRole {
         match self {
             Self::WalletAsset => "wallet_asset",
             Self::LightningAsset => "lightning_asset",
-            Self::ManagedAsset => "managed_asset",
+            Self::Managed(holding) => holding.role_label(),
             Self::LiquidAsset => "liquid_asset",
             Self::ChannelClaim => "channel_claim",
             Self::ChannelCloseClearing => "channel_close_clearing",

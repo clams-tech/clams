@@ -37,6 +37,8 @@ pub enum JournalIssueKind {
     LiquidAccountReview,
     #[doc = r" A Liquid unit needs review."]
     LiquidNeedsReview,
+    #[doc = r" A managed-balance activity has an accounting unknown."]
+    ManagedBalanceReview,
     #[doc = r" A source unit failed to journalize."]
     Failed,
 }
@@ -52,6 +54,7 @@ impl JournalIssueKind {
             Self::LiquidNeedsEvidence => "liquid_needs_evidence",
             Self::LiquidAccountReview => "liquid_account_review",
             Self::LiquidNeedsReview => "liquid_needs_review",
+            Self::ManagedBalanceReview => "managed_balance_review",
             Self::Failed => "failed",
         }
     }

@@ -10,6 +10,8 @@ use crate::{ApiRoot, Error, Limits, Tls, bounded_deadline, ensure_unexpired, rem
 pub struct Reply {
     #[doc = r" HTTP status, including non-success statuses."]
     pub status: u16,
+    #[doc = r" Response headers as received."]
+    pub headers: reqwest::header::HeaderMap,
     #[doc = r" Exact bounded response body."]
     pub body: Vec<u8>,
 }
@@ -153,6 +155,7 @@ impl Fetcher {
         max_bytes: usize,
     ) -> Result<Reply, Error> {
         let status = response.status().as_u16();
+        let headers = response.headers().clone();
         let bound = u64::try_from(max_bytes).map_err(Error::BoundConversion)?;
         if response
             .content_length()
@@ -169,7 +172,11 @@ impl Fetcher {
         if body.len() > max_bytes {
             return Err(Error::ResponseTooLarge);
         }
-        Ok(Reply { status, body })
+        Ok(Reply {
+            status,
+            headers,
+            body,
+        })
     }
 
     #[doc = r" The cached client, built on first use; a call that finds another building it waits for it."]

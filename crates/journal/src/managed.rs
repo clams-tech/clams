@@ -190,7 +190,7 @@ pub fn plan_managed_event(event: &ManagedEvent) -> Result<JournalPlan, ManagedEr
             "principal:asset",
             holding,
             asset_side,
-            AccountRole::ManagedAsset,
+            AccountRole::Managed(crate::ManagedHolding::Custody),
             activity,
         )?,
         movement::intent(

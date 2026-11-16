@@ -6,7 +6,7 @@ use rusqlite::{Connection, params};
 
 use super::movements::ONCHAIN_TRANSACTION_ORIGIN;
 use crate::codec::{connection_blob, decode_connection, map_sql_error};
-use crate::journal::UNIT_KIND_STATEMENT_EVENT;
+use crate::journal::{UNIT_KIND_MANAGED_BALANCE, UNIT_KIND_STATEMENT_EVENT};
 use crate::{SqliteReadView, SqliteStorage};
 
 mod closure;
@@ -38,6 +38,8 @@ pub struct ConnectionSource {
     pub active: bool,
     #[doc = "Whether the connection is a Lightning node, whose channel facts can change any on-chain journal of its network."]
     pub node: bool,
+    #[doc = "Whether the connection is a plugin connection, whose managed-balance activities journal under their transfer's or their own unit."]
+    pub plugin: bool,
     #[doc = "The connection's `data_revision`."]
     pub data_revision: u64,
     #[doc = "The root revision of the last checkpoint that deleted an archive row of the connection."]
@@ -104,7 +106,7 @@ fn read_connection_sources(connection: &Connection) -> Result<Vec<ConnectionSour
     let mut statement = connection
         .prepare_cached(
             "SELECT c.id, c.state = 1, c.data_revision, c.removal_revision, COALESCE(p.revision, 0), COALESCE(g.revision, 0), \
-             s.connection_id IS NOT NULL, s.data_revision, s.policy_revision, s.configuration_revision, s.active, s.network, s.included, c.kind IN ('core-ln', 'lnd') \
+             s.connection_id IS NOT NULL, s.data_revision, s.policy_revision, s.configuration_revision, s.active, s.network, s.included, c.kind IN ('core-ln', 'lnd'), c.kind = 'plugin' \
              FROM connections c \
              LEFT JOIN connection_policies p ON p.connection_id = c.id \
              LEFT JOIN catalogue_connection_configurations g ON g.id = c.id AND g.deleted_at IS NULL \
@@ -134,18 +136,19 @@ fn read_connection_sources(connection: &Connection) -> Result<Vec<ConnectionSour
                 row.get::<_, u64>(4)?,
                 row.get::<_, u64>(5)?,
                 previous,
-                row.get::<_, bool>(13)?,
+                (row.get::<_, bool>(13)?, row.get::<_, bool>(14)?),
             ))
         })
         .map_err(|error| map_sql_error("reading connection sources", error))?;
     let mut sources = Vec::new();
     for row in rows {
-        let (id, active, data, removal, policy, configuration, previous, node) =
+        let (id, active, data, removal, policy, configuration, previous, (node, plugin)) =
             row.map_err(|error| map_sql_error("reading a connection source", error))?;
         sources.push(ConnectionSource {
             connection_id: decode_connection(&id)?,
             active,
             node,
+            plugin,
             data_revision: data,
             removal_revision: removal,
             policy_revision: policy,
@@ -283,6 +286,36 @@ impl SqliteStorage {
             .map_err(|error| map_sql_error("reading the journal units of a connection", error))?;
         rows.map(|row| row.map_err(|error| map_sql_error("reading a journal unit", error)))
             .collect()
+    }
+
+    #[doc = "The managed-balance units of the stored journals the connection has postings in and of the stored"]
+    #[doc = "issues it raised."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Fails on database errors."]
+    pub fn managed_balance_units_of_connection(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<Vec<Vec<u8>>, StorageError> {
+        let read_error =
+            |error| map_sql_error("reading the managed-balance units of a connection", error);
+        let mut statement = self
+            .connection
+            .prepare_cached(
+                "SELECT j.unit_key FROM postings c JOIN journals j ON j.journal_key = c.journal_key WHERE j.unit_kind = ?2 AND c.instrument_key IN (SELECT instrument_key FROM instruments WHERE connection_id = ?1) \
+                 UNION SELECT unit_key FROM issues WHERE unit_kind = ?2 AND connection_id = ?1",
+            )
+            .map_err(read_error)?;
+        let rows = statement
+            .query_map(
+                params![
+                    connection_blob(connection_id).to_vec(),
+                    UNIT_KIND_MANAGED_BALANCE
+                ],
+                |row| row.get::<_, Vec<u8>>(0),
+            )
+            .map_err(read_error)?;
+        rows.map(|row| row.map_err(read_error)).collect()
     }
 
     #[doc = "The units of the journals with a posting on `instrument`."]

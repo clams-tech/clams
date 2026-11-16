@@ -165,6 +165,14 @@ fn capture_sources(input: CaptureSourcesInput<'_>) -> Result<CapturedSources<'_>
     };
     let mut sink = |journal, unit| direct.push(journal, unit);
     let mut unit_issues = Vec::new();
+    super::managed_balance::plan(
+        engine,
+        read,
+        &scope.managed_balance(),
+        &mut sink,
+        &mut unit_issues,
+        cancellation,
+    )?;
     super::statement::plan(
         read,
         &mut sink,
@@ -205,6 +213,7 @@ pub(super) fn connection_outcome(
         clams_storage_sqlite::api::ConnectionKind::Nwc => JournalSource::Nwc,
         clams_storage_sqlite::api::ConnectionKind::LiquidDescriptor => JournalSource::Liquid,
         clams_storage_sqlite::api::ConnectionKind::Phoenixd => JournalSource::Phoenixd,
+        clams_storage_sqlite::api::ConnectionKind::Plugin => JournalSource::Plugin,
         clams_storage_sqlite::api::ConnectionKind::River
         | clams_storage_sqlite::api::ConnectionKind::Phoenix
         | clams_storage_sqlite::api::ConnectionKind::Custom => return None,

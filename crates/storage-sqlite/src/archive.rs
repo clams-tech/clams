@@ -1,4 +1,4 @@
-#![doc = r" Per-connection source archive: chain, Lightning, Liquid, NWC and Phoenixd checkpoints, cursors and records."]
+#![doc = r" Per-connection source archive: chain, Lightning, Liquid, NWC, Phoenixd and plugin checkpoints, cursors and records."]
 
 mod chain_checkpoint;
 mod chain_counts;
@@ -36,12 +36,16 @@ mod lnd_records;
 mod lnd_records_read;
 mod lnd_validation;
 mod lnd_write;
+mod managed_activity_rows;
 mod movement_sync;
 mod movements;
 mod nwc_checkpoint;
 mod nwc_read;
 mod phoenixd_checkpoint;
 mod phoenixd_read;
+mod plugin_checkpoint;
+mod plugin_read;
+mod plugin_remap;
 mod record_movements;
 mod source_cursor_read;
 mod source_network;
@@ -98,6 +102,8 @@ pub use phoenixd_checkpoint::{
     PhoenixdCursor, PhoenixdDirection, PhoenixdPayment, PhoenixdProgress, PhoenixdTraversal,
 };
 pub use phoenixd_read::MAX_PHOENIXD_PAGE_ROWS;
+pub use plugin_checkpoint::PLUGIN_STREAM;
+pub use plugin_read::{MAX_PLUGIN_PAGE_ROWS, StoredPluginRecord};
 pub use record_movements::{
     AmpInvoice, LN_CHAIN_MOVE_ORIGIN, LN_CHANNEL_MOVE_ORIGIN, LN_CHANNEL_ORIGIN, LN_FORWARD_ORIGIN,
     LN_INVOICE_ORIGIN, LN_PAYMENT_ORIGIN, NWC_TRANSACTION_ORIGIN, PHOENIXD_PAYMENT_ORIGIN,

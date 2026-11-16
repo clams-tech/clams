@@ -37,6 +37,7 @@ mod lightning_lineage;
 mod lightning_nwc;
 mod lightning_reason;
 mod liquid_reason_text;
+mod managed_balance;
 mod statement;
 pub(crate) use statement::policy_network;
 mod unit_issue;

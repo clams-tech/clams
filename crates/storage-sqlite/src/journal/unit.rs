@@ -4,8 +4,37 @@ use bitcoin::{Txid, hashes::Hash as _, hex::FromHex as _};
 use clams_ledger::{AssetId, ConnectionId};
 
 use clams_journal::artifact::DirtyUnits;
+use clams_journal::transfer::managed_balance::ManagedBalanceActivity;
 
 use super::{UNIT_KIND_BITCOIN_TX, UNIT_KIND_LIGHTNING_RECORD, UNIT_KIND_LIQUID_TRANSACTION};
+
+#[doc = "Prefix of the managed-balance unit key of every side of one transfer: the link key follows."]
+const MANAGED_LINK_PREFIX: &str = "link:";
+#[doc = "Prefix of the managed-balance unit key of one activity without a transfer link."]
+const MANAGED_ACTIVITY_PREFIX: &str = "activity:";
+
+#[doc = "The managed-balance unit key of `activity`: `link:` and its transfer link key, shared by every side of the"]
+#[doc = "transfer, or `activity:connection:provider id` for an activity without one."]
+#[must_use]
+pub fn managed_balance_unit(activity: &ManagedBalanceActivity) -> Vec<u8> {
+    match activity.clearing() {
+        Some((_, link_key)) => format!("{MANAGED_LINK_PREFIX}{link_key}").into_bytes(),
+        None => format!(
+            "{MANAGED_ACTIVITY_PREFIX}{}:{}",
+            activity.connection(),
+            activity.source_event_id()
+        )
+        .into_bytes(),
+    }
+}
+
+#[doc = "The transfer link key a managed-balance unit key names; `None` for one activity's own unit."]
+#[must_use]
+pub fn managed_balance_link_key(unit_key: &[u8]) -> Option<String> {
+    unit_key
+        .strip_prefix(MANAGED_LINK_PREFIX.as_bytes())
+        .map(|key| String::from_utf8_lossy(key).into_owned())
+}
 
 #[doc = "Unit kind of journals no rule assigns a unit; their unit key is the journal id."]
 pub(crate) const UNIT_KIND_UNASSIGNED: i64 = 0;

@@ -22,5 +22,13 @@ pub(super) fn present(detail: &IssueDetail) -> CliResult<Presented> {
             "statement_review",
             serde_json::json!({"detail_kind": "statement_review", "reason": review.reason}),
         )),
+        IssueDetail::ManagedBalance(review) => Ok(Presented::new(
+            "managed_balance_review",
+            serde_json::json!({
+                "detail_kind": "managed_balance_review",
+                "provider_id": review.provider_id,
+                "reasons": review.reasons,
+            }),
+        )),
     }
 }

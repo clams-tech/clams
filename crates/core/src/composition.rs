@@ -229,7 +229,7 @@ pub fn build_standard_rules(
 mod defaults;
 use defaults::{bitcoin_defaults, channel_defaults, lightning_defaults, validate_wallet_count};
 mod managed;
-pub use managed::build_standard_managed_trade_rules;
+pub use managed::{build_standard_managed_balance_rules, build_standard_managed_trade_rules};
 mod liquid;
 pub use liquid::build_standard_liquid_rules;
 mod validation;

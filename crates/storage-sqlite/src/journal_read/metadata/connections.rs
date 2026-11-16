@@ -54,5 +54,6 @@ pub(crate) fn connection_network(
         ConnectionSettings::BitcoinAddress(value) => value.network.to_string(),
         ConnectionSettings::BitcoinXpub(value) => value.network.to_string(),
         ConnectionSettings::BitcoinDescriptor(value) => value.network.to_string(),
+        ConnectionSettings::Plugin => return None,
     })
 }

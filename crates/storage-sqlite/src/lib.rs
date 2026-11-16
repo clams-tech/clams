@@ -53,12 +53,13 @@ pub use archive::{
     MAX_LIQUID_HEADER_BYTES, MAX_LND_PROVIDER_ID_BYTES, MAX_LND_RECORD_BYTES,
     MAX_NWC_CHECKPOINT_TRANSACTIONS, MAX_NWC_CURSOR_IDS, MAX_NWC_PAGE_ROWS, MAX_NWC_RECORD_BYTES,
     MAX_PAGE_ROWS, MAX_PHOENIXD_CHECKPOINT_PAYMENTS, MAX_PHOENIXD_PAGE_ROWS,
-    MAX_PHOENIXD_RECORD_BYTES, MAX_SCRIPT_BYTES, MovementLinkKind, MovementRef,
-    NWC_TRANSACTION_ORIGIN, NwcBackfill, NwcBackfillUpdate, NwcCheckpoint, NwcCursor, NwcDirection,
-    NwcState, NwcTransaction, ONCHAIN_TRANSACTION_ORIGIN, PHOENIXD_PAYMENT_ORIGIN, PaymentHashKeys,
-    PhoenixdCheckpoint, PhoenixdCursor, PhoenixdDirection, PhoenixdPayment, PhoenixdProgress,
-    PhoenixdTraversal, PreparedMovement, RecordKeyOverride, RecordMovementSource, ScanCompletion,
-    SourceCursor, StopReason, StoredFrontier, StoredLndRecord, StoredSource, WatchedScript,
+    MAX_PHOENIXD_RECORD_BYTES, MAX_PLUGIN_PAGE_ROWS, MAX_SCRIPT_BYTES, MovementLinkKind,
+    MovementRef, NWC_TRANSACTION_ORIGIN, NwcBackfill, NwcBackfillUpdate, NwcCheckpoint, NwcCursor,
+    NwcDirection, NwcState, NwcTransaction, ONCHAIN_TRANSACTION_ORIGIN, PHOENIXD_PAYMENT_ORIGIN,
+    PLUGIN_STREAM, PaymentHashKeys, PhoenixdCheckpoint, PhoenixdCursor, PhoenixdDirection,
+    PhoenixdPayment, PhoenixdProgress, PhoenixdTraversal, PreparedMovement, RecordKeyOverride,
+    RecordMovementSource, ScanCompletion, SourceCursor, StopReason, StoredFrontier,
+    StoredLndRecord, StoredPluginRecord, StoredSource, WatchedScript,
 };
 pub use backup::inspect_database;
 pub use connection_material::{ConnectionMaterial, ConnectionMaterialBinding};
@@ -67,9 +68,11 @@ pub use journal::{
     ISSUE_CODE_BITCOIN_FAILED, ISSUE_CODE_BITCOIN_NEEDS_REVIEW, ISSUE_CODE_LIGHTNING_FAILED,
     ISSUE_CODE_LIGHTNING_NEEDS_REVIEW, ISSUE_CODE_LIGHTNING_SKIPPED,
     ISSUE_CODE_LIQUID_ACCOUNT_REVIEW, ISSUE_CODE_LIQUID_NEEDS_EVIDENCE,
-    ISSUE_CODE_LIQUID_NEEDS_REVIEW, ISSUE_CODE_STATEMENT_REVIEW, IssueCounts, UNIT_KIND_BITCOIN_TX,
-    UNIT_KIND_LIGHTNING_HASH, UNIT_KIND_LIGHTNING_RECORD, UNIT_KIND_LIQUID_TRANSACTION,
-    UNIT_KIND_STATEMENT_EVENT, is_unit_issue_key, lightning_partition, movement_units,
+    ISSUE_CODE_LIQUID_NEEDS_REVIEW, ISSUE_CODE_MANAGED_BALANCE_REVIEW, ISSUE_CODE_STATEMENT_REVIEW,
+    IssueCounts, UNIT_KIND_BITCOIN_TX, UNIT_KIND_LIGHTNING_HASH, UNIT_KIND_LIGHTNING_RECORD,
+    UNIT_KIND_LIQUID_TRANSACTION, UNIT_KIND_MANAGED_BALANCE, UNIT_KIND_STATEMENT_EVENT,
+    is_unit_issue_key, lightning_partition, managed_balance_link_key, managed_balance_unit,
+    movement_units,
 };
 pub use journal_read::{ActivitySpan, JournalChannelFacts, LightningChannel, SqliteJournalRead};
 #[doc = r" Current root-database schema version used by the `SQLite` adapter."]

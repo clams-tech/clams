@@ -45,6 +45,10 @@ pub enum ConnectionKind {
     #[doc = r" Phoenixd node."]
     #[serde(rename = "phoenixd")]
     Phoenixd,
+    #[doc = r" A provider reached through an installed connector plugin, named by the connection's plugin id."]
+    #[doc = r" It is not in [`Self::ALL`]: plugin connections cannot be added, configured or synced yet."]
+    #[serde(rename = "plugin")]
+    Plugin,
 }
 
 impl ConnectionKind {
@@ -78,7 +82,8 @@ impl ConnectionKind {
             | Self::Descriptor
             | Self::Address
             | Self::LiquidDescriptor
-            | Self::Phoenixd => true,
+            | Self::Phoenixd
+            | Self::Plugin => true,
             Self::Phoenix | Self::Custom | Self::River => false,
         }
     }
@@ -98,6 +103,7 @@ impl ConnectionKind {
             Self::River => "river",
             Self::LiquidDescriptor => "liquid-descriptor",
             Self::Phoenixd => "phoenixd",
+            Self::Plugin => "plugin",
         }
     }
 }
@@ -118,6 +124,7 @@ impl FromStr for ConnectionKind {
             "river" => Ok(Self::River),
             "liquid-descriptor" => Ok(Self::LiquidDescriptor),
             "phoenixd" => Ok(Self::Phoenixd),
+            "plugin" => Ok(Self::Plugin),
             _ => Err(StorageError::InvalidInput(
                 "unknown connection kind".to_owned(),
             )),

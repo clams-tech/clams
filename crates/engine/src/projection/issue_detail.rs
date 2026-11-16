@@ -6,6 +6,7 @@ mod bitcoin_reason;
 mod decode_cause;
 mod decoded;
 mod liquid;
+mod managed_balance;
 mod node_wallet;
 mod statement;
 
@@ -22,11 +23,15 @@ pub(crate) use clams_core::bitcoin::processing::BitcoinGroupReview as GroupRevie
 pub use decode_cause::DecodeCause;
 pub use decoded::{IssueDetail, StatementReview, decode};
 pub use liquid::LiquidReview;
+pub use managed_balance::ManagedBalanceReview;
 pub use node_wallet::NodeReview;
 pub use statement::statement_review_reason;
 
 #[doc = r" Issue kind of a statement event that needs review; its detail is the reason text."]
 pub const STATEMENT_REVIEW_KIND: &str = "statement-review";
+
+#[doc = r" Issue kind of a managed-balance activity with accounting unknowns."]
+pub const MANAGED_BALANCE_REVIEW_KIND: &str = "managed_balance_review";
 
 #[doc = r" Encodes issue detail as sorted-key JSON, the retained issue-detail encoding."]
 pub(in crate::projection) fn encode(

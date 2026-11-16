@@ -2,7 +2,8 @@
 
 use super::{
     ConnectionSyncFamilyDetail, evidence_reason::SyncEvidenceReason,
-    provider_reason::SyncProviderReason, request_reason::SyncRequestReason,
+    plugin_failure::PluginSyncFailure, provider_reason::SyncProviderReason,
+    request_reason::SyncRequestReason,
 };
 use crate::connections::SyncStop;
 use clams_ledger::ConnectionId;
@@ -89,11 +90,11 @@ impl Serialize for ConnectionSyncRow {
     where
         S: Serializer,
     {
-        let error_detail = self.error_code.and_then(ConnectionSyncError::detail);
-        let error_reason = self
+        let error_detail = self
             .error_code
-            .and_then(ConnectionSyncError::request_reason)
-            .map(SyncRequestReason::code);
+            .and_then(ConnectionSyncError::detail)
+            .or_else(|| self.family_detail.as_ref()?.failure().map(str::to_owned));
+        let error_reason = self.error_code.and_then(ConnectionSyncError::reason_code);
         let field_count = if error_detail.is_some() { 9 } else { 8 };
         let mut row = serializer.serialize_struct("ConnectionSyncRow", field_count)?;
         row.serialize_field("connection_id", &self.connection_id.to_string())?;
@@ -149,6 +150,8 @@ pub enum ConnectionSyncError {
     StaleSource,
     #[doc = "Retained work requires runtime access that is unavailable.\n"]
     RuntimeAccessRequired,
+    #[doc = "A plugin connection has no saved credential; authorize it through its plugin first.\n"]
+    AuthorizationRequired,
     #[doc = "A provider operation failed, at the named step when the family reports one.\n"]
     ProviderFailure(Option<SyncProviderReason>),
     #[doc = "The connection's on-chain source failed a request during a chain-source fetch;\n"]
@@ -165,6 +168,8 @@ pub enum ConnectionSyncError {
         #[doc = "Maximum accepted value in the resource's unit.\n"]
         maximum: u64,
     },
+    #[doc = "The connection's plugin could not sync it; the row's detail names the plugin and why.\n"]
+    PluginFailure(PluginSyncFailure),
     #[doc = "A storage operation failed.\n"]
     Storage,
     #[doc = "An otherwise unclassified internal operation failed.\n"]
@@ -181,11 +186,13 @@ impl ConnectionSyncError {
             Self::InvalidConfiguration => "invalid_configuration",
             Self::StaleSource => "stale_source",
             Self::RuntimeAccessRequired => "runtime_access_required",
+            Self::AuthorizationRequired => "authorization_required",
             Self::ProviderFailure(_) => "provider_failure",
             Self::OnchainSourceFailure => "onchain_source_failure",
             Self::ChainChanged => "chain_changed",
             Self::InvalidEvidence(_) => "invalid_evidence",
             Self::ResourceLimit { .. } => "resource_limit",
+            Self::PluginFailure(_) => "plugin_failure",
             Self::Storage => "storage",
             Self::Internal => "internal",
         }
@@ -198,6 +205,29 @@ impl ConnectionSyncError {
             Some(reason)
         } else {
             None
+        }
+    }
+
+    #[doc = "The machine-readable reason under this error's code: the request rejection's or the plugin\n"]
+    #[doc = "failure's own code.\n"]
+    #[must_use]
+    pub const fn reason_code(self) -> Option<&'static str> {
+        match self {
+            Self::InvalidRequest(reason) => Some(reason.code()),
+            Self::PluginFailure(failure) => Some(failure.code()),
+            Self::InvalidMaterial
+            | Self::CredentialAuthority(_)
+            | Self::InvalidConfiguration
+            | Self::StaleSource
+            | Self::RuntimeAccessRequired
+            | Self::AuthorizationRequired
+            | Self::ProviderFailure(_)
+            | Self::OnchainSourceFailure
+            | Self::ChainChanged
+            | Self::InvalidEvidence(_)
+            | Self::ResourceLimit { .. }
+            | Self::Storage
+            | Self::Internal => None,
         }
     }
 
@@ -222,10 +252,12 @@ impl ConnectionSyncError {
             | Self::InvalidConfiguration
             | Self::StaleSource
             | Self::RuntimeAccessRequired
+            | Self::AuthorizationRequired
             | Self::OnchainSourceFailure
             | Self::ChainChanged
             | Self::InvalidEvidence(_)
             | Self::ResourceLimit { .. }
+            | Self::PluginFailure(_)
             | Self::Storage
             | Self::Internal => None,
         }
@@ -239,6 +271,9 @@ impl ConnectionSyncError {
             Self::RuntimeAccessRequired => Some(
                 "connection sync has no usable credentials; supply the connection's credential files for its first sync, or configure an NWC connection again with --pairing-file",
             ),
+            Self::AuthorizationRequired => Some(
+                "plugin connection is not authorized; run clams-cli connection authorize for it",
+            ),
             Self::ProviderFailure(_) => Some("connection sync provider operation failed"),
             Self::OnchainSourceFailure => Some("connection sync on-chain source request failed"),
             Self::ChainChanged => Some(
@@ -249,7 +284,8 @@ impl ConnectionSyncError {
             Self::InvalidRequest(_)
             | Self::CredentialAuthority(_)
             | Self::InvalidEvidence(_)
-            | Self::ResourceLimit { .. } => None,
+            | Self::ResourceLimit { .. }
+            | Self::PluginFailure(_) => None,
         }
     }
 }
@@ -286,6 +322,7 @@ impl ConnectionSyncError {
             Self::InvalidEvidence(reason) => {
                 write!(formatter, "connection sync evidence is invalid: {reason}")
             }
+            Self::PluginFailure(failure) => write!(formatter, "connection sync failed: {failure}"),
             Self::ResourceLimit { resource, maximum } => {
                 write!(
                     formatter,
@@ -296,6 +333,7 @@ impl ConnectionSyncError {
             | Self::InvalidConfiguration
             | Self::StaleSource
             | Self::RuntimeAccessRequired
+            | Self::AuthorizationRequired
             | Self::ProviderFailure(_)
             | Self::OnchainSourceFailure
             | Self::ChainChanged

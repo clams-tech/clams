@@ -37,6 +37,8 @@ pub struct ConnectionMaterial {
     pub rpc_cookie: Option<Vec<u8>>,
     #[doc = "Confidential Liquid descriptors containing viewing material only."]
     pub liquid_viewing: Option<Vec<u8>>,
+    #[doc = "The refresh handle the Clams account server issued for a plugin connection."]
+    pub plugin_secret: Option<Vec<u8>>,
 }
 
 impl std::fmt::Debug for ConnectionMaterial {

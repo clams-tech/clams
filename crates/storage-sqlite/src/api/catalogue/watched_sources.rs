@@ -123,6 +123,7 @@ pub const fn watches_bitcoin_scripts(settings: &ConnectionSettings) -> bool {
         | ConnectionSettings::CoreLn(_)
         | ConnectionSettings::Lnd(_)
         | ConnectionSettings::Phoenixd(_)
-        | ConnectionSettings::LiquidDescriptor(_) => false,
+        | ConnectionSettings::LiquidDescriptor(_)
+        | ConnectionSettings::Plugin => false,
     }
 }

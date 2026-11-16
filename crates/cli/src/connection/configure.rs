@@ -151,25 +151,29 @@ pub(super) fn run(args: &ConfigureArgs) -> CliResult<Output> {
     let connection = resolve_connection(&engine, &args.connection)?;
     let kind = require_connection(&engine, connection)?.connection.kind;
     let engine = &mut engine;
-    let config = input_file(args, kind)?;
+    let config = || input_file(args, kind);
     match kind {
-        ConnectionKind::CoreLn => core_ln::configure(engine, connection, config),
-        ConnectionKind::Lnd => lnd::configure(engine, connection, config),
-        ConnectionKind::Nwc => nwc::configure(engine, connection, config),
-        ConnectionKind::Phoenixd => phoenixd::configure(engine, connection, config),
-        ConnectionKind::Address => address::configure(engine, connection, config),
+        ConnectionKind::CoreLn => core_ln::configure(engine, connection, config()?),
+        ConnectionKind::Lnd => lnd::configure(engine, connection, config()?),
+        ConnectionKind::Nwc => nwc::configure(engine, connection, config()?),
+        ConnectionKind::Phoenixd => phoenixd::configure(engine, connection, config()?),
+        ConnectionKind::Address => address::configure(engine, connection, config()?),
         ConnectionKind::LiquidDescriptor => {
-            liquid_descriptor::configure(engine, connection, config)
+            liquid_descriptor::configure(engine, connection, config()?)
         }
         ConnectionKind::XPub => {
-            wallet::configure(wallet::WalletKind::Xpub, engine, connection, config)
+            wallet::configure(wallet::WalletKind::Xpub, engine, connection, config()?)
         }
         ConnectionKind::Descriptor => {
-            wallet::configure(wallet::WalletKind::Descriptor, engine, connection, config)
+            wallet::configure(wallet::WalletKind::Descriptor, engine, connection, config()?)
         }
         ConnectionKind::Phoenix | ConnectionKind::Custom | ConnectionKind::River => Err(format!(
             "{0} connections are import-only and have no settings; use connection import {0}",
             kind.as_str()
+        )
+        .into()),
+        ConnectionKind::Plugin => Err(format!(
+            "plugin connections have no settings to configure; authorize them with `clams-cli connection authorize --connection {connection} --key-file <FILE>`"
         )
         .into()),
     }

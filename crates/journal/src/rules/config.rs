@@ -92,7 +92,7 @@ impl RuleConfig {
 
         let mut validated_rules = BTreeMap::new();
         for rule in rules {
-            validate_mapping(rule.activity, rule.wallet, rule.mapping)?;
+            validate_mapping(rule.activity, rule.wallet, &rule.mapping)?;
             if validated_rules
                 .insert((rule.activity, rule.wallet), rule.mapping)
                 .is_some()

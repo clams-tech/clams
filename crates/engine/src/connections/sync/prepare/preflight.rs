@@ -159,7 +159,8 @@ fn preflight_family(
         | ConnectionKind::Phoenixd
         | ConnectionKind::Phoenix
         | ConnectionKind::Custom
-        | ConnectionKind::River => Ok(None),
+        | ConnectionKind::River
+        | ConnectionKind::Plugin => Ok(None),
     }
 }
 

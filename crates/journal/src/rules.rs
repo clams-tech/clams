@@ -55,6 +55,7 @@ pub use defaults::BitcoinDefaults;
 pub use defaults::ChannelDefaults;
 pub use defaults::LightningDefaults;
 pub use defaults::LiquidDefaults;
+pub use defaults::ManagedAccountDefaults;
 pub use defaults::ManagedDefaults;
 pub use defaults::TradeDefaults;
 pub use defaults::WalletAccounts;

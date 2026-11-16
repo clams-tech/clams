@@ -41,7 +41,7 @@ pub(super) fn read(
         .query_row(
             "SELECT m.generation,m.configuration_revision,m.source_id,m.source_revision,\
              m.rune,m.macaroon,m.lnc_pairing,m.client_secret,m.password,m.ca,m.rpc_cookie,\
-             m.liquid_viewing FROM connection_material m \
+             m.liquid_viewing,m.plugin_secret FROM connection_material m \
              JOIN connections c ON c.id=m.connection_id AND c.generation=m.generation AND c.state=1 \
              JOIN catalogue_connection_configurations f ON f.id=m.connection_id \
              AND f.revision=m.configuration_revision AND f.deleted_at IS NULL \
@@ -86,5 +86,6 @@ fn decode(row: &Row<'_>, connection_id: ConnectionId) -> rusqlite::Result<Connec
         ca: row.get(9)?,
         rpc_cookie: row.get(10)?,
         liquid_viewing: row.get(11)?,
+        plugin_secret: row.get(12)?,
     })
 }

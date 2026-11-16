@@ -209,13 +209,13 @@ fn write(transaction: &Transaction<'_>, material: &ConnectionMaterial) -> Result
         .execute(
             "INSERT INTO connection_material(connection_id,generation,configuration_revision,\
              source_id,source_revision,rune,macaroon,lnc_pairing,client_secret,password,ca,\
-             rpc_cookie,liquid_viewing) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13) \
+             rpc_cookie,liquid_viewing,plugin_secret) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14) \
              ON CONFLICT(connection_id) DO UPDATE SET generation=excluded.generation,\
              configuration_revision=excluded.configuration_revision,source_id=excluded.source_id,\
              source_revision=excluded.source_revision,rune=excluded.rune,macaroon=excluded.macaroon,\
              lnc_pairing=excluded.lnc_pairing,client_secret=excluded.client_secret,\
              password=excluded.password,ca=excluded.ca,rpc_cookie=excluded.rpc_cookie,\
-             liquid_viewing=excluded.liquid_viewing",
+             liquid_viewing=excluded.liquid_viewing,plugin_secret=excluded.plugin_secret",
             params![
                 connection_blob(material.binding.connection_id),
                 material.binding.generation.0,
@@ -229,7 +229,8 @@ fn write(transaction: &Transaction<'_>, material: &ConnectionMaterial) -> Result
                 material.password,
                 material.ca,
                 material.rpc_cookie,
-                material.liquid_viewing
+                material.liquid_viewing,
+                material.plugin_secret
             ],
         )
         .map(drop)

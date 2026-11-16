@@ -12,7 +12,7 @@ use clams_storage_sqlite::api::ConnectionKind;
 use clams_storage_sqlite::{
     ISSUE_CODE_LIGHTNING_FAILED, ISSUE_CODE_LIGHTNING_NEEDS_REVIEW, IssueCounts,
     UNIT_KIND_BITCOIN_TX, UNIT_KIND_LIGHTNING_HASH, UNIT_KIND_LIGHTNING_RECORD,
-    UNIT_KIND_LIQUID_TRANSACTION,
+    UNIT_KIND_LIQUID_TRANSACTION, UNIT_KIND_MANAGED_BALANCE,
 };
 use std::collections::BTreeMap;
 
@@ -125,13 +125,17 @@ fn count_row(
     if matches!(row.records, Records::None) && !counted && row.liquid.is_none() {
         return Ok(());
     }
-    let lightning_kinds = [UNIT_KIND_LIGHTNING_HASH, UNIT_KIND_LIGHTNING_RECORD];
-    let lightning = owned_issues(issues, id, &lightning_kinds, None);
+    let record_kinds = [
+        UNIT_KIND_LIGHTNING_HASH,
+        UNIT_KIND_LIGHTNING_RECORD,
+        UNIT_KIND_MANAGED_BALANCE,
+    ];
+    let record_issues = owned_issues(issues, id, &record_kinds, None);
     let review_codes = [
         ISSUE_CODE_LIGHTNING_NEEDS_REVIEW,
         ISSUE_CODE_LIGHTNING_FAILED,
     ];
-    let mut review = owned_issues(issues, id, &lightning_kinds, Some(&review_codes)) != 0;
+    let mut review = owned_issues(issues, id, &record_kinds, Some(&review_codes)) != 0;
     let mut records = match &row.records {
         Records::None => 0,
         Records::Archive(plan) => {
@@ -145,8 +149,15 @@ fn count_row(
             .store
             .phoenixd_payment_count(id)
             .map_err(ProjectionError::SourceStorage)?,
+        Records::Plugin => {
+            review |= owned_issues(issues, id, &[UNIT_KIND_MANAGED_BALANCE], None) != 0;
+            engine
+                .store
+                .plugin_record_count(id)
+                .map_err(ProjectionError::SourceStorage)?
+        }
     };
-    let mut total = lightning;
+    let mut total = record_issues;
     if counted {
         let onchain = owned_issues(issues, id, &[UNIT_KIND_BITCOIN_TX], None)
             .checked_add(bitcoin.sole_source_issues(id, &issues.unowned_onchain))

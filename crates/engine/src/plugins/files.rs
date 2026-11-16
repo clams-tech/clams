@@ -1,0 +1,99 @@
+#![doc = r" Bounded file reads and the installed layout: one directory per plugin holding `<version>.wasm` and `<version>.toml`."]
+
+use std::fs::File;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+use clams_journal::plugin::PluginId;
+use clams_plugin_host::{MAX_COMPONENT_BYTES, MAX_MANIFEST_BYTES, Manifest, PluginVersion};
+
+use super::PluginStoreError;
+
+pub(super) const COMPONENT_EXTENSION: &str = "wasm";
+pub(super) const MANIFEST_EXTENSION: &str = "toml";
+
+#[doc = r" Reads at most `maximum` bytes of `path`, rejecting a larger file."]
+pub(super) fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>, PluginStoreError> {
+    let file = File::open(path).map_err(PluginStoreError::io("open", path))?;
+    let limit = u64::try_from(maximum).unwrap_or(u64::MAX).saturating_add(1);
+    let mut bytes = Vec::new();
+    file.take(limit)
+        .read_to_end(&mut bytes)
+        .map_err(PluginStoreError::io("read", path))?;
+    if bytes.len() > maximum {
+        return Err(PluginStoreError::TooLarge {
+            path: path.to_path_buf(),
+            maximum,
+        });
+    }
+    Ok(bytes)
+}
+
+#[doc = r" Reads and parses the manifest at `path`."]
+pub(super) fn read_manifest(path: &Path) -> Result<Manifest, PluginStoreError> {
+    parse_manifest(path, read_bounded(path, MAX_MANIFEST_BYTES)?)
+}
+
+#[doc = r" Parses the manifest `bytes` read from `path`."]
+pub(super) fn parse_manifest(path: &Path, bytes: Vec<u8>) -> Result<Manifest, PluginStoreError> {
+    let text = String::from_utf8(bytes).map_err(|source| PluginStoreError::ManifestText {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    Manifest::parse(&text).map_err(|source| PluginStoreError::Manifest {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+#[doc = r" Reads the component at `path`."]
+pub(super) fn read_component(path: &Path) -> Result<Vec<u8>, PluginStoreError> {
+    read_bounded(path, MAX_COMPONENT_BYTES)
+}
+
+#[doc = r" The installed file of `version` with `extension` in `plugin_directory`."]
+pub(super) fn versioned(
+    plugin_directory: &Path,
+    version: PluginVersion,
+    extension: &str,
+) -> PathBuf {
+    plugin_directory.join(format!("{version}.{extension}"))
+}
+
+#[doc = r" The directory a plugin's versions are installed in."]
+pub(super) fn plugin_directory(directory: &Path, plugin: &PluginId) -> PathBuf {
+    directory.join(plugin.as_str())
+}
+
+#[doc = r" The highest version in `plugin_directory` with both its component and its manifest, which an"]
+#[doc = r" install writes last; `None` when the directory is absent or holds no complete version."]
+pub(super) fn installed_version(
+    plugin_directory: &Path,
+) -> Result<Option<PluginVersion>, PluginStoreError> {
+    let entries = match std::fs::read_dir(plugin_directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(PluginStoreError::io("list", plugin_directory)(error)),
+    };
+    let mut best = None;
+    for entry in entries {
+        let path = entry
+            .map_err(PluginStoreError::io("list", plugin_directory))?
+            .path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some(MANIFEST_EXTENSION) {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let Ok(version) = stem.parse::<PluginVersion>() else {
+            continue;
+        };
+        if versioned(plugin_directory, version, COMPONENT_EXTENSION).is_file()
+            && best.is_none_or(|best| version > best)
+        {
+            best = Some(version);
+        }
+    }
+    Ok(best)
+}

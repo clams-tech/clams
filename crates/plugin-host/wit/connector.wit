@@ -1,0 +1,42 @@
+package clams:connector@1.0.0;
+
+interface http {
+  record request { method: string, url: string, headers: list<tuple<string, string>>, body: list<u8> }
+  record response { status: u16, headers: list<tuple<string, string>>, body: list<u8> }
+  fetch: func(req: request) -> result<response, string>;
+}
+
+interface connector {
+  enum mode { full, incremental }
+  variant account-kind { deposit, credit }
+  variant effect { increase, decrease }
+  variant side { debit, credit }
+  record managed-account { provider-key: string, kind: account-kind, label: option<string> }
+  record account-target { provider-key: string, kind: account-kind }
+  record unclassified-target { source-kind: option<string>, increases-on: side }
+  variant target {
+    managed-account(account-target),
+    income(option<string>),
+    expense(option<string>),
+    fee(option<string>),
+    transfer-clearing(string),
+    unclassified(unclassified-target),
+  }
+  record leg { id: string, target: target, effect: effect, amount: string, instrument-ref: option<string> }
+  record activity { occurred-at: s64, asset: string, description: option<string>, legs: list<leg> }
+  variant outcome { activity(activity), archive-only, delete }
+  record item { provider-id: string, %record: list<u8>, outcome: outcome }
+  record page-input { credential: list<u8>, cursor: option<list<u8>>, mode: mode, now-millis: s64 }
+  record page-output { accounts: list<managed-account>, items: list<item>,
+                       cursor: list<u8>, done: bool, full-resync-required: bool }
+  sync-page: func(input: page-input) -> result<page-output, string>;
+  remap: func(provider-id: string, %record: list<u8>) -> result<outcome, string>;
+  mapping-version: func() -> u32;
+  record authorization-start { url: string, poll-state: list<u8> }
+  variant authorization-status { pending, authorized(list<u8>), denied(string) }
+  begin-authorization: func(account-key: list<u8>) -> result<authorization-start, string>;
+  poll-authorization: func(poll-state: list<u8>) -> result<authorization-status, string>;
+  revoke: func(credential: list<u8>) -> result<_, string>;
+}
+
+world connector-plugin { import http; export connector; }

@@ -5,8 +5,8 @@ use serde::Deserialize;
 
 use super::super::ProjectionError;
 use super::{
-    ArchivedLightningIssue, BitcoinOutcome, DecodeCause, LiquidReview, NodeReview,
-    RetainedBitcoinOutcome, STATEMENT_REVIEW_KIND,
+    ArchivedLightningIssue, BitcoinOutcome, DecodeCause, LiquidReview, MANAGED_BALANCE_REVIEW_KIND,
+    ManagedBalanceReview, NodeReview, RetainedBitcoinOutcome, STATEMENT_REVIEW_KIND,
 };
 
 #[doc = r" Reason a statement event needs review."]
@@ -30,6 +30,8 @@ pub enum IssueDetail {
     ArchivedLightning(ArchivedLightningIssue),
     #[doc = r" A statement event that needs review."]
     StatementReview(StatementReview),
+    #[doc = r" A plugin connection's managed-balance activity with accounting unknowns."]
+    ManagedBalance(ManagedBalanceReview),
 }
 
 #[derive(Deserialize)]
@@ -50,6 +52,7 @@ pub fn decode(issue: &JournalIssue) -> Result<IssueDetail, ProjectionError> {
         STATEMENT_REVIEW_KIND => {
             from_bytes(issue).map(|reason| IssueDetail::StatementReview(StatementReview { reason }))
         }
+        MANAGED_BALANCE_REVIEW_KIND => from_bytes(issue).map(IssueDetail::ManagedBalance),
         _ => shared_kind(issue),
     }
 }

@@ -1,10 +1,10 @@
 #![doc = "Default account rules for managed wallets and trades."]
 use super::{
-    AccountMapping, AccountRole, AccountRule, ActivityKind, ManagedDefaults, RuleConfig,
-    RulesError, TradeDefaults, WalletAccounts, global_rule, validate_distinct_wallets,
-    validate_wallet_count, wallet_rules_for,
+    AccountMapping, AccountRole, AccountRule, ActivityKind, ConnectionId, ManagedAccountDefaults,
+    ManagedDefaults, RuleConfig, RulesError, TradeDefaults, WalletAccounts, WalletRule,
+    global_rule, validate_distinct_wallets, validate_wallet_count, wallet_rules_for,
 };
-use crate::ManagedActivityKind;
+use crate::{ManagedActivityKind, ManagedHolding};
 
 impl RuleConfig {
     #[doc = r" Builds managed-custody mappings without presuming income or expense."]
@@ -59,9 +59,36 @@ impl RuleConfig {
         }
         Self::try_new_complete(
             rules,
-            wallet_rules_for(wallets, AccountRole::ManagedAsset)?,
+            wallet_rules_for(wallets, AccountRole::Managed(ManagedHolding::Custody))?,
             Vec::new(),
         )
+    }
+
+    #[doc = r" Builds wallet-wide mappings for the deposit and credit accounts of managed `wallets`."]
+    #[doc = r""]
+    #[doc = r" Combine it with [`RuleConfig::managed_defaults`] for connections whose provider"]
+    #[doc = r" reports individual accounts; each account stays an instrument on the posting."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r""]
+    #[doc = r" Returns [`RulesError`] for too many or duplicate wallets."]
+    pub fn managed_account_defaults(
+        defaults: ManagedAccountDefaults,
+        wallets: &[ConnectionId],
+    ) -> Result<Self, RulesError> {
+        validate_wallet_count(wallets.len())?;
+        let wallet_rules = wallets
+            .iter()
+            .map(|&wallet| WalletRule {
+                wallet,
+                mapping: AccountMapping {
+                    managed_deposit_account: Some(defaults.deposit),
+                    managed_credit_account: Some(defaults.credit),
+                    ..AccountMapping::default()
+                },
+            })
+            .collect();
+        Self::try_new_complete(Vec::new(), wallet_rules, Vec::new())
     }
 
     #[doc = r" Builds exchange-fill mappings that balance every asset independently."]

@@ -15,16 +15,40 @@ struct KindDescription {
     example_configuration: Option<Value>,
 }
 
+#[derive(Serialize)]
+struct InstalledKind {
+    plugin: String,
+    version: String,
+    origins: Vec<String>,
+}
+
+fn installed() -> CliResult<Vec<InstalledKind>> {
+    Ok(
+        clams_engine::plugins::installed_plugins(&crate::args::plugins_dir())?
+            .iter()
+            .map(|plugin| {
+                let manifest = plugin.manifest();
+                InstalledKind {
+                    plugin: manifest.id().to_string(),
+                    version: manifest.version().to_string(),
+                    origins: manifest.origins().iter().map(ToString::to_string).collect(),
+                }
+            })
+            .collect(),
+    )
+}
+
 pub(super) fn run() -> CliResult<Output> {
     let kinds = ConnectionKind::ALL.map(describe);
+    let plugins = installed()?;
     let message = if crate::presentation::plain() {
         plain(&kinds)?
     } else {
-        human(&kinds)?
+        human(&kinds, &plugins)?
     };
     output(
         message,
-        json!({ "schema": "clams.connection-kinds.v1", "kinds": kinds }),
+        json!({ "schema": "clams.connection-kinds.v1", "kinds": kinds, "plugins": plugins }),
     )
 }
 
@@ -65,6 +89,10 @@ fn describe(kind: ConnectionKind) -> KindDescription {
             "Phoenixd node payments via the read-only HTTP API, or millisatoshi-exact CSV imports",
             Some(examples::phoenixd()),
         ),
+        ConnectionKind::Plugin => (
+            "Provider history through an installed connector plugin",
+            None,
+        ),
     };
     KindDescription {
         kind,
@@ -90,7 +118,24 @@ fn plain(kinds: &[KindDescription]) -> CliResult<String> {
     ))
 }
 
-fn human(kinds: &[KindDescription]) -> CliResult<String> {
+fn plugin_section(message: &mut String, plugins: &[InstalledKind]) {
+    if plugins.is_empty() {
+        message.push_str("No plugin is installed; install one with clams-cli plugin install FILE.");
+        return;
+    }
+    message.push_str(
+        "Installed plugins, each added with clams-cli connection add --kind plugin --plugin ID:",
+    );
+    for plugin in plugins {
+        message.push_str("\n  ");
+        message.push_str(&plugin.plugin);
+        message.push(' ');
+        message.push_str(&plugin.version);
+    }
+    message.push_str("\nThen authorize the connection in your browser with your Clams account key saved to FILE:\n  clams-cli connection authorize --connection UUID --key-file FILE");
+}
+
+fn human(kinds: &[KindDescription], plugins: &[InstalledKind]) -> CliResult<String> {
     use std::fmt::Write as _;
 
     let rows = kinds
@@ -105,6 +150,7 @@ fn human(kinds: &[KindDescription]) -> CliResult<String> {
             Some(configuration) => {
                 message.push_str(&crate::presentation::format_json(configuration)?);
             }
+            None if kind.kind == ConnectionKind::Plugin => plugin_section(&mut message, plugins),
             None if kind.kind == ConnectionKind::Nwc => message.push_str(
                 "No configuration file; save the wallet's nostr+walletconnect:// pairing string to FILE, then run:\n  clams-cli connection configure --connection UUID --pairing-file FILE",
             ),

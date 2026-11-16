@@ -2,6 +2,7 @@
 
 use super::{Args, PathBuf, Subcommand};
 
+pub(crate) mod authorize;
 pub(crate) mod configure;
 pub(crate) mod custom;
 pub(crate) mod delete;
@@ -22,7 +23,7 @@ pub(crate) enum ConnectionCommand {
     Delete(delete::DeleteArgs),
     #[doc = "List connection kinds with short descriptions and example configuration JSON."]
     #[command(
-        after_help = "Reads local metadata without opening a book or contacting a provider. Output goes to stdout. --json returns {schema: clams.connection-kinds.v1, kinds: [{kind, summary, example_configuration}]}; example_configuration is null for import-only kinds. --plain prints one tab-separated row per kind with compact JSON in the third column. Replace placeholders and example endpoints before using a configuration with connection configure --connection UUID --config FILE. Credentials are supplied separately when syncing."
+        after_help = "Reads local metadata without opening a book or contacting a provider. Output goes to stdout. Installed connector plugins are read from $HOME/.clams/plugins. --json returns {schema: clams.connection-kinds.v1, kinds: [{kind, summary, example_configuration}], plugins: [{plugin, version, origins}]}; example_configuration is null for import-only, nwc and plugin kinds. --plain prints one tab-separated row per kind with compact JSON in the third column. Replace placeholders and example endpoints before using a configuration with connection configure --connection UUID --config FILE. Credentials are supplied separately when syncing."
     )]
     Kinds,
     #[doc = r" Register a local connection for normal journal processing, without credentials or network access."]
@@ -34,6 +35,10 @@ pub(crate) enum ConnectionCommand {
     List(ListArgs),
     #[doc = r" Save the settings used by a connection's sync workflow."]
     Configure(configure::ConfigureArgs),
+    #[doc = r" Authorize a plugin connection in your browser and save the credential it issues."]
+    Authorize(authorize::AuthorizeArgs),
+    #[doc = r" Revoke a plugin connection's saved credential at the server and clear it, keeping its records."]
+    Deauthorize(authorize::DeauthorizeArgs),
     #[doc = r" Acquire and retain data from a configured connection."]
     Sync(sync::SyncArgs),
     #[doc = r" Retain source-native data for a registered connection."]
@@ -49,7 +54,7 @@ pub(crate) enum ConnectionCommand {
 
 #[derive(Args)]
 #[command(
-    after_help = "Example:\n  clams-cli connection add --kind river --label 'River account' --json\n\nCreates the book when it is absent. Each connection receives a generated UUID, printed as connection_id. Labels are unique among live connections; a label another connection holds is rejected, naming that connection, and deleting a connection frees its label. JSON uses schema clams.connection-add.v1 with connection_id, kind, root_revision and status=applied. Results go to stdout; errors go to stderr. Exit 0 means registered, 1 means an unknown kind, an invalid or taken label or storage failure, and 2 means invalid arguments."
+    after_help = "Examples:\n  clams-cli connection add --kind river --label 'River account' --json\n  clams-cli connection add --kind plugin --plugin mercury --label Mercury\n\nCreates the book when it is absent. A plugin connection names the installed connector plugin it syncs through with --plugin, then is authorized with connection authorize; other kinds reject --plugin. Each connection receives a generated UUID, printed as connection_id. Labels are unique among live connections; a label another connection holds is rejected, naming that connection, and deleting a connection frees its label. JSON uses schema clams.connection-add.v1 with connection_id, kind, plugin (the plugin id, or null for other kinds), root_revision and status=applied. Results go to stdout; errors go to stderr. Exit 0 means registered, 1 means an unknown kind, an invalid or taken label or storage failure, and 2 means invalid arguments."
 )]
 pub(crate) struct AddArgs {
     #[doc = r" Stable adapter kind. Run `connection kinds` for accepted values."]
@@ -58,6 +63,9 @@ pub(crate) struct AddArgs {
     #[doc = r" Local display label, unique among live connections; credentials are not accepted."]
     #[arg(long)]
     pub label: String,
+    #[doc = r" plugin only: id of the connector plugin the connection syncs through; see plugin list."]
+    #[arg(long, value_name = "ID")]
+    pub plugin: Option<String>,
 }
 
 #[derive(Args)]

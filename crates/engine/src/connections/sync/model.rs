@@ -3,6 +3,7 @@
 mod detail;
 mod evidence_reason;
 mod outcome;
+mod plugin_failure;
 mod provider_reason;
 mod reference;
 mod request_reason;
@@ -13,6 +14,7 @@ pub use outcome::{
     ConnectionSyncDisposition, ConnectionSyncError, ConnectionSyncRow, ConnectionSyncStatus,
     ConnectionSyncSummary, FullPassOutcome, LabeledSyncError, SyncCredentialAuthorityError,
 };
+pub use plugin_failure::PluginSyncFailure;
 pub use provider_reason::SyncProviderReason;
 pub use reference::{ConnectionSyncMaterialReference, SyncMaterialFile};
 pub use request_reason::SyncRequestReason;

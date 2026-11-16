@@ -116,6 +116,7 @@ impl Engine {
             ca: None,
             rpc_cookie: None,
             liquid_viewing: None,
+            plugin_secret: None,
         };
         Ok(self
             .store

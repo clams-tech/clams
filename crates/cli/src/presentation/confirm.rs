@@ -1,4 +1,4 @@
-#![doc = "The one confirmation every removal command obtains before it writes."]
+#![doc = "The one confirmation every removal command, and plugin install, obtains before it writes."]
 
 use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
 

@@ -10,6 +10,7 @@ use super::{Engine, ProjectionError};
 
 mod close;
 mod liquid;
+mod managed;
 mod seed;
 mod stale;
 
@@ -46,6 +47,7 @@ pub(crate) struct Pending {
     removed: Vec<(clams_ledger::ConnectionId, StoredSource)>,
     stamped: Vec<clams_ledger::ConnectionId>,
     every: Vec<clams_ledger::ConnectionId>,
+    managed: Vec<clams_ledger::ConnectionId>,
     keys: Vec<(u32, Vec<u8>)>,
     units: BTreeSet<(i64, Vec<u8>)>,
 }
@@ -101,6 +103,23 @@ impl Scope {
                 MovementRefresh::Stamped(pending.covered_revision)
             }
             Self::Units(_) => MovementRefresh::Skip,
+        }
+    }
+
+    #[doc = r" The managed-balance activities a build replans: every one when it redoes every unit, and otherwise"]
+    #[doc = r" the unlinked activities of the seeded plugin connections and every side of each dirty transfer."]
+    pub(crate) fn managed_balance(&self) -> super::managed_balance::Selection {
+        match self {
+            Self::Full => super::managed_balance::Selection::Every,
+            Self::Units(pending) => super::managed_balance::Selection::Units {
+                connections: pending.managed.iter().copied().collect(),
+                link_keys: pending
+                    .units
+                    .iter()
+                    .filter(|(kind, _)| *kind == clams_storage_sqlite::UNIT_KIND_MANAGED_BALANCE)
+                    .filter_map(|(_, key)| clams_storage_sqlite::managed_balance_link_key(key))
+                    .collect(),
+            },
         }
     }
 

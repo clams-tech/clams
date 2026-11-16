@@ -25,7 +25,8 @@ pub(super) fn prepare(
         | ConnectionKind::LiquidDescriptor
         | ConnectionKind::Phoenix
         | ConnectionKind::Custom
-        | ConnectionKind::River => Err(ConnectionSyncError::InvalidRequest(
+        | ConnectionKind::River
+        | ConnectionKind::Plugin => Err(ConnectionSyncError::InvalidRequest(
             crate::connections::SyncRequestReason::UnsupportedKind,
         )),
     }

@@ -42,7 +42,8 @@ pub(super) fn source_archive(
         | ConnectionKind::Custom
         | ConnectionKind::River
         | ConnectionKind::LiquidDescriptor
-        | ConnectionKind::Phoenixd => Err(invalid("connection is not an ordinary Bitcoin source")),
+        | ConnectionKind::Phoenixd
+        | ConnectionKind::Plugin => Err(invalid("connection is not an ordinary Bitcoin source")),
     }
 }
 
@@ -79,6 +80,7 @@ pub(super) fn chain_scope(
         | ConnectionKind::Custom
         | ConnectionKind::River
         | ConnectionKind::LiquidDescriptor
-        | ConnectionKind::Phoenixd => Err(invalid("connection is not a chain-archive source")),
+        | ConnectionKind::Phoenixd
+        | ConnectionKind::Plugin => Err(invalid("connection is not a chain-archive source")),
     }
 }

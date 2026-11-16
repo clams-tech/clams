@@ -56,6 +56,15 @@ pub struct ManagedDefaults {
     pub fee: AccountId,
 }
 
+#[doc = r" Accounts for the provider accounts a managed connection reports, such as bank and card accounts."]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ManagedAccountDefaults {
+    #[doc = r" Asset account for balances held in managed deposit accounts."]
+    pub deposit: AccountId,
+    #[doc = r" Liability account for balances owed on managed credit accounts."]
+    pub credit: AccountId,
+}
+
 #[doc = r" Accounts used to materialize exchange-fill mapping configuration."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TradeDefaults {

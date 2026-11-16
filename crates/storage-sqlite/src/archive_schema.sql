@@ -299,3 +299,42 @@ CREATE TABLE instruments (
     label TEXT,
     UNIQUE (connection_id, kind, provider_key)
 ) STRICT;
+
+CREATE TABLE plugin_records (
+    connection_id BLOB NOT NULL REFERENCES connections(id),
+    provider_id BLOB NOT NULL CHECK (length(provider_id) BETWEEN 1 AND 256),
+    record BLOB NOT NULL,
+    mapping_version INTEGER NOT NULL CHECK (mapping_version BETWEEN 0 AND 4294967295),
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    PRIMARY KEY (connection_id, provider_id)
+) STRICT;
+
+CREATE TABLE managed_activities (
+    connection_id BLOB NOT NULL,
+    provider_id BLOB NOT NULL,
+    occurred_at INTEGER NOT NULL,
+    asset_id BLOB NOT NULL CHECK (length(asset_id) = 16),
+    precision INTEGER NOT NULL CHECK (precision BETWEEN 0 AND 28),
+    description TEXT CHECK (description IS NULL OR length(CAST(description AS BLOB)) <= 4096),
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    PRIMARY KEY (connection_id, provider_id),
+    FOREIGN KEY (connection_id, provider_id) REFERENCES plugin_records(connection_id, provider_id) ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE managed_activity_legs (
+    connection_id BLOB NOT NULL,
+    provider_id BLOB NOT NULL,
+    leg_id TEXT NOT NULL CHECK (length(leg_id) BETWEEN 1 AND 128),
+    target INTEGER NOT NULL CHECK (target BETWEEN 0 AND 6),
+    account_key TEXT CHECK ((target IN (0, 1)) = (account_key IS NOT NULL)),
+    category TEXT CHECK (category IS NULL OR target IN (2, 3, 4)),
+    link_key TEXT CHECK ((target = 5) = (link_key IS NOT NULL)),
+    source_kind TEXT CHECK (source_kind IS NULL OR target = 6),
+    increases_on INTEGER CHECK ((target = 6) = (increases_on IS NOT NULL) AND (increases_on IS NULL OR increases_on IN (0, 1))),
+    effect INTEGER NOT NULL CHECK (effect IN (0, 1)),
+    amount_mantissa BLOB NOT NULL CHECK (length(amount_mantissa) = 16),
+    instrument_ref TEXT,
+    PRIMARY KEY (connection_id, provider_id, leg_id),
+    FOREIGN KEY (connection_id, provider_id) REFERENCES managed_activities(connection_id, provider_id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX managed_activity_legs_by_link_key ON managed_activity_legs(link_key) WHERE link_key IS NOT NULL;

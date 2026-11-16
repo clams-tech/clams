@@ -21,7 +21,7 @@ pub struct FullPass {
 }
 
 #[doc = "Every archive table that keeps per-connection provider rows with a revision stamp."]
-const STAMPED_TABLES: [&str; 10] = [
+const STAMPED_TABLES: [&str; 11] = [
     "connection_transactions",
     "ln_invoices",
     "ln_payments",
@@ -32,6 +32,7 @@ const STAMPED_TABLES: [&str; 10] = [
     "ln_channels",
     "nwc_transactions",
     "phoenixd_payments",
+    "plugin_records",
 ];
 
 #[doc = "The stamp at or below which an upsert rewrites an unchanged row: the pass's mark, or zero outside a pass,"]

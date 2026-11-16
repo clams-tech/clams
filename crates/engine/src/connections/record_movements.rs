@@ -81,7 +81,8 @@ impl Engine {
                     | ConnectionKind::Address
                     | ConnectionKind::River
                     | ConnectionKind::Phoenix
-                    | ConnectionKind::Custom => continue,
+                    | ConnectionKind::Custom
+                    | ConnectionKind::Plugin => continue,
                 };
                 let refresh = build.movement_refresh(id);
                 if refresh == MovementRefresh::Skip {
@@ -131,7 +132,8 @@ impl Engine {
             | ConnectionKind::Custom
             | ConnectionKind::River
             | ConnectionKind::LiquidDescriptor
-            | ConnectionKind::Phoenixd => Ok(Vec::new()),
+            | ConnectionKind::Phoenixd
+            | ConnectionKind::Plugin => Ok(Vec::new()),
         }
     }
 }

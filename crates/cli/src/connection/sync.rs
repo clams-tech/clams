@@ -7,6 +7,7 @@ mod flags;
 pub(super) mod flow;
 mod full;
 pub(super) mod native;
+mod plugin;
 mod render;
 mod source_label;
 
@@ -45,6 +46,7 @@ pub(super) fn run(args: &SyncArgs, cancellation: &CancellationToken) -> CliResul
         ConnectionKind::Phoenix | ConnectionKind::Custom | ConnectionKind::River => {
             Err(flags::import_only(kind))
         }
+        ConnectionKind::Plugin => plugin::render(&result),
     };
     let rendered = rendered.map_err(|failure| {
         source_label::name_source(

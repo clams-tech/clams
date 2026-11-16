@@ -12,7 +12,7 @@ pub use categories::{
     ManagedActivityKind,
 };
 mod kinds;
-pub use kinds::{AccountRole, ActivityKind, ActivityKindError};
+pub use kinds::{AccountRole, ActivityKind, ActivityKindError, ManagedHolding};
 
 mod postings;
 pub use postings::JournalPlan;

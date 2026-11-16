@@ -3,6 +3,7 @@ use super::{
     AccountId, AccountMapping, AccountRole, AccountRule, ActivityKind, BTreeSet, ConnectionId,
     MAX_WALLETS, RuleConfig, RulesError, WalletAccounts, WalletRule,
 };
+use crate::ManagedHolding;
 
 pub(super) const fn validate_wallet_count(actual: usize) -> Result<(), RulesError> {
     if actual > MAX_WALLETS {
@@ -44,7 +45,7 @@ pub(super) fn wallet_rules_for(
                     wallet.lightning_asset_account,
                     &mut mapping.lightning_asset_account,
                 ),
-                AccountRole::ManagedAsset => (
+                AccountRole::Managed(ManagedHolding::Custody) => (
                     wallet.managed_asset_account,
                     &mut mapping.managed_asset_account,
                 ),
@@ -56,7 +57,8 @@ pub(super) fn wallet_rules_for(
                     wallet.channel_claim_account,
                     &mut mapping.channel_claim_account,
                 ),
-                AccountRole::ChannelCloseClearing
+                AccountRole::Managed(ManagedHolding::Deposit | ManagedHolding::Credit)
+                | AccountRole::ChannelCloseClearing
                 | AccountRole::TradeClearing
                 | AccountRole::InternalTransfer
                 | AccountRole::Counterparty
@@ -107,7 +109,7 @@ pub(super) fn validate_known_wallets(
 pub(super) fn validate_mapping(
     activity: ActivityKind,
     wallet: Option<ConnectionId>,
-    mapping: AccountMapping,
+    mapping: &AccountMapping,
 ) -> Result<(), RulesError> {
     if mapping.is_empty() {
         return Err(RulesError::EmptyRule { activity, wallet });
@@ -126,7 +128,7 @@ pub(super) const fn inapplicable_role(activity: ActivityKind, role: AccountRole)
         AccountRole::Overpayment => RulesError::OverpaymentNotApplicable { activity },
         AccountRole::WalletAsset
         | AccountRole::LightningAsset
-        | AccountRole::ManagedAsset
+        | AccountRole::Managed(_)
         | AccountRole::LiquidAsset
         | AccountRole::ChannelClaim
         | AccountRole::ChannelCloseClearing
@@ -159,8 +161,8 @@ pub(super) fn global_rule(
 }
 
 pub(super) fn merge_disjoint_mappings(
-    left: AccountMapping,
-    right: AccountMapping,
+    left: &AccountMapping,
+    right: &AccountMapping,
 ) -> Result<AccountMapping, AccountRole> {
     for ((role, left_account), (_, right_account)) in
         left.accounts().into_iter().zip(right.accounts())
@@ -175,6 +177,10 @@ pub(super) fn merge_disjoint_mappings(
             .lightning_asset_account
             .or(right.lightning_asset_account),
         managed_asset_account: left.managed_asset_account.or(right.managed_asset_account),
+        managed_deposit_account: left
+            .managed_deposit_account
+            .or(right.managed_deposit_account),
+        managed_credit_account: left.managed_credit_account.or(right.managed_credit_account),
         liquid_asset_account: left.liquid_asset_account.or(right.liquid_asset_account),
         channel_claim_account: left.channel_claim_account.or(right.channel_claim_account),
         trade_clearing_account: left.trade_clearing_account.or(right.trade_clearing_account),

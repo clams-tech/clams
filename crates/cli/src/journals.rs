@@ -2,6 +2,7 @@
 
 mod account;
 mod issues;
+pub(crate) use issues::report_json as issue_report_json;
 mod read;
 pub(crate) use read::selection;
 mod transfer;
@@ -108,6 +109,7 @@ fn human_row(outcome: &JournalSourceOutcome) -> Vec<String> {
         JournalSource::Nwc => "NWC",
         JournalSource::Liquid => "Liquid",
         JournalSource::Phoenixd => "Phoenixd",
+        JournalSource::Plugin => "Plugin",
         JournalSource::Unattributed => "Unattributed",
     };
     let status = match outcome.status {

@@ -93,11 +93,11 @@ fn balance_sheet(args: &BalanceSheetArgs, json_output: bool) -> CliResult<String
     } else if json_output {
         Ok(crate::presentation::format_json(&json_receipt(
             &receipt, &assets,
-        ))?)
+        )?)?)
     } else if crate::presentation::plain() {
         Ok(crate::presentation::plain_record(&json_receipt(
             &receipt, &assets,
-        )))
+        )?))
     } else {
         human::receipt(&receipt, &assets)
     }
@@ -116,14 +116,24 @@ const fn account_options(by: Option<BalanceBy>) -> AccountBalanceOptions {
 fn json_receipt(
     receipt: &clams_engine::balance_sheet::BalanceSheetReceipt,
     assets: &[AssetMetadata],
-) -> Value {
-    json!({
+) -> CliResult<Value> {
+    Ok(json!({
         "schema": "clams.balance-sheet.v1",
         "selection": catalogue::selection_json(assets),
         "networks": receipt.networks.iter().map(network_json).collect::<Vec<_>>(),
         "provenance": balance_sheet_provenance_json(receipt),
-        "issues": receipt.issues,
-    })
+        "issues": issues_json(&receipt.issues)?,
+    }))
+}
+
+#[doc = "Retained report issues as JSON, each with the reason `journals issues list` gives."]
+pub(super) fn issues_json(
+    issues: &[clams_storage_sqlite::api::JournalIssue],
+) -> CliResult<Vec<Value>> {
+    issues
+        .iter()
+        .map(crate::journals::issue_report_json)
+        .collect()
 }
 
 fn network_json(section: &clams_engine::balance_sheet::NetworkBalanceSheet) -> Value {

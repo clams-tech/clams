@@ -7,7 +7,7 @@ use super::{
 use rusqlite::OptionalExtension as _;
 
 #[doc = r" Stored issue codes and the kind each reports; every other code is `Failed`."]
-const ISSUE_KIND_CODES: [(i64, JournalIssueKind); 7] = [
+const ISSUE_KIND_CODES: [(i64, JournalIssueKind); 8] = [
     (1, JournalIssueKind::StatementReview),
     (2, JournalIssueKind::Skipped),
     (3, JournalIssueKind::NeedsReview),
@@ -15,6 +15,7 @@ const ISSUE_KIND_CODES: [(i64, JournalIssueKind); 7] = [
     (5, JournalIssueKind::LiquidNeedsEvidence),
     (7, JournalIssueKind::LiquidAccountReview),
     (8, JournalIssueKind::LiquidNeedsReview),
+    (11, JournalIssueKind::ManagedBalanceReview),
 ];
 
 fn issue_kind_sql() -> String {

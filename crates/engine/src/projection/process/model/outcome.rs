@@ -24,6 +24,8 @@ pub enum JournalSource {
     Liquid,
     #[doc = r" Native Phoenixd payments archived with whole-satoshi amounts."]
     Phoenixd,
+    #[doc = r" Managed-balance activities of a plugin connection's deposit and credit accounts."]
+    Plugin,
     #[doc = r" Generation journals and issues that no current source owns, such as review"]
     #[doc = r" issues carried from an earlier publication."]
     Unattributed,
