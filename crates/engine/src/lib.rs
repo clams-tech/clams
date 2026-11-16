@@ -37,7 +37,7 @@ mod phoenix;
 pub mod plugins;
 mod projection;
 pub mod rates;
-pub mod report_csv;
+pub mod report_file;
 pub use catalogue_write::{CatalogueRecord, CatalogueWriteError};
 mod cancellation;
 mod review;

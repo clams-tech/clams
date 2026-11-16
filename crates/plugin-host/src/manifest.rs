@@ -1,14 +1,30 @@
-#![doc = r" The plugin manifest: the plugin's identity, version, WIT world and the HTTPS origins the user approves at install."]
+#![doc = r" The plugin manifest: the plugin's identity, version and WIT world, and what that kind of plugin is allowed: approved HTTPS origins for a connector, report requirements for a report plugin."]
 
-use std::fmt;
-use std::str::FromStr;
+mod error;
+mod options;
+mod origin;
+mod report;
+mod version;
+mod world;
 
 use clams_journal::plugin::PluginId;
 use serde::Deserialize;
-use url::Url;
 
-#[doc = r" The only WIT world this host runs."]
+pub use error::ManifestError;
+pub use options::{
+    Declared, MAX_OPTION_DESCRIPTION_BYTES, MAX_OPTION_ITEMS, MAX_OPTION_NAME_BYTES,
+    MAX_OPTION_TEXT_BYTES, MAX_OPTIONS, OptionDeclaration, OptionDeclarationError, OptionError,
+    OptionKind, OptionValue, PluginOption,
+};
+pub use origin::Origin;
+pub use report::{CLAMS_TAX_YEAR_LICENSE, License, MAX_LOT_METHODS, ReportRequirements};
+pub use version::PluginVersion;
+pub use world::{PluginKind, World};
+
+#[doc = r" The connector world this host runs, as a connector manifest names it."]
 pub const CONNECTOR_WORLD: &str = "clams:connector/connector-plugin@1.0.0";
+#[doc = r" The report world this host runs, as a report manifest names it."]
+pub const REPORT_WORLD: &str = "clams:report/report-plugin@1.0.0";
 #[doc = r" Maximum bytes of a manifest file."]
 pub const MAX_MANIFEST_BYTES: usize = 16 * 1024;
 #[doc = r" Maximum bytes of a manifest's publisher key."]
@@ -16,121 +32,28 @@ pub const MAX_PUBLISHER_BYTES: usize = 128;
 #[doc = r" Maximum approved origins in one manifest."]
 pub const MAX_ORIGINS: usize = 16;
 
-#[doc = r" Why a manifest was rejected."]
-#[derive(Debug, thiserror::Error)]
-pub enum ManifestError {
-    #[doc = r" The manifest is larger than [`MAX_MANIFEST_BYTES`]."]
-    #[error("a plugin manifest must be at most {MAX_MANIFEST_BYTES} bytes")]
-    TooLarge,
-    #[doc = r" The manifest is not TOML with the fields `id`, `version`, `world` and `origins` and an"]
-    #[doc = r" optional `publisher`, and no others."]
-    #[error(
-        "a plugin manifest must be TOML with the fields id, version, world and origins, an optional publisher, and no others"
-    )]
-    Syntax(#[source] toml::de::Error),
-    #[doc = r" The plugin identifier is invalid."]
-    #[error("the plugin manifest id is invalid")]
-    Id(#[source] clams_journal::plugin::PluginIdError),
-    #[doc = r" The version is not `MAJOR.MINOR.PATCH`."]
-    #[error("the plugin manifest version must be MAJOR.MINOR.PATCH in decimal digits")]
-    Version,
-    #[doc = r" The manifest names a world this host does not run."]
-    #[error("the plugin targets world {0}; this host runs only {CONNECTOR_WORLD}")]
-    World(String),
-    #[doc = r" The origin list is empty or longer than [`MAX_ORIGINS`]."]
-    #[error("a plugin manifest must approve 1 to {MAX_ORIGINS} origins")]
-    OriginCount,
-    #[doc = r" An origin is not a bare `https://host[:port]`."]
-    #[error("plugin origin {0} must be a bare https://host[:port] with no path, query or user")]
-    Origin(String),
-    #[doc = r" The publisher key is empty, too long or not printable text."]
-    #[error(
-        "the plugin manifest publisher must be the publisher's minisign public key: 1 to {MAX_PUBLISHER_BYTES} bytes of printable ASCII"
-    )]
-    Publisher,
-    #[doc = r" An origin appears twice."]
-    #[error("plugin origin {0} appears twice")]
-    DuplicateOrigin(String),
-}
-
-#[doc = r" A plugin release version, `MAJOR.MINOR.PATCH`."]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PluginVersion {
-    major: u32,
-    minor: u32,
-    patch: u32,
-}
-
-impl FromStr for PluginVersion {
-    type Err = ManifestError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let mut parts = value.split('.').map(|part| {
-            if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
-                return Err(ManifestError::Version);
-            }
-            part.parse::<u32>().or(Err(ManifestError::Version))
-        });
-        let (Some(major), Some(minor), Some(patch), None) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
-            return Err(ManifestError::Version);
-        };
-        Ok(Self {
-            major: major?,
-            minor: minor?,
-            patch: patch?,
-        })
-    }
-}
-
-impl fmt::Display for PluginVersion {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}.{}.{}", self.major, self.minor, self.patch)
-    }
-}
-
-#[doc = r" An approved HTTPS origin, `https://host[:port]`."]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Origin(Url);
-
-impl fmt::Display for Origin {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0.origin().ascii_serialization())
-    }
-}
-
-impl Origin {
-    pub(crate) fn admits(&self, url: &Url) -> bool {
-        url.origin() == self.0.origin()
-    }
-}
-
-impl FromStr for Origin {
-    type Err = ManifestError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let rejected = || ManifestError::Origin(value.to_owned());
-        let url = Url::parse(value).or(Err(rejected()))?;
-        let bare = url.scheme() == "https"
-            && url.host().is_some()
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.path() == "/"
-            && url.query().is_none()
-            && url.fragment().is_none();
-        if bare { Ok(Self(url)) } else { Err(rejected()) }
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawManifest {
     id: String,
     version: String,
     world: String,
-    origins: Vec<String>,
     publisher: Option<String>,
+    origins: Option<Vec<String>>,
+    lot_methods: Option<Vec<String>>,
+    selection_scopes: Option<Vec<String>>,
+    loss_deferral: Option<bool>,
+    holding_period: Option<report::RawHoldingPeriod>,
+    tax_year_start: Option<String>,
+    options: Option<Vec<options::RawOption>>,
+    license: Option<String>,
+}
+
+#[doc = r" What a plugin of its kind may do, as its manifest grants."]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Grant {
+    Connector(Vec<Origin>),
+    Report(ReportRequirements),
 }
 
 #[doc = r" A validated plugin manifest."]
@@ -138,40 +61,88 @@ struct RawManifest {
 pub struct Manifest {
     id: PluginId,
     version: PluginVersion,
-    origins: Vec<Origin>,
+    world: World,
+    interface_version: PluginVersion,
     publisher: Option<String>,
+    grant: Grant,
+}
+
+fn origins(texts: Option<Vec<String>>) -> Result<Vec<Origin>, ManifestError> {
+    let texts = texts.unwrap_or_default();
+    if texts.is_empty() || texts.len() > MAX_ORIGINS {
+        return Err(ManifestError::OriginCount);
+    }
+    let mut origins: Vec<Origin> = Vec::with_capacity(texts.len());
+    for text in &texts {
+        let origin = text.parse::<Origin>()?;
+        if origins.contains(&origin) {
+            return Err(ManifestError::DuplicateOrigin(origin.to_string()));
+        }
+        origins.push(origin);
+    }
+    Ok(origins)
+}
+
+fn grant(world: World, fields: RawManifest) -> Result<Grant, ManifestError> {
+    match world.kind() {
+        PluginKind::Connector => {
+            let report_key = [
+                ("lot_methods", fields.lot_methods.is_some()),
+                ("selection_scopes", fields.selection_scopes.is_some()),
+                ("loss_deferral", fields.loss_deferral.is_some()),
+                ("holding_period", fields.holding_period.is_some()),
+                ("tax_year_start", fields.tax_year_start.is_some()),
+                ("options", fields.options.is_some()),
+                ("license", fields.license.is_some()),
+            ]
+            .into_iter()
+            .find_map(|(key, present)| present.then_some(key));
+            if let Some(key) = report_key {
+                return Err(ManifestError::ConnectorReportKey(key));
+            }
+            origins(fields.origins).map(Grant::Connector)
+        }
+        PluginKind::Report => {
+            if fields.origins.is_some() {
+                return Err(ManifestError::ReportOrigins);
+            }
+            ReportRequirements::parse(
+                &fields.id,
+                report::RawReportKeys {
+                    lot_methods: fields.lot_methods,
+                    selection_scopes: fields.selection_scopes,
+                    loss_deferral: fields.loss_deferral,
+                    holding_period: fields.holding_period,
+                    tax_year_start: fields.tax_year_start,
+                    options: fields.options,
+                    license: fields.license,
+                },
+            )
+            .map(Grant::Report)
+        }
+    }
 }
 
 impl Manifest {
-    #[doc = r" Parses a TOML manifest with exactly the keys `id` (a plugin id), `version`"]
-    #[doc = r" (`MAJOR.MINOR.PATCH`), `world` ([`CONNECTOR_WORLD`]) and `origins` (1 to"]
-    #[doc = r" [`MAX_ORIGINS`] bare `https://host[:port]` origins), and optionally `publisher`, the"]
-    #[doc = r" publisher's minisign public key that signs the component and manifest."]
+    #[doc = r" Parses a TOML manifest. Every manifest has `id` (a plugin id), `version`"]
+    #[doc = r" (`MAJOR.MINOR.PATCH`), `world` (a world and interface version this host runs, such as"]
+    #[doc = r" [`CONNECTOR_WORLD`] or [`REPORT_WORLD`]) and optionally `publisher`, the publisher's"]
+    #[doc = r" minisign public key. A connector adds `origins`, 1 to [`MAX_ORIGINS`] bare"]
+    #[doc = r" `https://host[:port]` origins. A report plugin names no origins and adds `lot_methods`,"]
+    #[doc = r" optionally `selection_scopes`, `loss_deferral`, a `[holding_period]` table, `license`,"]
+    #[doc = r" `tax_year_start` and `[[options]]`."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r""]
     #[doc = r" Returns [`ManifestError`] for an oversized or malformed manifest, an invalid id or"]
-    #[doc = r" version, another world, or an origin list that is empty, too long, repeated or not"]
-    #[doc = r" made of bare HTTPS origins."]
+    #[doc = r" version, an unknown world or an unsupported interface version, or keys that do not suit"]
+    #[doc = r" the plugin's kind or are invalid."]
     pub fn parse(text: &str) -> Result<Self, ManifestError> {
         if text.len() > MAX_MANIFEST_BYTES {
             return Err(ManifestError::TooLarge);
         }
         let fields: RawManifest = toml::from_str(text).map_err(ManifestError::Syntax)?;
-        if fields.world != CONNECTOR_WORLD {
-            return Err(ManifestError::World(fields.world));
-        }
-        if fields.origins.is_empty() || fields.origins.len() > MAX_ORIGINS {
-            return Err(ManifestError::OriginCount);
-        }
-        let mut origins: Vec<Origin> = Vec::with_capacity(fields.origins.len());
-        for text in &fields.origins {
-            let origin = text.parse::<Origin>()?;
-            if origins.contains(&origin) {
-                return Err(ManifestError::DuplicateOrigin(origin.to_string()));
-            }
-            origins.push(origin);
-        }
+        let (world, interface_version) = World::parse(&fields.world)?;
         if fields.publisher.as_ref().is_some_and(|publisher| {
             publisher.is_empty()
                 || publisher.len() > MAX_PUBLISHER_BYTES
@@ -179,11 +150,16 @@ impl Manifest {
         }) {
             return Err(ManifestError::Publisher);
         }
+        let id = fields.id.parse().map_err(ManifestError::Id)?;
+        let version = fields.version.parse()?;
+        let publisher = fields.publisher.clone();
         Ok(Self {
-            id: fields.id.parse().map_err(ManifestError::Id)?,
-            version: fields.version.parse()?,
-            origins,
-            publisher: fields.publisher,
+            id,
+            version,
+            world,
+            interface_version,
+            publisher,
+            grant: grant(world, fields)?,
         })
     }
 
@@ -199,15 +175,46 @@ impl Manifest {
         self.version
     }
 
+    #[doc = r" The world major the plugin targets."]
+    #[must_use]
+    pub const fn world(&self) -> World {
+        self.world
+    }
+
+    #[doc = r" What the plugin does: connector or report."]
+    #[must_use]
+    pub const fn kind(&self) -> PluginKind {
+        self.world.kind()
+    }
+
+    #[doc = r" The interface the plugin targets, as `PACKAGE@MAJOR.MINOR.PATCH`, such as"]
+    #[doc = r" `clams:report@1.0.0`."]
+    #[must_use]
+    pub fn interface(&self) -> String {
+        format!("{}@{}", self.world.package(), self.interface_version)
+    }
+
     #[doc = r" The publisher's minisign public key, as written; `None` for an unsigned plugin."]
     #[must_use]
     pub fn publisher(&self) -> Option<&str> {
         self.publisher.as_deref()
     }
 
-    #[doc = r" The origins the plugin may fetch from, in manifest order."]
+    #[doc = r" The origins the plugin may fetch from, in manifest order; none for a report plugin."]
     #[must_use]
     pub fn origins(&self) -> &[Origin] {
-        &self.origins
+        match &self.grant {
+            Grant::Connector(origins) => origins,
+            Grant::Report(_) => &[],
+        }
+    }
+
+    #[doc = r" A report plugin's requirements; `None` for a connector."]
+    #[must_use]
+    pub const fn report(&self) -> Option<&ReportRequirements> {
+        match &self.grant {
+            Grant::Report(requirements) => Some(requirements),
+            Grant::Connector(_) => None,
+        }
     }
 }

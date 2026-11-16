@@ -1,4 +1,4 @@
-#![doc = "Byte-bounded report CSV encoding and its atomic publication beside a preserved previous file."]
+#![doc = "Report files: byte-bounded CSV record encoding, and the atomic publication of a report CSV or PDF file beside a preserved previous file."]
 
 use std::{
     fs::File,
@@ -8,27 +8,27 @@ use std::{
 
 use clams_ledger::Uuid;
 
-use crate::{EngineRead, ProjectionError, projection::csv_publish, seams::DurableFs};
+use crate::{EngineRead, ProjectionError, projection::file_publish, seams::DurableFs};
 
-#[doc = "An explicit report CSV destination and its output bound."]
+#[doc = "An explicit report file destination and its output bound."]
 #[derive(Clone, Debug)]
-pub struct ReportCsvRequest {
-    #[doc = "CSV destination outside the active book."]
+pub struct ReportFileRequest {
+    #[doc = "Report file destination outside the active book."]
     pub destination: PathBuf,
     #[doc = "Unique staging and preserved-file identity for this publication."]
     pub operation_id: Uuid,
-    #[doc = "Maximum encoded CSV bytes, including its header."]
-    pub max_csv_bytes: u64,
+    #[doc = "Maximum report file bytes."]
+    pub max_file_bytes: u64,
 }
 
-#[doc = "Where a report CSV was published and what it replaced."]
+#[doc = "Where a report file was published and what it replaced."]
 #[derive(Debug)]
-pub struct ReportCsvPublication {
-    #[doc = "Published CSV path."]
+pub struct ReportFilePublication {
+    #[doc = "Published report file path."]
     pub destination: PathBuf,
     #[doc = "Preserved previous destination, absent for a newly created file."]
     pub preserved_previous: Option<PathBuf>,
-    #[doc = "Encoded CSV file size."]
+    #[doc = "Report file size."]
     pub file_bytes: u64,
 }
 
@@ -51,59 +51,72 @@ where
 }
 
 impl EngineRead<'_> {
-    #[doc = "Stages caller-encoded CSV under its byte bound and publishes it by atomic replacement."]
+    #[doc = "Stages a caller-encoded report file under its byte bound and publishes it by atomic replacement."]
     #[doc = "An existing destination is preserved through a same-directory hard link."]
     #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Returns destination, byte-limit, encoding, write or durable-publication failures."]
     #[doc = "Failures before rename leave the destination unchanged."]
-    pub fn publish_report_csv(
+    pub fn publish_report_file(
         &self,
-        request: &ReportCsvRequest,
+        request: &ReportFileRequest,
         write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-    ) -> Result<ReportCsvPublication, ProjectionError> {
+    ) -> Result<ReportFilePublication, ProjectionError> {
         let engine = self.engine();
         publish(engine.root_path(), &engine.seams.fs, request, write)
     }
+
+    #[doc = "Resolves a report output directory to the path to write into, outside the active engine root."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns the resolution failure, or a refusal when the directory overlaps the active engine root."]
+    pub fn report_output_directory(&self, destination: &Path) -> Result<PathBuf, ProjectionError> {
+        validated_destination(self.engine().root_path(), destination)
+    }
 }
 
-#[doc = "Validates the destination, stages the bounded CSV, and publishes it."]
+fn validated_destination(root: &Path, destination: &Path) -> Result<PathBuf, ProjectionError> {
+    crate::paths::validate_output_destination(root, destination).map_err(|source| {
+        ProjectionError::Io {
+            action: "validate report file destination",
+            path: destination.to_path_buf(),
+            source,
+        }
+    })
+}
+
+#[doc = "Validates the destination, stages the bounded report file, and publishes it."]
 pub(crate) fn publish(
     root: &Path,
     durable: &DurableFs,
-    request: &ReportCsvRequest,
+    request: &ReportFileRequest,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-) -> Result<ReportCsvPublication, ProjectionError> {
-    let destination = crate::paths::validate_output_destination(root, &request.destination)
-        .map_err(|source| ProjectionError::Io {
-            action: "validate CSV destination",
-            path: request.destination.clone(),
-            source,
-        })?;
-    let staging = csv_publish::csv_staging_path(&destination, request.operation_id)?;
-    let mut file = csv_publish::create_staging_file(&staging)?;
-    let result = write_staged(&mut file, request.max_csv_bytes, write).map_err(|source| {
+) -> Result<ReportFilePublication, ProjectionError> {
+    let destination = validated_destination(root, &request.destination)?;
+    let staging = file_publish::staging_path(&destination, request.operation_id)?;
+    let mut file = file_publish::create_staging_file(&staging)?;
+    let result = write_staged(&mut file, request.max_file_bytes, write).map_err(|source| {
         ProjectionError::Io {
-            action: "write CSV staging file",
+            action: "write report staging file",
             path: staging.clone(),
             source,
         }
     });
     drop(file);
     let result = result.and_then(|file_bytes| {
-        csv_publish::publish_csv(&staging, &destination, request.operation_id, durable)
+        file_publish::publish_file(&staging, &destination, request.operation_id, durable)
             .map(|previous| (file_bytes, previous))
     });
     match result {
-        Ok((file_bytes, preserved_previous)) => Ok(ReportCsvPublication {
+        Ok((file_bytes, preserved_previous)) => Ok(ReportFilePublication {
             destination,
             preserved_previous,
             file_bytes,
         }),
         Err(error) => {
-            csv_publish::cleanup_failed_staging(&staging, &error).map_err(|source| {
+            file_publish::cleanup_failed_staging(&staging, &error).map_err(|source| {
                 ProjectionError::Io {
-                    action: "clean CSV staging file",
+                    action: "clean report staging file",
                     path: staging,
                     source,
                 }
@@ -141,7 +154,7 @@ impl Write for BoundedFile<'_> {
         let length = u64::try_from(bytes.len()).map_err(io::Error::other)?;
         if length > self.maximum.saturating_sub(self.written) {
             return Err(io::Error::other(format!(
-                "CSV exceeds its {}-byte output limit; narrow the report selection",
+                "report file exceeds its {}-byte output limit; narrow the report selection",
                 self.maximum
             )));
         }
@@ -149,7 +162,7 @@ impl Write for BoundedFile<'_> {
         self.written = self
             .written
             .checked_add(u64::try_from(count).map_err(io::Error::other)?)
-            .ok_or_else(|| io::Error::other("CSV byte count overflow"))?;
+            .ok_or_else(|| io::Error::other("report file byte count overflow"))?;
         Ok(count)
     }
 

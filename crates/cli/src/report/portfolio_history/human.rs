@@ -61,26 +61,23 @@ fn write(
             .iter()
             .map(|sample| row(sample, receipt, args))
             .collect::<Vec<_>>();
-        writeln!(
-            output,
-            "{}",
-            table::render(
-                &[
-                    "Cutoff (UTC)",
-                    "Status",
-                    "Selected amount",
-                    "Known basis subtotal",
-                    "Unknown basis (sat)",
-                    "Market price",
-                ],
-                &rows
-            )
-        )?;
+        writeln!(output, "{}", table::render(&ROW_HEADINGS, &rows))?;
     }
     Ok(())
 }
 
-fn row(
+#[doc = "Column headings of one network's samples."]
+pub(super) const ROW_HEADINGS: [&str; 6] = [
+    "Cutoff (UTC)",
+    "Status",
+    "Selected amount",
+    "Known basis subtotal",
+    "Unknown basis (sat)",
+    "Market price",
+];
+
+#[doc = "The cells of one sample, under [`ROW_HEADINGS`]."]
+pub(super) fn row(
     sample: &PortfolioSample,
     receipt: &PortfolioHistoryReceipt,
     args: &PortfolioHistoryArgs,

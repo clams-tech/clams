@@ -166,13 +166,18 @@ impl IssueRow {
 
 #[doc = "One retained issue as reports print it: its id, kind, source event and the reason `journals issues list` gives."]
 pub(crate) fn report_json(issue: &JournalIssue) -> CliResult<serde_json::Value> {
-    let decoded = issue_detail::decode(issue)?;
     Ok(json!({
         "id": issue.id,
         "kind": issue.kind,
         "event_id": issue.event_id.as_ref().map(ToString::to_string),
-        "reason": detail::summary(&decoded, issue.statement_source.as_deref()),
+        "reason": report_reason(issue)?,
     }))
+}
+
+#[doc = "The reason `journals issues list` gives for one retained issue."]
+pub(crate) fn report_reason(issue: &JournalIssue) -> CliResult<String> {
+    let decoded = issue_detail::decode(issue)?;
+    Ok(detail::summary(&decoded, issue.statement_source.as_deref()))
 }
 
 fn summary(

@@ -22,6 +22,7 @@ fs4 = { version = "1.1", default-features = false, features = ["sync"] }
 lnd-rs = { git = "https://github.com/lnbc1QWFyb24/lnd-rs", rev = "224f9626f468e43efca96b469cf036accc2d0f50", version = "=0.2.0", default-features = false }
 elements = { version = "0.26.1", default-features = false }
 elements-miniscript = { version = "0.4.0", default-features = false }
+pdf-writer = "0.15.0"
 miniscript = { version = "12.3.7", default-features = false, features = ["std"] }
 rusqlite = { version = "0.32.1", features = ["bundled"] }
 rust_decimal = { version = "1.42", default-features = false, features = ["std"] }

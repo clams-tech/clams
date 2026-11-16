@@ -81,6 +81,7 @@ const fn plugin_failure(error: &PluginError) -> PluginSyncFailure {
     match error {
         PluginError::Load { .. }
         | PluginError::ForbiddenImports { .. }
+        | PluginError::Kind { .. }
         | PluginError::Interface { .. } => PluginSyncFailure::Unloadable,
         PluginError::OriginRefused { .. }
         | PluginError::WallTime { .. }
@@ -106,7 +107,9 @@ const fn load_failure(error: &PluginStoreError) -> PluginSyncFailure {
     match error {
         PluginStoreError::NotInstalled { .. } => PluginSyncFailure::NotInstalled,
         PluginStoreError::Plugin(error) => plugin_failure(error),
-        PluginStoreError::Io { .. }
+        PluginStoreError::NotConnector { .. }
+        | PluginStoreError::NotReport { .. }
+        | PluginStoreError::Io { .. }
         | PluginStoreError::TooLarge { .. }
         | PluginStoreError::ManifestText { .. }
         | PluginStoreError::Manifest { .. }

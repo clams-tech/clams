@@ -26,6 +26,9 @@ fn installed() -> CliResult<Vec<InstalledKind>> {
     Ok(
         clams_engine::plugins::installed_plugins(&crate::args::plugins_dir())?
             .iter()
+            .filter(|plugin| {
+                plugin.manifest().kind() == clams_engine::plugins::PluginKind::Connector
+            })
             .map(|plugin| {
                 let manifest = plugin.manifest();
                 InstalledKind {

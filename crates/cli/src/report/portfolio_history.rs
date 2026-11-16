@@ -3,6 +3,7 @@
 mod csv;
 mod human;
 mod json;
+mod pdf;
 mod selection;
 
 use clams_engine::{
@@ -12,6 +13,7 @@ use clams_engine::{
 use clams_reports::balance_history::CalendarError;
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 
+use super::output_file::Destination;
 use super::{history, journal_entries::parse_bound, lots::report_networks};
 use crate::{args::report::PortfolioHistoryArgs, storage::CliResult};
 
@@ -33,20 +35,28 @@ pub(super) fn run(
             .map_err(read_error)?;
         receipts.push(receipt);
     }
-    if let Some(output) = &args.output {
-        let records = csv::records(&receipts);
-        return super::csv_export::export(
+    match super::output_file::destination(&args.output)? {
+        Some(Destination::Csv(output)) => {
+            let records = csv::records(&receipts);
+            super::output_file::csv(
+                &read,
+                output,
+                "clams.portfolio-history-csv.v1",
+                json_output,
+                |writer| clams_engine::report_file::write_csv_records(writer, records),
+            )
+        }
+        Some(Destination::Pdf { path, paper }) => super::output_file::pdf(
             &read,
-            output,
-            "clams.portfolio-history-csv.v1",
+            path,
+            paper,
+            "clams.portfolio-history-pdf.v1",
             json_output,
-            |writer| clams_engine::report_csv::write_csv_records(writer, records),
-        );
-    }
-    if json_output {
-        json::render(&receipts, &request, args)
-    } else {
-        human::render(&receipts, &request, args)
+            pdf::TITLE,
+            pdf::sections(&receipts, &request, args),
+        ),
+        None if json_output => json::render(&receipts, &request, args),
+        None => human::render(&receipts, &request, args),
     }
 }
 

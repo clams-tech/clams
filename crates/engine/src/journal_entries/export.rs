@@ -9,7 +9,7 @@ use clams_storage_sqlite::api::journal::JournalPageQuery;
 
 use crate::{
     CancellationToken, EngineRead, JournalCsvReceipt, JournalEntriesCsvReceipt,
-    JournalEntriesCsvRequest, JournalEntriesReadError, projection::csv_publish,
+    JournalEntriesCsvRequest, JournalEntriesReadError, projection::file_publish,
 };
 
 impl EngineRead<'_> {
@@ -62,11 +62,11 @@ impl EngineRead<'_> {
             source,
         })?;
         let context = super::prepare(self, cancellation)?;
-        let staging = csv_publish::csv_staging_path(&destination, request.operation_id)?;
+        let staging = file_publish::staging_path(&destination, request.operation_id)?;
         if cancellation.is_cancelled() {
             return Err(JournalEntriesReadError::Cancelled);
         }
-        let file = csv_publish::create_staging_file(&staging)?;
+        let file = file_publish::create_staging_file(&staging)?;
         match write_staged(
             self,
             request,
@@ -81,7 +81,7 @@ impl EngineRead<'_> {
         ) {
             Ok(receipt) => Ok(receipt),
             Err(error) => {
-                if let Err(source) = csv_publish::cleanup_failed_staging(&staging, &error) {
+                if let Err(source) = file_publish::cleanup_failed_staging(&staging, &error) {
                     return Err(JournalEntriesReadError::Io {
                         action: "clean failed CSV staging file",
                         path: staging,
@@ -181,7 +181,7 @@ fn write_staged(
     )?;
     let file_bytes = sync_staged_file(&file, paths.staging)?;
     drop(file);
-    let preserved_previous = csv_publish::publish_csv(
+    let preserved_previous = file_publish::publish_file(
         paths.staging,
         paths.destination,
         request.operation_id,

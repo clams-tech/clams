@@ -1,13 +1,15 @@
-#![doc = r" Why loading or calling a connector plugin failed; messages name the plugin and never carry its credential."]
+#![doc = r" Why loading or calling a plugin failed; messages name the plugin and never carry its credential."]
 
 use std::time::Duration;
 
 use clams_journal::plugin::PluginId;
 
+use crate::manifest::PluginKind;
+
 #[doc = r" Maximum bytes of a plugin's own error text kept in [`PluginError::Failed`]."]
 pub const MAX_PLUGIN_MESSAGE_BYTES: usize = 512;
 
-#[doc = r" A connector plugin that could not be loaded, ran out of a bound, broke the sandbox or"]
+#[doc = r" A plugin that could not be loaded, ran out of a bound, broke the sandbox or"]
 #[doc = r" returned output the host rejects. Nothing it returned has been accepted."]
 #[derive(Debug, thiserror::Error)]
 pub enum PluginError {
@@ -19,20 +21,30 @@ pub enum PluginError {
         #[doc = r" The runtime's reason."]
         message: String,
     },
-    #[doc = r" The component imports something other than `clams:connector/http@1.0.0`."]
-    #[error(
-        "plugin {plugin} imports {}; a connector plugin may import only clams:connector/http@1.0.0",
-        imports.join(", ")
-    )]
+    #[doc = r" The component imports something its world does not allow: a connector anything but"]
+    #[doc = r" `clams:connector/http@1.0.0`, a report plugin anything at all."]
+    #[error("plugin {plugin} imports {}; {rule}", imports.join(", "))]
     ForbiddenImports {
         #[doc = r" The plugin."]
         plugin: PluginId,
         #[doc = r" Every import the host does not provide."]
         imports: Vec<String>,
+        #[doc = r" The import rule of the plugin's world."]
+        rule: &'static str,
     },
-    #[doc = r" The component does not export `clams:connector/connector@1.0.0` with the expected types."]
+    #[doc = r" The manifest names a world of another kind than the caller runs."]
+    #[error("plugin {plugin} is a {found} plugin, not a {expected} plugin")]
+    Kind {
+        #[doc = r" The plugin."]
+        plugin: PluginId,
+        #[doc = r" The kind the caller runs."]
+        expected: PluginKind,
+        #[doc = r" The kind the manifest names."]
+        found: PluginKind,
+    },
+    #[doc = r" The component does not export its world's interface with the expected types."]
     #[error(
-        "plugin {plugin} does not export clams:connector/connector@1.0.0 as this host expects: {message}"
+        "plugin {plugin} does not export its world's interface as this host expects: {message}"
     )]
     Interface {
         #[doc = r" The plugin."]
@@ -82,7 +94,7 @@ pub enum PluginError {
         #[doc = r" The plugin's text, printable ASCII, at most [`MAX_PLUGIN_MESSAGE_BYTES`] bytes."]
         message: String,
     },
-    #[doc = r" The plugin returned output that is not a valid checkpoint; nothing was written."]
+    #[doc = r" The plugin returned output that is not valid for its world; nothing was kept."]
     #[error("plugin {plugin} returned invalid output{}: {reason}", provider_label(provider.as_deref()))]
     InvalidOutput {
         #[doc = r" The plugin."]
@@ -103,7 +115,8 @@ const REDACTED: &str = "<redacted>";
 
 #[doc = r" `text` with every occurrence of `secret`, the credential or account key the call was given,"]
 #[doc = r" replaced; an empty `secret` leaves it unchanged."]
-pub(crate) fn redacted(text: &str, secret: &[u8]) -> String {
+#[must_use]
+pub fn redacted(text: &str, secret: &[u8]) -> String {
     let secret = String::from_utf8_lossy(secret);
     if secret.is_empty() {
         text.to_owned()

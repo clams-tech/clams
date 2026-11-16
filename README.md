@@ -58,10 +58,17 @@ target/release/clams-cli --help
 
 ## Plugins
 
-Bank and card accounts sync through connector plugins: WebAssembly components
-that run in a sandbox and can contact only the HTTPS origins you approve when
-you install them. Install one from the Clams registry by name, from any
-publisher's URL, or from a local file:
+Clams runs two kinds of plugins, both WebAssembly components in a sandbox:
+
+- **Connector plugins** sync bank and card accounts. They can contact only the
+  HTTPS origins you approve when you install them.
+- **Report plugins** turn a tax year of realized gains into the files a tax
+  authority or tax software wants, and a document Clams renders to PDF. They
+  import nothing, so they cannot contact any host or read anything but the
+  report Clams hands them.
+
+Install either kind from the Clams registry by name, from any publisher's URL,
+or from a local file:
 
 ```sh
 clams-cli plugin install acme
@@ -72,7 +79,26 @@ clams-cli plugin install ./acme.wasm
 A URL ending in `NAME.wasm` must serve the plugin's manifest beside it as
 `NAME.toml`. Plugins installed by name or URL remember where they came from, and
 `clams-cli plugin update` installs newer versions after you approve their
-origins.
+origins. `plugin install`, `plugin update` and `plugin list` show each plugin's
+kind and the interface version it targets, such as `clams:report@1.0.0`.
+
+Run a report plugin for a tax year with `report export`. Clams computes the
+year's realized gains exactly as `report realized-gains` does, refuses a lot
+method the plugin does not accept, labels each disposal's holding period by the
+terms in the plugin's manifest, and writes the plugin's files and the PDF into
+the output directory:
+
+```sh
+clams-cli report export --plugin acme-tax --tax-year 2025 --tz +10:00 --output reports/2025
+```
+
+Plugin interfaces are versioned like libraries. A minor version only adds, so
+plugins built for an older minor version keep working. A breaking change is a
+new major version that `clams-cli` runs beside the previous one, and each
+`clams-cli` release runs the current and the previous major version of every
+interface. A plugin built for a version your `clams-cli` does not run is
+refused with a message to update `clams-cli` or install a plugin release built
+for a supported version.
 
 ### Plugin security
 
@@ -81,7 +107,13 @@ limits on every plugin, whoever wrote it:
 
 - **No access to your computer.** A plugin cannot read or write files, read
   environment variables, start programs or open sockets. The sandbox refuses
-  any plugin that asks for more than Clams' own HTTP interface.
+  a connector plugin that asks for more than Clams' own HTTP interface, and a
+  report plugin that imports anything at all.
+- **Report plugins have no network.** A report plugin's world has no imports:
+  no HTTP, clock or randomness. It sees only the tax year's gains Clams hands
+  it and returns text files and a document; Clams writes the files under names
+  it has checked and draws the PDF itself, with no scripts, links, forms or
+  attachments.
 - **Network only to the origins you approved.** Every request goes over HTTPS,
   with a publicly trusted certificate, to one of the origins listed when you
   installed or updated the plugin. Redirects are not followed, and a request to
@@ -101,12 +133,18 @@ limits on every plugin, whoever wrote it:
   is signed by the Clams key built into `clams-cli`.
 - **Your Clams account key stays with Clams plugins.** Only plugins from the
   Clams plugin registry, signed by the Clams key, receive it;
-  `connection authorize` refuses to pass it to any other plugin.
+  `connection authorize` refuses to pass it to any other plugin. A report
+  plugin never receives the key: for a Clams report plugin that asks for a
+  receipt, `report export` sends the key to the Clams account server alone and
+  hands the plugin the receipt it issues for that tax year.
 - **You approve every change of access.** Installing and updating show every
   origin the plugin may contact, mark new ones, and wait for you to type `yes`.
 
 What the sandbox cannot protect:
 
+- **A report plugin can write wrong figures.** Clams checks the shape of a
+  report plugin's files, not what they say, so check an export against
+  `report realized-gains` before you file it.
 - **Data the plugin fetches can go to any approved origin.** A plugin for your
   bank that also lists another company's origin can send your transactions
   there. Read the origin list before you approve it.
@@ -124,12 +162,25 @@ What the sandbox cannot protect:
 ### Write a plugin
 
 Start from [`examples/connector-plugin`](examples/connector-plugin), a complete
-plugin for a fictional bank. The interface it implements is
+connector plugin for a fictional bank. The interface it implements is
 [`crates/plugin-host/wit/connector.wit`](crates/plugin-host/wit/connector.wit),
 whose comments state the full contract: what each call receives and must return,
 how sync pages and cursors work, how amounts and legs are validated, and the
 time, memory and size limits. The example keeps a copy in its own `wit/`
 directory so you can move it out of this repository.
+
+A report plugin starts from [`examples/report-plugin`](examples/report-plugin),
+which writes a tax year's realized gains as one CSV file and keeps its own copy
+of [`crates/plugin-host/wit/report.wit`](crates/plugin-host/wit/report.wit).
+That file states the report contract the same way: the input rows and their
+unknown amounts, holding-period labels, receipts, and the rules for returned
+files and documents. `render` receives the tax year, the cost method of every
+gains policy in force during it (`cost-methods`), the plugin's options and each
+network's rows. A row's `matched-by` says what matched its units: the policy's
+cost `method`, the user's lot `designation` (with `designated-at`, when the
+designation was recorded, which may be after the sale), a matching `rule`, or
+the `pool` of an average cost method. A pooled row has no `acquisition` and no
+holding-period `term`.
 
 A plugin is a WebAssembly component built for `wasm32-unknown-unknown` (a
 `wasm32-wasip2` build imports WASI interfaces the sandbox refuses), with
@@ -143,7 +194,8 @@ wasm-tools component new target/wasm32-unknown-unknown/release/example_bank.wasm
 clams-cli plugin install ./example-bank.wasm
 ```
 
-Each plugin ships with a manifest, `NAME.toml`, with these keys and no others:
+Each plugin ships with a manifest, `NAME.toml`. A connector plugin's manifest
+has these keys and no others:
 
 ```toml
 id = "example-bank"                               # lowercase letters, digits and hyphens
@@ -153,11 +205,50 @@ origins = ["https://bank.example"]                # 1 to 16 HTTPS origins the pl
 publisher = "RW..."                               # optional: your minisign public key
 ```
 
-The plugin can reach only those origins, over HTTPS, without redirects, and
-users approve them when they install or update it. To publish, serve
-`NAME.wasm` and `NAME.toml` side by side from a stable HTTPS URL; users run
-`clams-cli plugin install https://your.host/NAME.wasm`, and `clams-cli plugin
-update` installs each release whose manifest version is higher.
+A report plugin's manifest names no origins. It lists the lot methods it
+accepts and, optionally, the selection scopes it accepts, whether it accepts
+loss deferral, the holding-period terms Clams labels each disposal with and
+whether it needs a Clams receipt. Clams refuses an export when any gains policy
+in force during the tax year uses a method, scope or loss deferral the manifest
+does not accept, and names that policy:
+
+```toml
+id = "example-tax"
+version = "1.0.0"
+world = "clams:report/report-plugin@1.0.0"
+lot_methods = ["fifo", "specific_identification"] # 1 to 16 methods, as report realized-gains names them
+selection_scopes = ["custody"]                    # optional: pool or custody; absent accepts both
+loss_deferral = true                              # optional: absent or false refuses loss-deferral policies
+publisher = "RW..."                               # optional: your minisign public key
+
+[holding_period]                                  # optional
+base = "short"                                    # label of holdings that meet no term
+
+[[holding_period.terms]]                          # 1 to 4 terms, shortest first
+label = "long"
+held = "more-than"                                # or at-least
+length = 1
+unit = "years"                                    # days, months or years
+```
+
+The pooled average cost methods (`average_cost`, `periodic_average` and
+`portfolio_proportional`) give rows with no acquisition and no holding period,
+so a plugin that needs a holding period on every row leaves them out of
+`lot_methods`. A plugin that sets `loss_deferral = true` receives rows whose
+`disallowed-loss` it must report as an adjustment, not as a deductible loss.
+
+`license = "clams-tax-year"` is reserved for Clams' own report plugins. A report
+plugin returns up to 16 text files (`text/csv`, `text/plain`, `application/json`
+or `application/xml`, 64 MiB in total, named with letters, digits, `.`, `-` and
+`_`) and an optional document of headings, paragraphs, fields and tables;
+Clams renders the document to `ID-YEAR.pdf` in the standard Helvetica fonts, so
+its text must be Latin-1 letters and common punctuation.
+
+A connector plugin can reach only its origins, over HTTPS, without redirects,
+and users approve them when they install or update it. To publish either kind,
+serve `NAME.wasm` and `NAME.toml` side by side from a stable HTTPS URL; users
+run `clams-cli plugin install https://your.host/NAME.wasm`, and `clams-cli
+plugin update` installs each release whose manifest version is higher.
 
 Sign your releases so a compromised host cannot replace your plugin. Create a
 key once with [minisign](https://jedisct1.github.io/minisign/), put its public

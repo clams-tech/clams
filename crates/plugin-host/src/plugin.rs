@@ -1,29 +1,34 @@
-#![doc = r" A loaded connector plugin: compiles the component, links only the HTTP import, and runs each call in a fresh bounded store."]
+#![doc = r" A loaded connector plugin: links only the HTTP import, and validates each call's output."]
 
 mod authorization;
-
-use std::sync::Arc;
 
 use clams_http::Tls;
 use clams_journal::plugin::PluginId;
 use clams_journal::transfer::managed_balance::ManagedBalanceActivity;
 use clams_ledger::ConnectionId;
 use wasmtime::component::{
-    Component, ComponentExportIndex, ComponentNamedList, Instance, InstancePre, Lift, Linker, Lower,
+    ComponentExportIndex, ComponentNamedList, Instance, Lift, Linker, Lower,
 };
-use wasmtime::{Config, Engine, Store, StoreContextMut};
+use wasmtime::{Engine, Store, StoreContextMut};
 
-use crate::error::{PluginError, plugin_text};
-use crate::fetch::{OriginFetcher, Refused, fetch, origin_fetchers};
+use crate::error::PluginError;
+use crate::fetch::{Refused, fetch, origin_fetchers};
 use crate::input::PageRequest;
-use crate::limits::{HostLimits, MAX_COMPONENT_BYTES};
-use crate::manifest::Manifest;
+use crate::limits::HostLimits;
+use crate::manifest::{Manifest, PluginKind, World};
 use crate::output::{CatalogueAsset, Page, Validation};
-use crate::sandbox::{CallState, arm_watchdog};
+use crate::runner::{ImportRule, Runner, export_functions};
+use crate::sandbox::CallState;
 use crate::wit::{self, CONNECTOR_INTERFACE, HTTP_INTERFACE};
 
 type SyncPageResult = (Result<wit::PageOutput, String>,);
 type RemapResult = (Result<wit::Outcome, String>,);
+
+#[doc = r" The only import a `clams:connector@1.x` plugin may have."]
+const CONNECTOR_IMPORTS: ImportRule = ImportRule {
+    allowed: &[HTTP_INTERFACE],
+    statement: "a connector plugin may import only clams:connector/http@1.0.0",
+};
 
 #[doc = r" The connector interface's functions."]
 struct Exports {
@@ -38,11 +43,8 @@ struct Exports {
 #[doc = r" A compiled, linked connector plugin, ready to call. Calls take `&mut self` so one runs at a time."]
 pub struct Plugin {
     manifest: Manifest,
-    limits: HostLimits,
-    engine: Engine,
-    instance: InstancePre<CallState>,
+    runner: Runner,
     exports: Exports,
-    fetchers: Arc<[OriginFetcher]>,
 }
 
 impl Plugin {
@@ -52,8 +54,8 @@ impl Plugin {
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r""]
-    #[doc = r" Returns [`PluginError::Load`] for bytes that are not a component or exceed"]
-    #[doc = r" [`MAX_COMPONENT_BYTES`],"]
+    #[doc = r" Returns [`PluginError::Kind`] for a manifest of another kind, [`PluginError::Load`] for"]
+    #[doc = r" bytes that are not a component or exceed [`crate::MAX_COMPONENT_BYTES`],"]
     #[doc = r" [`PluginError::ForbiddenImports`] listing every import other than"]
     #[doc = r" `clams:connector/http@1.0.0`, and [`PluginError::Interface`] when the connector"]
     #[doc = r" interface is missing or the HTTP import has other types."]
@@ -64,46 +66,61 @@ impl Plugin {
         tls: &Tls,
     ) -> Result<Self, PluginError> {
         let plugin = manifest.id().clone();
-        let load_error = |message: String| PluginError::Load {
-            plugin: plugin.clone(),
-            message,
-        };
-        if wasm.len() > MAX_COMPONENT_BYTES {
-            return Err(load_error(format!(
-                "the component is larger than {MAX_COMPONENT_BYTES} bytes"
-            )));
+        match manifest.world() {
+            World::ConnectorV1 => {}
+            World::ReportV1 => {
+                return Err(PluginError::Kind {
+                    plugin,
+                    expected: PluginKind::Connector,
+                    found: manifest.kind(),
+                });
+            }
         }
-        let mut config = Config::new();
-        config.epoch_interruption(true);
-        let engine = Engine::new(&config).map_err(|error| load_error(error.to_string()))?;
-        let component =
-            Component::from_binary(&engine, wasm).map_err(|error| load_error(error.to_string()))?;
-        let imports: Vec<String> = component
-            .component_type()
-            .imports(&engine)
-            .map(|import| import.0.to_owned())
-            .filter(|name| name != HTTP_INTERFACE)
-            .collect();
-        if !imports.is_empty() {
-            return Err(PluginError::ForbiddenImports { plugin, imports });
-        }
-        let interface_error = |message: String| PluginError::Interface {
-            plugin: plugin.clone(),
-            message,
-        };
-        let instance = link(&engine)
-            .and_then(|linker| linker.instantiate_pre(&component))
-            .map_err(|error| interface_error(error.to_string()))?;
-        let exports = exports(&component).map_err(interface_error)?;
-        let fetchers = origin_fetchers(manifest.origins(), &limits, tls)
-            .map_err(|error| load_error(error.to_string()))?;
+        let fetchers = origin_fetchers(manifest.origins(), &limits, tls).map_err(|error| {
+            PluginError::Load {
+                plugin: plugin.clone(),
+                message: error.to_string(),
+            }
+        })?;
+        let (runner, component) = Runner::compile(
+            &plugin,
+            wasm,
+            limits,
+            &CONNECTOR_IMPORTS,
+            link,
+            fetchers.into(),
+        )?;
+        let [
+            sync_page,
+            remap,
+            mapping_version,
+            begin_authorization,
+            poll_authorization,
+            revoke,
+        ] = export_functions(
+            &component,
+            CONNECTOR_INTERFACE,
+            [
+                "sync-page",
+                "remap",
+                "mapping-version",
+                "begin-authorization",
+                "poll-authorization",
+                "revoke",
+            ],
+        )
+        .map_err(|message| PluginError::Interface { plugin, message })?;
         Ok(Self {
             manifest,
-            limits,
-            engine,
-            instance,
-            exports,
-            fetchers: fetchers.into(),
+            runner,
+            exports: Exports {
+                sync_page,
+                remap,
+                mapping_version,
+                begin_authorization,
+                poll_authorization,
+                revoke,
+            },
         })
     }
 
@@ -174,31 +191,11 @@ impl Plugin {
         self.run(|store, instance| self.version(store, instance))
     }
 
-    fn store(&self) -> Store<CallState> {
-        let state = CallState::new(
-            Arc::clone(&self.fetchers),
-            self.limits.wall_time(),
-            self.limits.memory_bytes(),
-        );
-        let mut store = Store::new(&self.engine, state);
-        store.limiter(|state| state);
-        store.set_epoch_deadline(1);
-        store.epoch_deadline_trap();
-        store
-    }
-
-    #[doc = r" Runs `calls` against a fresh instance in a fresh store, under the wall-time watchdog."]
     fn run<T>(
         &self,
         calls: impl FnOnce(&mut Store<CallState>, &Instance) -> Result<T, PluginError>,
     ) -> Result<T, PluginError> {
-        let mut store = self.store();
-        let disarm = arm_watchdog(&self.engine, self.limits.wall_time());
-        let called = self
-            .instantiate(&mut store)
-            .and_then(|instance| calls(&mut store, &instance));
-        drop(disarm);
-        called
+        self.runner.run(calls)
     }
 
     fn version(
@@ -208,12 +205,6 @@ impl Plugin {
     ) -> Result<u32, PluginError> {
         let (version,): (u32,) = self.call(store, instance, &self.exports.mapping_version, ())?;
         Ok(version)
-    }
-
-    fn instantiate(&self, store: &mut Store<CallState>) -> Result<Instance, PluginError> {
-        self.instance
-            .instantiate(&mut *store)
-            .map_err(|error| self.stopped(store, &error))
     }
 
     fn call<Params, Results>(
@@ -227,29 +218,12 @@ impl Plugin {
         Params: ComponentNamedList + Lower,
         Results: ComponentNamedList + Lift,
     {
-        let function = instance
-            .get_typed_func::<Params, Results>(&mut *store, export)
-            .map_err(|error| PluginError::Interface {
-                plugin: self.manifest.id().clone(),
-                message: error.to_string(),
-            })?;
-        function
-            .call(&mut *store, params)
-            .map_err(|error| self.stopped(store, &error))
-    }
-
-    fn stopped(&self, store: &Store<CallState>, error: &wasmtime::Error) -> PluginError {
-        store
-            .data()
-            .classify(self.manifest.id(), self.limits.wall_time(), error)
+        self.runner.call(store, instance, export, params)
     }
 
     #[doc = r" The plugin's own failure `message`, with `secret`, the credential or key it was given, redacted."]
     fn failed(&self, message: &str, secret: &[u8]) -> PluginError {
-        PluginError::Failed {
-            plugin: self.manifest.id().clone(),
-            message: plugin_text(message, secret),
-        }
+        self.runner.failed(message, secret)
     }
 
     fn validation<'a>(
@@ -269,7 +243,7 @@ impl Plugin {
     }
 
     const fn plugin(&self) -> &PluginId {
-        self.manifest.id()
+        self.runner.plugin()
     }
 }
 
@@ -291,23 +265,4 @@ fn link(engine: &Engine) -> wasmtime::Result<Linker<CallState>> {
         },
     )?;
     Ok(linker)
-}
-
-fn exports(component: &Component) -> Result<Exports, String> {
-    let interface = component
-        .get_export_index(None, CONNECTOR_INTERFACE)
-        .ok_or_else(|| format!("missing export {CONNECTOR_INTERFACE}"))?;
-    let function = |name: &str| {
-        component
-            .get_export_index(Some(&interface), name)
-            .ok_or_else(|| format!("missing function {name}"))
-    };
-    Ok(Exports {
-        sync_page: function("sync-page")?,
-        remap: function("remap")?,
-        mapping_version: function("mapping-version")?,
-        begin_authorization: function("begin-authorization")?,
-        poll_authorization: function("poll-authorization")?,
-        revoke: function("revoke")?,
-    })
 }

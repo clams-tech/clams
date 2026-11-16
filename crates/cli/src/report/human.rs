@@ -114,6 +114,21 @@ fn instrument_text(row: &AccountConnectionRow) -> String {
     )
 }
 
+#[doc = "A connection or instrument row's identity: its connection, deleted mark and instrument."]
+pub(super) fn connection_text(row: &AccountConnectionRow) -> String {
+    format!(
+        "connection {} ({}){}{}",
+        row.connection().id(),
+        row.connection().label(),
+        if row.connection().is_deleted() {
+            " [deleted]"
+        } else {
+            ""
+        },
+        instrument_text(row),
+    )
+}
+
 fn account_asset(output: &mut String, asset: &AccountAssetRow) -> CliResult<()> {
     writeln!(
         output,
@@ -133,18 +148,7 @@ fn account_asset(output: &mut String, asset: &AccountAssetRow) -> CliResult<()> 
             "    connection and instrument rows are direct alternatives; they overlap direct totals and are separate from subtree totals."
         )?;
         for connection in asset.connections() {
-            writeln!(
-                output,
-                "    connection {} ({}){}{}:",
-                connection.connection().id(),
-                connection.connection().label(),
-                if connection.connection().is_deleted() {
-                    " [deleted]"
-                } else {
-                    ""
-                },
-                instrument_text(connection),
-            )?;
+            writeln!(output, "    {}:", connection_text(connection))?;
             let view = if connection.instrument().is_some() {
                 "instrument"
             } else {

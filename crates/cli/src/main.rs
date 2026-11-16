@@ -16,6 +16,7 @@ mod interrupt;
 mod journals;
 mod limits;
 mod onchain;
+mod pdf;
 mod plugin;
 mod presentation;
 mod rates;

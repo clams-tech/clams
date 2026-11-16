@@ -1,0 +1,417 @@
+/// Clams report plugins: WebAssembly components that turn one tax year of
+/// realized capital gains, computed by Clams, into files for a tax authority
+/// or tax software and a document Clams renders to PDF.
+///
+/// A report plugin cannot send your data anywhere. Its world imports nothing:
+/// no HTTP, no clock, no randomness, no WASI. The host refuses to load a
+/// report component that imports anything at all, so anyone can confirm the
+/// guarantee for a given file with `wasm-tools component wit PLUGIN.wasm`,
+/// which must show a world with exports and no imports.
+///
+/// Versioning. Every Clams interface is semver-versioned: this file is
+/// `clams:report@1.0.0`, and connector plugins use `clams:connector@1.0.0`.
+/// A minor version only adds: new host functions older plugins never call,
+/// and new optional exports the host probes for and does without. A breaking
+/// change is a new major version, which the host runs side by side with the
+/// previous one by translating it to its current internal types. clams-cli
+/// runs the current and the previous major of each interface. A manifest that
+/// names a version clams-cli does not run is refused with a message to update
+/// clams-cli or install a plugin release built for a supported version.
+///
+/// Lifecycle, all driven by the host:
+///
+/// 1. Install. The user installs the component with its manifest beside it,
+///    exactly as for a connector plugin, through `plugin install`, and keeps it
+///    current with `plugin update`. The manifest is TOML of at most 16 KiB with
+///    the keys `id` (1 to 64 bytes of lowercase ASCII letters, digits and `-`,
+///    starting with a letter), `version` (`MAJOR.MINOR.PATCH`), `world`
+///    (`clams:report/report-plugin@1.0.0`), `lot_methods` and optionally
+///    `publisher`, `selection_scopes`, `loss_deferral`, `holding_period`,
+///    `tax_year_start`, `options` and `license`. A report manifest must not name `origins`.
+///    - `lot_methods` lists 1 to 16 distinct cost methods the plugin accepts a
+///      report computed with, by the names Clams prints as a gains policy's
+///      `method`: `fifo`, `lifo`, `hifo`, `lofo`, `average_cost`,
+///      `specific_identification`, `periodic_average`,
+///      `portfolio_proportional` or `tax_optimized`. The host refuses to run
+///      the plugin on a report when any gains policy in force during the tax
+///      year uses another cost method.
+///    - `selection_scopes`, when present, lists the distinct selection scopes
+///      the plugin accepts, by the names Clams prints as the gains policy's
+///      `scope`: `pool` (lots of the whole owner pool) or `custody` (only lots
+///      held by the spending wallet or account). The host refuses to run the
+///      plugin on a report computed with another scope. Absent, any scope is
+///      accepted.
+///    - `loss_deferral = true` accepts reports computed under gains policies
+///      that defer losses on replaced units, whose rows may carry a
+///      `disallowed-loss`. Absent or `false`, the host refuses to run the
+///      plugin on a report when any gains policy in force during the tax year
+///      defers losses.
+///    - `holding_period`, when present, is a table with `base`, the label of
+///      holdings that meet no threshold, and `terms`, 1 to 4 tables each with
+///      `label`, `held` (`more-than` or `at-least`), `length` (1 to 1200) and
+///      `unit` (`days`, `months` or `years`, a year being 12 months). Terms
+///      list strictly longer thresholds in order, and either all count days
+///      or all count months and years. Labels are 1 to 32 bytes of lowercase
+///      ASCII letters, digits, `-` and `_`, starting with a letter, and
+///      distinct. The host labels every row with the longest term whose
+///      threshold its holding meets, else `base`: it reads the acquisition
+///      and disposal times as calendar dates in the report's time zone, adds
+///      the threshold to the acquisition date (a day the end month lacks
+///      falls back to the month's last day, so February 29 plus one year is
+///      February 28), and compares the disposal date with that date: after it
+///      for `more-than`, on or after it for `at-least`. For example, a
+///      `more-than` 1 `years` term is met by a lot acquired 2024-03-15 and
+///      disposed 2025-03-16, and not by one disposed 2025-03-15.
+///    - `tax_year_start`, when present, is the month and day the tax year
+///      starts on as `MM-DD`, such as `04-06`; every year must have that day,
+///      so `02-29` is refused. Without it the tax year is the calendar year.
+///    - `options`, when present, is an array of 1 to 16 tables, each declaring
+///      one option the user may pass with `report export --option
+///      NAME=VALUE`: `name` (1 to 64 bytes of lowercase ASCII letters, digits
+///      and `-`, starting with a letter or digit, distinct), `description` (1
+///      to 256 bytes of printable ASCII, shown when an option is refused),
+///      `kind` (`string`, `string-list` or `bool`), and optionally `required`
+///      (`true` or `false`, the default) or `default`, a value of the kind (a
+///      string, an array of strings or a boolean), but not both. The host
+///      refuses an export with an unknown option, an option given twice, a
+///      missing required option or a value of the wrong kind before it
+///      computes anything. A `string` value is 1 to 1024 bytes, a
+///      `string-list` is comma-separated items of 1 to 1024 bytes each, at
+///      most 256 of them, or empty for none, and a `bool` is `true` or
+///      `false`.
+///    - `license = "clams-tax-year"` asks for a Clams receipt for the tax year,
+///      passed in `report-input.receipt`. Only plugins installed from the
+///      Clams plugin registry and signed by the Clams key receive one, and the
+///      user supplies their Clams account key to obtain it.
+///    A manifest that names `publisher` must come with minisign signatures of
+///    the component and the manifest, as for connector plugins.
+/// 2. Render. The user runs `report export` for a tax year. Clams computes
+///    the realized gains under the book's dated gains policies, refuses when
+///    any policy in force during the tax year is one the manifest does not
+///    accept, labels holding periods, and calls `render` once with the whole
+///    report. It validates the output,
+///    writes the files and renders the document to PDF.
+///
+/// Build the component for `wasm32-unknown-unknown`, for example with
+/// `wit-bindgen` and `wasm-tools component new`. A `wasm32-wasip2` std build
+/// imports WASI interfaces, which the host refuses. The component file is at
+/// most 64 MiB.
+///
+/// `render` runs in a fresh instance in a fresh store, may run at most 300
+/// seconds of wall time, and may grow to at most 256 MiB of linear memory and
+/// 100000 table elements in total. Breaking a bound or trapping stops the
+/// call, and nothing it returned is kept.
+///
+/// An `err` string `render` returns is shown to the user as the plugin's
+/// failure, with every character that is not printable ASCII replaced by `?`
+/// and cut to 512 characters.
+package clams:report@1.0.0;
+
+/// The plugin's only export: one tax year of realized gains in, files and a
+/// document out.
+interface report {
+  /// Whether a report is complete.
+  enum report-status {
+    /// Every input is covered and every disposal is valued.
+    complete,
+    /// Known missing input, an unvalued disposal, unfunded spend or a
+    /// provisional row prevents a complete report. Rows may still be present;
+    /// read their `status` and `settlement`.
+    incomplete,
+    /// Coverage has not been established.
+    unknown,
+  }
+
+  /// Which part of a disposal a row is.
+  enum leg {
+    /// The bitcoin given up in the sale, payment or exchange itself.
+    principal,
+    /// Bitcoin paid as a network or routing fee; its own disposal. Clams
+    /// assumes no tax treatment for it.
+    fee,
+  }
+
+  /// Whether a row's cost can still change.
+  enum settlement {
+    /// Every matching window or averaging period the gains policy looks at
+    /// closed within the book's data: the row is settled.
+    final,
+    /// The book's data ends before a window or period the row depends on
+    /// closes, so later activity can still change its cost and gain.
+    provisional,
+  }
+
+  /// An amount in the report currency, or the fact that it is unknown.
+  ///
+  /// A known amount is plain decimal text with exactly `report-input.precision`
+  /// fractional digits and a leading `-` when negative, such as `-12.50`. An
+  /// unknown amount is never zero: treat it as missing, and read the row's
+  /// `status` for why.
+  variant amount {
+    /// The exact amount.
+    known(string),
+    /// The amount is unknown.
+    unknown,
+  }
+
+  /// A connection of the book: one wallet, node or account the user synced.
+  record connection {
+    /// Its id, as `clams-cli connection list` prints it.
+    id: string,
+    /// Its label, as the user named it.
+    label: string,
+  }
+
+  /// The acquisition lot a row's units came from.
+  record acquisition {
+    /// The lot's identity.
+    id: string,
+    /// When the lot was acquired, in Unix seconds (UTC), rounded down.
+    acquired-at: s64,
+    /// The acquisition's calendar date in the report's time zone, `YYYY-MM-DD`.
+    acquired-date: string,
+  }
+
+  /// What matched a row's units to its disposal.
+  variant matched-by {
+    /// The cost method of the gains policy in force at the disposal.
+    method,
+    /// The user's lot designation for this disposal; see `designated-at`.
+    designation,
+    /// A matching rule of the gains policy, as Clams prints it: `same_day`,
+    /// `days_after:N` or `days_before:N`.
+    rule(string),
+    /// The pooled position of an average cost method (`average_cost`,
+    /// `periodic_average` or `portfolio_proportional`): the row's cost is a
+    /// share of the pool's, it names no acquisition and has no holding period.
+    pool,
+  }
+
+  /// The units one disposal leg took from one acquisition lot, or from the
+  /// pooled position of an average cost method.
+  record gain-row {
+    /// The disposal's identity; rows of one disposal share it.
+    disposal-id: string,
+    /// The acquisition lot the units came from; `none` exactly when
+    /// `matched-by` is `pool`.
+    acquisition: option<acquisition>,
+    /// The bitcoin taken, in millisatoshis.
+    quantity-msat: u64,
+    /// When the disposal happened, in Unix seconds (UTC), rounded down.
+    disposed-at: s64,
+    /// The disposal's calendar date in the report's time zone, `YYYY-MM-DD`.
+    disposed-date: string,
+    /// Principal or fee.
+    leg: leg,
+    /// The proceeds allocated to this row, net of any attached fee, so
+    /// possibly negative.
+    proceeds: amount,
+    /// The lot's cost basis for this quantity.
+    cost-basis: amount,
+    /// `proceeds` minus `cost-basis`, negative for a loss; known only when both
+    /// are.
+    gain: amount,
+    /// The holding-period label the host assigned from the manifest's
+    /// `holding_period`; `none` when the manifest has none or the row has no
+    /// acquisition. A plugin that needs holding periods leaves the average
+    /// cost methods out of its `lot_methods`.
+    term: option<string>,
+    /// What matched the row's units to the disposal.
+    matched-by: matched-by,
+    /// When the user recorded the designation that matched the row, in Unix
+    /// seconds (UTC), rounded down; `none` unless `matched-by` is
+    /// `designation`. A designation recorded after the disposal is the
+    /// plugin's to accept or refuse.
+    designated-at: option<s64>,
+    /// Why the row is or is not complete, as a stable lowercase name:
+    /// `complete`, `unknown_basis`, `unknown_proceeds`, `missing_rate`,
+    /// `stale_rate`, `missing_rate_unknown_basis` or
+    /// `stale_rate_unknown_basis`. Later clams-cli versions may add names;
+    /// treat an unknown name as incomplete.
+    status: string,
+    /// Whether the row's cost is final or can still change.
+    settlement: settlement,
+    /// The connections whose owned bitcoin the disposal spent, in id order:
+    /// usually one, more when one transaction spent from several, and none
+    /// when the book retained no connection for it.
+    connections: list<connection>,
+    /// The part of this row's loss the gains policy's loss deferral
+    /// disallows because the units were replaced, as positive decimal text
+    /// with exactly the report's precision; `none` when no loss of the row is
+    /// disallowed. The disallowed amount is already carried into the
+    /// replacement lot's `cost-basis`, so `gain` still shows the whole loss: a
+    /// plugin must report the disallowed part as an adjustment rather than as
+    /// a deductible loss. Only a plugin whose manifest sets
+    /// `loss_deferral = true` receives rows computed with loss deferral.
+    disallowed-loss: option<string>,
+  }
+
+  /// The gains of one source network's lot pool. Networks keep separate pools.
+  record network-gains {
+    /// The source network, such as `bitcoin`, or `unscoped` when the source
+    /// network was not retained.
+    network: string,
+    /// The pool's overall status for the tax year.
+    status: report-status,
+    /// Every row of every disposal in the tax year, in causal order.
+    rows: list<gain-row>,
+  }
+
+  /// The reported tax year.
+  record tax-year {
+    /// The year the tax year starts in, such as `2025` for 2025-04-06 to
+    /// 2026-04-05.
+    year: s32,
+    /// The first local day, `YYYY-MM-DD`: the manifest's `tax_year_start`, or
+    /// January 1, in `year`.
+    first-day: string,
+    /// The last local day, `YYYY-MM-DD`: the day before the same start day a
+    /// year later.
+    last-day: string,
+    /// The first instant of `first-day` in the time zone, in Unix seconds.
+    /// Disposals at or after it are included.
+    start: s64,
+    /// The first instant after `last-day` in the time zone, in Unix seconds.
+    /// Disposals before it are included.
+    end: s64,
+    /// The report's time zone: `UTC`, a fixed offset east of UTC such as
+    /// `-05:00`, or an IANA zone name such as `America/New_York` whose
+    /// daylight-saving rules decide each day. Dates, holding periods and the
+    /// gains policy's calendar days use it.
+    time-zone: string,
+  }
+
+  /// A Clams receipt for this plugin and tax year.
+  record receipt {
+    /// The signed message, exactly
+    /// `clams-receipt plugin=<id> tax_year=<yyyy> account=<account id>`.
+    message: list<u8>,
+    /// The minisign signature file text over `message`. Verify it with the
+    /// Clams receipt public key, and check that the message names this plugin
+    /// and `tax-year.year`, before you render.
+    signature: list<u8>,
+  }
+
+  /// The value of one option, of the kind its manifest declares.
+  variant option-value {
+    /// A `string` option.
+    text(string),
+    /// A `string-list` option, in the order the user gave its items.
+    text-list(list<string>),
+    /// A `bool` option.
+    flag(bool),
+  }
+
+  /// One option the manifest declares, with its value.
+  record plugin-option {
+    /// The declared name.
+    name: string,
+    /// The value the user gave, or the declared default.
+    value: option-value,
+  }
+
+  /// Everything `render` receives, and nothing else.
+  record report-input {
+    /// The tax year.
+    tax-year: tax-year,
+    /// The report currency's code, such as `USD`, used by every amount.
+    currency: string,
+    /// The number of fractional digits of every known amount.
+    precision: u8,
+    /// The cost method of each gains policy in force during the tax year, in
+    /// time order, each named once and each one of the manifest's
+    /// `lot_methods`.
+    cost-methods: list<string>,
+    /// Every declared option that has a value, given or default, in manifest
+    /// order. An optional option with no default that the user did not give
+    /// is absent.
+    options: list<plugin-option>,
+    /// Each network's gains, in network order. Empty when the book has no
+    /// bitcoin activity.
+    networks: list<network-gains>,
+    /// The Clams receipt, present only when the manifest asks for
+    /// `license = "clams-tax-year"`.
+    receipt: option<receipt>,
+  }
+
+  /// One output file, written into the user's chosen directory.
+  record file {
+    /// The file name: 1 to 128 bytes of ASCII letters, digits, `.`, `-` and
+    /// `_`, not starting with `.`, not ending in `.pdf` in any case, distinct
+    /// from every other file's name ignoring case. Clams writes the PDF itself.
+    name: string,
+    /// The media type, one of `text/csv`, `text/plain` (including TXF),
+    /// `application/json` and `application/xml`.
+    media-type: string,
+    /// The file's bytes: valid UTF-8 text. All files together are at most
+    /// 64 MiB.
+    contents: list<u8>,
+  }
+
+  /// A label and its value.
+  record field {
+    /// The label, 1 to 4096 bytes.
+    label: string,
+    /// The value, at most 4096 bytes, possibly empty.
+    value: string,
+  }
+
+  /// A table.
+  record table {
+    /// 1 to 16 column headings, each at most 4096 bytes.
+    header: list<string>,
+    /// Body rows, each with exactly one cell per heading, each cell at most
+    /// 4096 bytes.
+    rows: list<list<string>>,
+  }
+
+  /// One block of a section.
+  variant block {
+    /// A subheading, 1 to 4096 bytes.
+    heading(string),
+    /// A paragraph, 1 to 4096 bytes; Clams wraps it to the page width.
+    paragraph(string),
+    /// At least one label/value pair.
+    fields(list<field>),
+    /// A table; Clams repeats its header on every page it spans.
+    table(table),
+  }
+
+  /// A headed section of the document.
+  record section {
+    /// The heading, 1 to 4096 bytes.
+    heading: string,
+    /// 1 to 1024 blocks.
+    blocks: list<block>,
+  }
+
+  /// A document Clams renders to PDF with the standard Helvetica fonts.
+  ///
+  /// Text has no control characters, and every character must be in the
+  /// Windows-1252 (WinAnsi) set, or rendering fails. The document has at most
+  /// 200000 table rows and 32 MiB of text in total.
+  record document {
+    /// The title, 1 to 4096 bytes.
+    title: string,
+    /// 1 to 256 sections.
+    sections: list<section>,
+  }
+
+  /// What `render` returns: at least one file or a document.
+  record report-output {
+    /// At most 16 files.
+    files: list<file>,
+    /// The document to render as `<plugin id>-<year>.pdf`, if any.
+    document: option<document>,
+  }
+
+  /// Renders the report.
+  ///
+  /// An `err`, or output that breaks any rule above, writes nothing.
+  render: func(input: report-input) -> result<report-output, string>;
+}
+
+/// A report plugin: imports nothing and exports `report`.
+world report-plugin {
+  export report;
+}

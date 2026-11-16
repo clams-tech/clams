@@ -169,6 +169,29 @@ impl PolicySchedule {
         (self.first, self.later)
     }
 
+    #[doc = r" The policies in force at some instant from `start` to before `end`, in time order, each"]
+    #[doc = r" with the instant it takes effect; `None` for the first policy, in force from the beginning."]
+    pub fn in_force(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> impl Iterator<Item = (Option<DateTime<Utc>>, &GainsPolicy)> {
+        let opening = self
+            .later
+            .iter()
+            .rev()
+            .find(|cutover| cutover.at <= start)
+            .map_or((None, &self.first), |cutover| {
+                (Some(cutover.at), &cutover.policy)
+            });
+        std::iter::once(opening).chain(
+            self.later
+                .iter()
+                .filter(move |cutover| cutover.at > start && cutover.at < end)
+                .map(|cutover| (Some(cutover.at), &cutover.policy)),
+        )
+    }
+
     #[doc = r" Every policy in time order."]
     pub fn policies(&self) -> impl Iterator<Item = &GainsPolicy> {
         std::iter::once(&self.first).chain(self.later.iter().map(|cutover| &cutover.policy))

@@ -3,12 +3,14 @@
 mod csv;
 mod human;
 mod json;
+mod pdf;
 
 use clams_engine::{HoldingsBreakdown, HoldingsRequest, LocalEngine, LocalEngineFactory};
 use clams_reports::holdings::HoldingsLimits;
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 use serde_json::json;
 
+use super::output_file::Destination;
 use super::{bounded::bounded_render, journal_entries::parse_bound, lots::report_networks};
 use crate::{
     args::report::{HoldingsArgs, HoldingsBy},
@@ -44,15 +46,29 @@ pub(super) fn run(args: &HoldingsArgs, json_output: bool) -> CliResult<String> {
             },
         })?);
     }
-    if let Some(output) = &args.output {
-        let records = csv::records(&receipts);
-        return super::csv_export::export(
-            &read,
-            output,
-            "clams.holdings-csv.v1",
-            json_output,
-            |writer| clams_engine::report_csv::write_csv_records(writer, records),
-        );
+    match super::output_file::destination(&args.output)? {
+        Some(Destination::Csv(output)) => {
+            let records = csv::records(&receipts);
+            return super::output_file::csv(
+                &read,
+                output,
+                "clams.holdings-csv.v1",
+                json_output,
+                |writer| clams_engine::report_file::write_csv_records(writer, records),
+            );
+        }
+        Some(Destination::Pdf { path, paper }) => {
+            return super::output_file::pdf(
+                &read,
+                path,
+                paper,
+                "clams.holdings-pdf.v1",
+                json_output,
+                human::TITLE,
+                pdf::sections(&receipts),
+            );
+        }
+        None => {}
     }
     let document = || json!({"schema": "clams.holdings.v1", "networks": receipts.iter().map(json::receipt).collect::<Vec<_>>()});
     if json_output {

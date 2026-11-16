@@ -1,5 +1,6 @@
 #![doc = "Runs realized gains with automatic assets, bounded display and explicit CSV destinations."]
 
+mod pdf;
 mod render;
 
 use std::io::Write as _;
@@ -13,6 +14,7 @@ use serde_json::json;
 
 use super::bounded::{BoundedOutput, MAX_CLI_OUTPUT_BYTES, bounded_render};
 use super::journal_entries::parse_bound;
+use super::output_file::Destination;
 use crate::{args::report::RealizedGainsArgs, storage::CliResult};
 
 const MAX_ROWS_PER_DISPOSAL: usize = 100_000;
@@ -67,18 +69,31 @@ pub(super) fn run(args: &RealizedGainsArgs, json_output: bool) -> CliResult<Stri
             MAX_TOTAL_ROWS,
         )?,
     };
-    if let Some(output) = &args.output {
-        let target = crate::presentation::CsvTarget::prepare(output)?;
+    let destination = super::output_file::destination(&args.output)?;
+    if let Some(Destination::Csv(output)) = destination {
+        let target = crate::presentation::OutputTarget::prepare(output)?;
         let receipt = engine.write_realized_gains_csv(&RealizedGainsCsvRequest {
             report: request,
             destination: target.path().to_path_buf(),
             operation_id: clams_ledger::Uuid::new_v4(),
-            max_csv_bytes: crate::limits::MAX_CSV_OUTPUT_BYTES,
+            max_csv_bytes: crate::limits::MAX_REPORT_FILE_BYTES,
         })?;
         let destination = target.commit()?;
         return render::csv_receipt(&receipt, &destination, json_output);
     }
-    let receipts = engine.read()?.realized_gains(&request)?;
+    let read = engine.read()?;
+    let receipts = read.realized_gains(&request)?;
+    if let Some(Destination::Pdf { path, paper }) = destination {
+        return super::output_file::pdf(
+            &read,
+            path,
+            paper,
+            "clams.realized-gains-pdf.v1",
+            json_output,
+            pdf::TITLE,
+            pdf::sections(&receipts)?,
+        );
+    }
     if json_output {
         let networks = receipts
             .iter()

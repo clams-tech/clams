@@ -2,11 +2,14 @@
 pub mod account_balances;
 pub mod balance_history;
 pub mod balance_sheet;
+pub mod document;
+pub mod holding_period;
 pub mod journal_entries;
 pub mod lightning_profitability;
 pub mod lightning_yield;
 mod metadata;
 pub mod realized_gains;
+pub mod tax_year;
 pub mod time_weighted;
 
 pub use clams_ledger::{

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use clams_journal::plugin::PluginId;
-use clams_plugin_host::{Manifest, Plugin};
+use clams_plugin_host::{Manifest, Plugin, PluginKind, ReportPlugin};
 
 use super::files::{
     COMPONENT_EXTENSION, MANIFEST_EXTENSION, PUBLISHER_FILE, SOURCE_FILE, installed_version,
@@ -156,6 +156,12 @@ impl InstalledPlugins {
                 }
             })?;
             let wasm = read_component(&component)?;
+            if manifest.kind() != PluginKind::Connector {
+                return Err(PluginStoreError::NotConnector {
+                    plugin: plugin.clone(),
+                    kind: manifest.kind(),
+                });
+            }
             let loaded = super::package::load(manifest, &wasm)?;
             self.loaded.insert(plugin.clone(), loaded);
         }
@@ -165,4 +171,33 @@ impl InstalledPlugins {
                 plugin: plugin.clone(),
             })
     }
+}
+
+#[doc = r" The installed report plugin `plugin` in `directory`, compiled, with where it came from."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Returns [`PluginStoreError::NotInstalled`], [`PluginStoreError::NotReport`] for a connector,"]
+#[doc = r" or the error that kept the installed files from loading."]
+pub fn installed_report(
+    directory: &Path,
+    plugin: &PluginId,
+) -> Result<(InstalledPlugin, ReportPlugin), PluginStoreError> {
+    let found = installed_plugins(directory)?
+        .into_iter()
+        .find(|installed| installed.manifest.id() == plugin)
+        .ok_or_else(|| PluginStoreError::NotInstalled {
+            plugin: plugin.clone(),
+        })?;
+    if found.manifest.kind() != PluginKind::Report {
+        return Err(PluginStoreError::NotReport {
+            plugin: plugin.clone(),
+            kind: found.manifest.kind(),
+        });
+    }
+    let (manifest, component) =
+        installed(directory, plugin)?.ok_or_else(|| PluginStoreError::NotInstalled {
+            plugin: plugin.clone(),
+        })?;
+    let loaded = super::package::load_report(manifest, &read_component(&component)?)?;
+    Ok((found, loaded))
 }

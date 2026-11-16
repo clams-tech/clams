@@ -1,13 +1,14 @@
-#![doc = "Installs, updates, lists and removes the connector plugins in `$HOME/.clams/plugins`, shared by every book on this machine."]
+#![doc = "Installs, updates, lists and removes the connector and report plugins in `$HOME/.clams/plugins`, shared by every book on this machine."]
 
+pub(crate) mod account_key;
 mod install;
 mod update;
 
 use std::path::{Path, PathBuf};
 
 use clams_engine::plugins::{
-    InstalledPlugin, Manifest, PluginSource, PublisherKey, Signer, admit, installed_plugins,
-    remove_plugin,
+    InstalledPlugin, Manifest, PluginKind, PluginSource, PublisherKey, Signer, admit,
+    installed_plugins, remove_plugin,
 };
 use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_journal::plugin::PluginId;
@@ -32,9 +33,18 @@ fn origins(manifest: &Manifest) -> Vec<String> {
     manifest.origins().iter().map(ToString::to_string).collect()
 }
 
-#[doc = "What a plugin may contact, as one clause: `which may contact A, B`."]
+#[doc = "What a plugin is and may contact, as one clause, such as `a connector plugin for clams:connector@1.0.0, which may contact A, B`."]
 fn access(manifest: &Manifest) -> String {
-    format!("which may contact {}", origins(manifest).join(", "))
+    let interface = manifest.interface();
+    match manifest.kind() {
+        PluginKind::Connector => format!(
+            "a connector plugin for {interface}, which may contact {}",
+            origins(manifest).join(", ")
+        ),
+        PluginKind::Report => {
+            format!("a report plugin for {interface}, which can contact no host")
+        }
+    }
 }
 
 fn describe(
@@ -45,6 +55,8 @@ fn describe(
     json!({
         "plugin": manifest.id().as_str(),
         "version": manifest.version().to_string(),
+        "kind": manifest.kind().as_str(),
+        "interface": manifest.interface(),
         "origins": origins(manifest),
         "source": source.map(ToString::to_string),
         "publisher": publisher.map(PublisherKey::as_str),
@@ -88,6 +100,8 @@ fn list(directory: &Path) -> CliResult<Output> {
             vec![
                 manifest.id().to_string(),
                 manifest.version().to_string(),
+                manifest.kind().to_string(),
+                manifest.interface(),
                 origins(manifest).join(" "),
                 plugin
                     .source()
@@ -102,7 +116,15 @@ fn list(directory: &Path) -> CliResult<Output> {
         "No plugins are installed; install one with clams-cli plugin install PLUGIN".to_owned()
     } else {
         crate::table::render(
-            &["PLUGIN", "VERSION", "ORIGINS", "SOURCE", "PUBLISHER"],
+            &[
+                "PLUGIN",
+                "VERSION",
+                "KIND",
+                "INTERFACE",
+                "ORIGINS",
+                "SOURCE",
+                "PUBLISHER",
+            ],
             &rows,
         )
     };

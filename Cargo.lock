@@ -599,6 +599,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "ctrlc",
+ "pdf-writer",
  "serde",
  "serde_json",
  "tracing",
@@ -832,6 +833,8 @@ dependencies = [
  "clams-http",
  "clams-journal",
  "clams-ledger",
+ "clams-lots",
+ "clams-reports",
  "reqwest",
  "serde",
  "thiserror 2.0.20",
@@ -2824,6 +2827,18 @@ checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
 dependencies = [
  "digest 0.11.3",
  "hmac 0.13.0",
+]
+
+[[package]]
+name = "pdf-writer"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5e456864a7a304047bff84977dc6fb162bd956475d40ba50b2dcecaada7f753"
+dependencies = [
+ "bitflags",
+ "itoa",
+ "memchr",
+ "ryu",
 ]
 
 [[package]]

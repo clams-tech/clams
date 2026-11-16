@@ -2,6 +2,7 @@
 
 mod human;
 mod json;
+mod pdf;
 
 use clams_engine::{
     CancellationToken, LocalEngine, LocalEngineFactory,
@@ -17,6 +18,7 @@ use clams_reports::{
 };
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 
+use super::output_file::Destination;
 use super::{catalogue, journal_entries::parse_bound};
 use crate::{args::report::BalanceHistoryArgs, storage::CliResult};
 
@@ -43,12 +45,31 @@ pub(super) fn run(
     let receipt = prepared
         .calculate(&chart, &metadata, cancellation)
         .map_err(read_error)?;
-    if let Some(output) = &args.output {
-        csv(&read, output, &receipt, json_output)
-    } else if json_output {
-        json::render(&receipt, &request, &assets)
+    match super::output_file::destination(&args.output)? {
+        Some(Destination::Csv(output)) => csv(&read, output, &receipt, json_output),
+        Some(Destination::Pdf { path, paper }) => super::output_file::pdf(
+            &read,
+            path,
+            paper,
+            "clams.balance-history-pdf.v1",
+            json_output,
+            pdf::TITLE,
+            pdf::sections(&receipt, &request)?,
+        ),
+        None => display(&receipt, &request, &assets, json_output),
+    }
+}
+
+fn display(
+    receipt: &BalanceHistoryReceipt,
+    request: &BalanceHistoryRequest,
+    assets: &[clams_reports::AssetMetadata],
+    json_output: bool,
+) -> CliResult<String> {
+    if json_output {
+        json::render(receipt, request, assets)
     } else {
-        human::render(&receipt, &request)
+        human::render(receipt, request)
     }
 }
 
@@ -94,7 +115,7 @@ fn csv(
             samples: &network.samples,
         })
         .collect::<Vec<_>>();
-    super::csv_export::export(
+    super::output_file::csv(
         read,
         output,
         "clams.balance-history-csv.v1",

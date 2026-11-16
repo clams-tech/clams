@@ -8,12 +8,14 @@ use clams_ledger::{DateTime, Utc};
 use clams_reports::journal_entries::{ReportRange, ReportStreamLimits};
 use serde_json::json;
 
+use super::output_file::Destination;
 use crate::{
     args::report::JournalEntriesArgs,
     limits::{MAX_JOURNALS, MAX_POSTINGS_PER_JOURNAL, MAX_ROWS},
     storage::CliResult,
 };
 
+mod pdf;
 mod render;
 use render::{coverage_name, display_limit_message, human_receipt, json_receipt};
 
@@ -24,8 +26,8 @@ const DISPLAY_MATERIALIZED_BYTES: u64 = 16 * 1024 * 1024;
 
 pub(super) fn run(args: &JournalEntriesArgs, json_output: bool) -> CliResult<String> {
     let range = parse_range(args)?;
-    let csv_output = args.output.is_some();
-    let limits = if csv_output {
+    let destination = super::output_file::destination(&args.output)?;
+    let limits = if matches!(destination, Some(Destination::Csv(_))) {
         ReportStreamLimits::try_new(MAX_JOURNALS, MAX_ROWS, MAX_POSTINGS_PER_JOURNAL)?
     } else {
         ReportStreamLimits::try_new(DISPLAY_JOURNALS, DISPLAY_ROWS, MAX_POSTINGS_PER_JOURNAL)?
@@ -39,13 +41,13 @@ pub(super) fn run(args: &JournalEntriesArgs, json_output: bool) -> CliResult<Str
     let read = engine.read()?;
     let selection = crate::journals::selection(&args.filters, &engine, &read)?;
     let cancellation = CancellationToken::default();
-    if let Some(output) = &args.output {
-        let target = crate::presentation::CsvTarget::prepare(output)?;
+    if let Some(Destination::Csv(output)) = destination {
+        let target = crate::presentation::OutputTarget::prepare(output)?;
         let request = JournalEntriesCsvRequest {
             report: request,
             destination: target.path().to_path_buf(),
             operation_id: clams_ledger::Uuid::new_v4(),
-            max_csv_bytes: crate::limits::MAX_CSV_OUTPUT_BYTES,
+            max_csv_bytes: crate::limits::MAX_REPORT_FILE_BYTES,
         };
         let receipt =
             read.write_journal_entries_csv_selected(&request, &selection, &cancellation)?;
@@ -87,6 +89,17 @@ pub(super) fn run(args: &JournalEntriesArgs, json_output: bool) -> CliResult<Str
         }
         Err(error) => return Err(error.into()),
     };
+    if let Some(Destination::Pdf { path, paper }) = destination {
+        return super::output_file::pdf(
+            &read,
+            path,
+            paper,
+            "clams.journal-entries-pdf.v1",
+            json_output,
+            render::TITLE,
+            pdf::sections(&receipt)?,
+        );
+    }
     if json_output {
         json_receipt(&receipt)
     } else if crate::presentation::plain() {

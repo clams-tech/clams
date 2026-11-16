@@ -14,13 +14,14 @@ use compose::Composition;
 use model::Policy;
 use std::collections::BTreeMap;
 
-#[doc = " Any current statement event makes the source partial, including review events that"]
-#[doc = " produce no journal; no events means no eligible statement input."]
+#[doc = " An imported statement is its source's full answer, so any current statement event makes the"]
+#[doc = " source complete for what it covers; review events still count as issues that keep the root"]
+#[doc = " partial. No events means no eligible statement input."]
 pub(super) const fn history_coverage(event_count: u64) -> JournalSourceCoverage {
     if event_count == 0 {
         JournalSourceCoverage::None
     } else {
-        JournalSourceCoverage::Partial
+        JournalSourceCoverage::Complete
     }
 }
 

@@ -1,4 +1,4 @@
-#![doc = "Atomically publishes realized-gains CSV with retained previous output and byte bounds."]
+#![doc = "Atomically publishes realized-gains CSV as a report file with retained previous output and byte bounds."]
 
 use std::{io, path::PathBuf};
 
@@ -12,7 +12,7 @@ use super::{RealizedGainsError, RealizedGainsRequest};
 use crate::lots::LotsError;
 use crate::{
     Engine, ProjectionError,
-    report_csv::{self, ReportCsvPublication, ReportCsvRequest},
+    report_file::{self, ReportFilePublication, ReportFileRequest},
 };
 
 #[doc = "Selected realized gains and the explicit CSV destination and output bound."]
@@ -87,20 +87,20 @@ impl Engine {
                     "no selected gains network",
                 )))?;
         let fiat = first.fiat.as_str();
-        let publication = report_csv::publish(
+        let publication = report_file::publish(
             self.root_path(),
             &self.seams.fs,
-            &ReportCsvRequest {
+            &ReportFileRequest {
                 destination: request.destination.clone(),
                 operation_id: request.operation_id,
-                max_csv_bytes: request.max_csv_bytes,
+                max_file_bytes: request.max_csv_bytes,
             },
             |output| {
                 super::export::write_receipts(output, fiat, &reports).map_err(io::Error::other)
             },
         )
         .map_err(LotsError::from)?;
-        let ReportCsvPublication {
+        let ReportFilePublication {
             destination,
             preserved_previous,
             file_bytes,

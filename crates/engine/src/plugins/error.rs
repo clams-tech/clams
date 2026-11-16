@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use clams_journal::plugin::PluginId;
-use clams_plugin_host::{LimitsError, ManifestError, PluginError};
+use clams_plugin_host::{LimitsError, ManifestError, PluginError, PluginKind};
 
 #[doc = r" A plugin directory, package or installed plugin that could not be used. Messages name the"]
 #[doc = r" plugin and the path, never a credential."]
@@ -16,6 +16,26 @@ pub enum PluginStoreError {
     NotInstalled {
         #[doc = r" The plugin a connection or command named."]
         plugin: PluginId,
+    },
+    #[doc = r" A connection names a plugin that is not a connector."]
+    #[error(
+        "plugin {plugin} is a {kind} plugin, not a connector; a plugin connection must use a connector plugin (see plugin list)"
+    )]
+    NotConnector {
+        #[doc = r" The plugin."]
+        plugin: PluginId,
+        #[doc = r" The plugin's kind."]
+        kind: PluginKind,
+    },
+    #[doc = r" A report command names a plugin that is not a report plugin."]
+    #[error(
+        "plugin {plugin} is a {kind} plugin, not a report plugin; report export needs a report plugin (see plugin list)"
+    )]
+    NotReport {
+        #[doc = r" The plugin."]
+        plugin: PluginId,
+        #[doc = r" The plugin's kind."]
+        kind: PluginKind,
     },
     #[doc = r" A file or directory could not be read or written."]
     #[error("could not {action} {}: {source}", path.display())]

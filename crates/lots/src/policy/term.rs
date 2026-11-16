@@ -31,6 +31,16 @@ impl PeriodUnit {
             Self::Years => 'y',
         }
     }
+
+    #[doc = r" The stable name: `days`, `months` or `years`."]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Days => "days",
+            Self::Months => "months",
+            Self::Years => "years",
+        }
+    }
 }
 
 #[doc = r" Whether the disposal date must pass the threshold date or may fall on it."]
@@ -64,6 +74,13 @@ pub struct Threshold {
 }
 
 impl Threshold {
+    #[doc = r" Held more than one year, for naming a method whose name does not depend on its threshold."]
+    pub(super) const MORE_THAN_ONE_YEAR: Self = Self {
+        length: 1,
+        unit: PeriodUnit::Years,
+        boundary: Boundary::MoreThan,
+    };
+
     #[doc = r" A threshold of `length` units met per `boundary`."]
     #[doc = r""]
     #[doc = r" # Errors"]

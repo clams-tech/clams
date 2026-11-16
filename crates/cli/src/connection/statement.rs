@@ -25,7 +25,7 @@ pub(super) fn import_output(
 ) -> CliResult<Output> {
     let mut message = if receipt.imported {
         format!(
-            "Imported {} {family} events with {} review rows; history coverage is unknown",
+            "Imported {} {family} events with {} review rows; history coverage is complete",
             receipt.event_ids.len(),
             receipt.review_rows
         )
@@ -50,7 +50,7 @@ pub(super) fn import_output(
         json!({
             "schema": "clams.connection-import.v1",
             "source": source,
-            "history_coverage": "unknown",
+            "history_coverage": "complete",
             "archive_id": receipt.archive_id,
             "imported": receipt.imported,
             "revision": receipt.revision,

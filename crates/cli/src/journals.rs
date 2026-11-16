@@ -2,7 +2,7 @@
 
 mod account;
 mod issues;
-pub(crate) use issues::report_json as issue_report_json;
+pub(crate) use issues::{report_json as issue_report_json, report_reason as issue_report_reason};
 mod read;
 pub(crate) use read::selection;
 mod transfer;

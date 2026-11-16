@@ -1,6 +1,6 @@
 #![doc = r" Arguments of connection authorize and deauthorize, which issue and revoke a plugin connection's credential."]
 
-use super::super::{Args, PathBuf, removal};
+use super::super::{Args, removal};
 
 #[derive(Args)]
 #[command(
@@ -10,12 +10,8 @@ pub(crate) struct AuthorizeArgs {
     #[doc = r" Registered plugin connection UUID or case-sensitive exact label."]
     #[arg(long, value_name = "UUID_OR_LABEL")]
     pub connection: String,
-    #[doc = r" File holding your Clams account key; only for plugins installed from the Clams plugin registry."]
-    #[arg(long, value_name = "FILE", conflicts_with = "key_stdin")]
-    pub key_file: Option<PathBuf>,
-    #[doc = r" Read your Clams account key from standard input; only for plugins installed from the Clams plugin registry."]
-    #[arg(long)]
-    pub key_stdin: bool,
+    #[command(flatten)]
+    pub key: crate::args::plugin::AccountKeyArgs,
     #[doc = r" Print the authorization page without opening a browser."]
     #[arg(long)]
     pub no_open_browser: bool,

@@ -2,9 +2,11 @@
 
 use std::str::FromStr;
 
+use crate::SelectionPolicy;
+
 use super::{
-    AveragePeriod, CostMethod, HoldingPeriod, MatchingRule, PolicyError, ReplacementHeld,
-    SelectionScope,
+    AveragePeriod, Boundary, CostMethod, HoldingPeriod, MatchingRule, PeriodUnit, PolicyError,
+    ReplacementHeld, SelectionScope, Threshold,
 };
 
 #[doc = r" Finds the choice whose name is `value`, or names every accepted choice."]
@@ -29,6 +31,25 @@ fn choose<T: Copy>(
 }
 
 impl CostMethod {
+    #[doc = r" Every cost method's stable name, as [`CostMethod::as_str`] gives it, selection orders first."]
+    pub const NAMES: [&'static str; 9] = [
+        Self::Select(SelectionPolicy::Fifo).as_str(),
+        Self::Select(SelectionPolicy::Lifo).as_str(),
+        Self::Select(SelectionPolicy::Hifo).as_str(),
+        Self::Select(SelectionPolicy::Lofo).as_str(),
+        Self::Select(SelectionPolicy::AverageCost).as_str(),
+        Self::SpecificIdentification {
+            undesignated: SelectionPolicy::Fifo,
+        }
+        .as_str(),
+        Self::PeriodicAverage(AveragePeriod::Year).as_str(),
+        Self::PortfolioProportional.as_str(),
+        Self::TaxOptimized {
+            long_term: Threshold::MORE_THAN_ONE_YEAR,
+        }
+        .as_str(),
+    ];
+
     #[doc = r" Stable lowercase name; a selection order uses its own policy name."]
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -54,6 +75,9 @@ impl AveragePeriod {
 }
 
 impl SelectionScope {
+    #[doc = r" Every selection scope's stable name, as [`SelectionScope::as_str`] gives it."]
+    pub const NAMES: [&'static str; 2] = [Self::Pool.as_str(), Self::Custody.as_str()];
+
     #[doc = r" Stable lowercase name."]
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -145,6 +169,32 @@ impl FromStr for HoldingPeriod {
             "holding period",
             value,
             &[Self::Own, Self::Inherited],
+            Self::as_str,
+        )
+    }
+}
+
+impl FromStr for PeriodUnit {
+    type Err = PolicyError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        choose(
+            "holding-period unit",
+            value,
+            &[Self::Days, Self::Months, Self::Years],
+            Self::as_str,
+        )
+    }
+}
+
+impl FromStr for Boundary {
+    type Err = PolicyError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        choose(
+            "holding-period boundary",
+            value,
+            &[Self::MoreThan, Self::AtLeast],
             Self::as_str,
         )
     }

@@ -1,0 +1,104 @@
+#![doc = r" Why a plugin manifest was rejected, each reason naming the key and how to fix it."]
+
+use super::report::{CLAMS_TAX_YEAR_LICENSE, MAX_LOT_METHODS};
+use super::{MAX_MANIFEST_BYTES, MAX_ORIGINS, MAX_PUBLISHER_BYTES};
+
+#[doc = r" Why a manifest was rejected."]
+#[derive(Debug, thiserror::Error)]
+pub enum ManifestError {
+    #[doc = r" The manifest is larger than [`MAX_MANIFEST_BYTES`]."]
+    #[error("a plugin manifest must be at most {MAX_MANIFEST_BYTES} bytes")]
+    TooLarge,
+    #[doc = r" The manifest is not TOML with only the known keys."]
+    #[error(
+        "a plugin manifest must be TOML with the keys id, version and world, an optional publisher, origins for a connector plugin, or lot_methods and optionally selection_scopes, loss_deferral, holding_period, tax_year_start, options and license for a report plugin, and no others"
+    )]
+    Syntax(#[source] toml::de::Error),
+    #[doc = r" The plugin identifier is invalid."]
+    #[error("the plugin manifest id is invalid")]
+    Id(#[source] clams_journal::plugin::PluginIdError),
+    #[doc = r" The version is not `MAJOR.MINOR.PATCH`."]
+    #[error("the plugin manifest version must be MAJOR.MINOR.PATCH in decimal digits")]
+    Version,
+    #[doc = r" The manifest names a world that is not a Clams plugin world."]
+    #[error(
+        "the plugin targets world {0}, which is not a Clams plugin world; this clams-cli runs {supported}",
+        supported = super::world::supported_worlds()
+    )]
+    World(String),
+    #[doc = r" The manifest names a Clams world at a version this host does not run."]
+    #[error(
+        "the plugin targets world {world}, but this clams-cli runs only {supported}; update clams-cli, or install a plugin release built for a supported version"
+    )]
+    UnsupportedWorld {
+        #[doc = r" The world as written."]
+        world: String,
+        #[doc = r" The versions of that world this host runs."]
+        supported: String,
+    },
+    #[doc = r" A connector's origin list is missing, empty or longer than [`MAX_ORIGINS`]."]
+    #[error("a connector plugin manifest must approve 1 to {MAX_ORIGINS} origins")]
+    OriginCount,
+    #[doc = r" A report manifest names origins."]
+    #[error(
+        "a report plugin manifest must not name origins: report plugins cannot contact any host"
+    )]
+    ReportOrigins,
+    #[doc = r" A connector manifest names a key that only report plugins use."]
+    #[error("a connector plugin manifest must not name {0}; it applies only to report plugins")]
+    ConnectorReportKey(&'static str),
+    #[doc = r" An origin is not a bare `https://host[:port]`."]
+    #[error("plugin origin {0} must be a bare https://host[:port] with no path, query or user")]
+    Origin(String),
+    #[doc = r" An origin appears twice."]
+    #[error("plugin origin {0} appears twice")]
+    DuplicateOrigin(String),
+    #[doc = r" The publisher key is empty, too long or not printable text."]
+    #[error(
+        "the plugin manifest publisher must be the publisher's minisign public key: 1 to {MAX_PUBLISHER_BYTES} bytes of printable ASCII"
+    )]
+    Publisher,
+    #[doc = r" A report manifest's `lot_methods` is missing, empty or too long."]
+    #[error(
+        "a report plugin manifest must list 1 to {MAX_LOT_METHODS} accepted cost methods in lot_methods"
+    )]
+    CostMethodCount,
+    #[doc = r" A `lot_methods` name is not a cost method Clams computes."]
+    #[error(
+        "report plugin lot method {0} is not a cost method this clams-cli computes; use the names report realized-gains --json prints as cost_method: {names}",
+        names = clams_lots::CostMethod::NAMES.join(", ")
+    )]
+    CostMethod(String),
+    #[doc = r" A cost method appears twice."]
+    #[error("report plugin lot method {0} appears twice")]
+    DuplicateCostMethod(String),
+    #[doc = r" A report manifest's `selection_scopes` is empty or too long."]
+    #[error(
+        "a report plugin manifest's selection_scopes, when present, must list 1 to {} accepted selection scopes",
+        clams_lots::SelectionScope::NAMES.len()
+    )]
+    SelectionScopeCount,
+    #[doc = r" A `selection_scopes` name is not a selection scope Clams computes with."]
+    #[error(
+        "report plugin selection scope {0} is not one this clams-cli computes with; use the names report realized-gains --json prints as gains_policy scope: {names}",
+        names = clams_lots::SelectionScope::NAMES.join(", ")
+    )]
+    SelectionScope(String),
+    #[doc = r" A selection scope appears twice."]
+    #[error("report plugin selection scope {0} appears twice")]
+    DuplicateSelectionScope(String),
+    #[doc = r" The license is not one Clams issues."]
+    #[error(
+        "report plugin license {0} is not one Clams issues; the only license is {CLAMS_TAX_YEAR_LICENSE}"
+    )]
+    License(String),
+    #[doc = r" The `tax_year_start` is not a month and day every year has."]
+    #[error("the report plugin manifest tax_year_start is invalid")]
+    TaxYearStart(#[source] clams_reports::tax_year::TaxYearError),
+    #[doc = r" The `options` declarations are invalid."]
+    #[error("the report plugin manifest options are invalid")]
+    Options(#[source] super::options::OptionDeclarationError),
+    #[doc = r" The `[holding_period]` table is invalid."]
+    #[error("the report plugin manifest holding_period is invalid")]
+    HoldingPeriod(#[source] clams_reports::holding_period::HoldingPeriodError),
+}

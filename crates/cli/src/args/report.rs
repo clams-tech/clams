@@ -3,16 +3,20 @@
 use clams_lots::SelectionPolicy;
 use clap::ValueEnum;
 
-use super::{Args, PathBuf, Subcommand};
+use super::{Args, Subcommand};
 
 mod balance_history;
 mod gains;
 pub(crate) use gains::{GainsMethod, GainsPolicyArgs, HeldArg, HoldingArg, PeriodArg, ScopeArg};
+mod export;
+pub(crate) use export::ExportArgs;
 mod lightning_pnl;
 pub(crate) use lightning_pnl::LightningPnlArgs;
+mod output;
 mod portfolio_history;
 mod postings;
 pub(crate) use balance_history::BalanceHistoryArgs;
+pub(crate) use output::{ReportFormat, ReportOutputArgs};
 pub(crate) use portfolio_history::{PortfolioHistoryArgs, PortfolioMetric};
 pub(crate) use postings::PostingFilters;
 
@@ -83,6 +87,8 @@ pub(crate) enum ReportCommand {
     Holdings(HoldingsArgs),
     #[doc = r" Show realized gains from lots folded from the accepted journal generation, valued from each trade's own proceeds or else stored exchange rates."]
     RealizedGains(RealizedGainsArgs),
+    #[doc = r" Render one tax year of realized gains through an installed report plugin into files and a PDF."]
+    Export(ExportArgs),
 }
 
 #[derive(Args)]
@@ -92,6 +98,7 @@ pub(crate) enum ReportCommand {
   clams-cli report realized-gains --from 2026-07-01T00:00:00Z --to 2027-07-01T00:00:00Z
   clams-cli report realized-gains --output gains.csv --json
   clams-cli report realized-gains --output -
+  clams-cli report realized-gains --output gains.pdf --format pdf --paper letter
   clams-cli report realized-gains --method average-cost --match same-day --match days-after:30
   clams-cli report realized-gains --method fifo --loss-deferral 30:30 --replacement-held window-end
   clams-cli report realized-gains --method specific-identification --undesignated hifo --scope custody
@@ -115,6 +122,8 @@ A disposal whose window or period has not closed in the data is provisional: its
 
 A saved designation that the report does not apply, because no disposal with its lot and leg occurs in the reported networks or because the cost method is not specific-identification, is a warning, not an error: a line after the status banner names its disposal lot and leg, and JSON lists it in each network's unused_designations with disposal_lot_id, leg, reason (no_disposal or method) and message.
 
+--output FILE --format pdf writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.realized-gains-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. Each network has its status banner, unused-designation warnings, period, fiat, cost method, disposal rows and known totals. It holds only text, tables and rules in the standard Helvetica fonts, and a label or note outside Latin-1 and common punctuation is refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal. --paper needs --format pdf.
+
 Invalid flags exit 2. Invalid values or combinations, invalid designations, missing books or currencies, stale journals and output failures exit 1, with errors on stderr.
 "#)]
 pub(crate) struct RealizedGainsArgs {
@@ -135,9 +144,8 @@ pub(crate) struct RealizedGainsArgs {
     #[doc = r" Exclusive RFC 3339 upper bound on disposal recognition time."]
     #[arg(long, value_name = "RFC3339")]
     pub to: Option<String>,
-    #[doc = "Write CSV to FILE, or - for stdout with the receipt on stderr."]
-    #[arg(long, value_name = "FILE")]
-    pub output: Option<PathBuf>,
+    #[command(flatten)]
+    pub output: ReportOutputArgs,
 }
 
 #[derive(Args)]
@@ -148,6 +156,7 @@ pub(crate) struct RealizedGainsArgs {
   clams-cli report journal-entries --connection "My node" --kind lightning.send --note-contains invoice
   clams-cli report journal-entries --output journals.csv
   clams-cli report journal-entries --output - --json
+  clams-cli report journal-entries --output journals.pdf --format pdf
 
 Reads a fresh accepted journal generation in an existing book. Use setup to initialize a missing book, then journals process to build or refresh its journals. This command does not sync connections or process journals.
 
@@ -159,14 +168,14 @@ Without --output, displays human text or JSON with schema clams.journal-entries.
 
 --output FILE writes CSV and prints a status receipt. An existing destination is preserved at the receipt's preserved_previous path before replacement. --output - sends CSV to stdout and the status to stderr without preserving a temporary backup. --json formats the status receipt as clams.journal-entries-csv.v1; it does not turn CSV into JSON. Other errors go to stderr.
 
+--output FILE --format pdf writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.journal-entries-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. To fit a page its posting table shows time, journal, account, connection and instrument labels, asset, side, amount, role, tags, note and network, without account, connection, line, posting and asset IDs; use CSV for every ID. The PDF has the display bounds. It holds only text, tables and rules in the standard Helvetica fonts, and a label or note outside Latin-1 and common punctuation is refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal. --paper needs --format pdf.
+
 Exit 0 means the report was produced, including incomplete or unknown status; inspect status and coverage. Exit 1 means invalid input, a missing book, an unavailable/stale generation, an output failure or exceeded report limits. Exit 2 means invalid command arguments."#)]
 pub(crate) struct JournalEntriesArgs {
     #[command(flatten)]
     pub filters: super::journals::JournalFilters,
-    #[doc = r" Write the complete selected report as CSV instead of bounded display output."]
-    #[doc = r" `-` writes the CSV to stdout and the status to stderr."]
-    #[arg(long, value_name = "FILE")]
-    pub output: Option<PathBuf>,
+    #[command(flatten)]
+    pub output: ReportOutputArgs,
 }
 
 #[derive(Args)]
@@ -177,6 +186,7 @@ pub(crate) struct JournalEntriesArgs {
   clams-cli report holdings --output holdings.csv
   clams-cli report holdings --output - --json
   clams-cli report holdings --by connection --json
+  clams-cli report holdings --output holdings.pdf --format pdf
 
 Reads Bitcoin acquisition lots remaining at an inclusive cutoff in an existing book. Use setup to initialize a book and journals process to build or refresh its journals. BTC is selected automatically. --fiat defaults to the reporting currency selected by setup and selects the registered fiat asset by code. That asset must use currency units, precision 2 and native-fiat valuation; register it with asset add first. This read never creates a book or asset.
 
@@ -192,6 +202,8 @@ Human output shows quantities in satoshis, cost basis, market value, unrealized 
 
 --by connection adds the custody each connection holds at the cutoff (in transit excluded): connections in JSON, Connection custody lines in human output and connection records (record_type connection, with connection_id and quantity_sats) in CSV. Per-channel and per-account positions are in report balance-sheet --by instrument.
 
+--output FILE --format pdf writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.holdings-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. It holds only text, tables and rules in the standard Helvetica fonts, and a label or note outside Latin-1 and common punctuation is refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal. --paper needs --format pdf.
+
 Exit 0 means the report was produced, including incomplete history, unknown basis or unpriced holdings. Exit 1 means invalid input, missing or incompatible catalogue data, missing/stale journals, report limits or a storage failure. Exit 2 means invalid command arguments."#)]
 pub(crate) struct HoldingsArgs {
     #[command(flatten)]
@@ -205,9 +217,8 @@ pub(crate) struct HoldingsArgs {
     #[doc = "Show the custody each connection holds at the cutoff."]
     #[arg(long, value_enum, value_name = "DIMENSION")]
     pub by: Option<HoldingsBy>,
-    #[doc = "Write CSV to FILE, or - for stdout with the receipt on stderr."]
-    #[arg(long, value_name = "FILE")]
-    pub output: Option<PathBuf>,
+    #[command(flatten)]
+    pub output: ReportOutputArgs,
 }
 
 #[doc = r" Breakdown of remaining holdings custody."]
@@ -226,6 +237,7 @@ pub(crate) enum HoldingsBy {
   clams-cli report balance-sheet --connection "My node" --asset ASSET_UUID --json
   clams-cli report balance-sheet --output balance-sheet.csv
   clams-cli report balance-sheet --output - --json
+  clams-cli report balance-sheet --output balance-sheet.pdf --format pdf --paper letter
 
 Reads a fresh accepted journal generation in an existing book. Use setup to initialize a missing book, then journals process to build or refresh its journals. This command does not sync connections or process journals.
 
@@ -239,6 +251,8 @@ Results go to stdout; errors go to stderr. JSON uses schema clams.balance-sheet.
 
 --output FILE writes CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.balance-sheet-csv.v1. CSV record_type is account or total. Account records carry view direct, subtree, connection (with --by connection) or instrument (with --by instrument, filling instrument_kind, instrument_id and instrument_label); total records carry view assets, liabilities, equity, unclosed_earnings or residual. Amounts are exact native decimals. A blank opening means unknown, a blank side means a zero net, and absent direct rows stay absent.
 
+--output FILE --format pdf writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.balance-sheet-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. Each network has its totals table and one account table with direct, subtree and --by rows. It holds only text, tables and rules in the standard Helvetica fonts, and a label or note outside Latin-1 and common punctuation is refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal. --paper needs --format pdf.
+
 Exit 0 means a report was produced, including incomplete or unknown status; inspect status and coverage. Exit 1 means invalid input, a missing book or an unavailable/stale generation. Exit 2 means invalid command arguments."#)]
 pub(crate) struct BalanceSheetArgs {
     #[command(flatten)]
@@ -249,7 +263,6 @@ pub(crate) struct BalanceSheetArgs {
     #[doc = r" Show each connection's or instrument's direct contribution to each account and asset balance."]
     #[arg(long, value_enum, value_name = "DIMENSION")]
     pub by: Option<BalanceBy>,
-    #[doc = "Write CSV to FILE, or - for stdout with the receipt on stderr."]
-    #[arg(long, value_name = "FILE")]
-    pub output: Option<PathBuf>,
+    #[command(flatten)]
+    pub output: ReportOutputArgs,
 }

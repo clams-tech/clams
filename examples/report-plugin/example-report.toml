@@ -1,0 +1,23 @@
+id = "example-report"
+version = "1.0.0"
+world = "clams:report/report-plugin@1.0.0"
+lot_methods = [
+    "fifo",
+    "lifo",
+    "hifo",
+    "lofo",
+    "specific_identification",
+    "tax_optimized",
+    "average_cost",
+    "periodic_average",
+    "portfolio_proportional",
+]
+
+[holding_period]
+base = "short"
+
+[[holding_period.terms]]
+label = "long"
+held = "more-than"
+length = 1
+unit = "years"

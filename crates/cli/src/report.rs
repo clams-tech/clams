@@ -2,10 +2,12 @@
 
 mod balance_history;
 mod balance_sheet_csv;
+mod balance_sheet_pdf;
 mod bounded;
 mod catalogue;
-mod csv_export;
+mod document;
 mod evidence;
+mod export;
 pub(crate) mod gains_policy;
 mod history;
 mod holdings;
@@ -13,6 +15,7 @@ mod human;
 pub(crate) mod journal_entries;
 mod lightning_pnl;
 mod lots;
+mod output_file;
 mod portfolio_history;
 mod postings;
 mod realized_gains;
@@ -56,6 +59,7 @@ pub(crate) fn run(
         ReportCommand::JournalEntries(args) => journal_entries::run(&args, json_output),
         ReportCommand::Holdings(args) => holdings::run(&args, json_output),
         ReportCommand::RealizedGains(args) => realized_gains::run(&args, json_output),
+        ReportCommand::Export(args) => export::run(&args, json_output),
     }
 }
 
@@ -82,16 +86,31 @@ fn balance_sheet(args: &BalanceSheetArgs, json_output: bool) -> CliResult<String
     let assets = catalogue::assets(&generation_metadata)?;
     let metadata = catalogue::balance_metadata(&generation_metadata, &assets, args.by)?;
     let receipt = prepared.calculate(&chart, &metadata, &cancellation)?;
-    if let Some(output) = &args.output {
-        let records = balance_sheet_csv::records(&receipt);
-        csv_export::export(
-            &read,
-            output,
-            "clams.balance-sheet-csv.v1",
-            json_output,
-            |writer| clams_engine::report_csv::write_csv_records(writer, records),
-        )
-    } else if json_output {
+    match output_file::destination(&args.output)? {
+        Some(output_file::Destination::Csv(output)) => {
+            let records = balance_sheet_csv::records(&receipt);
+            return output_file::csv(
+                &read,
+                output,
+                "clams.balance-sheet-csv.v1",
+                json_output,
+                |writer| clams_engine::report_file::write_csv_records(writer, records),
+            );
+        }
+        Some(output_file::Destination::Pdf { path, paper }) => {
+            return output_file::pdf(
+                &read,
+                path,
+                paper,
+                "clams.balance-sheet-pdf.v1",
+                json_output,
+                balance_sheet_pdf::TITLE,
+                balance_sheet_pdf::sections(&receipt, &assets)?,
+            );
+        }
+        None => {}
+    }
+    if json_output {
         Ok(crate::presentation::format_json(&json_receipt(
             &receipt, &assets,
         )?)?)

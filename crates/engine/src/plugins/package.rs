@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use clams_http::Tls;
-use clams_plugin_host::{HostLimits, Manifest, Plugin};
+use clams_plugin_host::{HostLimits, Manifest, Plugin, PluginKind, ReportPlugin};
 
 use super::files::{
     COMPONENT_EXTENSION, MANIFEST_EXTENSION, PUBLISHER_FILE, SOURCE_FILE, plugin_directory,
@@ -21,7 +21,8 @@ fn signature_path(path: &Path) -> std::path::PathBuf {
     std::path::PathBuf::from(name)
 }
 
-#[doc = r" Compiles and links `wasm` under the production bounds and the bundled public TLS roots."]
+#[doc = r" Compiles and links a connector's `wasm` under the production bounds and the bundled public"]
+#[doc = r" TLS roots."]
 pub(super) fn load(manifest: Manifest, wasm: &[u8]) -> Result<Plugin, PluginStoreError> {
     Ok(Plugin::load(
         manifest,
@@ -29,6 +30,26 @@ pub(super) fn load(manifest: Manifest, wasm: &[u8]) -> Result<Plugin, PluginStor
         HostLimits::production()?,
         &Tls::WebPki,
     )?)
+}
+
+#[doc = r" Compiles a report plugin's `wasm` under the production bounds."]
+pub(super) fn load_report(
+    manifest: Manifest,
+    wasm: &[u8],
+) -> Result<ReportPlugin, PluginStoreError> {
+    Ok(ReportPlugin::load(
+        manifest,
+        wasm,
+        HostLimits::production()?,
+    )?)
+}
+
+#[doc = r" Loads `wasm` once as the kind its manifest names, proving it links under that world's rules."]
+fn check(manifest: Manifest, wasm: &[u8]) -> Result<(), PluginStoreError> {
+    match manifest.kind() {
+        PluginKind::Connector => load(manifest, wasm).map(drop),
+        PluginKind::Report => load_report(manifest, wasm).map(drop),
+    }
 }
 
 #[doc = r" A validated plugin component and its manifest, ready to install."]
@@ -43,7 +64,8 @@ pub struct PluginPackage {
 impl PluginPackage {
     #[doc = r" Reads the component at `component` and the manifest at `manifest`, verifies the"]
     #[doc = r" `.minisig` signatures beside them when the manifest names a publisher, and loads the"]
-    #[doc = r" component into the sandbox once to prove it links against the HTTP import alone."]
+    #[doc = r" component into the sandbox once to prove it links under its world's import rule: the HTTP"]
+    #[doc = r" import alone for a connector, nothing for a report plugin."]
     #[doc = r" Nothing is installed and the plugin is never called."]
     #[doc = r""]
     #[doc = r" # Errors"]
@@ -80,7 +102,7 @@ impl PluginPackage {
         signatures: Option<&Signatures>,
     ) -> Result<Self, PluginStoreError> {
         let signer = verify(&manifest, &manifest_text, &component, signatures)?;
-        load(manifest.clone(), &component)?;
+        check(manifest.clone(), &component)?;
         Ok(Self {
             manifest,
             manifest_text,
@@ -90,7 +112,7 @@ impl PluginPackage {
         })
     }
 
-    #[doc = r" The package's manifest: its id, version and the origins it may contact."]
+    #[doc = r" The package's manifest: its id, version, kind and what it may do."]
     #[must_use]
     pub const fn manifest(&self) -> &Manifest {
         &self.manifest

@@ -40,6 +40,8 @@ impl Checked {
             "plugin": installed.id().as_str(),
             "installed_version": installed.version().to_string(),
             "available_version": self.remote.manifest().version().to_string(),
+            "kind": self.remote.manifest().kind().as_str(),
+            "interface": self.remote.manifest().interface(),
             "origins": origins(self.remote.manifest()),
             "added_origins": self.added_origins(),
             "source": self.installed.source().map(ToString::to_string),
@@ -106,6 +108,15 @@ fn check(plugin: InstalledPlugin) -> CliResult<Checked> {
             "{source} now serves plugin {} instead of {}; nothing was updated",
             remote.manifest().id(),
             plugin.manifest().id()
+        )
+        .into());
+    }
+    if remote.manifest().kind() != plugin.manifest().kind() {
+        return Err(format!(
+            "{source} now serves a {} plugin, but {} is installed as a {} plugin; nothing was updated. Remove it and install the new plugin if you want it",
+            remote.manifest().kind(),
+            plugin.manifest().id(),
+            plugin.manifest().kind()
         )
         .into());
     }

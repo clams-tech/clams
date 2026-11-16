@@ -22,121 +22,151 @@ pub(super) fn receipts(receipts: &[HoldingsReceipt]) -> CliResult<String> {
 }
 
 fn write_receipts(output: &mut BoundedOutput, receipts: &[HoldingsReceipt]) -> io::Result<()> {
-    writeln!(output, "Bitcoin holdings")?;
+    writeln!(output, "{TITLE}")?;
     for receipt in receipts {
-        let report = &receipt.report;
-        let fiat = receipt.fiat.as_str();
-        let coverage = input_coverage_name(report.context().coverage.input());
         writeln!(output, "\nNetwork: {}", receipt.network)?;
-        writeln!(
-            output,
-            "Cutoff: {} (inclusive)",
-            report.context().as_of.to_rfc3339()
-        )?;
-        writeln!(
-            output,
-            "History status: {}; source coverage: {coverage}",
-            report.history_status().as_str()
-        )?;
-        for issue in report.context().coverage.issues() {
+        for (label, value) in status_fields(receipt) {
+            writeln!(output, "{label}: {value}")?;
+        }
+        for issue in receipt.report.context().coverage.issues() {
             writeln!(output, "{}", issue.detail())?;
         }
-        writeln!(
-            output,
-            "Lot method: {}; history gaps: {}",
-            report.policy().as_str(),
-            receipt.history_gaps
-        )?;
-        writeln!(output, "Quantity: {} sat", report.totals().quantity())?;
-        writeln!(
-            output,
-            "In custody: {} sat; in transit: {} sat",
-            report.totals().custody_quantity(),
-            report.totals().in_transit_quantity()
-        )?;
-        writeln!(
-            output,
-            "Known cost basis: {} {fiat}",
-            report.totals().known_basis()
-        )?;
-        writeln!(
-            output,
-            "Quantity with unknown cost basis: {} sat",
-            report.totals().unknown_basis_quantity()
-        )?;
-        write_price(output, &receipt.market_rate, fiat)?;
-        writeln!(
-            output,
-            "Market value: {}",
-            value_text(report.totals().total_value(), fiat)
-        )?;
-        writeln!(
-            output,
-            "Value with unknown cost basis: {}",
-            value_text(report.totals().unknown_basis_value(), fiat)
-        )?;
-        writeln!(
-            output,
-            "Known unrealized gain: {}",
-            gain_text(report.totals().known_gain(), fiat)
-        )?;
-        for connection in &receipt.connections {
-            writeln!(
-                output,
-                "Connection custody: {} sat in {}",
-                connection.quantity, connection.connection_id
-            )?;
+        for (label, value) in total_fields(receipt) {
+            writeln!(output, "{label}: {value}")?;
         }
-        write_lots(output, receipt)?;
+        writeln!(output, "Remaining lots: {}", receipt.report.rows().len())?;
+        writeln!(output, "{}", LOT_HEADINGS.join(" | "))?;
+        for row in lot_rows(receipt) {
+            writeln!(output, "{}", row.join(" | "))?;
+        }
     }
     Ok(())
 }
 
-fn write_price(output: &mut BoundedOutput, lookup: &RateLookup, fiat: &str) -> io::Result<()> {
+#[doc = "The title of the holdings report."]
+pub(super) const TITLE: &str = "Bitcoin holdings";
+
+#[doc = "Column headings of the remaining lots."]
+pub(super) const LOT_HEADINGS: [&str; 5] = [
+    "Acquired (UTC)",
+    "Remaining (sat)",
+    "Cost basis",
+    "Market value",
+    "Unrealized gain",
+];
+
+#[doc = "The cutoff and history status of one network."]
+pub(super) fn status_fields(receipt: &HoldingsReceipt) -> Vec<(&'static str, String)> {
+    let report = &receipt.report;
+    let coverage = input_coverage_name(report.context().coverage.input());
+    vec![
+        (
+            "Cutoff",
+            format!("{} (inclusive)", report.context().as_of.to_rfc3339()),
+        ),
+        (
+            "History status",
+            format!(
+                "{}; source coverage: {coverage}",
+                report.history_status().as_str()
+            ),
+        ),
+    ]
+}
+
+#[doc = "The lot method, totals, market price and per-connection custody of one network."]
+pub(super) fn total_fields(receipt: &HoldingsReceipt) -> Vec<(&'static str, String)> {
+    let report = &receipt.report;
+    let totals = report.totals();
+    let fiat = receipt.fiat.as_str();
+    let mut fields = vec![
+        (
+            "Lot method",
+            format!(
+                "{}; history gaps: {}",
+                report.policy().as_str(),
+                receipt.history_gaps
+            ),
+        ),
+        ("Quantity", format!("{} sat", totals.quantity())),
+        (
+            "In custody",
+            format!(
+                "{} sat; in transit: {} sat",
+                totals.custody_quantity(),
+                totals.in_transit_quantity()
+            ),
+        ),
+        (
+            "Known cost basis",
+            format!("{} {fiat}", totals.known_basis()),
+        ),
+        (
+            "Quantity with unknown cost basis",
+            format!("{} sat", totals.unknown_basis_quantity()),
+        ),
+        ("Market price", price_text(&receipt.market_rate, fiat)),
+        ("Market value", value_text(totals.total_value(), fiat)),
+        (
+            "Value with unknown cost basis",
+            value_text(totals.unknown_basis_value(), fiat),
+        ),
+        (
+            "Known unrealized gain",
+            gain_text(totals.known_gain(), fiat),
+        ),
+    ];
+    fields.extend(receipt.connections.iter().map(|connection| {
+        (
+            "Connection custody",
+            format!(
+                "{} sat in {}",
+                connection.quantity, connection.connection_id
+            ),
+        )
+    }));
+    fields
+}
+
+fn price_text(lookup: &RateLookup, fiat: &str) -> String {
     match lookup {
-        RateLookup::Found(rate) => writeln!(
-            output,
-            "Market price: {} {fiat}/BTC (UTC hour {}; source {}; granularity {})",
+        RateLookup::Found(rate) => format!(
+            "{} {fiat}/BTC (UTC hour {}; source {}; granularity {})",
             rate.price(),
             rate.at().unix_seconds(),
             rate.source().as_str(),
             rate.granularity().as_str()
         ),
-        RateLookup::Stale { age_hours, .. } => writeln!(
-            output,
-            "Market price: unpriced (cached rate is stale by {age_hours} hours); run rates sync --fiat {fiat}"
+        RateLookup::Stale { age_hours, .. } => format!(
+            "unpriced (cached rate is stale by {age_hours} hours); run rates sync --fiat {fiat}"
         ),
-        RateLookup::Missing => writeln!(
-            output,
-            "Market price: unpriced (no cached rate); run rates sync --fiat {fiat}"
-        ),
+        RateLookup::Missing => {
+            format!("unpriced (no cached rate); run rates sync --fiat {fiat}")
+        }
     }
 }
 
-fn write_lots(output: &mut BoundedOutput, receipt: &HoldingsReceipt) -> io::Result<()> {
-    let report = &receipt.report;
+#[doc = "One row of cells per remaining lot, under [`LOT_HEADINGS`]."]
+pub(super) fn lot_rows(receipt: &HoldingsReceipt) -> Vec<Vec<String>> {
     let fiat = receipt.fiat.as_str();
-    writeln!(output, "Remaining lots: {}", report.rows().len())?;
-    writeln!(
-        output,
-        "Acquired (UTC) | Remaining (sat) | Cost basis | Market value | Unrealized gain"
-    )?;
-    for row in report.rows() {
-        let basis = match row.basis() {
-            Basis::Known(amount) => format!("{amount} {fiat}"),
-            Basis::Unknown { .. } => "unknown".to_owned(),
-        };
-        writeln!(
-            output,
-            "{} | {} | {} | {} | {}",
-            row.lot().acquisition().recognized_at().to_rfc3339(),
-            row.lot().remaining_quantity(),
-            basis,
-            value_text(row.value(), fiat),
-            gain_text(row.gain(), fiat)
-        )?;
-    }
-    Ok(())
+    receipt
+        .report
+        .rows()
+        .iter()
+        .map(|row| {
+            let basis = match row.basis() {
+                Basis::Known(amount) => format!("{amount} {fiat}"),
+                Basis::Unknown { .. } => "unknown".to_owned(),
+            };
+            vec![
+                row.lot().acquisition().recognized_at().to_rfc3339(),
+                row.lot().remaining_quantity().to_string(),
+                basis,
+                value_text(row.value(), fiat),
+                gain_text(row.gain(), fiat),
+            ]
+        })
+        .collect()
 }
 
 fn value_text(value: Option<Amount>, fiat: &str) -> String {

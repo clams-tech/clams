@@ -53,23 +53,7 @@ fn write(
                 origin_text(sample.origin())
             )?;
             let rows = rows(sample);
-            writeln!(
-                output,
-                "{}",
-                table::render(
-                    &[
-                        "Account",
-                        "Asset/unit",
-                        "View",
-                        "Movement debit",
-                        "Movement credit",
-                        "Opening",
-                        "Observed",
-                        "Closing"
-                    ],
-                    &rows
-                )
-            )?;
+            writeln!(output, "{}", table::render(&ROW_HEADINGS, &rows))?;
         }
     }
     writeln!(
@@ -96,7 +80,20 @@ fn write(
     Ok(())
 }
 
-fn rows(sample: &BalanceHistorySample) -> Vec<Vec<String>> {
+#[doc = "Column headings of one sample's account rows."]
+pub(super) const ROW_HEADINGS: [&str; 8] = [
+    "Account",
+    "Asset/unit",
+    "View",
+    "Movement debit",
+    "Movement credit",
+    "Opening",
+    "Observed",
+    "Closing",
+];
+
+#[doc = "The direct and subtree rows of every account in one sample, under [`ROW_HEADINGS`]."]
+pub(super) fn rows(sample: &BalanceHistorySample) -> Vec<Vec<String>> {
     let mut rows = Vec::new();
     for account in sample.accounts() {
         let label = format!("{} {}", account.account().key(), account.account().label());

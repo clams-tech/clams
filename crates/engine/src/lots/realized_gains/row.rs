@@ -68,7 +68,7 @@ struct SourceRecord {
 }
 
 impl RealizedGainsSource {
-    pub(super) fn new(
+    pub(crate) fn new(
         journal_id: JournalId,
         event_id: EventId,
         note: Option<String>,

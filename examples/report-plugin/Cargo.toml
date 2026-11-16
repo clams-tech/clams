@@ -1,0 +1,23 @@
+[workspace]
+
+[package]
+name = "example-report"
+description = "An example Clams report plugin that writes realized gains as one CSV file"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.99.0"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { version = "0.51", default-features = false, features = ["macros", "realloc"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+strip = "symbols"
+panic = "abort"

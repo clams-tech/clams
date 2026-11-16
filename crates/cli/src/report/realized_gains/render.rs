@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 
 use crate::{storage::CliResult, table};
 
-fn banner(receipt: &RealizedGainsReceipt) -> String {
+#[doc = "The overall status and every reason it is not complete."]
+pub(super) fn banner(receipt: &RealizedGainsReceipt) -> String {
     let mut reasons = receipt
         .report
         .coverage()
@@ -54,7 +55,7 @@ fn banner(receipt: &RealizedGainsReceipt) -> String {
 }
 
 #[doc = "One warning line per saved designation the report did not apply."]
-fn designation_warnings(receipt: &RealizedGainsReceipt) -> Vec<String> {
+pub(super) fn designation_warnings(receipt: &RealizedGainsReceipt) -> Vec<String> {
     receipt
         .unused_designations
         .iter()
@@ -81,8 +82,22 @@ fn unused_reason(receipt: &RealizedGainsReceipt, reason: DesignationUnused) -> S
     }
 }
 
-pub(super) fn table_text(receipt: &RealizedGainsReceipt) -> CliResult<String> {
-    let rows = receipt
+#[doc = "Column headings of the disposal rows."]
+pub(super) const ROW_HEADINGS: [&str; 9] = [
+    "Disposed",
+    "Leg",
+    "Acquired",
+    "Sats",
+    "Basis",
+    "Proceeds",
+    "Gain/Loss",
+    "Status",
+    "Settlement",
+];
+
+#[doc = "One row of cells per disposal selection, under [`ROW_HEADINGS`]."]
+pub(super) fn rows(receipt: &RealizedGainsReceipt) -> Vec<Vec<String>> {
+    receipt
         .rows()
         .iter()
         .map(|row| {
@@ -100,35 +115,42 @@ pub(super) fn table_text(receipt: &RealizedGainsReceipt) -> CliResult<String> {
                 row.settlement.as_str().to_owned(),
             ]
         })
-        .collect::<Vec<_>>();
-    let headers = [
-        "Disposed",
-        "Leg",
-        "Acquired",
-        "Sats",
-        "Basis",
-        "Proceeds",
-        "Gain/Loss",
-        "Status",
-        "Settlement",
-    ];
-    let totals = receipt.report.totals();
-    let header = std::iter::once(banner(receipt))
-        .chain(designation_warnings(receipt))
-        .collect::<Vec<_>>()
-        .join("\n");
-    Ok(format!(
-        "{}\nFiat {}; cost method {}; journal generation {}\n{}\nKnown gain/loss {}; known basis {}; known proceeds {}; fee cost {}; disallowed loss {}",
-        header,
+        .collect()
+}
+
+#[doc = "The fiat, cost method and journal generation line."]
+pub(super) fn context_text(receipt: &RealizedGainsReceipt) -> String {
+    format!(
+        "Fiat {}; cost method {}; journal generation {}",
         receipt.fiat.as_str(),
         crate::report::gains_policy::schedule_text(&receipt.policy),
         receipt.generation.generation.0,
-        table::render(&headers, &rows),
+    )
+}
+
+#[doc = "The known totals line."]
+pub(super) fn totals_text(receipt: &RealizedGainsReceipt) -> CliResult<String> {
+    let totals = receipt.report.totals();
+    Ok(format!(
+        "Known gain/loss {}; known basis {}; known proceeds {}; fee cost {}; disallowed loss {}",
         signed_text(totals.known_gain()?),
         totals.known_basis(),
         totals.known_proceeds(),
         receipt.fee_cost,
         receipt.disallowed_loss,
+    ))
+}
+
+pub(super) fn table_text(receipt: &RealizedGainsReceipt) -> CliResult<String> {
+    let header = std::iter::once(banner(receipt))
+        .chain(designation_warnings(receipt))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(format!(
+        "{header}\n{}\n{}\n{}",
+        context_text(receipt),
+        table::render(&ROW_HEADINGS, &rows(receipt)),
+        totals_text(receipt)?,
     ))
 }
 
@@ -168,15 +190,10 @@ pub(super) fn csv_receipt(
             })
             .collect::<Vec<_>>()
             .join("; ");
-        let previous = receipt
-            .preserved_previous
-            .as_ref()
-            .map_or_else(String::new, |path| {
-                format!("; preserved previous output at {}", path.display())
-            });
         Ok(format!(
-            "Exported realized gains to {}: {networks}{previous}",
-            destination.display()
+            "Exported realized gains to {}: {networks}{}",
+            destination.display(),
+            crate::report::output_file::preserved_text(receipt.preserved_previous.as_deref())
         ))
     }
 }

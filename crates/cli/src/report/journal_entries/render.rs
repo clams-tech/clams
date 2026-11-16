@@ -145,45 +145,59 @@ fn write_human_header(
     output: &mut CappedText,
     receipt: &JournalEntriesReceipt,
 ) -> Result<(), RenderError> {
-    writeln!(output, "Journal entries")?;
-    writeln!(
-        output,
-        "Range: [{}, {})",
-        receipt
-            .report
-            .range()
-            .start()
-            .map_or_else(|| "-infinity".to_owned(), |v| v.to_rfc3339()),
-        receipt
-            .report
-            .range()
-            .end()
-            .map_or_else(|| "+infinity".to_owned(), |v| v.to_rfc3339()),
-    )?;
-    writeln!(output, "Status: {}", receipt.report.status().as_str())?;
-    writeln!(
-        output,
-        "Coverage: {}",
-        coverage_name(receipt.coverage.input())
-    )?;
-    writeln!(
-        output,
-        "Journals: {} selected; {} scanned; {} excluded",
-        receipt.report.journal_count(),
-        receipt.scanned_journals,
-        receipt.excluded_journals,
-    )?;
-    writeln!(output, "Rows: {}", receipt.report.rows().len())?;
-    writeln!(
-        output,
-        "Generation: {} (root revision {})",
-        receipt.generation.0, receipt.root_revision.0,
-    )?;
-    Ok(writeln!(
-        output,
-        "Issue evidence complete: {}",
-        receipt.issue_evidence_complete
-    )?)
+    writeln!(output, "{TITLE}")?;
+    for (label, value) in header_fields(receipt) {
+        writeln!(output, "{label}: {value}")?;
+    }
+    Ok(())
+}
+
+#[doc = "The title of the journal entries report."]
+pub(super) const TITLE: &str = "Journal entries";
+
+#[doc = "The range, status, coverage, counts and provenance of the report."]
+pub(super) fn header_fields(receipt: &JournalEntriesReceipt) -> Vec<(&'static str, String)> {
+    let range = receipt.report.range();
+    vec![
+        (
+            "Range",
+            format!(
+                "[{}, {})",
+                range
+                    .start()
+                    .map_or_else(|| "-infinity".to_owned(), |v| v.to_rfc3339()),
+                range
+                    .end()
+                    .map_or_else(|| "+infinity".to_owned(), |v| v.to_rfc3339()),
+            ),
+        ),
+        ("Status", receipt.report.status().as_str().to_owned()),
+        (
+            "Coverage",
+            coverage_name(receipt.coverage.input()).to_owned(),
+        ),
+        (
+            "Journals",
+            format!(
+                "{} selected; {} scanned; {} excluded",
+                receipt.report.journal_count(),
+                receipt.scanned_journals,
+                receipt.excluded_journals,
+            ),
+        ),
+        ("Rows", receipt.report.rows().len().to_string()),
+        (
+            "Generation",
+            format!(
+                "{} (root revision {})",
+                receipt.generation.0, receipt.root_revision.0,
+            ),
+        ),
+        (
+            "Issue evidence complete",
+            receipt.issue_evidence_complete.to_string(),
+        ),
+    ]
 }
 
 fn write_human_retained_evidence(
@@ -203,7 +217,8 @@ fn write_human_retained_evidence(
     Ok(())
 }
 
-fn instrument_suffix(row: &JournalEntryRow) -> String {
+#[doc = "The instrument id and label that follow an instrument kind, or nothing."]
+pub(super) fn instrument_suffix(row: &JournalEntryRow) -> String {
     let id = row.instrument_id();
     match (id.is_empty(), row.instrument_label()) {
         (true, _) => String::new(),

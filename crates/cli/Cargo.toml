@@ -30,6 +30,7 @@ clams-ledger = { path = "../ledger" }
 clams-lots = { path = "../lots" }
 clams-source = { path = "../source" }
 clams-storage-sqlite = { path = "../storage-sqlite" }
+pdf-writer.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

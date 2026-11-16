@@ -17,13 +17,13 @@ pub(crate) fn read_up_to(path: &Path, maximum: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-#[doc = r" A CSV destination. `-` is captured to a temporary file and copied to stdout."]
-pub(crate) struct CsvTarget {
+#[doc = r" A report file destination. `-` is captured to a temporary file and copied to stdout."]
+pub(crate) struct OutputTarget {
     path: PathBuf,
     captured: Option<CapturedOutput>,
 }
 
-impl CsvTarget {
+impl OutputTarget {
     pub(crate) fn prepare(requested: &Path) -> io::Result<Self> {
         if requested == Path::new("-") {
             let captured = CapturedOutput::new();
@@ -64,7 +64,7 @@ impl CapturedOutput {
     fn new() -> Self {
         Self {
             path: std::env::temp_dir().join(format!(
-                "clams-cli-{}-{}.csv",
+                "clams-cli-{}-{}.out",
                 std::process::id(),
                 clams_ledger::Uuid::new_v4()
             )),

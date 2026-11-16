@@ -117,6 +117,7 @@ impl Selection {
         let (kind, id) = (descriptor.connection.kind, descriptor.connection.id);
         if posts_statements(descriptor) {
             self.statement_connections.push(id);
+            return Ok(());
         }
         if descriptor.connection.state != ConnectionState::Active {
             return Ok(());
@@ -138,8 +139,9 @@ impl Selection {
     }
 }
 
-#[doc = r" Whether the connection's journals come from imported statements: a Phoenixd connection"]
-#[doc = r" configured for native sync cannot import statements, so its journals are its own."]
+#[doc = r" Whether the connection's journals come from imported statements, so the statements row covers"]
+#[doc = r" it and it has no native-source row: a Phoenixd connection configured for native sync cannot"]
+#[doc = r" import statements, so its journals are its own."]
 fn posts_statements(descriptor: &crate::connections::ConnectionDescriptor) -> bool {
     let settings = descriptor
         .configuration

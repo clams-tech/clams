@@ -102,7 +102,7 @@ mod artifact_selection;
 
 pub(crate) mod csv_evidence;
 
-pub(crate) mod csv_publish;
+pub(crate) mod file_publish;
 
 mod validation;
 pub(crate) use validation::effective_artifact_report_coverage;

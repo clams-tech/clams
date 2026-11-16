@@ -1,0 +1,141 @@
+#![doc = r" Host-side mirror of the `clams:report@1.0.0` input in `wit/report.wit`."]
+
+use wasmtime::component::{ComponentType, Lower};
+
+use super::{Amount, Leg, Receipt, ReportStatus};
+
+#[doc = r" The export interface a `clams:report@1.x` plugin provides."]
+pub(crate) const INTERFACE: &str = "clams:report/report@1.0.0";
+
+#[doc = r" `report.settlement`."]
+#[derive(ComponentType, Lower, Clone, Copy)]
+#[component(enum)]
+#[repr(u8)]
+pub(crate) enum Settlement {
+    #[component(name = "final")]
+    Final,
+    #[component(name = "provisional")]
+    Provisional,
+}
+
+#[doc = r" `report.connection`."]
+#[derive(ComponentType, Lower)]
+#[component(record)]
+pub(crate) struct Connection {
+    pub(crate) id: String,
+    pub(crate) label: String,
+}
+
+#[doc = r" `report.acquisition`."]
+#[derive(ComponentType, Lower)]
+#[component(record)]
+pub(crate) struct Acquisition {
+    pub(crate) id: String,
+    #[component(name = "acquired-at")]
+    pub(crate) acquired_at: i64,
+    #[component(name = "acquired-date")]
+    pub(crate) acquired_date: String,
+}
+
+#[doc = r" `report.matched-by`."]
+#[derive(ComponentType, Lower)]
+#[component(variant)]
+pub(crate) enum MatchedBy {
+    #[component(name = "method")]
+    Method,
+    #[component(name = "designation")]
+    Designation,
+    #[component(name = "rule")]
+    Rule(String),
+    #[component(name = "pool")]
+    Pool,
+}
+
+#[doc = r" `report.gain-row`."]
+#[derive(ComponentType, Lower)]
+#[component(record)]
+pub(crate) struct GainRow {
+    #[component(name = "disposal-id")]
+    pub(crate) disposal_id: String,
+    pub(crate) acquisition: Option<Acquisition>,
+    #[component(name = "quantity-msat")]
+    pub(crate) quantity_msat: u64,
+    #[component(name = "disposed-at")]
+    pub(crate) disposed_at: i64,
+    #[component(name = "disposed-date")]
+    pub(crate) disposed_date: String,
+    pub(crate) leg: Leg,
+    pub(crate) proceeds: Amount,
+    #[component(name = "cost-basis")]
+    pub(crate) cost_basis: Amount,
+    pub(crate) gain: Amount,
+    pub(crate) term: Option<String>,
+    #[component(name = "matched-by")]
+    pub(crate) matched_by: MatchedBy,
+    #[component(name = "designated-at")]
+    pub(crate) designated_at: Option<i64>,
+    pub(crate) status: String,
+    pub(crate) settlement: Settlement,
+    pub(crate) connections: Vec<Connection>,
+    #[component(name = "disallowed-loss")]
+    pub(crate) disallowed_loss: Option<String>,
+}
+
+#[doc = r" `report.network-gains`."]
+#[derive(ComponentType, Lower)]
+#[component(record)]
+pub(crate) struct NetworkGains {
+    pub(crate) network: String,
+    pub(crate) status: ReportStatus,
+    pub(crate) rows: Vec<GainRow>,
+}
+
+#[doc = r" `report.tax-year`."]
+#[derive(ComponentType, Lower)]
+#[component(record)]
+pub(crate) struct TaxYear {
+    pub(crate) year: i32,
+    #[component(name = "first-day")]
+    pub(crate) first_day: String,
+    #[component(name = "last-day")]
+    pub(crate) last_day: String,
+    pub(crate) start: i64,
+    pub(crate) end: i64,
+    #[component(name = "time-zone")]
+    pub(crate) time_zone: String,
+}
+
+#[doc = r" `report.option-value`."]
+#[derive(ComponentType, Lower)]
+#[component(variant)]
+pub(crate) enum OptionValue {
+    #[component(name = "text")]
+    Text(String),
+    #[component(name = "text-list")]
+    TextList(Vec<String>),
+    #[component(name = "flag")]
+    Flag(bool),
+}
+
+#[doc = r" `report.plugin-option`."]
+#[derive(ComponentType, Lower)]
+#[component(record)]
+pub(crate) struct PluginOption {
+    pub(crate) name: String,
+    pub(crate) value: OptionValue,
+}
+
+#[doc = r" `report.report-input`: everything a render call receives, and nothing more."]
+#[derive(ComponentType, Lower)]
+#[component(record)]
+pub(crate) struct ReportInput {
+    #[component(name = "tax-year")]
+    pub(crate) tax_year: TaxYear,
+    pub(crate) currency: String,
+    pub(crate) precision: u8,
+    #[component(name = "cost-methods")]
+    pub(crate) cost_methods: Vec<String>,
+    pub(crate) options: Vec<PluginOption>,
+    pub(crate) networks: Vec<NetworkGains>,
+    pub(crate) receipt: Option<Receipt>,
+}

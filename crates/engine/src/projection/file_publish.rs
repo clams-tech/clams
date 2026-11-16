@@ -1,4 +1,4 @@
-#![doc = "Atomic CSV destination replacement that preserves the old file through a hard link."]
+#![doc = "Atomic report file replacement that preserves the old file through a hard link."]
 
 use std::fmt::{Display, Write as _};
 
@@ -8,18 +8,18 @@ use crate::seams::DurableFs;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt as _;
 
-pub(crate) fn csv_staging_path(
+pub(crate) fn staging_path(
     destination: &Path,
     operation_id: Uuid,
 ) -> Result<PathBuf, ProjectionError> {
     let parent = destination.parent().ok_or(ProjectionError::InvalidRequest(
-        "CSV destination has no parent",
+        "report file destination has no parent",
     ))?;
     let name = destination
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or(ProjectionError::InvalidRequest(
-            "CSV destination has no UTF-8 file name",
+            "report file destination has no UTF-8 file name",
         ))?;
     Ok(parent.join(format!(".{name}.{operation_id}.building")))
 }
@@ -28,42 +28,42 @@ pub(crate) fn csv_staging_path(
 #[doc = " same-directory hard link. The caller must own the destination exclusively for"]
 #[doc = " the duration of publication and must not mutate its contents in place. The"]
 #[doc = " hard-link-only policy keeps preservation work and storage constant-size."]
-pub(crate) fn publish_csv(
+pub(crate) fn publish_file(
     staging: &Path,
     destination: &Path,
     operation_id: Uuid,
     durable: &DurableFs,
 ) -> Result<Option<PathBuf>, ProjectionError> {
-    publish_csv_with_sync(staging, destination, operation_id, |directory| {
+    publish_file_with_sync(staging, destination, operation_id, |directory| {
         durable.sync_directory(directory)
     })
 }
 
-fn publish_csv_with_sync(
+fn publish_file_with_sync(
     staging: &Path,
     destination: &Path,
     operation_id: Uuid,
     mut sync: impl FnMut(&Path) -> io::Result<()>,
 ) -> Result<Option<PathBuf>, ProjectionError> {
     let parent = destination.parent().ok_or(ProjectionError::InvalidRequest(
-        "CSV destination has no parent",
+        "report file destination has no parent",
     ))?;
     let previous = if destination.exists() {
         let previous = previous_directory(destination, operation_id).map_err(|source| {
             ProjectionError::Io {
-                action: "derive preserved CSV path",
+                action: "derive preserved report file path",
                 path: destination.to_path_buf(),
                 source,
             }
         })?;
         if previous.exists() {
             return Err(ProjectionError::Io {
-                action: "preserve previous CSV",
+                action: "preserve previous report file",
                 path: previous,
                 source: io::Error::new(io::ErrorKind::AlreadyExists, "preserved path exists"),
             });
         }
-        preserve_existing_csv(destination, &previous)?;
+        preserve_existing(destination, &previous)?;
         if let Err(primary) = sync(parent) {
             let cleanup = fs::remove_file(&previous).err();
             let cleanup_sync = sync(parent).err();
@@ -74,7 +74,7 @@ fn publish_csv_with_sync(
                 cleanup_sync.as_ref(),
             );
             return Err(ProjectionError::Io {
-                action: "sync preserved CSV before replacement",
+                action: "sync preserved report file before replacement",
                 path: parent.to_path_buf(),
                 source,
             });
@@ -99,7 +99,7 @@ fn publish_csv_with_sync(
             cleanup_sync.as_ref(),
         );
         return Err(ProjectionError::Io {
-            action: "publish CSV",
+            action: "publish report file",
             path: destination.to_path_buf(),
             source,
         });
@@ -118,7 +118,7 @@ fn publish_csv_with_sync(
             ),
         };
         return Err(ProjectionError::Io {
-            action: "confirm durable CSV publication",
+            action: "confirm durable report file publication",
             path: parent.to_path_buf(),
             source: io::Error::other(format!("{primary}; {detail}")),
         });
@@ -126,9 +126,9 @@ fn publish_csv_with_sync(
     Ok(previous)
 }
 
-fn preserve_existing_csv(destination: &Path, previous: &Path) -> Result<(), ProjectionError> {
+fn preserve_existing(destination: &Path, previous: &Path) -> Result<(), ProjectionError> {
     fs::hard_link(destination, previous).map_err(|source| ProjectionError::Io {
-        action: "preserve previous CSV with a same-directory hard link",
+        action: "preserve previous report file with a same-directory hard link",
         path: previous.to_path_buf(),
         source: io::Error::other(format!(
             "hard-link preservation failed: {source}; destination was left untouched"
@@ -176,7 +176,7 @@ pub(crate) fn create_staging_file(staging: &Path) -> Result<File, ProjectionErro
     #[cfg(unix)]
     options.mode(0o600);
     options.open(staging).map_err(|source| ProjectionError::Io {
-        action: "create CSV staging file",
+        action: "create report staging file",
         path: staging.to_path_buf(),
         source,
     })

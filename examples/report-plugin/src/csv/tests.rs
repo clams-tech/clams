@@ -1,0 +1,96 @@
+use super::*;
+use crate::bindings::exports::clams::report::report::{
+    Acquisition, Connection, NetworkGains, ReportStatus, TaxYear,
+};
+
+fn row(acquisition: Option<Acquisition>, matched_by: MatchedBy) -> GainRow {
+    GainRow {
+        disposal_id: "disposal-1".to_owned(),
+        term: acquisition.as_ref().map(|_| "long".to_owned()),
+        acquisition,
+        quantity_msat: 50_000_000_000,
+        disposed_at: 1_741_996_800,
+        disposed_date: "2025-03-15".to_owned(),
+        leg: Leg::Principal,
+        proceeds: Amount::Known("41000.00".to_owned()),
+        cost_basis: Amount::Known("15000.00".to_owned()),
+        gain: Amount::Known("26000.00".to_owned()),
+        matched_by,
+        designated_at: None,
+        status: "complete".to_owned(),
+        settlement: Settlement::Final,
+        connections: vec![Connection {
+            id: "conn-1".to_owned(),
+            label: "Cold storage, \"vault\"".to_owned(),
+        }],
+        disallowed_loss: None,
+    }
+}
+
+fn input(rows: Vec<GainRow>) -> ReportInput {
+    ReportInput {
+        tax_year: TaxYear {
+            year: 2025,
+            first_day: "2025-01-01".to_owned(),
+            last_day: "2025-12-31".to_owned(),
+            start: 1_735_689_600,
+            end: 1_767_225_600,
+            time_zone: "UTC".to_owned(),
+        },
+        currency: "USD".to_owned(),
+        precision: 2,
+        cost_methods: vec!["fifo".to_owned()],
+        options: Vec::new(),
+        networks: vec![NetworkGains {
+            network: "bitcoin".to_owned(),
+            status: ReportStatus::Complete,
+            rows,
+        }],
+        receipt: None,
+    }
+}
+
+const HEADER_LINE: &str = "network,disposal_id,disposed_date,leg,quantity_msat,acquisition_id,acquired_date,holding_period,matched_by,designated_at,proceeds,cost_basis,gain,status,settlement,connections\r\n";
+
+#[test]
+fn a_lot_row_is_written_with_its_acquisition_and_holding_period() {
+    let lot = Acquisition {
+        id: "lot-7".to_owned(),
+        acquired_at: 1_672_531_200,
+        acquired_date: "2023-01-01".to_owned(),
+    };
+    let designated = GainRow {
+        designated_at: Some(1_741_910_400),
+        ..row(Some(lot), MatchedBy::Designation)
+    };
+    assert_eq!(
+        render(&input(vec![designated])),
+        format!(
+            "{HEADER_LINE}bitcoin,disposal-1,2025-03-15,principal,50000000000,lot-7,2023-01-01,long,designation,1741910400,41000.00,15000.00,26000.00,complete,final,\"Cold storage, \"\"vault\"\"\"\r\n"
+        )
+    );
+}
+
+#[test]
+fn a_pooled_row_has_no_acquisition_or_holding_period_and_an_unknown_amount_is_empty() {
+    let pooled = GainRow {
+        leg: Leg::Fee,
+        proceeds: Amount::Unknown,
+        gain: Amount::Unknown,
+        status: "missing_rate".to_owned(),
+        settlement: Settlement::Provisional,
+        connections: Vec::new(),
+        ..row(None, MatchedBy::Pool)
+    };
+    assert_eq!(
+        render(&input(vec![pooled])),
+        format!(
+            "{HEADER_LINE}bitcoin,disposal-1,2025-03-15,fee,50000000000,,,,pool,,,15000.00,,missing_rate,provisional,\r\n"
+        )
+    );
+}
+
+#[test]
+fn a_year_without_disposals_is_the_header_alone() {
+    assert_eq!(render(&input(Vec::new())), HEADER_LINE);
+}

@@ -5,11 +5,14 @@ use clams_engine::{
     CancellationToken, LocalEngine, LocalEngineFactory, lightning_pnl::LightningPnlRequest,
 };
 use clams_ledger::ExactRatio;
+use clams_reports::document::{Block, Section};
 use clams_reports::lightning_profitability::OperatingResult;
 use clams_reports::lightning_yield::{
     NodeYieldReport, SignedYield, YieldOutcome, YieldUnavailable,
 };
 use serde_json::{Value, json};
+
+use super::document::{fields, section, table};
 
 pub(super) fn run(
     args: &LightningPnlArgs,
@@ -30,6 +33,20 @@ pub(super) fn run(
         },
         cancellation,
     )?;
+    if let Some(destination) = super::output_file::destination(&args.output)? {
+        let super::output_file::Destination::Pdf { path, paper } = destination else {
+            return Err("report lightning-pnl has no CSV output; add --format pdf".into());
+        };
+        return super::output_file::pdf(
+            &read,
+            path,
+            paper,
+            "clams.lightning-pnl-pdf.v1",
+            json_output,
+            "Lightning operating profit",
+            pdf_sections(&connection.to_string(), &report)?,
+        );
+    }
     if json_output || crate::presentation::plain() {
         let summary = summary(&report.node)?;
         let channels = report.channels.as_ref().map(channel_summary).transpose()?;
@@ -85,7 +102,13 @@ fn summary(report: &NodeYieldReport) -> CliResult<Value> {
     ))
 }
 fn human(report: &NodeYieldReport) -> CliResult<String> {
-    let rows = rows(report)?
+    Ok(crate::table::render(&VALUE_HEADINGS, &value_rows(report)?))
+}
+
+const VALUE_HEADINGS: [&str; 2] = ["Node performance (sats)", "Value"];
+
+fn value_rows(report: &NodeYieldReport) -> CliResult<Vec<Vec<String>>> {
+    Ok(rows(report)?
         .into_iter()
         .map(|(key, label, value)| {
             vec![
@@ -99,11 +122,7 @@ fn human(report: &NodeYieldReport) -> CliResult<String> {
                 }),
             ]
         })
-        .collect::<Vec<_>>();
-    Ok(crate::table::render(
-        &["Node performance (sats)", "Value"],
-        &rows,
-    ))
+        .collect())
 }
 fn rows(report: &NodeYieldReport) -> CliResult<Vec<(&'static str, &'static str, Option<String>)>> {
     let profit = report.profit();
@@ -234,4 +253,37 @@ fn signed_ratio(value: SignedYield) -> CliResult<String> {
         rounded.set_sign_negative(true);
     }
     Ok(rounded.normalize().to_string())
+}
+
+fn pdf_sections(
+    connection: &str,
+    report: &clams_engine::lightning_pnl::LightningPnlReport,
+) -> CliResult<Vec<Section>> {
+    let mut node = vec![
+        fields([
+            ("Connection", connection.to_owned()),
+            ("From (inclusive)", report.from.to_rfc3339()),
+            ("To (exclusive)", report.to.to_rfc3339()),
+        ]),
+        table(&VALUE_HEADINGS, value_rows(&report.node)?),
+    ];
+    let Some(channels) = &report.channels else {
+        return Ok(vec![section("Node", node)]);
+    };
+    node.push(Block::Paragraph(format!(
+        "Channel attribution status: {}",
+        channels.status.as_str()
+    )));
+    let mut blocks = Vec::new();
+    for row in &channels.rows {
+        blocks.push(Block::Heading(format!(
+            "{} ({})",
+            row.funding,
+            state(row.state)
+        )));
+        blocks.push(table(&VALUE_HEADINGS, value_rows(&row.report)?));
+    }
+    blocks.push(Block::Heading("Unattributed".to_owned()));
+    blocks.push(table(&VALUE_HEADINGS, value_rows(&channels.unattributed)?));
+    Ok(vec![section("Node", node), section("Channels", blocks)])
 }
