@@ -63,7 +63,7 @@ pub(super) fn open<'a>(
         lnd.limits.native.max_payload_bytes,
     )?;
     let (channels, rows) = super::super::lnd::channel_records(engine, connection_id, lnd)?;
-    Ok(SourceScan::lnd(
+    SourceScan::lnd(
         &engine.store,
         (connection_id, lnd.archive.settings.network),
         LndRows {
@@ -72,6 +72,7 @@ pub(super) fn open<'a>(
             provider_source: lnd.provider_source.clone(),
             limits: lnd.limits,
         },
+        super::super::lnd::channel_coverage(lnd),
         (PolicyIndex::new(channels)?, rows),
-    ))
+    )
 }

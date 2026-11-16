@@ -96,7 +96,7 @@ impl LncClientAccess {
             return Err(LndConnectionError::InvalidTransportConfiguration);
         }
         let limits =
-            clams_lnd::grpc::GrpcLimits::new(super::REQUEST_TIMEOUT, super::MAX_RESPONSE_BYTES)
+            clams_lnd::grpc::GrpcLimits::new(super::LNC_REQUEST_TIMEOUT, super::MAX_RESPONSE_BYTES)
                 .map_err(because(LndConnectionError::InvalidConfiguration))?;
         let transport_trust = runtime_tls_trust(ca_pem)?;
         let access = clams_lnd::grpc::LncAccess::new(

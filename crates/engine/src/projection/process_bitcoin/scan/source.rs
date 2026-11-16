@@ -118,26 +118,31 @@ impl<'a> SourceScan<'a> {
         })
     }
 
-    #[doc = r" Opens the archive of an LND connection with its channel rows indexed as policy; `rows` is how many there were."]
+    #[doc = r" Opens the archive of an LND connection with its channel-index `coverage` and its channel"]
+    #[doc = r" rows indexed as policy; `rows` is how many there were."]
     pub(super) fn lnd(
         store: &'a SqliteStorage,
         (connection_id, network): (ConnectionId, Network),
         lnd: LndRows,
+        coverage: BitcoinArchiveRecord,
         (policy, rows): (PolicyIndex, u64),
-    ) -> Self {
-        Self {
+    ) -> Result<Self, ProjectionError> {
+        let records = rows
+            .checked_add(1)
+            .ok_or(invalid("LND native source count overflow"))?;
+        Ok(Self {
             rows: Rows::Lnd(lnd),
             connection_id,
             network,
             owned: HashMap::new(),
-            coverage: None,
+            coverage: Some(coverage),
             policy,
-            records: rows,
+            records,
             store,
             page: VecDeque::new(),
             after: None,
             exhausted: false,
-        }
+        })
     }
 
     #[doc = r" Opens the archive of `scope` with its already-built policy index."]

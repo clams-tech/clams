@@ -132,7 +132,7 @@ impl Source {
             transport_name(state.settings.transport),
             origin.label
         );
-        let wallet_source = format!("lnd-wallet-feed:{connection_id}");
+        let wallet_source = crate::connections::lnd::wallet_source(connection_id);
         let scope = BitcoinArchiveScope {
             snapshot: ArchiveEvidence {
                 source: provider_source.clone(),

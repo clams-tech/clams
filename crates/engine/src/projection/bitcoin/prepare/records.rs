@@ -174,8 +174,15 @@ const fn channel_record_kind(kind: ArchiveChannelKind) -> ChannelRecordKind {
     }
 }
 
+#[doc = " Whether `source` is a Lightning node wallet whose own channel coverage the scope"]
+#[doc = " requires: a Core Lightning or LND wallet feed."]
+fn is_channel_capable(source: &str) -> bool {
+    crate::connections::core_ln::is_native_wallet_source(source)
+        || crate::connections::lnd::is_wallet_source(source)
+}
+
 #[doc = " Wallet scan coverage shares this portable record variant but does not assert"]
-#[doc = " CLN channel enumeration for the root scope."]
+#[doc = " Lightning channel enumeration for a scope holding a node wallet."]
 pub(super) fn channels(
     records: &[BitcoinArchiveRecord],
     scope: &BitcoinProcessingScope,
@@ -185,9 +192,7 @@ pub(super) fn channels(
         .sources()
         .sources()
         .iter()
-        .filter(|source| {
-            crate::connections::core_ln::is_native_wallet_source(source.source().as_str())
-        })
+        .filter(|source| is_channel_capable(source.source().as_str()))
         .map(|source| source.source().as_str().to_owned())
         .collect::<std::collections::BTreeSet<_>>();
     let mut coverage = BTreeMap::new();
@@ -200,12 +205,11 @@ pub(super) fn channels(
                 kind: channel_record_kind(value.kind),
             }),
             BitcoinArchiveRecord::ChannelCoverage(value) => {
-                let is_core_ln =
-                    crate::connections::core_ln::is_native_wallet_source(&value.evidence.source);
-                if !required_coverage.is_empty() && !is_core_ln {
+                let is_node = is_channel_capable(&value.evidence.source);
+                if !required_coverage.is_empty() && !is_node {
                     continue;
                 }
-                if is_core_ln && !required_coverage.contains(&value.evidence.source) {
+                if is_node && !required_coverage.contains(&value.evidence.source) {
                     return Err("channel coverage assertion has no channel-capable source".into());
                 }
                 coverage.insert(value.evidence.source.clone(), value);

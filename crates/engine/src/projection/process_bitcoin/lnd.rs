@@ -2,7 +2,7 @@
 
 use crate::connections::archived_record::ArchivedRecord;
 use bitcoin::OutPoint;
-use clams_bitcoin::archive::{ArchiveEvidence, BitcoinArchiveRecord};
+use clams_bitcoin::archive::{ArchiveEvidence, BitcoinArchiveRecord, CoverageInput};
 use clams_ledger::ConnectionId;
 use clams_source::{DatasetKind, OriginalPayload, RecordEncoding};
 
@@ -107,6 +107,19 @@ pub(super) fn channel_records(
         )?;
     }
     Ok((records, rows))
+}
+
+#[doc = r" The complete channel-index assertion of an LND connection whose completed sync archived"]
+#[doc = r" every open and closed channel row, made for its wallet feed."]
+pub(super) fn channel_coverage(lnd: &LndSource) -> BitcoinArchiveRecord {
+    BitcoinArchiveRecord::ChannelCoverage(CoverageInput {
+        complete: true,
+        evidence: ArchiveEvidence {
+            source: lnd.wallet_source.clone(),
+            record: "channel-index".to_owned(),
+        },
+        payload: OriginalPayload::new(br#"{"complete":true}"#.to_vec(), RecordEncoding::Json),
+    })
 }
 
 #[doc = r" The archived-record reader of an LND connection's completed sync."]

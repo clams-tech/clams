@@ -38,10 +38,24 @@ pub(crate) const MAX_OPEN_CHANNELS: u16 = clams_source::lnd_rest::MAX_PAGE_RECOR
 pub(crate) const MAX_CLOSED_CHANNELS: u16 = clams_source::lnd_rest::MAX_PAGE_RECORDS;
 #[doc = r" Exact response bytes retained from one LND response before decoding."]
 pub(crate) const MAX_RESPONSE_BYTES: usize = clams_source::lnd_rest::MAX_RESPONSE_BYTES;
-#[doc = r" Per-request LND transport timeout."]
+#[doc = r" Per-request timeout for direct LND REST and gRPC transports."]
 pub(crate) const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+#[doc = r" Per-request LNC timeout covering mailbox connect, Noise handshake and the RPC."]
+pub(crate) const LNC_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 
 pub use clams_lnd::{MAX_LND_MACAROON_BYTES, MAX_LND_TLS_PEM_BYTES};
+
+const WALLET_SOURCE_PREFIX: &str = "lnd-wallet-feed:";
+
+#[doc = r" The archive evidence source naming the on-chain wallet of LND `connection`."]
+pub(crate) fn wallet_source(connection: ConnectionId) -> String {
+    format!("{WALLET_SOURCE_PREFIX}{connection}")
+}
+
+#[doc = r" Whether `source` names the on-chain wallet of an LND connection."]
+pub(crate) fn is_wallet_source(source: &str) -> bool {
+    source.starts_with(WALLET_SOURCE_PREFIX)
+}
 
 impl Engine {
     #[doc = r" Saves validated, credential-free settings for a registered LND connection."]
