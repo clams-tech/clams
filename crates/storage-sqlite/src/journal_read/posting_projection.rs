@@ -29,7 +29,7 @@ fn append_projection_rows(
 ) -> Result<(), StorageError> {
     let metadata = &selected.metadata;
     let expected_rows = selected.candidate.rows;
-    let sql = "SELECT j.timestamp_seconds,j.timestamp_nanos,l.line_id,p.account_id,p.connection_id,p.asset_id,p.side,p.amount_mantissa,p.precision,p.role FROM journals j JOIN postings p ON p.journal_key=j.journal_key JOIN posting_lines l ON l.line_key=p.line_key WHERE j.journal_id=?1 ORDER BY l.line_id";
+    let sql = "SELECT j.timestamp_seconds,j.timestamp_nanos,l.line_id,p.account_id,i.connection_id,i.kind,i.provider_key,p.asset_id,p.side,p.amount_mantissa,p.precision,p.role FROM journals j JOIN postings p ON p.journal_key=j.journal_key JOIN instruments i ON i.instrument_key=p.instrument_key JOIN posting_lines l ON l.line_key=p.line_key WHERE j.journal_id=?1 ORDER BY l.line_id";
     let mut statement = connection
         .prepare_cached(sql)
         .map_err(|error| map_sql_error("preparing journal posting projection", error))?;

@@ -120,8 +120,8 @@ fn validate_layout(connection: &Connection) -> Result<(), StorageError> {
     connection
         .prepare(
             "SELECT l.id,l.from_journal,l.from_line,l.to_journal,l.to_line,l.asserted_seconds,l.asserted_nanos,c.connection_id,c.generation,c.configuration_revision,c.source_id,c.source_revision,\
-             c.rune,c.macaroon,c.lnc_pairing,c.client_secret,c.password,c.ca,c.rpc_cookie,c.liquid_viewing \
-             FROM transfer_links l CROSS JOIN connection_material c CROSS JOIN event_metadata m CROSS JOIN event_metadata_tags t CROSS JOIN journal_account_adjustments a CROSS JOIN issues i CROSS JOIN root_state r WHERE m.event_id=t.event_id AND a.event_id=m.event_id AND a.journal_id IS NOT NULL AND i.event_id IS NOT NULL AND r.reporting_currency IS NOT NULL LIMIT 0",
+             c.rune,c.macaroon,c.lnc_pairing,c.client_secret,c.password,c.ca,c.rpc_cookie,c.liquid_viewing,n.instrument_key,n.label \
+             FROM transfer_links l CROSS JOIN connection_material c CROSS JOIN event_metadata m CROSS JOIN event_metadata_tags t CROSS JOIN journal_account_adjustments a CROSS JOIN issues i CROSS JOIN root_state r CROSS JOIN instruments n WHERE m.event_id=t.event_id AND a.event_id=m.event_id AND a.journal_id IS NOT NULL AND i.event_id IS NOT NULL AND r.reporting_currency IS NOT NULL LIMIT 0",
         )
         .map(drop)
         .map_err(|source| {

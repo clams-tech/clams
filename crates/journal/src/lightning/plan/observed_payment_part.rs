@@ -49,7 +49,15 @@ pub fn plan_observed_payment_part(
         AccountRole::Fee,
     )))
     .map(|(suffix, side, amount, role)| {
-        intent(part.wallet(), suffix, asset, side, amount, role, activity)
+        intent(
+            clams_ledger::Instrument::unattributed(part.wallet()),
+            suffix,
+            asset,
+            side,
+            amount,
+            role,
+            activity,
+        )
     })
     .collect::<Result<Vec<_>, _>>()?;
     let value = format!(

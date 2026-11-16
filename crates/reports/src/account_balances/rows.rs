@@ -4,7 +4,7 @@ use crate::{AssetMetadata, ConnectionMetadata};
 use chrono::{DateTime, Utc};
 use clams_chart::Account;
 use clams_ledger::{
-    Amount,
+    Amount, Instrument,
     balances::{BalanceOrigin, BalanceStatus, JournalCoverage, NetBalance},
 };
 
@@ -39,10 +39,12 @@ impl BalanceQuantities {
     }
 }
 
-#[doc = r" One direct connection alternative; never add this to consolidated quantities."]
+#[doc = r" One direct connection or instrument alternative; never add this to consolidated quantities."]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountConnectionRow {
     pub(super) connection: ConnectionMetadata,
+    pub(super) instrument: Option<Instrument>,
+    pub(super) instrument_label: Option<String>,
     pub(super) quantities: BalanceQuantities,
 }
 impl AccountConnectionRow {
@@ -51,7 +53,17 @@ impl AccountConnectionRow {
     pub const fn connection(&self) -> &ConnectionMetadata {
         &self.connection
     }
-    #[doc = r" Returns the direct account quantities attributable to this connection."]
+    #[doc = r" Returns the instrument of an instrument breakdown row; `None` for a connection row."]
+    #[must_use]
+    pub const fn instrument(&self) -> Option<&Instrument> {
+        self.instrument.as_ref()
+    }
+    #[doc = r" Returns the source's label for this row's instrument, when it reported one."]
+    #[must_use]
+    pub fn instrument_label(&self) -> Option<&str> {
+        self.instrument_label.as_deref()
+    }
+    #[doc = r" Returns the direct account quantities attributable to this connection or instrument."]
     #[must_use]
     pub const fn quantities(&self) -> BalanceQuantities {
         self.quantities
@@ -87,7 +99,7 @@ impl AccountAssetRow {
     pub const fn subtree(&self) -> BalanceQuantities {
         self.subtree
     }
-    #[doc = r" Returns direct connection alternatives in connection-ID order."]
+    #[doc = r" Returns direct connection or instrument alternatives in connection then instrument order."]
     #[doc = r""]
     #[doc = r" These do not include descendants and must not be added to `direct` or"]
     #[doc = r" `subtree`. Empty when connection breakdown was omitted."]

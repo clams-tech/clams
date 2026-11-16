@@ -6,7 +6,9 @@ use clams_engine::balance_sheet::BalanceSheetReceipt;
 use clams_ledger::balances::{BalanceOrigin, NetBalance};
 use clams_reports::{
     AssetMetadata,
-    account_balances::{AccountAssetRow, AccountBalancesReport, BalanceQuantities},
+    account_balances::{
+        AccountAssetRow, AccountBalancesReport, AccountConnectionRow, BalanceQuantities,
+    },
     balance_sheet::BalanceSheetReport,
 };
 
@@ -92,6 +94,26 @@ fn accounts(output: &mut String, balances: &AccountBalancesReport) -> CliResult<
     Ok(())
 }
 
+fn instrument_text(row: &AccountConnectionRow) -> String {
+    let Some(instrument) = row.instrument() else {
+        return String::new();
+    };
+    let reference = instrument.reference();
+    let reference = if reference.is_empty() {
+        String::new()
+    } else {
+        format!(" {reference}")
+    };
+    let label = row
+        .instrument_label()
+        .map(|label| format!(" ({label})"))
+        .unwrap_or_default();
+    format!(
+        " instrument {}{reference}{label}",
+        instrument.kind().as_str()
+    )
+}
+
 fn account_asset(output: &mut String, asset: &AccountAssetRow) -> CliResult<()> {
     writeln!(
         output,
@@ -108,12 +130,12 @@ fn account_asset(output: &mut String, asset: &AccountAssetRow) -> CliResult<()> 
     if !asset.connections().is_empty() {
         writeln!(
             output,
-            "    connection rows are direct alternatives; they overlap direct totals and are separate from subtree totals."
+            "    connection and instrument rows are direct alternatives; they overlap direct totals and are separate from subtree totals."
         )?;
         for connection in asset.connections() {
             writeln!(
                 output,
-                "    connection {} ({}){}:",
+                "    connection {} ({}){}{}:",
                 connection.connection().id(),
                 connection.connection().label(),
                 if connection.connection().is_deleted() {
@@ -121,8 +143,14 @@ fn account_asset(output: &mut String, asset: &AccountAssetRow) -> CliResult<()> 
                 } else {
                     ""
                 },
+                instrument_text(connection),
             )?;
-            quantities(output, "connection", connection.quantities())?;
+            let view = if connection.instrument().is_some() {
+                "instrument"
+            } else {
+                "connection"
+            };
+            quantities(output, view, connection.quantities())?;
         }
     }
     Ok(())

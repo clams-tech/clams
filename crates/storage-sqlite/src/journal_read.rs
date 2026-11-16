@@ -129,6 +129,7 @@ mod links;
 mod lookup;
 mod metadata;
 pub(crate) use metadata::connections::connection_network;
+mod instruments;
 mod metadata_decode;
 mod movements;
 mod pages;

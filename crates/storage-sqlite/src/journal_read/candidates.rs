@@ -3,7 +3,7 @@
 use crate::api::StorageError;
 use crate::api::journal::{JournalPageCursor, JournalPageOrder, JournalPageQuery};
 use crate::codec::{account_blob, asset_blob, connection_blob, map_sql_error};
-use crate::journal_members::{MemberColumn, member_driver};
+use crate::journal_members::{MemberColumn, MemberWalk, member_driver};
 use rusqlite::types::Value;
 
 use super::Candidate;
@@ -60,16 +60,18 @@ fn page_driver(
     driven_tag: Option<&str>,
     values: &mut Vec<Value>,
 ) -> String {
+    let walk = MemberWalk::for_page(query.after.is_some());
     if let Some(connection) = query.connection_id {
         member_driver(
             MemberColumn::Connection,
             connection_blob(connection),
+            walk,
             values,
         )
     } else if let Some(account) = query.account_id {
-        member_driver(MemberColumn::Account, account_blob(account), values)
+        member_driver(MemberColumn::Account, account_blob(account), walk, values)
     } else if let [asset] = query.asset_ids.as_slice() {
-        member_driver(MemberColumn::Asset, asset_blob(*asset), values)
+        member_driver(MemberColumn::Asset, asset_blob(*asset), walk, values)
     } else if let Some(tag) = driven_tag {
         values.push(Value::Text(tag.to_owned()));
         "main.event_metadata_tags t INDEXED BY event_metadata_tags_tag CROSS JOIN journals j ON j.canonical_entity_id=t.event_id AND t.tag=?1".to_owned()

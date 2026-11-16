@@ -1,4 +1,4 @@
-#![doc = "CSV records of remaining holdings lots and network totals with exact, explicitly blank unknowns."]
+#![doc = "CSV records of remaining holdings lots, per-connection custody and network totals with exact, explicitly blank unknowns."]
 
 use clams_engine::{HoldingsReceipt, rates::RateLookup};
 use clams_ledger::Amount;
@@ -7,7 +7,7 @@ use clams_reports::holdings::{HoldingGain, HoldingRow};
 
 use crate::report::lots::json::input_coverage_name;
 
-const HEADER: [&str; 18] = [
+const HEADER: [&str; 19] = [
     "record_type",
     "network",
     "fiat",
@@ -20,6 +20,7 @@ const HEADER: [&str; 18] = [
     "acquisition_event_id",
     "acquired_at_utc",
     "custody_id",
+    "connection_id",
     "quantity_sats",
     "cost_basis",
     "unknown_basis_evidence",
@@ -34,6 +35,14 @@ pub(super) fn records(receipts: &[HoldingsReceipt]) -> Vec<Vec<String>> {
     for receipt in receipts {
         for row in receipt.report.rows() {
             records.push(lot(receipt, row));
+        }
+        for connection in &receipt.connections {
+            let mut record = shared(receipt, "connection");
+            record.extend([String::new(), String::new(), String::new()]);
+            record.push(connection.connection_id.to_string());
+            record.push(connection.quantity.to_string());
+            record.extend(std::iter::repeat_n(String::new(), 5));
+            records.push(record);
         }
         records.push(total(receipt));
     }
@@ -69,6 +78,7 @@ fn lot(receipt: &HoldingsReceipt, row: &HoldingRow) -> Vec<String> {
         acquisition.key().id().as_str().to_owned(),
         acquisition.recognized_at().to_rfc3339(),
         acquisition.custody_id().as_str().to_owned(),
+        String::new(),
         row.lot().remaining_quantity().to_string(),
         basis,
         evidence,
@@ -83,6 +93,7 @@ fn total(receipt: &HoldingsReceipt) -> Vec<String> {
     let totals = receipt.report.totals();
     let mut record = shared(receipt, "total");
     record.extend([
+        String::new(),
         String::new(),
         String::new(),
         String::new(),

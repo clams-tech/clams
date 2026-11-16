@@ -121,9 +121,10 @@ fn grouped_counts_sql(driver: &str, predicate: &str, adjustments: &str) -> Strin
              WHERE {predicate}
          ),
          held(journal_key,kind,connection_id) AS MATERIALIZED (
-             SELECT DISTINCT m.journal_key,m.kind,p.connection_id
+             SELECT DISTINCT m.journal_key,m.kind,i.connection_id
              FROM matched m
              CROSS JOIN postings p ON p.journal_key=m.journal_key
+             CROSS JOIN instruments i ON i.instrument_key=p.instrument_key
          )
          SELECT 0 AS category,NULL AS kind,NULL AS connection_id,COUNT(*) AS matched_count
          FROM matched

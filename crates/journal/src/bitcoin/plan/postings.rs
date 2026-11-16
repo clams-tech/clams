@@ -76,7 +76,7 @@ pub(super) fn posting(
     })?;
     Ok(PostingIntent::new(
         line_id,
-        connection_id,
+        clams_ledger::Instrument::wallet(connection_id),
         asset,
         side,
         amount,

@@ -1,27 +1,23 @@
-#![doc = r" Balance keys by account, asset and connection."]
+#![doc = r" Balance keys by account, asset and instrument."]
 
-use crate::{AccountId, AssetId, ConnectionId};
+use crate::{AccountId, AssetId, ConnectionId, Instrument};
 
-#[doc = r" The concrete account, asset, and connection dimensions of a balance."]
+#[doc = r" The concrete account, asset, and instrument dimensions of a balance."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BalanceKey {
     pub(super) account: AccountId,
     pub(super) asset: AssetId,
-    pub(super) connection: ConnectionId,
+    pub(super) instrument: Instrument,
 }
 
 impl BalanceKey {
     #[doc = r" Constructs a concrete balance key."]
     #[must_use]
-    pub const fn new(
-        account_id: AccountId,
-        asset_id: AssetId,
-        connection_id: ConnectionId,
-    ) -> Self {
+    pub const fn new(account_id: AccountId, asset_id: AssetId, instrument: Instrument) -> Self {
         Self {
             account: account_id,
             asset: asset_id,
-            connection: connection_id,
+            instrument,
         }
     }
 
@@ -37,10 +33,16 @@ impl BalanceKey {
         self.asset
     }
 
-    #[doc = r" Returns the connection identifier."]
+    #[doc = r" Returns the instrument."]
+    #[must_use]
+    pub const fn instrument(self) -> Instrument {
+        self.instrument
+    }
+
+    #[doc = r" Returns the connection that owns the instrument."]
     #[must_use]
     pub const fn connection_id(self) -> ConnectionId {
-        self.connection
+        self.instrument.connection_id()
     }
 }
 

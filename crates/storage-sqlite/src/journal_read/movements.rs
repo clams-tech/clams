@@ -2,15 +2,14 @@
 
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 
-use clams_ledger::{Amount, Decimal, EntrySide};
+use clams_ledger::{Amount, Decimal, EntrySide, Instrument};
 use rusqlite::{
     OptionalExtension, params_from_iter,
     types::{Value, ValueRef},
 };
 
 use super::{
-    JournalWindowCounts, SqliteJournalRead, decode_account_id, decode_asset_id,
-    decode_connection_id, map_sql_error,
+    JournalWindowCounts, SqliteJournalRead, decode_account_id, decode_asset_id, map_sql_error,
 };
 use crate::api::StorageError;
 use crate::api::journal::{JournalMovement, JournalWindow};
@@ -19,7 +18,7 @@ use crate::api::journal::{JournalMovement, JournalWindow};
 struct Key {
     account: [u8; 16],
     asset: [u8; 16],
-    connection: [u8; 16],
+    instrument: i64,
     credit: bool,
     precision: u8,
 }
@@ -59,7 +58,7 @@ impl SqliteJournalRead<'_> {
     }
 
     #[doc = r" Sums the postings of the non-excluded journals of `window` by effective account, asset,"]
-    #[doc = r" connection, side and precision, applying live account overrides."]
+    #[doc = r" instrument, side and precision, applying live account overrides."]
     #[doc = r""]
     #[doc = r" One scan of the postings; memory scales with distinct keys, returned in stable order."]
     #[doc = r""]
@@ -84,7 +83,7 @@ impl SqliteJournalRead<'_> {
             (format!("{join} WHERE {clause}"), values)
         };
         let sql = format!(
-            "SELECT p.journal_key,p.line_key,p.account_id,p.asset_id,p.connection_id,p.side,p.precision,p.amount_mantissa FROM {source}"
+            "SELECT p.journal_key,p.line_key,p.account_id,p.asset_id,p.instrument_key,p.side,p.precision,p.amount_mantissa FROM {source}"
         );
         let operation = "summing the postings of a window";
         let mut statement = self
@@ -124,7 +123,9 @@ impl SqliteJournalRead<'_> {
             let key = Key {
                 account,
                 asset: blob16(row.get_ref(3), "posting asset")?,
-                connection: blob16(row.get_ref(4), "posting connection")?,
+                instrument: row
+                    .get(4)
+                    .map_err(|error| map_sql_error(operation, error))?,
                 credit: side == 1,
                 precision: u8::try_from(precision).map_err(|error| {
                     StorageError::Corruption(format!("posting precision is invalid: {error}"))
@@ -133,7 +134,7 @@ impl SqliteJournalRead<'_> {
             let mantissa = i128::from_be_bytes(blob16(row.get_ref(7), "posting amount")?);
             add(&mut sums, key, mantissa)?;
         }
-        movements(sums)
+        movements(sums, &self.instruments()?)
     }
 
     fn window_holds_every_journal(&self, window: &JournalWindow) -> Result<bool, StorageError> {
@@ -241,7 +242,10 @@ fn add(sums: &mut HashMap<Key, i128>, key: Key, mantissa: i128) -> Result<(), St
     Ok(())
 }
 
-fn movements(sums: HashMap<Key, i128>) -> Result<Vec<JournalMovement>, StorageError> {
+fn movements(
+    sums: HashMap<Key, i128>,
+    instruments: &HashMap<i64, Instrument>,
+) -> Result<Vec<JournalMovement>, StorageError> {
     let mut sums: Vec<_> = sums.into_iter().collect();
     sums.sort_unstable_by_key(|(key, _)| *key);
     sums.into_iter()
@@ -257,7 +261,12 @@ fn movements(sums: HashMap<Key, i128>) -> Result<Vec<JournalMovement>, StorageEr
             Ok(JournalMovement {
                 account_id: decode_account_id(&key.account)?,
                 asset_id: decode_asset_id(&key.asset)?,
-                connection_id: decode_connection_id(&key.connection)?,
+                instrument: *instruments.get(&key.instrument).ok_or_else(|| {
+                    StorageError::Corruption(format!(
+                        "posting instrument {} is not stored",
+                        key.instrument
+                    ))
+                })?,
                 side: if key.credit {
                     EntrySide::Credit
                 } else {

@@ -27,6 +27,7 @@ pub(super) fn journal(
         node.asset,
         &NodeWalletClose {
             channel,
+            funding: facts.channel.funding,
             owner: node.node,
             close_msats: balance_msats,
             wallet_outputs,

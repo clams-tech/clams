@@ -63,6 +63,8 @@ pub enum InputRole {
     Claim {
         #[doc = r" Channel that created the claim."]
         channel_id: ChannelId,
+        #[doc = r" Funding outpoint of the channel that created the claim."]
+        funding_outpoint: OutPoint,
         #[doc = r" In-scope Lightning wallet that owns the claim."]
         owner: ConnectionId,
         #[doc = r" Script/economic kind of claim."]

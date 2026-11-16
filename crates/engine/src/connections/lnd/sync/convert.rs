@@ -196,7 +196,9 @@ impl Converter {
         state: LndChannelState,
     ) -> LndChannel {
         let channel_id = match state {
-            LndChannelState::Open => None,
+            LndChannelState::Open => row
+                .short_channel_id
+                .map(|scid| scid.to_string().into_bytes()),
             LndChannelState::Closed => self.closed_channel_id(&row.original),
         };
         LndChannel {

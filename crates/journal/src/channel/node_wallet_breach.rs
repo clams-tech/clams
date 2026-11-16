@@ -72,6 +72,7 @@ pub fn plan_node_wallet_breach_close(
     let (mut legs, owned) = owned_close_legs(txid, asset, &credited, taken.len())?;
     let penalty_loss_msats = legs.outputs_as(
         ActivityKind::Channel(ChannelActivityKind::PenaltyLoss),
+        legs.channel,
         "penalty-loss",
         taken,
         EntrySide::Debit,
@@ -89,6 +90,7 @@ pub fn plan_node_wallet_breach_close(
     if penalty_income_msats > 0 {
         legs.push_as(
             ActivityKind::Channel(ChannelActivityKind::Penalty),
+            legs.channel,
             "penalty-income",
             EntrySide::Credit,
             penalty_income_msats,
@@ -97,6 +99,7 @@ pub fn plan_node_wallet_breach_close(
     }
     if close_cost_msats > 0 {
         legs.push(
+            legs.channel,
             "close-cost",
             EntrySide::Debit,
             close_cost_msats,

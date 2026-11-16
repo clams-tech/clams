@@ -72,13 +72,15 @@ impl SqliteStorage {
     }
 
     #[doc = "Deletes every stored journal and posting, so a full build can place its journals one by one."]
+    #[doc = "Instruments stay, so their keys survive the rebuild, except those of deleted connections."]
     #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Returns a storage error when a delete fails."]
     pub fn clear_journals(&self) -> Result<(), StorageError> {
         self.connection
             .execute_batch("DELETE FROM postings; DELETE FROM posting_lines; DELETE FROM journals;")
-            .map_err(|error| map_sql_error("clearing journals for replacement", error))
+            .map_err(|error| map_sql_error("clearing journals for replacement", error))?;
+        super::deletion::release_instruments(&self.connection)
     }
 
     #[doc = "Deletes every stored journal and posting of the dirty units."]

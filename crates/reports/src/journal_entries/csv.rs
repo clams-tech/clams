@@ -33,7 +33,7 @@ mod writer;
 pub use writer::JournalEntriesCsvWriter;
 
 #[doc = r" Columns in the stable general journal CSV interchange format."]
-pub const CSV_COLUMNS: [&str; 22] = [
+pub const CSV_COLUMNS: [&str; 25] = [
     "timestamp_utc",
     "journal_id",
     "line_id",
@@ -42,6 +42,9 @@ pub const CSV_COLUMNS: [&str; 22] = [
     "account_label",
     "connection_id",
     "connection_label",
+    "instrument_kind",
+    "instrument_id",
+    "instrument_label",
     "asset_id",
     "asset_code",
     "unit",

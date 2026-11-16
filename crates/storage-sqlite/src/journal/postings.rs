@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use clams_journal::JournalEnvelope;
 use clams_journal::artifact::ArtifactError;
 use clams_journal::frame::JournalFrameLimits;
-use clams_ledger::{EntrySide, PostingRole};
-use rusqlite::{Connection, Statement, params};
+use clams_ledger::{EntrySide, Instrument, PostingRole};
+use rusqlite::{CachedStatement, Connection, Statement, params};
 
 #[doc = "Frame bounds the stored journal codec requires for one envelope."]
 pub(crate) const FRAME_LIMITS: JournalFrameLimits = JournalFrameLimits {
@@ -33,8 +33,9 @@ pub(crate) fn write_postings(
         .prepare_cached("SELECT line_key FROM posting_lines WHERE line_id=?1")
         .map_err(|error| ArtifactError::adapter("preparing posting line read", error))?;
     let mut insert = connection.prepare_cached(
-        "INSERT INTO postings(journal_key,line_key,account_id,connection_id,asset_id,side,amount_mantissa,precision,role) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        "INSERT INTO postings(journal_key,line_key,account_id,instrument_key,asset_id,side,amount_mantissa,precision,role) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
     ).map_err(|error| ArtifactError::adapter("preparing journal posting write", error))?;
+    let mut instruments = InstrumentKeys::new(connection)?;
     for posting in journal.postings() {
         let line_key = line_key(
             connection,
@@ -44,14 +45,14 @@ pub(crate) fn write_postings(
             posting.line_id().as_str(),
         )?;
         let account = *posting.account_id().into_uuid().as_bytes();
-        let connection_id = *posting.connection_id().into_uuid().as_bytes();
+        let instrument_key = instruments.key(posting.instrument())?;
         let asset = *posting.asset_id().into_uuid().as_bytes();
         insert
             .execute(params![
                 journal_key,
                 line_key,
                 account.as_slice(),
-                connection_id.as_slice(),
+                instrument_key,
                 asset.as_slice(),
                 match posting.side() {
                     EntrySide::Debit => 0_i64,
@@ -93,4 +94,53 @@ fn line_key(
         lines.insert(line_id.to_owned(), key);
     }
     Ok(key)
+}
+
+#[doc = "Resolves instruments to their stable archive keys, adding an instrument the first time a posting"]
+#[doc = "names it and remembering each key for the rest of one journal."]
+struct InstrumentKeys<'conn> {
+    add: CachedStatement<'conn>,
+    lookup: CachedStatement<'conn>,
+    known: HashMap<Instrument, i64>,
+}
+
+impl<'conn> InstrumentKeys<'conn> {
+    fn new(connection: &'conn Connection) -> Result<Self, ArtifactError> {
+        let add = connection
+            .prepare_cached(
+                "INSERT OR IGNORE INTO instruments(connection_id,kind,provider_key) VALUES(?1,?2,?3)",
+            )
+            .map_err(|error| ArtifactError::adapter("preparing instrument write", error))?;
+        let lookup = connection
+            .prepare_cached(
+                "SELECT instrument_key FROM instruments WHERE connection_id=?1 AND kind=?2 AND provider_key=?3",
+            )
+            .map_err(|error| ArtifactError::adapter("preparing instrument read", error))?;
+        Ok(Self {
+            add,
+            lookup,
+            known: HashMap::new(),
+        })
+    }
+
+    fn key(&mut self, instrument: Instrument) -> Result<i64, ArtifactError> {
+        if let Some(key) = self.known.get(&instrument) {
+            return Ok(*key);
+        }
+        let connection = *instrument.connection_id().into_uuid().as_bytes();
+        let row = params![
+            connection.as_slice(),
+            i64::from(instrument.kind().code()),
+            instrument.provider_key()
+        ];
+        self.add
+            .execute(row)
+            .map_err(|error| ArtifactError::adapter("writing instrument", error))?;
+        let key = self
+            .lookup
+            .query_row(row, |row| row.get(0))
+            .map_err(|error| ArtifactError::adapter("reading instrument key", error))?;
+        self.known.insert(instrument, key);
+        Ok(key)
+    }
 }

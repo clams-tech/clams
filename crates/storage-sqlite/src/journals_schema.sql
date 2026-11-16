@@ -35,7 +35,7 @@ CREATE TABLE postings (
     journal_key INTEGER NOT NULL,
     line_key INTEGER NOT NULL REFERENCES posting_lines(line_key),
     account_id BLOB NOT NULL CHECK(length(account_id)=16),
-    connection_id BLOB NOT NULL CHECK(length(connection_id)=16),
+    instrument_key INTEGER NOT NULL REFERENCES instruments(instrument_key),
     asset_id BLOB NOT NULL CHECK(length(asset_id)=16),
     side INTEGER NOT NULL CHECK(side IN (0,1)),
     amount_mantissa BLOB NOT NULL CHECK(length(amount_mantissa)=16),

@@ -4,10 +4,13 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::api::StorageError;
 use clams_ledger::ConnectionId;
+use rusqlite::{Connection, params_from_iter};
 
+use super::reader::SQLITE_VARIABLE_CHUNK;
 use super::{UNIT_KIND_BITCOIN_TX, UNIT_KIND_STATEMENT_EVENT};
 use crate::SqliteStorage;
 use crate::codec::{decode_connection, map_sql_error};
+use crate::journal_members::POSTED_CONNECTIONS;
 
 #[doc = "The stored issues, counted by what raised them."]
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -23,11 +26,18 @@ pub struct IssueCounts {
 }
 
 impl SqliteStorage {
-    #[doc = "How many stored journals post to each distinct set of connections."]
+    #[doc = "How many stored journals post to each distinct list of connections, in departure order."]
     #[doc = ""]
-    #[doc = "When every posting names one connection, which index seeks establish without reading"]
-    #[doc = "postings, every journal belongs to that connection and the count is the journal table's"]
-    #[doc = "row count. Otherwise one ordered scan of the postings groups them by journal."]
+    #[doc = "A journal's connections are listed once each: first those its credit postings name, where"]
+    #[doc = "value leaves, then those only its debit postings name. Within a side, postings sort by"]
+    #[doc = "precision, then larger stored amounts first, then posting line id. The order follows the"]
+    #[doc = "source data, so the first listed connection is the same in every book built from it."]
+    #[doc = ""]
+    #[doc = "When every posting names one connection, which index seeks"]
+    #[doc = "establish without reading postings, every journal belongs to that connection and the count is"]
+    #[doc = "the journal table's row count. Otherwise one scan of the postings in journal order groups them"]
+    #[doc = "by journal, and only the journals naming several connections are read again, in batches, to"]
+    #[doc = "order their connections."]
     #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Fails on database errors."]
@@ -47,24 +57,31 @@ impl SqliteStorage {
             }
             return Ok(sets);
         }
+        let instruments = self.instrument_connections()?;
         let mut select = self
             .connection
-            .prepare_cached("SELECT journal_key, connection_id FROM postings ORDER BY journal_key")
+            .prepare_cached("SELECT journal_key, instrument_key FROM postings ORDER BY journal_key")
             .map_err(sql)?;
         let mut rows = select.query([]).map_err(sql)?;
         let mut counts = HashMap::<Vec<[u8; 16]>, u64>::new();
-        let mut current = Vec::<[u8; 16]>::new();
-        let mut open = None;
+        let mut journal = Journal::default();
+        let mut shared = Vec::new();
         while let Some(row) = rows.next().map_err(sql)? {
             let key: i64 = row.get(0).map_err(sql)?;
-            let connection = connection_bytes(row.get_ref(1).map_err(sql)?)?;
-            if open != Some(key) {
-                tally(&mut counts, &mut current);
-                open = Some(key);
+            let instrument: i64 = row.get(1).map_err(sql)?;
+            let connection = *instruments.get(&instrument).ok_or_else(|| {
+                StorageError::Corruption(format!("posting instrument {instrument} is not stored"))
+            })?;
+            if journal.key != Some(key) {
+                journal.settle(&self.connection, &mut counts, &mut shared)?;
+                journal.key = Some(key);
             }
-            current.push(connection);
+            if !journal.connections.contains(&connection) {
+                journal.connections.push(connection);
+            }
         }
-        tally(&mut counts, &mut current);
+        journal.settle(&self.connection, &mut counts, &mut shared)?;
+        count_departures(&self.connection, &mut counts, &shared)?;
         for (connections, count) in counts {
             let connections = connections
                 .iter()
@@ -75,12 +92,27 @@ impl SqliteStorage {
         Ok(sets)
     }
 
+    fn instrument_connections(&self) -> Result<HashMap<i64, [u8; 16]>, StorageError> {
+        let sql = |error| map_sql_error("reading the connection of each instrument", error);
+        let mut select = self
+            .connection
+            .prepare_cached("SELECT instrument_key, connection_id FROM instruments")
+            .map_err(sql)?;
+        let mut rows = select.query([]).map_err(sql)?;
+        let mut connections = HashMap::new();
+        while let Some(row) = rows.next().map_err(sql)? {
+            let connection = connection_bytes(row.get_ref(1).map_err(sql)?)?;
+            connections.insert(row.get(0).map_err(sql)?, connection);
+        }
+        Ok(connections)
+    }
+
     fn posting_connections(&self) -> Result<Vec<Vec<u8>>, StorageError> {
         let sql = |error| map_sql_error("listing the connections the postings name", error);
         self.connection
-            .prepare_cached(
-                "WITH RECURSIVE ids(id) AS (SELECT MIN(connection_id) FROM postings UNION ALL SELECT (SELECT MIN(connection_id) FROM postings WHERE connection_id>ids.id) FROM ids WHERE ids.id IS NOT NULL) SELECT id FROM ids WHERE id IS NOT NULL",
-            )
+            .prepare_cached(&format!(
+                "WITH {POSTED_CONNECTIONS} SELECT id FROM ids ORDER BY id"
+            ))
             .map_err(sql)?
             .query_map([], |row| row.get(0))
             .map_err(sql)?
@@ -138,6 +170,73 @@ impl SqliteStorage {
     }
 }
 
+#[doc = "The postings of one journal read so far: its key and each connection they name, once."]
+#[derive(Default)]
+struct Journal {
+    key: Option<i64>,
+    connections: Vec<[u8; 16]>,
+}
+
+impl Journal {
+    #[doc = "Counts a journal that names one connection. A journal naming several is kept in `shared`"]
+    #[doc = "until a batch of them is full, then counted in departure order."]
+    fn settle(
+        &mut self,
+        connection: &Connection,
+        counts: &mut HashMap<Vec<[u8; 16]>, u64>,
+        shared: &mut Vec<i64>,
+    ) -> Result<(), StorageError> {
+        match (self.key, self.connections.len()) {
+            (Some(key), 2..) => {
+                shared.push(key);
+                if shared.len() == SQLITE_VARIABLE_CHUNK {
+                    count_departures(connection, counts, shared)?;
+                    shared.clear();
+                }
+                self.connections.clear();
+            }
+            _ => tally(counts, &mut self.connections),
+        }
+        Ok(())
+    }
+}
+
+#[doc = "Counts the journals `keys`, each naming several connections, by their connections in departure"]
+#[doc = "order."]
+fn count_departures(
+    connection: &Connection,
+    counts: &mut HashMap<Vec<[u8; 16]>, u64>,
+    keys: &[i64],
+) -> Result<(), StorageError> {
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let sql = |error| map_sql_error("ordering the connections of shared journals", error);
+    let placeholders = (1..=keys.len())
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut select = connection
+        .prepare_cached(&format!(
+            "SELECT p.journal_key, i.connection_id FROM postings p CROSS JOIN instruments i ON i.instrument_key=p.instrument_key CROSS JOIN posting_lines l ON l.line_key=p.line_key WHERE p.journal_key IN ({placeholders}) ORDER BY p.journal_key, p.side DESC, p.precision, p.amount_mantissa DESC, l.line_id"
+        ))
+        .map_err(sql)?;
+    let mut rows = select.query(params_from_iter(keys)).map_err(sql)?;
+    let mut current = Vec::<[u8; 16]>::new();
+    let mut open = None;
+    while let Some(row) = rows.next().map_err(sql)? {
+        let key: i64 = row.get(0).map_err(sql)?;
+        let connection = connection_bytes(row.get_ref(1).map_err(sql)?)?;
+        if open != Some(key) {
+            tally(counts, &mut current);
+            open = Some(key);
+        }
+        current.push(connection);
+    }
+    tally(counts, &mut current);
+    Ok(())
+}
+
 fn connection_bytes(value: rusqlite::types::ValueRef<'_>) -> Result<[u8; 16], StorageError> {
     let bytes = value.as_blob().map_err(|error| {
         StorageError::Corruption(format!("posting connection is not a blob: {error}"))
@@ -151,8 +250,14 @@ fn tally(counts: &mut HashMap<Vec<[u8; 16]>, u64>, connections: &mut Vec<[u8; 16
     if connections.is_empty() {
         return;
     }
-    connections.sort_unstable();
-    connections.dedup();
+    let mut seen = Vec::with_capacity(connections.len());
+    connections.retain(|connection| {
+        let first = !seen.contains(connection);
+        if first {
+            seen.push(*connection);
+        }
+        first
+    });
     if let Some(count) = counts.get_mut(connections.as_slice()) {
         *count = count.saturating_add(1);
     } else {

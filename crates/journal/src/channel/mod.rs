@@ -34,8 +34,8 @@ pub use node_wallet_breach::{
     NodeWalletBreach, NodeWalletBreachOutcome, plan_node_wallet_breach_close,
 };
 pub use node_wallet_claim_spend::{
-    MAX_NODE_WALLET_CLAIM_SPEND_LEGS, NodeWalletClaimSpend, NodeWalletClaimSpendKind,
-    NodeWalletClaimSpendOutcome, plan_node_wallet_claim_spend,
+    MAX_NODE_WALLET_CLAIM_SPEND_LEGS, NodeWalletClaim, NodeWalletClaimSpend,
+    NodeWalletClaimSpendKind, NodeWalletClaimSpendOutcome, plan_node_wallet_claim_spend,
 };
 pub use node_wallet_close::{
     MAX_NODE_WALLET_CLOSE_OUTPUTS, NodeWalletClose, NodeWalletCloseOutcome, plan_node_wallet_close,

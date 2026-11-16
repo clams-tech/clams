@@ -176,7 +176,7 @@ pub(crate) fn intent(
 ) -> Result<PostingIntent, MovementError> {
     Ok(PostingIntent::new(
         LineId::new(line)?,
-        holding.wallet,
+        clams_ledger::Instrument::wallet(holding.wallet),
         holding.quantity.asset,
         side,
         holding.quantity.amount,

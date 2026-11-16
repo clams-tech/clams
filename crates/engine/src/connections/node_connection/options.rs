@@ -2,6 +2,7 @@
 
 use crate::ProjectionError;
 use crate::projection::ArchivedLightningOptions;
+use clams_journal::instruments::ChannelDirectory;
 use clams_ledger::{AssetId, ConnectionId};
 pub(crate) fn lightning_options(
     read: &crate::EngineRead<'_>,
@@ -18,12 +19,36 @@ pub(crate) fn lightning_options(
     };
     let (chart, user_rules) =
         crate::connection_policy::accounts::chart_and_rules(read, owned_connection)?;
-    ArchivedLightningOptions::standard_v1(
+    let mut options = ArchivedLightningOptions::standard_v1(
         network,
         bitcoin_asset,
         &[owned_connection],
         (&chart, user_rules),
         decoder_version,
     )
-    .map_err(ProjectionError::StandardRules)
+    .map_err(ProjectionError::StandardRules)?;
+    options.channels = channel_directory(read, owned_connection)?;
+    Ok(options)
+}
+
+#[doc = r" Every native identifier and alias the node reported for each of its channels, mapped to the"]
+#[doc = r" channel's funding outpoint."]
+fn channel_directory(
+    read: &crate::EngineRead<'_>,
+    node: ConnectionId,
+) -> Result<ChannelDirectory, ProjectionError> {
+    let mut directory = ChannelDirectory::default();
+    let channels = read
+        .view()
+        .channel_catalogue(node)
+        .map_err(ProjectionError::SourceStorage)?;
+    for channel in channels {
+        for alias in channel.aliases {
+            let alias = String::from_utf8(alias).map_err(ProjectionError::invalid_because(
+                "a stored native channel identifier is not text; sync the connection again",
+            ))?;
+            directory.insert(alias, channel.funding);
+        }
+    }
+    Ok(directory)
 }

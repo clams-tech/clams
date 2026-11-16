@@ -161,7 +161,7 @@ fn capture_sources(input: CaptureSourcesInput<'_>) -> Result<CapturedSources<'_>
     let mut direct = if matches!(scope, dirty::Scope::Full) {
         DirectJournals::full(&engine.store)?
     } else {
-        DirectJournals::incremental(&engine.store)
+        DirectJournals::incremental(&engine.store)?
     };
     let mut sink = |journal, unit| direct.push(journal, unit);
     let mut unit_issues = Vec::new();

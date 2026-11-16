@@ -9,7 +9,7 @@ use clams_engine::{
 };
 
 use clams_reports::{
-    account_balances::{AccountBalanceMetadata, PostingSelection},
+    account_balances::PostingSelection,
     balance_history::{
         AccountSelection, BalanceHistoryCsvNetwork, BalanceHistoryOptions, CalendarError,
         write_balance_history_csv,
@@ -39,10 +39,7 @@ pub(super) fn run(
     let catalogue = prepared.generation_report_metadata().map_err(read_error)?;
     let chart = crate::chart::persisted_chart_with_history(&read, &catalogue.account_definitions)?;
     let assets = catalogue::assets(&catalogue)?;
-    let metadata = AccountBalanceMetadata::try_new(
-        assets.clone(),
-        catalogue::connections(&catalogue, false)?,
-    )?;
+    let metadata = catalogue::balance_metadata(&catalogue, &assets, args.by)?;
     let receipt = prepared
         .calculate(&chart, &metadata, cancellation)
         .map_err(read_error)?;
@@ -63,7 +60,7 @@ fn request(args: &BalanceHistoryArgs) -> CliResult<BalanceHistoryRequest> {
         interval: args.interval.into(),
         options: BalanceHistoryOptions {
             selection: AccountSelection::All,
-            account_options: super::account_options(false),
+            account_options: super::account_options(args.by),
         },
         postings: PostingSelection::default(),
         read_limits: JournalReadLimits::default(),

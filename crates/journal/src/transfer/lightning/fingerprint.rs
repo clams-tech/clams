@@ -159,6 +159,7 @@ fn add_parts(engine: &mut sha256::HashEngine, parts: &[LightningHtlcPartInput]) 
         engine.input(&part.fee_msat.to_be_bytes());
         add_option_u64(engine, part.net_msat);
         add_option_str(engine, part.child_payment_hash.as_deref());
+        add_option_str(engine, part.funding_outpoint.as_deref());
         match &part.asset_location {
             None => engine.input(&[0]),
             Some(value) => {
@@ -187,6 +188,8 @@ fn add_payment_parts(
                 engine.input(&attempt.attempt_id.to_be_bytes());
                 engine.input(&attempt.principal_msat.to_be_bytes());
                 engine.input(&attempt.fee_msat.to_be_bytes());
+                add_option_str(engine, attempt.first_hop_channel.as_deref());
+                add_option_str(engine, attempt.first_hop_funding.as_deref());
             }
         }
         (false, false) => engine.input(&[3]),

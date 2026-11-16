@@ -30,6 +30,17 @@ pub struct HoldingsRequest {
     pub read_limits: JournalReadLimits,
     #[doc = r" Holdings output collection bounds."]
     pub limits: HoldingsLimits,
+    #[doc = r" Whether to sum remaining custody per connection."]
+    pub breakdown: HoldingsBreakdown,
+}
+
+#[doc = r" Which per-connection view of remaining custody a holdings report carries."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoldingsBreakdown {
+    #[doc = r" Network totals and lots only."]
+    Omit,
+    #[doc = r" Also the custody each connection holds."]
+    Connection,
 }
 
 #[doc = r" Holdings report bound to one journal generation and lot method."]
@@ -49,6 +60,8 @@ pub struct HoldingsReceipt {
     pub history_gaps: u64,
     #[doc = r" Root revision observed by the repeatable report view."]
     pub root_revision: Revision,
+    #[doc = r" Remaining custody per connection; empty unless the request asked for it."]
+    pub connections: Vec<super::ConnectionCustody>,
 }
 
 impl EngineRead<'_> {
@@ -100,7 +113,12 @@ impl EngineRead<'_> {
             valuation.as_ref(),
             request.limits,
         )?;
+        let connections = match request.breakdown {
+            HoldingsBreakdown::Omit => Vec::new(),
+            HoldingsBreakdown::Connection => super::custody::by_connection(report.custody())?,
+        };
         Ok(HoldingsReceipt {
+            connections,
             fiat: request.fiat.clone(),
             market_rate,
             network: folded.network,

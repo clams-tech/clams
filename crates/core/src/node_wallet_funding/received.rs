@@ -68,7 +68,7 @@ pub fn prepare_node_wallet_received_push(
         Ok(push_msats) => Disposition::Planned(vec![plan_node_wallet_received_push(
             &NodeWalletReceivedPush {
                 network: input.network,
-                txid: identity.txid,
+                funding_outpoint: identity.funding_outpoint,
                 channel_id: identity.channel_id.clone(),
                 lightning_wallet: input.node_connection,
                 amount_msats: push_msats,

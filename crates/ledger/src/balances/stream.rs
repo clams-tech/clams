@@ -21,7 +21,7 @@ pub struct BalanceStreamSummary {
 #[doc = r" The exact sum of one side's postings to one balance key."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BalanceMovement {
-    #[doc = r" Account, asset and connection the postings belong to."]
+    #[doc = r" Account, asset and instrument the postings belong to."]
     pub key: BalanceKey,
     #[doc = r" Debit or credit."]
     pub side: EntrySide,

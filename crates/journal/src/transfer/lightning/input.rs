@@ -67,10 +67,12 @@ pub struct LightningHtlcPartInput {
     pub child_payment_hash: Option<String>,
     #[doc = r" Explicit per-HTLC custody override, including explicit Lightning custody."]
     pub asset_location: Option<LightningAssetLocationInput>,
+    #[doc = r" Funding outpoint (`txid:vout`) of the channel the node says `channel_id` names."]
+    pub funding_outpoint: Option<String>,
 }
 
 #[doc = r" Source-local payment attempt amounts retained when channel HTLC lineage is"]
-#[doc = r" unavailable. These values never assert channel custody or HTLC identity."]
+#[doc = r" unavailable, with the attempt's first-hop channel when the node reports it."]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LightningPaymentAttemptAmountsInput {
@@ -80,6 +82,10 @@ pub struct LightningPaymentAttemptAmountsInput {
     pub principal_msat: u64,
     #[doc = r" Fee paid by this attempt."]
     pub fee_msat: u64,
+    #[doc = r" Source-native identity of the attempt's first-hop channel."]
+    pub first_hop_channel: Option<String>,
+    #[doc = r" Funding outpoint (`txid:vout`) of that first-hop channel."]
+    pub first_hop_funding: Option<String>,
 }
 
 #[doc = r" Retained explicit owned-forward routing reference; transfer endpoints reject any entry."]

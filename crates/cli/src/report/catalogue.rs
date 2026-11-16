@@ -1,10 +1,10 @@
-#![doc = r" Balance-sheet asset and connection display metadata read from the catalogue entries a generation references."]
+#![doc = r" Balance-report asset, connection and instrument display metadata read from the catalogue entries a generation references."]
 
-use clams_reports::{AssetMetadata, ConnectionMetadata};
+use clams_reports::{AssetMetadata, ConnectionMetadata, account_balances::AccountBalanceMetadata};
 use clams_storage_sqlite::api::journal::JournalReportMetadata;
 use serde_json::{Value, json};
 
-use crate::storage::CliResult;
+use crate::{args::report::BalanceBy, storage::CliResult};
 
 #[doc = r" Code, unit and precision of every asset the generation references, from the catalogue."]
 pub(super) fn assets(metadata: &JournalReportMetadata) -> CliResult<Vec<AssetMetadata>> {
@@ -15,15 +15,20 @@ pub(super) fn assets(metadata: &JournalReportMetadata) -> CliResult<Vec<AssetMet
         .collect::<Result<Vec<_>, _>>()?)
 }
 
-#[doc = r" Labels of every connection the generation references, or none without a breakdown."]
-pub(super) fn connections(
+#[doc = r" Asset, connection and instrument display metadata for a balance report broken down `by`."]
+#[doc = r" Without a breakdown the report needs no connection or instrument labels."]
+pub(super) fn balance_metadata(
     metadata: &JournalReportMetadata,
-    connection_breakdown: bool,
-) -> CliResult<Vec<ConnectionMetadata>> {
-    if !connection_breakdown {
-        return Ok(Vec::new());
+    assets: &[AssetMetadata],
+    by: Option<BalanceBy>,
+) -> CliResult<AccountBalanceMetadata> {
+    if by.is_none() {
+        return Ok(AccountBalanceMetadata::try_new(
+            assets.to_vec(),
+            Vec::new(),
+        )?);
     }
-    Ok(metadata
+    let connections = metadata
         .connections
         .iter()
         .map(|connection| {
@@ -34,7 +39,11 @@ pub(super) fn connections(
             )
             .and_then(|metadata| metadata.with_network(connection.network.as_deref()))
         })
-        .collect::<Result<Vec<_>, _>>()?)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(
+        AccountBalanceMetadata::try_new(assets.to_vec(), connections)?
+            .with_instrument_labels(metadata.instrument_labels.clone()),
+    )
 }
 
 #[doc = r" The `selection` object of `clams.balance-sheet.v1`: the persisted chart and catalogue assets."]

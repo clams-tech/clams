@@ -167,6 +167,8 @@ fn count_row(
     Ok(())
 }
 
+#[doc = r" Counts each journal once, under the first of its connections in departure order that has a"]
+#[doc = r" source row: the connection value leaves, so a transfer belongs to the wallet it left."]
 fn attribute_journals(
     statement_connections: &[ConnectionId],
     rows: &mut [Row],
@@ -184,8 +186,7 @@ fn attribute_journals(
     for (connections, count) in sets {
         let owner = connections
             .iter()
-            .filter_map(|connection| index.get(connection).copied())
-            .min()
+            .find_map(|connection| index.get(connection).copied())
             .and_then(|position| rows.get_mut(position));
         if let Some(row) = owner {
             row.outcome.journal_count = row

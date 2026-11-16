@@ -14,6 +14,13 @@ struct ClosePartyContext<'a> {
     asset: AssetId,
 }
 
+impl ClosePartyContext<'_> {
+    #[doc = r" The instrument of the closing channel as held by `wallet`."]
+    fn in_channel(&self, wallet: clams_ledger::ConnectionId) -> clams_ledger::Instrument {
+        crate::instruments::channel(wallet, self.close.funding_outpoint)
+    }
+}
+
 #[doc = r" Plans a cooperative, current commitment, or revoked commitment close."]
 #[doc = r""]
 #[doc = r" Direct wallet outputs and encumbered claims are recognized from actual"]
@@ -130,9 +137,10 @@ fn append_shared_claim_postings(
             continue;
         };
         let stem = shared_claim_output_line_stem(&close.channel_id, beneficiary, vout);
+        let in_channel = crate::instruments::channel(beneficiary_wallet, close.funding_outpoint);
         regular_postings.push(intent(
             format!("{stem}:owner:{beneficiary_wallet}:shared-claim"),
-            beneficiary_wallet,
+            in_channel,
             asset,
             EntrySide::Debit,
             amount_msats,
@@ -141,7 +149,7 @@ fn append_shared_claim_postings(
         if external_msats > 0 {
             regular_postings.push(intent(
                 format!("{stem}:owner:{beneficiary_wallet}:external-source"),
-                beneficiary_wallet,
+                in_channel,
                 asset,
                 EntrySide::Credit,
                 external_msats,

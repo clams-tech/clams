@@ -182,6 +182,7 @@ pub(super) fn project_groups(
     let options = GroupOptions {
         native: &native,
         nwc: members.nwc_options(),
+        channels: members.channels(),
     };
     let mut prefetched = Prefetched::new();
     let mut cursor: Option<LinkedMovementCursor> = None;

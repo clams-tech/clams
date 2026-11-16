@@ -13,6 +13,7 @@ pub(super) struct ChannelRow {
     pub(super) original: Vec<u8>,
     pub(super) source_id: String,
     pub(super) outpoint: OutPoint,
+    pub(super) short_channel_id: Option<u64>,
 }
 
 pub(super) enum Decoded {
@@ -168,6 +169,7 @@ fn channel_row(
         original,
         source_id: record.source_id().as_str().to_owned(),
         outpoint: record.funding_outpoint(),
+        short_channel_id: record.short_channel_id(),
     }
 }
 
@@ -233,5 +235,6 @@ fn grpc_channel_row(
         original,
         source_id: record.source_id().as_str().to_owned(),
         outpoint: record.funding_outpoint(),
+        short_channel_id: record.short_channel_id(),
     }
 }

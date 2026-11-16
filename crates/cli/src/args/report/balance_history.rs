@@ -30,14 +30,15 @@ impl From<HistoryInterval> for CalendarInterval {
   clams-cli report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval week --tz +10:00 --json
   clams-cli report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day --account ACCOUNT_UUID --output history.csv
   clams-cli report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval month --output - > history.csv
+  clams-cli report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval month --by instrument --json
 
 Reads a fresh accepted journal generation offline. This command does not sync, process journals or fetch rates. It assumes an explicit known-zero opening before recorded history. All supporting history before --from contributes to the first sample. Missing coverage, retained issues and inactive user transfer links keep incomplete or unknown status explicit; they do not become zero balances.
 
 --from and --to are required RFC 3339 timestamps with timezones. Both endpoints are sampled inclusively and exactly once; equal endpoints produce one point. Calendar interiors are local midnights, Mondays for weeks and the first day for months. All journals at a cutoff, including timestamp ties, are included. --tz accepts UTC or a signed HH:MM fixed offset such as +10:00 or -04:00, defaults to UTC and does not apply daylight-saving changes or accept named IANA zones. Cutoffs are printed in UTC. Reversed ranges and date-only timestamps are rejected.
 
-Reports all chart account kinds and native asset units separately for every retained source network; there is no combined network total or fiat conversion. --account (UUID or exact label) presents that account and its descendants and counts only their postings; --connection and --asset count only postings from that connection or in that asset. Omitted filters keep all postings. Direct and inclusive subtree views overlap; do not add them together. Missing direct rows stay absent. Observed quantities remain available when absolute closing balances are unknown.
+Reports all chart account kinds and native asset units separately for every retained source network; there is no combined network total or fiat conversion. --account (UUID or exact label) presents that account and its descendants and counts only their postings; --connection and --asset count only postings from that connection or in that asset. Omitted filters keep all postings. Direct and inclusive subtree views overlap; do not add them together. --by connection adds each connection's direct contribution beneath every account and asset, and --by instrument each wallet, node wallet, channel, managed account or unattributed position; these rows also overlap direct totals. Missing direct rows stay absent. Observed quantities remain available when absolute closing balances are unknown.
 
-Default output is a table per network and cutoff; --plain uses tab-separated columns. --json emits clams.balance-history.v1 with network samples, explicit coverage/origin/status, observed accounts, closing_accounts (null when unavailable), provenance and retained issues. --output FILE writes one CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends the CSV to stdout and the receipt to stderr; --json formats that receipt as clams.balance-history-csv.v1. CSV record_type is sample or account; view distinguishes overlapping direct/subtree rows. Blank closing amounts mean unavailable; explicit zero amounts mean known zero. CSV timestamps use ISO 8601 UTC including extended years, and raw labels are escaped without spreadsheet-formula rewriting.
+Default output is a table per network and cutoff; --plain uses tab-separated columns. --json emits clams.balance-history.v1 with network samples, explicit coverage/origin/status, observed accounts, closing_accounts (null when unavailable), provenance and retained issues. --output FILE writes one CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends the CSV to stdout and the receipt to stderr; --json formats that receipt as clams.balance-history-csv.v1. CSV record_type is sample or account; view distinguishes overlapping direct, subtree, connection and instrument rows, which fill connection_id, connection_label, instrument_kind, instrument_id and instrument_label. Blank closing amounts mean unavailable; explicit zero amounts mean known zero. CSV timestamps use ISO 8601 UTC including extended years, and raw labels are escaped without spreadsheet-formula rewriting.
 
 At most 10,000 calendar cutoffs per network, including empty points, can be returned. Encoded output limits also apply. Reduce the range, use a coarser interval or select an account subtree when a limit is reached. All samples and encoded output are staged before stdout; a late calculation or encoding error prints no report prefix. Reports leave the book unchanged.
 
@@ -63,6 +64,9 @@ pub(crate) struct BalanceHistoryArgs {
         value_name = "OFFSET"
     )]
     pub tz: String,
+    #[doc = "Show each connection's or instrument's direct contribution to each account and asset balance."]
+    #[arg(long, value_enum, value_name = "DIMENSION")]
+    pub by: Option<super::BalanceBy>,
     #[doc = "Write CSV to FILE, or - for stdout with the receipt on stderr."]
     #[arg(long, value_name = "FILE")]
     pub output: Option<std::path::PathBuf>,

@@ -23,7 +23,7 @@ pub(super) fn journal_input(
         .iter()
         .filter(|posting| assets.contains(&posting.asset_id()))
         .map(|posting| PostingInput {
-            custody: format!("{}:{}", posting.connection_id(), posting.account_id()),
+            custody: super::custody::custody_text(posting.connection_id(), posting.account_id()),
             side: posting.side(),
             amount: posting.amount(),
             owned: request.owned_accounts.contains(&posting.account_id()),

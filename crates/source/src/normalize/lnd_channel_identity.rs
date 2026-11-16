@@ -8,6 +8,7 @@ use bitcoin::OutPoint;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LndChannelIdentity {
     funding_outpoint: OutPoint,
+    short_channel_id: Option<u64>,
     source_id: SourceRecordId,
 }
 
@@ -16,6 +17,11 @@ impl LndChannelIdentity {
     #[must_use]
     pub const fn funding_outpoint(&self) -> OutPoint {
         self.funding_outpoint
+    }
+    #[doc = r" The nonzero `chan_id` (short channel ID) the row reports, if any."]
+    #[must_use]
+    pub const fn short_channel_id(&self) -> Option<u64> {
+        self.short_channel_id
     }
     #[doc = r" Dataset-qualified stable source record identity."]
     #[must_use]
@@ -89,8 +95,17 @@ pub(super) fn identity_from_object(
     }
     let source_id = SourceRecordId::new(&format!("{prefix}:{outpoint}"))
         .map_err(|error| LndChannelIdentityError::InvalidOutpoint(Cause::from(error)))?;
+    let short_channel_id = match object.get("chan_id").and_then(Value::as_str) {
+        None => None,
+        Some(text) => Some(
+            text.parse::<u64>()
+                .map_err(|error| LndChannelIdentityError::InvalidPayload(Cause::from(error)))?,
+        )
+        .filter(|id| *id > 0),
+    };
     Ok(LndChannelIdentity {
         funding_outpoint: outpoint,
+        short_channel_id,
         source_id,
     })
 }

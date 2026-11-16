@@ -80,6 +80,13 @@ fn write_receipts(output: &mut BoundedOutput, receipts: &[HoldingsReceipt]) -> i
             "Known unrealized gain: {}",
             gain_text(report.totals().known_gain(), fiat)
         )?;
+        for connection in &receipt.connections {
+            writeln!(
+                output,
+                "Connection custody: {} sat in {}",
+                connection.quantity, connection.connection_id
+            )?;
+        }
         write_lots(output, receipt)?;
     }
     Ok(())

@@ -1,8 +1,8 @@
-#![doc = "Compact native channel identities and transaction anchors from the report snapshot."]
+#![doc = "Compact native channel identities and transaction anchors from one committed read view."]
 
 use crate::codec::{connection_blob, map_sql_error};
 use crate::{
-    LndChannelState, SqliteJournalRead,
+    LndChannelState, SqliteReadView,
     api::{ConnectionKind, StorageError},
 };
 use bitcoin::{OutPoint, Txid, hashes::Hash as _};
@@ -25,7 +25,7 @@ pub struct LightningChannel {
     pub transactions: Vec<Txid>,
 }
 
-impl SqliteJournalRead<'_> {
+impl SqliteReadView {
     #[doc = "Reads channel identities once, retaining compact facts instead of provider bodies."]
     #[doc = "# Errors"]
     #[doc = "Returns malformed native records, stored-data decoding or SQLite failures."]
@@ -34,10 +34,9 @@ impl SqliteJournalRead<'_> {
         node: ConnectionId,
     ) -> Result<Vec<LightningChannel>, StorageError> {
         let cln = self
-            .view
             .connection(node)?
             .is_some_and(|connection| connection.kind == ConnectionKind::CoreLn);
-        let mut statement = self.view.connection.prepare_cached("SELECT funding_txid,funding_vout,state,channel_id,closing_txid,record FROM ln_channels WHERE connection_id=?1 AND funding_txid IS NOT NULL AND funding_vout IS NOT NULL ORDER BY provider_id").map_err(read)?;
+        let mut statement = self.connection.prepare_cached("SELECT funding_txid,funding_vout,state,channel_id,closing_txid,record FROM ln_channels WHERE connection_id=?1 AND funding_txid IS NOT NULL AND funding_vout IS NOT NULL ORDER BY provider_id").map_err(read)?;
         let mut rows = statement
             .query(params![connection_blob(node)])
             .map_err(read)?;

@@ -25,15 +25,15 @@ use clams_ledger::{
 use clams_reports::{
     AssetMetadata,
     account_balances::{
-        AccountAssetRow, AccountBalanceMetadata, AccountBalanceOptions, AccountBalanceRow,
-        AccountConnectionRow, BalanceQuantities, ConnectionBreakdown,
+        AccountAssetRow, AccountBalanceOptions, AccountBalanceRow, AccountConnectionRow,
+        BalanceQuantities, ConnectionBreakdown,
     },
 };
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 use serde_json::{Value, json};
 
 use crate::{
-    args::report::{BalanceSheetArgs, ReportCommand},
+    args::report::{BalanceBy, BalanceSheetArgs, ReportCommand},
     chart::persisted_chart_with_history,
     storage::CliResult,
 };
@@ -70,7 +70,7 @@ fn balance_sheet(args: &BalanceSheetArgs, json_output: bool) -> CliResult<String
     let request = clams_engine::balance_sheet::BalanceSheetRequest {
         as_of,
         basis: BalanceBasis::Inception,
-        account_options: account_options(args.connection_breakdown),
+        account_options: account_options(args.by),
         postings: postings::selection(&args.postings, &engine, &read)?,
         read_limits: JournalReadLimits::default(),
     };
@@ -79,10 +79,7 @@ fn balance_sheet(args: &BalanceSheetArgs, json_output: bool) -> CliResult<String
     let generation_metadata = prepared.generation_report_metadata()?;
     let chart = persisted_chart_with_history(&read, &generation_metadata.account_definitions)?;
     let assets = catalogue::assets(&generation_metadata)?;
-    let metadata = AccountBalanceMetadata::try_new(
-        assets.clone(),
-        catalogue::connections(&generation_metadata, args.connection_breakdown)?,
-    )?;
+    let metadata = catalogue::balance_metadata(&generation_metadata, &assets, args.by)?;
     let receipt = prepared.calculate(&chart, &metadata, &cancellation)?;
     if let Some(output) = &args.output {
         let records = balance_sheet_csv::records(&receipt);
@@ -106,12 +103,12 @@ fn balance_sheet(args: &BalanceSheetArgs, json_output: bool) -> CliResult<String
     }
 }
 
-const fn account_options(connection_breakdown: bool) -> AccountBalanceOptions {
+const fn account_options(by: Option<BalanceBy>) -> AccountBalanceOptions {
     AccountBalanceOptions {
-        connection_breakdown: if connection_breakdown {
-            ConnectionBreakdown::Include
-        } else {
-            ConnectionBreakdown::Omit
+        connection_breakdown: match by {
+            None => ConnectionBreakdown::Omit,
+            Some(BalanceBy::Connection) => ConnectionBreakdown::Connection,
+            Some(BalanceBy::Instrument) => ConnectionBreakdown::Instrument,
         },
     }
 }
@@ -195,10 +192,18 @@ fn account_connection_json(row: &AccountConnectionRow) -> Value {
     let label = connection.label();
     let deleted = connection.is_deleted();
     let quantities = quantities_json(row.quantities());
+    let instrument = row.instrument().map(|instrument| {
+        json!({
+            "kind": instrument.kind().as_str(),
+            "id": instrument.reference(),
+            "label": row.instrument_label(),
+        })
+    });
     ::serde_json::json!({
         "id": id,
         "label": label,
         "deleted": deleted,
+        "instrument": instrument,
         "quantities": quantities,
     })
 }

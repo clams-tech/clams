@@ -1,10 +1,12 @@
 #![doc = "Dispatch of reconciled Lightning activity to payment, invoice and forward posting plans."]
+use super::postings::lineage_instrument;
 use super::{
     AccountRole, AssetId, ConnectionId, EntrySide, Error, IdError, JournalPlan, LightningActivity,
     PostingIntent, ResolvedLightningActivity, SettledInvoice, SettledPayment,
     SettlementAttribution, add_external_invoice_credits, add_invoice_debits, asset_role,
     attribution_role, htlc_prefix, intent, msats_sum, plan_forward,
 };
+use clams_ledger::Instrument;
 
 #[doc = r" A failure to construct a stable Lightning posting-line identifier."]
 #[derive(Debug, Error)]
@@ -129,75 +131,146 @@ pub(super) fn plan_payment(
     internal_routing_fee_msats: u64,
     asset: AssetId,
 ) -> Result<Vec<PostingIntent>, LightningPlanError> {
-    let principal_role = attribution_role(attribution);
     let kind = payment_activity(payment.wallet(), attribution);
-    let event_asset_role = asset_role(payment.asset_location());
     let mut postings = Vec::new();
-
-    if payment.htlc_parts().is_empty() {
+    let parts = payment_parts(payment);
+    for part in &parts {
         postings.push(intent(
-            payment.wallet(),
-            "principal-counterparty",
+            part.instrument,
+            &part.suffix("principal-counterparty"),
             asset,
             EntrySide::Debit,
-            payment.principal_msats(),
-            principal_role,
+            part.principal_msats,
+            attribution_role(attribution),
             kind,
         )?);
         postings.push(intent(
-            payment.wallet(),
-            "asset-gross",
+            part.instrument,
+            &part.suffix("asset-gross"),
             asset,
             EntrySide::Credit,
             msats_sum(
-                payment.principal_msats(),
-                payment.fee_msats(),
-                "payment asset gross",
+                part.principal_msats,
+                part.fee_msats,
+                "payment part asset gross",
             )?,
-            event_asset_role,
+            asset_role(part.asset_location),
             kind,
         )?);
-    } else {
-        for part in payment.htlc_parts() {
-            let prefix = htlc_prefix(part.lineage());
-            postings.push(intent(
-                payment.wallet(),
-                &format!("{prefix}:principal-counterparty"),
-                asset,
-                EntrySide::Debit,
-                part.principal_msats(),
-                principal_role,
-                kind,
-            )?);
-            postings.push(intent(
-                payment.wallet(),
-                &format!("{prefix}:asset-gross"),
-                asset,
-                EntrySide::Credit,
-                msats_sum(
-                    part.principal_msats(),
-                    part.fee_msats(),
-                    "payment part asset gross",
-                )?,
-                asset_role(part.asset_location().unwrap_or(payment.asset_location())),
-                kind,
-            )?);
-        }
     }
-
-    add_paid_fee(
-        &mut postings,
-        payment.wallet(),
-        payment.fee_msats(),
-        internal_routing_fee_msats,
-        asset,
-        kind,
-    )?;
+    let fee = PaidFee {
+        wallet: payment.wallet(),
+        total_msats: payment.fee_msats(),
+        internal_msats: internal_routing_fee_msats,
+    };
+    fee.post(&mut postings, &parts, asset, kind)?;
     Ok(postings)
+}
+#[doc = r" One outgoing contribution of a payment: an HTLC part, a successful attempt, or the whole"]
+#[doc = r" payment when the source splits it no further."]
+struct PaymentPart<'a> {
+    prefix: Option<String>,
+    instrument: Instrument,
+    principal_msats: u64,
+    fee_msats: u64,
+    asset_location: &'a crate::lightning::SettlementAssetLocation,
+}
+impl PaymentPart<'_> {
+    fn suffix(&self, name: &str) -> String {
+        self.prefix
+            .as_ref()
+            .map_or_else(|| name.to_owned(), |prefix| format!("{prefix}:{name}"))
+    }
+}
+fn payment_parts(payment: &SettledPayment) -> Vec<PaymentPart<'_>> {
+    if !payment.htlc_parts().is_empty() {
+        return payment
+            .htlc_parts()
+            .iter()
+            .map(|part| PaymentPart {
+                prefix: Some(htlc_prefix(part.lineage())),
+                instrument: lineage_instrument(payment.wallet(), Some(part.lineage())),
+                principal_msats: part.principal_msats(),
+                fee_msats: part.fee_msats(),
+                asset_location: part.asset_location().unwrap_or(payment.asset_location()),
+            })
+            .collect();
+    }
+    if !payment.attempt_amounts().is_empty() {
+        return payment
+            .attempt_amounts()
+            .iter()
+            .map(|attempt| PaymentPart {
+                prefix: Some(format!("attempt:{}", attempt.attempt_id())),
+                instrument: crate::instruments::channel_or_unattributed(
+                    payment.wallet(),
+                    attempt.first_hop(),
+                ),
+                principal_msats: attempt.principal_msats(),
+                fee_msats: attempt.fee_msats(),
+                asset_location: payment.asset_location(),
+            })
+            .collect();
+    }
+    vec![PaymentPart {
+        prefix: None,
+        instrument: Instrument::unattributed(payment.wallet()),
+        principal_msats: payment.principal_msats(),
+        fee_msats: payment.fee_msats(),
+        asset_location: payment.asset_location(),
+    }]
+}
+#[doc = r" The routing fee a payment paid and the part of it proven internal."]
+pub(super) struct PaidFee {
+    pub(super) wallet: ConnectionId,
+    pub(super) total_msats: u64,
+    pub(super) internal_msats: u64,
+}
+impl PaidFee {
+    #[doc = r" Posts the external fee on each part's instrument when the parts carry the whole fee and none"]
+    #[doc = r" of it is internal; otherwise one external and one internal line on the instrument all parts"]
+    #[doc = r" share, or the unattributed instrument when they differ."]
+    fn post(
+        &self,
+        postings: &mut Vec<PostingIntent>,
+        parts: &[PaymentPart<'_>],
+        asset: AssetId,
+        activity: crate::LightningActivityKind,
+    ) -> Result<(), LightningPlanError> {
+        let part_fees = parts
+            .iter()
+            .try_fold(0_u64, |total, part| total.checked_add(part.fee_msats));
+        if parts.len() > 1 && self.internal_msats == 0 && part_fees == Some(self.total_msats) {
+            for part in parts.iter().filter(|part| part.fee_msats > 0) {
+                postings.push(intent(
+                    part.instrument,
+                    &part.suffix("routing-fee-expense"),
+                    asset,
+                    EntrySide::Debit,
+                    part.fee_msats,
+                    AccountRole::Fee,
+                    activity,
+                )?);
+            }
+            return Ok(());
+        }
+        let shared = parts
+            .first()
+            .map(|part| part.instrument)
+            .filter(|first| parts.iter().all(|part| part.instrument == *first));
+        add_paid_fee(
+            postings,
+            shared.unwrap_or_else(|| Instrument::unattributed(self.wallet)),
+            self.total_msats,
+            self.internal_msats,
+            asset,
+            activity,
+        )
+    }
 }
 pub(super) fn add_paid_fee(
     postings: &mut Vec<PostingIntent>,
-    wallet: ConnectionId,
+    instrument: Instrument,
     total_fee_msats: u64,
     internal_fee_msats: u64,
     asset: AssetId,
@@ -208,7 +281,7 @@ pub(super) fn add_paid_fee(
         .ok_or(LightningPlanError::InternalFeeExceedsTotal)?;
     if external_fee_msats > 0 {
         postings.push(intent(
-            wallet,
+            instrument,
             "routing-fee-expense",
             asset,
             EntrySide::Debit,
@@ -219,7 +292,7 @@ pub(super) fn add_paid_fee(
     }
     if internal_fee_msats > 0 {
         postings.push(intent(
-            wallet,
+            instrument,
             "routing-fee-internal",
             asset,
             EntrySide::Debit,
@@ -240,7 +313,7 @@ pub(super) fn plan_invoice(
     if invoice.htlc_parts().is_empty() {
         add_invoice_debits(
             &mut postings,
-            invoice.wallet(),
+            Instrument::unattributed(invoice.wallet()),
             "",
             asset,
             super::postings::InvoiceDebitMsats {
@@ -254,7 +327,7 @@ pub(super) fn plan_invoice(
         for part in invoice.htlc_parts() {
             add_invoice_debits(
                 &mut postings,
-                invoice.wallet(),
+                lineage_instrument(invoice.wallet(), Some(part.lineage())),
                 &format!("{}:", htlc_prefix(part.lineage())),
                 asset,
                 super::postings::InvoiceDebitMsats {
@@ -274,7 +347,7 @@ pub(super) fn plan_invoice(
         SettlementAttribution::OwnedWallets(_) | SettlementAttribution::LinkedInternal(_) => {
             if invoice.htlc_parts().is_empty() {
                 postings.push(intent(
-                    invoice.wallet(),
+                    Instrument::unattributed(invoice.wallet()),
                     "receipt-internal",
                     asset,
                     EntrySide::Credit,
@@ -285,7 +358,7 @@ pub(super) fn plan_invoice(
             } else {
                 for part in invoice.htlc_parts() {
                     postings.push(intent(
-                        invoice.wallet(),
+                        lineage_instrument(invoice.wallet(), Some(part.lineage())),
                         &format!("{}:receipt-internal", htlc_prefix(part.lineage())),
                         asset,
                         EntrySide::Credit,

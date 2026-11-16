@@ -35,7 +35,7 @@ pub(super) fn load_envelope_keys(
             .collect::<Vec<_>>()
             .join(",");
         let sql = format!(
-            "SELECT j.journal_key,j.journal_id,j.timestamp_seconds,j.timestamp_nanos,j.kind,j.canonical_entity_id,j.canonical_kind,l.line_id,p.account_id,p.connection_id,p.asset_id,p.side,p.amount_mantissa,p.precision,p.role FROM journals j JOIN postings p ON p.journal_key=j.journal_key JOIN posting_lines l ON l.line_key=p.line_key WHERE j.journal_key IN ({placeholders}) ORDER BY j.journal_key,l.line_id"
+            "SELECT j.journal_key,j.journal_id,j.timestamp_seconds,j.timestamp_nanos,j.kind,j.canonical_entity_id,j.canonical_kind,l.line_id,p.account_id,i.connection_id,i.kind,i.provider_key,p.asset_id,p.side,p.amount_mantissa,p.precision,p.role FROM journals j JOIN postings p ON p.journal_key=j.journal_key JOIN instruments i ON i.instrument_key=p.instrument_key JOIN posting_lines l ON l.line_key=p.line_key WHERE j.journal_key IN ({placeholders}) ORDER BY j.journal_key,l.line_id"
         );
         let mut statement = connection.prepare(&sql).map_err(adapter)?;
         let mut rows = statement

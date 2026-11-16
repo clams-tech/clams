@@ -27,6 +27,7 @@ pub(super) fn write_csv_row<W: Write>(
     let timestamp = row.timestamp().to_rfc3339_opts(SecondsFormat::AutoSi, true);
     let account_id = row.account_id().to_string();
     let connection_id = row.connection_id().to_string();
+    let instrument_id = row.instrument_id();
     let asset_id = row.asset_id().to_string();
     let amount = row.amount().to_string();
     let tags = row.tag_list();
@@ -40,6 +41,9 @@ pub(super) fn write_csv_row<W: Write>(
         row.account_label(),
         connection_id.as_str(),
         row.connection_label(),
+        row.instrument_kind(),
+        instrument_id.as_str(),
+        row.instrument_label().unwrap_or_default(),
         asset_id.as_str(),
         row.asset_code(),
         row.unit(),
@@ -65,7 +69,7 @@ pub(super) fn write_non_posting_record<W: Write>(
     input_coverage: &str,
     evidence: &str,
 ) -> Result<(), CsvError> {
-    let mut record = vec![""; 14];
+    let mut record = vec![""; 17];
     record.extend([
         record_type,
         status,

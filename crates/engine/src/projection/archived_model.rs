@@ -27,6 +27,9 @@ pub(crate) struct ArchivedLightningOptions {
     pub rules: AccountRules,
     #[doc = r" Source decoder version applied to retained original bytes."]
     pub decoder_version: u32,
+    #[doc = r" The node's native channel identifiers and the funding outpoints they name; empty for"]
+    #[doc = r" wallets without channels."]
+    pub channels: clams_journal::instruments::ChannelDirectory,
 }
 
 #[doc = r" Closed authority profiles for connection-scoped current-state archive."]
@@ -80,6 +83,7 @@ impl ArchivedLightningOptions {
             asset,
             rules,
             decoder_version,
+            channels: clams_journal::instruments::ChannelDirectory::default(),
         })
     }
 }

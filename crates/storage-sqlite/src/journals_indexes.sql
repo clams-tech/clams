@@ -4,7 +4,7 @@ CREATE INDEX journals_chronology
 CREATE INDEX journals_kind_chronology
     ON journals(kind,timestamp_seconds,timestamp_nanos);
 CREATE INDEX postings_account ON postings(account_id,journal_key);
-CREATE INDEX postings_connection ON postings(connection_id,journal_key);
+CREATE INDEX postings_instrument ON postings(instrument_key,journal_key);
 CREATE INDEX postings_asset ON postings(asset_id,journal_key);
 CREATE INDEX journals_by_unit ON journals(unit_kind,substr(unit_key,-16));
 CREATE UNIQUE INDEX journals_id ON journals(journal_id);

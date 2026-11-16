@@ -48,6 +48,7 @@ pub use observed_payment_parts::ObservedPaymentPart;
 mod invoices;
 pub use invoices::SettledInvoice;
 
+mod channel_fundings;
 mod forwards;
 pub use forwards::SettledForward;
 

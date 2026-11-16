@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) mod connections;
 
+use crate::journal_members::POSTED_CONNECTIONS;
+
 use super::{
     AccountId, AccountRecord, AssetId, AssetRecord, ConnectionConfigurationRecord, ConnectionId,
     JournalAccountMetadata, JournalAssetMetadata, JournalConnectionMetadata, JournalReportMetadata,
@@ -107,6 +109,7 @@ impl SqliteJournalRead<'_> {
                 connection_ids,
                 connection_records,
             )?,
+            instrument_labels: self.instrument_labels()?,
         })
     }
 
@@ -141,10 +144,7 @@ impl SqliteJournalRead<'_> {
             "counting generation asset metadata IDs",
         )?;
         let connection_count = self.referenced_count(
-            &format!(
-                "{} SELECT COUNT(*) FROM ids WHERE id IS NOT NULL",
-                distinct_ids("connection_id")
-            ),
+            &format!("{POSTED_CONNECTIONS} SELECT COUNT(*) FROM ids"),
             "counting generation connection metadata IDs",
         )?;
         Ok((account_count, asset_count, connection_count))
@@ -212,10 +212,7 @@ impl SqliteJournalRead<'_> {
     fn referenced_connections(&self, maximum: u64) -> Result<Vec<ConnectionId>, StorageError> {
         self.referenced_ids(
             &IdScan {
-                sql: format!(
-                    "{} SELECT id FROM ids WHERE id IS NOT NULL ORDER BY id LIMIT ?1",
-                    distinct_ids("connection_id")
-                ),
+                sql: format!("{POSTED_CONNECTIONS} SELECT id FROM ids ORDER BY id LIMIT ?1"),
                 prepare: "preparing generation connection metadata IDs",
                 query: "querying generation connection metadata IDs",
                 read: "reading generation connection metadata ID",

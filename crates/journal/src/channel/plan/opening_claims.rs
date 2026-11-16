@@ -4,6 +4,7 @@ use super::{
     ChannelTransaction, ConnectionId, EntrySide, FeeSource, InputRole, OutputRole, intent,
     sats_to_msats,
 };
+use clams_ledger::Instrument;
 
 pub(super) fn claim_wallet(
     channels: &[super::ValidatedFundingChannel<'_>],
@@ -36,10 +37,15 @@ pub(super) fn post_custody(
     input_amounts: &[(&super::InputDisposition, u64)],
 ) -> Result<(), ChannelPlanError> {
     for (input, amount) in input_amounts {
-        if let InputRole::Claim { owner, .. } = input.role {
+        if let InputRole::Claim {
+            owner,
+            funding_outpoint,
+            ..
+        } = input.role
+        {
             postings.push(intent(
                 format!("funding:claim:{}", input.previous_output),
-                owner,
+                crate::instruments::channel(owner, funding_outpoint),
                 asset,
                 EntrySide::Credit,
                 sats_to_msats(*amount)?,
@@ -85,7 +91,7 @@ pub(super) fn post_custody(
         })?;
         postings.push(intent(
             format!("funding:wallet:{wallet}"),
-            wallet,
+            Instrument::wallet(wallet),
             asset,
             if amount > 0 {
                 EntrySide::Credit
@@ -100,7 +106,7 @@ pub(super) fn post_custody(
         if let FeeSource::Wallet(wallet) = fee.source {
             postings.push(intent(
                 format!("{}:expense", super::fee_line_stem(fee)),
-                wallet,
+                Instrument::wallet(wallet),
                 asset,
                 EntrySide::Debit,
                 fee.amount_msats,

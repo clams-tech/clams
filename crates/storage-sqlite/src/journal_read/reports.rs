@@ -5,7 +5,7 @@ use crate::api::journal::{
     JournalEvent, JournalReportCursor, JournalReportPage, JournalReportQuery,
 };
 use crate::codec::{account_blob, asset_blob, connection_blob};
-use crate::journal_members::{MemberColumn, member_driver};
+use crate::journal_members::{MemberColumn, MemberWalk, member_driver};
 use clams_ledger::JournalId;
 use rusqlite::types::Value;
 
@@ -192,16 +192,18 @@ fn report_sql(query: &JournalReportQuery, maximum: u64) -> (String, Vec<Value>) 
 
 #[doc = r" Chooses the narrowest member driver: the connection, the account, or a single asset."]
 fn report_driver(query: &JournalReportQuery, values: &mut Vec<Value>) -> String {
+    let walk = MemberWalk::for_page(query.after.is_some());
     if let Some(connection) = query.connection_id {
         member_driver(
             MemberColumn::Connection,
             connection_blob(connection),
+            walk,
             values,
         )
     } else if let Some(account) = query.account_id {
-        member_driver(MemberColumn::Account, account_blob(account), values)
+        member_driver(MemberColumn::Account, account_blob(account), walk, values)
     } else if let [asset] = query.asset_ids.as_slice() {
-        member_driver(MemberColumn::Asset, asset_blob(*asset), values)
+        member_driver(MemberColumn::Asset, asset_blob(*asset), walk, values)
     } else {
         "journals j".to_owned()
     }

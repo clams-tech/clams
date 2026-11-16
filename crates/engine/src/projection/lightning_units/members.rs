@@ -6,6 +6,7 @@ use crate::projection::process::ProcessArchivedPlan;
 use crate::projection::settlements::root::RootLightningOptions;
 use crate::projection::{ArchivedLightningOptions, ProjectionError};
 use clams_chart::ChartOfAccounts;
+use clams_journal::instruments::ChannelDirectory;
 use clams_journal::lightning::Network;
 use clams_ledger::{AssetId, ConnectionId};
 use clams_storage_sqlite::api::connection_policy::UnknownCounterpartyAccounts;
@@ -37,6 +38,7 @@ pub(in crate::projection) struct Members {
     list: Vec<Member>,
     partitions: BTreeMap<String, Partition>,
     nwc_options: BTreeMap<ConnectionId, ArchivedLightningOptions>,
+    channels: BTreeMap<ConnectionId, ChannelDirectory>,
 }
 
 impl Members {
@@ -47,6 +49,7 @@ impl Members {
             list: Vec::new(),
             partitions: BTreeMap::new(),
             nwc_options: BTreeMap::new(),
+            channels: BTreeMap::new(),
         }
     }
 
@@ -74,6 +77,8 @@ impl Members {
     ) -> Result<(), ProjectionError> {
         let partition =
             self.register(plan.connection_id, plan.options.network, plan.options.asset)?;
+        self.channels
+            .insert(plan.connection_id, plan.options.channels.clone());
         self.list.push(Member {
             connection_id: plan.connection_id,
             partition,
@@ -175,6 +180,13 @@ impl Members {
     #[doc = r" The key of every partition, in order."]
     pub(in crate::projection) fn partition_keys(&self) -> impl Iterator<Item = &str> {
         self.partitions.keys().map(String::as_str)
+    }
+
+    #[doc = r" Each node's channel directory, by connection."]
+    pub(in crate::projection) const fn channels(
+        &self,
+    ) -> &BTreeMap<ConnectionId, ChannelDirectory> {
+        &self.channels
     }
 
     pub(in crate::projection) const fn nwc_options(

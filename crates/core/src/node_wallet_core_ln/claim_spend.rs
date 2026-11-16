@@ -1,7 +1,7 @@
 #![doc = "Preparation of Core Lightning claim spends from node records."]
 use bitcoin::{OutPoint, Txid};
 use clams_journal::channel::{
-    NodeWalletClaimSpend, NodeWalletClaimSpendKind, NodeWalletClaimSpendOutcome,
+    NodeWalletClaim, NodeWalletClaimSpend, NodeWalletClaimSpendKind, NodeWalletClaimSpendOutcome,
     plan_node_wallet_claim_spend,
 };
 use clams_source::movements::{MovementAccount, NativeMovementRecord};
@@ -64,10 +64,10 @@ pub(super) fn prepare(
     let spend = NodeWalletClaimSpend {
         kind,
         owner: facts.node,
-        claims: inputs.claims,
+        claims: with_fundings(facts, &inputs.claims),
         wallet_inputs: inputs.wallet,
         wallet_outputs,
-        continuations,
+        continuations: with_fundings(facts, &continuations),
     };
     let outcome =
         plan_node_wallet_claim_spend(facts.network, txid, timestamp(first)?, facts.asset, &spend)
@@ -76,14 +76,46 @@ pub(super) fn prepare(
         NodeWalletClaimSpendOutcome::Planned { plan, .. } => CoreLnLifecycle::Planned {
             plan,
             claims: NodeWalletClaims {
-                recognized: spend.continuations,
-                consumed: spend.claims,
+                recognized: continuations,
+                consumed: inputs.claims,
             },
         },
         NodeWalletClaimSpendOutcome::OutputsExceedInputs { .. } => {
             CoreLnLifecycle::NeedsReview(CoreLnReview::ClaimSpendUnbalanced)
         }
     }))
+}
+
+#[doc = r" Names the channel of each claim: the funding outpoint that the"]
+#[doc = r" `channel_open` or `channel_close` movement of the claim's channel account names."]
+fn with_fundings(facts: CoreLnLifecycleFacts<'_>, claims: &Outputs) -> Vec<NodeWalletClaim> {
+    let account = |outpoint: OutPoint| {
+        facts.chain_moves.iter().find_map(|record| {
+            (matches!(record.account(), MovementAccount::Channel(_))
+                && record.chain().is_some_and(|chain| chain.utxo() == outpoint))
+            .then(|| record.account())
+        })
+    };
+    let funding = |account: &MovementAccount| {
+        facts.chain_moves.iter().find_map(|record| {
+            (record.account() == account
+                && matches!(record.primary_tag(), "channel_open" | "channel_close"))
+            .then(|| {
+                record
+                    .chain()
+                    .map(clams_source::movements::NativeChainMovement::utxo)
+            })
+            .flatten()
+        })
+    };
+    claims
+        .iter()
+        .map(|(outpoint, sats)| NodeWalletClaim {
+            outpoint: *outpoint,
+            sats: *sats,
+            funding: account(*outpoint).and_then(funding),
+        })
+        .collect()
 }
 
 fn spent_inputs<'a>(

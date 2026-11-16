@@ -1,9 +1,10 @@
 #![doc = r" Where planned journals go: straight into the journal tables of the process transaction."]
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use clams_journal::JournalEnvelope;
 use clams_journal::artifact::DirtyUnits;
+use clams_ledger::{ConnectionId, Instrument, InstrumentKind};
 
 use super::ProjectionError;
 use clams_storage_sqlite::SqliteStore;
@@ -21,6 +22,27 @@ pub(crate) struct DirectJournals<'a> {
     #[doc = r" Posting line keys already stored in this build. A line is entered only after it already existed,"]
     #[doc = r" so shared lines are remembered and lines that occur once are not."]
     lines: HashMap<String, i64>,
+    #[doc = r" Lightning node connections, whose onchain wallet is their `node_wallet` instrument."]
+    nodes: BTreeSet<ConnectionId>,
+}
+
+#[doc = r" A Lightning node's onchain postings move its node wallet; every other instrument is kept."]
+fn place(nodes: &BTreeSet<ConnectionId>, instrument: Instrument) -> Instrument {
+    if instrument.kind() == InstrumentKind::Wallet && nodes.contains(&instrument.connection_id()) {
+        Instrument::node_wallet(instrument.connection_id())
+    } else {
+        instrument
+    }
+}
+
+fn nodes(store: &SqliteStore) -> Result<BTreeSet<ConnectionId>, ProjectionError> {
+    Ok(store
+        .connection_sources()
+        .map_err(ProjectionError::SourceStorage)?
+        .into_iter()
+        .filter(|source| source.node)
+        .map(|source| source.connection_id)
+        .collect())
 }
 
 impl<'a> DirectJournals<'a> {
@@ -37,16 +59,18 @@ impl<'a> DirectJournals<'a> {
             store,
             held: None,
             lines: HashMap::new(),
+            nodes: nodes(store)?,
         })
     }
 
     #[doc = r" A build that replaces only the journals of its dirty units."]
-    pub(crate) fn incremental(store: &'a SqliteStore) -> Self {
-        Self {
+    pub(crate) fn incremental(store: &'a SqliteStore) -> Result<Self, ProjectionError> {
+        Ok(Self {
             store,
             held: Some(Vec::new()),
             lines: HashMap::new(),
-        }
+            nodes: nodes(store)?,
+        })
     }
 
     pub(crate) fn push(
@@ -54,6 +78,7 @@ impl<'a> DirectJournals<'a> {
         journal: JournalEnvelope,
         unit: Option<(i64, Vec<u8>)>,
     ) -> Result<(), ProjectionError> {
+        let journal = journal.map_instruments(|instrument| place(&self.nodes, instrument));
         if let Some(held) = self.held.as_mut() {
             held.push((journal, unit));
             return Ok(());

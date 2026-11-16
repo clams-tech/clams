@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension as _, types::Value};
 use super::SqliteJournalRead;
 use crate::api::StorageError;
 use crate::codec::{connection_blob, map_sql_error};
-use crate::journal_members::{MemberColumn, member_driver};
+use crate::journal_members::{MemberColumn, MemberWalk, member_driver};
 
 #[doc = "The earliest and latest journal timestamps of one connection."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +43,7 @@ impl SqliteJournalRead<'_> {
         let driver = member_driver(
             MemberColumn::Connection,
             connection_blob(connection),
+            MemberWalk::Postings,
             &mut values,
         );
         let edge = self

@@ -4,6 +4,7 @@ use super::{
     FeeSource, JournalPlan, LifecycleJournal, PushTreatment, ValidatedFundingChannel,
     canonical_pushes, fee_line_stem, intent, journal_value, plan, push_line_stem,
 };
+use crate::instruments::channel as channel_instrument;
 
 pub(super) fn plan_pushes(
     transaction: &ChannelTransaction,
@@ -20,11 +21,12 @@ pub(super) fn plan_pushes(
             let from = parties.get(push.from);
             let to = parties.get(push.to);
             let stem = push_line_stem(&channel.channel_id, push.from, push.to, push.treatment);
+            let in_channel = |wallet| channel_instrument(wallet, channel.funding_outpoint);
             match (from.party.lightning_wallet(), to.party.lightning_wallet()) {
                 (Some(from_wallet), Some(to_wallet)) => {
                     postings.push(intent(
                         format!("{stem}:from"),
-                        from_wallet,
+                        in_channel(from_wallet),
                         asset,
                         EntrySide::Credit,
                         push.amount_msats,
@@ -32,7 +34,7 @@ pub(super) fn plan_pushes(
                     )?);
                     postings.push(intent(
                         format!("{stem}:to"),
-                        to_wallet,
+                        in_channel(to_wallet),
                         asset,
                         EntrySide::Debit,
                         push.amount_msats,
@@ -42,7 +44,7 @@ pub(super) fn plan_pushes(
                 (Some(from_wallet), None) => {
                     postings.push(intent(
                         format!("{stem}:lightning"),
-                        from_wallet,
+                        in_channel(from_wallet),
                         asset,
                         EntrySide::Credit,
                         push.amount_msats,
@@ -50,7 +52,7 @@ pub(super) fn plan_pushes(
                     )?);
                     postings.push(intent(
                         format!("{stem}:external"),
-                        from_wallet,
+                        in_channel(from_wallet),
                         asset,
                         EntrySide::Debit,
                         push.amount_msats,
@@ -60,7 +62,7 @@ pub(super) fn plan_pushes(
                 (None, Some(to_wallet)) => {
                     postings.extend(received_push_postings(
                         &stem,
-                        to_wallet,
+                        in_channel(to_wallet),
                         asset,
                         push.amount_msats,
                     )?);
@@ -86,14 +88,14 @@ pub(super) fn plan_pushes(
 }
 pub(super) fn received_push_postings(
     stem: &str,
-    wallet: clams_ledger::ConnectionId,
+    instrument: clams_ledger::Instrument,
     asset: AssetId,
     amount_msats: u64,
 ) -> Result<[ChannelPosting; 2], ChannelPlanError> {
     Ok([
         intent(
             format!("{stem}:lightning"),
-            wallet,
+            instrument,
             asset,
             EntrySide::Debit,
             amount_msats,
@@ -101,7 +103,7 @@ pub(super) fn received_push_postings(
         )?,
         intent(
             format!("{stem}:external"),
-            wallet,
+            instrument,
             asset,
             EntrySide::Credit,
             amount_msats,
@@ -126,6 +128,7 @@ pub(super) fn add_open_fee_postings(
         };
         let stem = fee_line_stem(allocation);
         let amount_msats = allocation.amount_msats;
+        let wallet = clams_ledger::Instrument::wallet(wallet);
         postings.push(intent(
             format!("{stem}:expense"),
             wallet,

@@ -143,7 +143,10 @@ fn project_rows(
             timestamp: journal.timestamp(),
             account_id: posting.account_id(),
             account_label: account.label().to_owned(),
-            connection_id: posting.connection_id(),
+            instrument: posting.instrument(),
+            instrument_label: metadata
+                .instrument_label(&posting.instrument())
+                .map(str::to_owned),
             connection_label: connection.label().to_owned(),
             network: connection.network().map(str::to_owned),
             connection_deleted: connection.is_deleted(),

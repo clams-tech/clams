@@ -13,6 +13,8 @@ pub const MAX_NODE_WALLET_CLOSE_OUTPUTS: usize = 128;
 pub struct NodeWalletClose {
     #[doc = r" Network and funding outpoint identity."]
     pub channel: ChannelId,
+    #[doc = r" Funding outpoint of the closed channel."]
+    pub funding: OutPoint,
     #[doc = r" Owner of the channel balance, its claims and the delivered wallet outputs."]
     pub owner: ConnectionId,
     #[doc = r" Exact local channel balance the node removed at close."]
@@ -68,6 +70,7 @@ pub fn plan_node_wallet_close(
         .ok_or("node-wallet close amount overflow")?;
     if close_cost_msats > 0 {
         legs.push(
+            legs.channel,
             "close-cost",
             EntrySide::Debit,
             close_cost_msats,
@@ -123,26 +126,36 @@ pub(super) fn owned_close_legs(
         return Err("node-wallet close legs are invalid".into());
     }
     let activity = ActivityKind::Channel(ChannelActivityKind::Close);
-    let mut legs = Legs::new(close.owner, asset, activity, "node-wallet-close");
+    let mut legs = Legs::new(
+        close.owner,
+        asset,
+        activity,
+        "node-wallet-close",
+        crate::instruments::channel(close.owner, close.funding),
+    );
     legs.push(
+        legs.channel,
         &format!("channel:{}", close.channel),
         EntrySide::Credit,
         close.close_msats,
         AccountRole::LightningAsset,
     )?;
     let delivered = legs.outputs(
+        legs.wallet,
         "wallet",
         &close.wallet_outputs,
         EntrySide::Debit,
         AccountRole::WalletAsset,
     )?;
     let claimed = legs.outputs(
+        legs.channel,
         "claim",
         &close.claims,
         EntrySide::Debit,
         AccountRole::ChannelClaim,
     )?;
     let peer_funded = legs.outputs(
+        legs.channel,
         "claim",
         &close.peer_funded_claims,
         EntrySide::Debit,
@@ -150,6 +163,7 @@ pub(super) fn owned_close_legs(
     )?;
     if peer_funded > 0 {
         legs.push(
+            legs.channel,
             "peer-funded",
             EntrySide::Credit,
             peer_funded,

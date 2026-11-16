@@ -83,7 +83,7 @@ impl EngineRead<'_> {
             projections(from, to, coverage, tolerance)?;
         let mut channels = if request.channels {
             Some(channels::Channels::new(
-                reader.channel_catalogue(scope.node)?,
+                self.view().channel_catalogue(scope.node)?,
                 profit_projection.clone(),
                 capital_projection.clone(),
             ))

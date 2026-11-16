@@ -1,7 +1,7 @@
 #![doc = "Account roles and posting intents that plans emit before account assignment."]
 use super::{
-    AccountRole, ActivityKind, Amount, AssetId, ConnectionId, DateTime, EntrySide, JournalId,
-    LineId, Utc,
+    AccountRole, ActivityKind, Amount, AssetId, ConnectionId, DateTime, EntrySide, Instrument,
+    JournalId, LineId, Utc,
 };
 
 impl AccountRole {
@@ -18,7 +18,7 @@ impl AccountRole {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostingIntent {
     pub(super) line_id: LineId,
-    pub(super) connection_id: ConnectionId,
+    pub(super) instrument: Instrument,
     pub(super) asset_id: AssetId,
     pub(super) side: EntrySide,
     pub(super) amount: Amount,
@@ -28,7 +28,7 @@ pub struct PostingIntent {
 impl PostingIntent {
     pub(crate) const fn new(
         line_id: LineId,
-        connection_id: ConnectionId,
+        instrument: Instrument,
         asset_id: AssetId,
         side: EntrySide,
         amount: Amount,
@@ -37,7 +37,7 @@ impl PostingIntent {
     ) -> Self {
         Self {
             line_id,
-            connection_id,
+            instrument,
             asset_id,
             side,
             amount,
@@ -58,10 +58,16 @@ impl PostingIntent {
         &self.line_id
     }
 
-    #[doc = r" Returns the wallet attributed to this line."]
+    #[doc = r" Returns the instrument this line moves."]
+    #[must_use]
+    pub const fn instrument(&self) -> Instrument {
+        self.instrument
+    }
+
+    #[doc = r" Returns the wallet attributed to this line: the owner of its instrument."]
     #[must_use]
     pub const fn connection_id(&self) -> ConnectionId {
-        self.connection_id
+        self.instrument.connection_id()
     }
 
     #[doc = r" Returns the asset whose exact quantity this posting records."]

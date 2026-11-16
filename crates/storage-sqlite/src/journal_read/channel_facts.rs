@@ -48,7 +48,7 @@ impl SqliteJournalRead<'_> {
         let sql = format!(
             "WITH channel_tx(unit) AS ({channel_transactions}), \
             dated AS (SELECT * FROM movements WHERE connection_id=?1 AND (occurred_at,0)>=(?4,?5) AND (occurred_at,0)<(?6,?7)), \
-            transactions(unit) AS (SELECT j.unit_key FROM journals j JOIN postings p ON p.journal_key=j.journal_key WHERE j.unit_kind={bitcoin} AND p.connection_id=?1 AND j.kind IN ('channel.open','channel.close','channel.htlc_resolution','channel.penalty','channel.splice') AND (j.timestamp_seconds,j.timestamp_nanos)>=(?4,?5) AND (j.timestamp_seconds,j.timestamp_nanos)<(?6,?7) \
+            transactions(unit) AS (SELECT j.unit_key FROM journals j JOIN postings p ON p.journal_key=j.journal_key WHERE j.unit_kind={bitcoin} AND p.instrument_key IN (SELECT instrument_key FROM instruments WHERE connection_id=?1) AND j.kind IN ('channel.open','channel.close','channel.htlc_resolution','channel.penalty','channel.splice') AND (j.timestamp_seconds,j.timestamp_nanos)>=(?4,?5) AND (j.timestamp_seconds,j.timestamp_nanos)<(?6,?7) \
             UNION SELECT CAST(unit AS BLOB) FROM channel_tx), \
             candidates AS (SELECT unit_kind,unit_key,substr(CAST(unit_key AS TEXT),length(?2)+1) AS record FROM issues WHERE connection_id=?1 OR (unit_kind={record} AND substr(unit_key,1,length(?2))=CAST(?2 AS BLOB)) OR (unit_kind={hash} AND substr(unit_key,1,length(?3))=CAST(?3 AS BLOB)) OR (unit_kind={bitcoin} AND EXISTS(SELECT 1 FROM transactions t WHERE unit_key=CAST(?8||':'||t.unit AS BLOB)))) \
             SELECT unit_kind,unit_key,CASE unit_kind \

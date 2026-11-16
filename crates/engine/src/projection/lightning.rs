@@ -24,7 +24,8 @@ pub(super) fn project_payment(
         record.connection_id,
         fact,
         options.network,
-    )?;
+    )?
+    .with_channel_fundings(&options.channels);
     Ok(journalize_lightning(
         &[payment],
         &[],
@@ -114,7 +115,8 @@ pub(super) fn project_invoice(
         fact,
         options.network,
         None,
-    )?;
+    )?
+    .with_channel_fundings(&options.channels);
     Ok(journalize_lightning(
         &[],
         &[invoice],
@@ -286,7 +288,8 @@ pub(super) fn project_forward(
     fact: &clams_source::ForwardFact,
     options: &ArchivedLightningOptions,
 ) -> Result<Vec<LightningJournalizeOutcome>, String> {
-    let forward = settled_forward(record, fact, options.network)?;
+    let forward =
+        settled_forward(record, fact, options.network)?.with_channel_fundings(&options.channels);
 
     if record.source_version == clams_source::lnd_rest::source_version()
         && forward.earned_fee_msats() == 0

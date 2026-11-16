@@ -1,8 +1,7 @@
 #![doc = r" Source lineage adapters used by both ordinary and explicit Lightning groups."]
 #![doc = r""]
-#![doc = r" The normalized LND payment aggregate retains successful attempt amounts but"]
-#![doc = r" does not expose the channel used by each attempt. Keep those amounts as"]
-#![doc = r" amount-only evidence; channel and HTLC lineage remains source-native only."]
+#![doc = r" Successful LND payment attempts keep their amounts and the native ID of their first-hop"]
+#![doc = r" channel; channel identifiers stay source-native until resolved against the node's channels."]
 
 use clams_journal::lightning::{ChannelId, HtlcLineage, InvoiceHtlcPart, PaymentAttemptAmounts};
 use clams_source::EntityStatus;
@@ -18,8 +17,14 @@ pub(crate) fn payment_attempts(
         .map(|attempt| {
             let principal = amount_msats(attempt.principal)?;
             let fee = amount_msats(attempt.fee)?;
-            PaymentAttemptAmounts::try_new(attempt.attempt_id, principal, fee)
-                .map_err(|error| error.to_string())
+            let amounts = PaymentAttemptAmounts::try_new(attempt.attempt_id, principal, fee)
+                .map_err(|error| error.to_string())?;
+            Ok(match attempt.first_hop_channel.as_str() {
+                "" | "0" => amounts,
+                channel => amounts.with_first_hop_channel(
+                    ChannelId::new(channel).map_err(|error| error.to_string())?,
+                ),
+            })
         })
         .collect()
 }

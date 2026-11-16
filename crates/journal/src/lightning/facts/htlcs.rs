@@ -107,6 +107,7 @@ pub enum SettlementAssetLocation {
 pub struct HtlcLineage {
     pub(super) channel_id: ChannelId,
     pub(super) htlc_id: u64,
+    pub(super) funding: Option<bitcoin::OutPoint>,
 }
 impl HtlcLineage {
     #[doc = r" Constructs an HTLC reference from source-native identifiers."]
@@ -115,7 +116,19 @@ impl HtlcLineage {
         Self {
             channel_id,
             htlc_id,
+            funding: None,
         }
+    }
+
+    pub(crate) const fn with_funding(mut self, funding: Option<bitcoin::OutPoint>) -> Self {
+        self.funding = funding;
+        self
+    }
+
+    #[doc = r" Returns the funding outpoint of the HTLC's channel, when the node reported it."]
+    #[must_use]
+    pub const fn funding(&self) -> Option<bitcoin::OutPoint> {
+        self.funding
     }
 
     #[doc = r" Returns the source-native channel identifier."]

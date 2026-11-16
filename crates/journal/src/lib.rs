@@ -12,6 +12,7 @@ mod fingerprint_encoding;
 pub mod frame;
 mod id_serde;
 mod index;
+pub mod instruments;
 mod journalize;
 pub mod lightning;
 pub mod lightning_policy;

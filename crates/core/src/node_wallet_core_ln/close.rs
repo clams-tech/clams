@@ -57,6 +57,7 @@ pub(super) fn prepare(
         .map_err(|error| CoreLnLifecycleError::Plan(error.to_string()))?;
     let node_close = NodeWalletClose {
         channel,
+        funding,
         owner: facts.node,
         close_msats: close
             .debit_msat()

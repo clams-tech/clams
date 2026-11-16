@@ -1,4 +1,4 @@
-#![doc = r" Deletion of a connection together with its archive rows."]
+#![doc = r" Deletion of a connection together with its archive rows and instruments."]
 
 use super::{
     ConnectionId, OptionalExtension, Revision, SqliteStorage, StorageError, Transaction,
@@ -127,5 +127,22 @@ fn stage_deletion(
             ],
         )
         .map_err(|error| map_sql_error("writing deletion fence", error))?;
+    release_instruments(transaction)?;
     Ok((bump_revision(transaction)?, true))
+}
+
+#[doc = r" Deletes the instruments of deleted connections that no stored posting names. A deleted"]
+#[doc = r" connection's journals stay until the next process replaces them, so its instruments go once"]
+#[doc = r" those journals are deleted."]
+pub(in crate::write) fn release_instruments(
+    transaction: &rusqlite::Connection,
+) -> Result<(), StorageError> {
+    transaction
+        .execute(
+            "DELETE FROM instruments WHERE connection_id IN (SELECT id FROM connections WHERE state = 2) \
+             AND NOT EXISTS(SELECT 1 FROM postings p WHERE p.instrument_key = instruments.instrument_key)",
+            [],
+        )
+        .map(drop)
+        .map_err(|error| map_sql_error("deleting the instruments of deleted connections", error))
 }

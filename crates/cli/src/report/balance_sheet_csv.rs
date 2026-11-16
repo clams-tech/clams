@@ -1,7 +1,7 @@
 #![doc = "CSV records of balance-sheet account views and asset totals with exact native quantities."]
 
 use clams_engine::balance_sheet::{BalanceSheetReceipt, NetworkBalanceSheet};
-use clams_ledger::{EntrySide, balances::NetBalance};
+use clams_ledger::{EntrySide, Instrument, balances::NetBalance};
 use clams_reports::{
     AssetMetadata,
     account_balances::{AccountAssetRow, AccountBalanceRow, BalanceQuantities},
@@ -9,7 +9,7 @@ use clams_reports::{
 
 use super::{account_kind, balance_status, journal_coverage};
 
-const HEADER: [&str; 22] = [
+const HEADER: [&str; 25] = [
     "record_type",
     "network",
     "as_of_utc",
@@ -26,6 +26,9 @@ const HEADER: [&str; 22] = [
     "connection_id",
     "connection_label",
     "connection_deleted",
+    "instrument_kind",
+    "instrument_id",
+    "instrument_label",
     "movement_debits",
     "movement_credits",
     "opening_side",
@@ -55,7 +58,7 @@ pub(super) fn records(receipt: &BalanceSheetReceipt) -> Vec<Vec<String>> {
                 record.extend(empty(4));
                 record.extend(asset_columns(total.asset()));
                 record.push(view.to_owned());
-                record.extend(empty(7));
+                record.extend(empty(10));
                 record.extend(net_columns(net));
                 records.push(record);
             }
@@ -85,22 +88,35 @@ fn account_records(
     if let Some(direct) = asset.direct() {
         let mut record = base();
         record.push("direct".to_owned());
-        record.extend(empty(3));
+        record.extend(empty(6));
         record.extend(quantity_columns(direct));
         records.push(record);
     }
     let mut record = base();
     record.push("subtree".to_owned());
-    record.extend(empty(3));
+    record.extend(empty(6));
     record.extend(quantity_columns(asset.subtree()));
     records.push(record);
     for connection in asset.connections() {
         let mut record = base();
-        record.push("connection".to_owned());
+        let instrument = connection.instrument();
+        record.push(
+            if instrument.is_some() {
+                "instrument"
+            } else {
+                "connection"
+            }
+            .to_owned(),
+        );
         record.extend([
             connection.connection().id().to_string(),
             connection.connection().label().to_owned(),
             connection.connection().is_deleted().to_string(),
+            instrument
+                .map(|instrument| instrument.kind().as_str().to_owned())
+                .unwrap_or_default(),
+            instrument.map(Instrument::reference).unwrap_or_default(),
+            connection.instrument_label().unwrap_or_default().to_owned(),
         ]);
         record.extend(quantity_columns(connection.quantities()));
         records.push(record);

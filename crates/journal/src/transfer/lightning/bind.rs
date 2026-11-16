@@ -195,12 +195,19 @@ fn bind_attempt_amounts(
     attempts
         .iter()
         .map(|attempt| {
-            PaymentAttemptAmounts::try_new(
+            let amounts = PaymentAttemptAmounts::try_new(
                 attempt.attempt_id,
                 attempt.principal_msat,
                 attempt.fee_msat,
             )
-            .map_err(ManagedTransferError::from)
+            .map_err(ManagedTransferError::from)?;
+            let amounts = match attempt.first_hop_channel.as_deref() {
+                Some(channel) => {
+                    amounts.with_first_hop_channel(ChannelId::new(channel).map_err(invalid)?)
+                }
+                None => amounts,
+            };
+            Ok(amounts.with_first_hop(outpoint(attempt.first_hop_funding.as_deref())?))
         })
         .collect()
 }
@@ -308,7 +315,15 @@ fn lineage(part: &LightningHtlcPartInput) -> Result<HtlcLineage, ManagedTransfer
     Ok(HtlcLineage::new(
         ChannelId::new(&part.channel_id).map_err(invalid)?,
         part.htlc_id,
-    ))
+    )
+    .with_funding(outpoint(part.funding_outpoint.as_deref())?))
+}
+
+fn outpoint(value: Option<&str>) -> Result<Option<bitcoin::OutPoint>, ManagedTransferError> {
+    value
+        .map(str::parse::<bitcoin::OutPoint>)
+        .transpose()
+        .map_err(invalid)
 }
 
 fn hex32(value: &str) -> Result<[u8; 32], ManagedTransferError> {

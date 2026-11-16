@@ -1,8 +1,8 @@
 #![doc = r" Claim sweeps, HTLC resolutions and anchor spends reported by the reporting node."]
 use super::node_wallet_legs::Legs;
 use crate::{AccountRole, ActivityKind, ChannelActivityKind, JournalPlan};
-use bitcoin::{Network, Txid};
-use clams_ledger::{AssetId, ConnectionId, DateTime, EntrySide, JournalId, Utc};
+use bitcoin::{Network, OutPoint, Txid};
+use clams_ledger::{AssetId, ConnectionId, DateTime, EntrySide, Instrument, JournalId, Utc};
 
 #[doc = r" Maximum owned inputs and outputs one node-wallet claim spend may carry."]
 pub const MAX_NODE_WALLET_CLAIM_SPEND_LEGS: usize = 256;
@@ -20,6 +20,18 @@ pub enum NodeWalletClaimSpendKind {
     Penalty,
 }
 
+#[doc = r" One channel claim output, at its exact value, with the channel it came from."]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodeWalletClaim {
+    #[doc = r" The claim output."]
+    pub outpoint: OutPoint,
+    #[doc = r" Its exact value in satoshis."]
+    pub sats: u64,
+    #[doc = r" Funding outpoint of the channel whose close created the claim, or `None`"]
+    #[doc = r" when the node's records do not name that channel."]
+    pub funding: Option<OutPoint>,
+}
+
 #[doc = r" Node-wallet owned legs of one claim-spending transaction."]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeWalletClaimSpend {
@@ -28,13 +40,13 @@ pub struct NodeWalletClaimSpend {
     #[doc = r" Owner of the consumed claims and of the wallet legs."]
     pub owner: ConnectionId,
     #[doc = r" Recognized claims this transaction consumes, at their recognized value."]
-    pub claims: Vec<(bitcoin::OutPoint, u64)>,
+    pub claims: Vec<NodeWalletClaim>,
     #[doc = r" Wallet outputs this transaction spends."]
     pub wallet_inputs: Vec<(bitcoin::OutPoint, u64)>,
     #[doc = r" Outputs of this transaction paid to the wallet."]
     pub wallet_outputs: Vec<(bitcoin::OutPoint, u64)>,
     #[doc = r" Outputs of this transaction a later spend must claim."]
-    pub continuations: Vec<(bitcoin::OutPoint, u64)>,
+    pub continuations: Vec<NodeWalletClaim>,
 }
 
 #[doc = r" A planned claim spend or the reason its owned legs cannot balance."]
@@ -78,31 +90,29 @@ pub fn plan_node_wallet_claim_spend(
         NodeWalletClaimSpendKind::Anchor => ChannelActivityKind::Anchor,
         NodeWalletClaimSpendKind::Penalty => ChannelActivityKind::Penalty,
     });
-    let mut legs = Legs::new(spend.owner, asset, activity, "node-wallet-claim-spend");
-    let consumed = legs.outputs(
-        "claim",
-        &spend.claims,
-        EntrySide::Credit,
-        AccountRole::ChannelClaim,
-    )?;
+    let mut legs = Legs::new(
+        spend.owner,
+        asset,
+        activity,
+        "node-wallet-claim-spend",
+        fee_instrument(spend),
+    );
+    let consumed = legs.claims("claim", &spend.claims, EntrySide::Credit)?;
     let withdrawn = legs.outputs(
+        legs.wallet,
         "wallet-input",
         &spend.wallet_inputs,
         EntrySide::Credit,
         AccountRole::WalletAsset,
     )?;
     let delivered = legs.outputs(
+        legs.wallet,
         "wallet",
         &spend.wallet_outputs,
         EntrySide::Debit,
         AccountRole::WalletAsset,
     )?;
-    let continued = legs.outputs(
-        "continuation",
-        &spend.continuations,
-        EntrySide::Debit,
-        AccountRole::ChannelClaim,
-    )?;
+    let continued = legs.claims("continuation", &spend.continuations, EntrySide::Debit)?;
     let inputs = consumed
         .checked_add(withdrawn)
         .ok_or("node-wallet claim spend amount overflow")?;
@@ -115,7 +125,13 @@ pub fn plan_node_wallet_claim_spend(
         });
     };
     if fee_msats > 0 {
-        legs.push("fee", EntrySide::Debit, fee_msats, AccountRole::Fee)?;
+        legs.push(
+            legs.channel,
+            "fee",
+            EntrySide::Debit,
+            fee_msats,
+            AccountRole::Fee,
+        )?;
     }
     let plan = JournalPlan::new(
         JournalId::new(&format!("node-wallet-claim-spend:{network}:{txid}"))
@@ -125,6 +141,20 @@ pub fn plan_node_wallet_claim_spend(
         legs.postings,
     );
     Ok(NodeWalletClaimSpendOutcome::Planned { plan, fee_msats })
+}
+
+#[doc = r" The fee is paid from the consumed claims: it lands on their channel when they"]
+#[doc = r" all came from one, on the wallet for an anchor spend that consumes none, and"]
+#[doc = r" otherwise on the owner's unattributed instrument."]
+fn fee_instrument(spend: &NodeWalletClaimSpend) -> Instrument {
+    let mut fundings = spend.claims.iter().map(|claim| claim.funding);
+    match fundings.next() {
+        None => Instrument::wallet(spend.owner),
+        Some(first) if fundings.all(|funding| funding == first) => {
+            crate::instruments::channel_or_unattributed(spend.owner, first)
+        }
+        Some(_) => Instrument::unattributed(spend.owner),
+    }
 }
 
 fn validate(txid: Txid, spend: &NodeWalletClaimSpend) -> Result<(), String> {
@@ -146,8 +176,9 @@ fn validate(txid: Txid, spend: &NodeWalletClaimSpend) -> Result<(), String> {
     let foreign = spend
         .wallet_outputs
         .iter()
-        .chain(&spend.continuations)
-        .any(|(outpoint, _)| outpoint.txid != txid);
+        .map(|(outpoint, _)| outpoint)
+        .chain(spend.continuations.iter().map(|claim| &claim.outpoint))
+        .any(|outpoint| outpoint.txid != txid);
     if !required || foreign || count > MAX_NODE_WALLET_CLAIM_SPEND_LEGS {
         return Err("node-wallet claim spend legs are invalid".into());
     }

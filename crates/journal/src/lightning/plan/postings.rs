@@ -3,6 +3,7 @@ use super::{
     AccountRole, Amount, AssetId, ConnectionId, EntrySide, LightningPlanError, LineId,
     PostingIntent, SettledForward, SettledInvoice, SettlementAssetLocation, SettlementAttribution,
 };
+use clams_ledger::Instrument;
 
 pub(super) fn msats_sum(
     left: u64,
@@ -23,7 +24,7 @@ pub(super) fn msats_difference(
 }
 pub(super) fn add_invoice_debits(
     postings: &mut Vec<PostingIntent>,
-    wallet: ConnectionId,
+    instrument: Instrument,
     prefix: &str,
     asset: AssetId,
     amounts: InvoiceDebitMsats,
@@ -36,7 +37,7 @@ pub(super) fn add_invoice_debits(
     } = amounts;
     if net_msats > 0 {
         postings.push(intent(
-            wallet,
+            instrument,
             &format!("{prefix}asset-net"),
             asset,
             EntrySide::Debit,
@@ -47,7 +48,7 @@ pub(super) fn add_invoice_debits(
     }
     if liquidity_fee_msats > 0 {
         postings.push(intent(
-            wallet,
+            instrument,
             &format!("{prefix}liquidity-fee"),
             asset,
             EntrySide::Debit,
@@ -68,10 +69,16 @@ pub(super) fn plan_forward(
         .checked_sub(internal_routing_fee_msats)
         .ok_or(LightningPlanError::InternalFeeExceedsTotal)?;
     let mut postings = Vec::new();
+    let incoming = lineage_instrument(forward.wallet(), forward.incoming_htlc());
+    let earned = if forward.has_explicit_leg_evidence() {
+        incoming
+    } else {
+        Instrument::unattributed(forward.wallet())
+    };
     if forward.has_explicit_leg_evidence() {
         let incoming_suffix = lineage_suffix("forward-incoming", forward.incoming_htlc());
         postings.push(intent(
-            forward.wallet(),
+            incoming,
             &incoming_suffix,
             asset,
             EntrySide::Debit,
@@ -81,7 +88,7 @@ pub(super) fn plan_forward(
         )?);
         let outgoing_suffix = lineage_suffix("forward-outgoing", forward.outgoing_htlc());
         postings.push(intent(
-            forward.wallet(),
+            lineage_instrument(forward.wallet(), forward.outgoing_htlc()),
             &outgoing_suffix,
             asset,
             EntrySide::Credit,
@@ -91,7 +98,7 @@ pub(super) fn plan_forward(
         )?);
     } else if forward.earned_fee_msats() > 0 {
         postings.push(intent(
-            forward.wallet(),
+            earned,
             "routing-asset",
             asset,
             EntrySide::Debit,
@@ -102,7 +109,7 @@ pub(super) fn plan_forward(
     }
     if external_fee_msats > 0 {
         postings.push(intent(
-            forward.wallet(),
+            earned,
             "routing-income",
             asset,
             EntrySide::Credit,
@@ -113,7 +120,7 @@ pub(super) fn plan_forward(
     }
     if internal_routing_fee_msats > 0 {
         postings.push(intent(
-            forward.wallet(),
+            earned,
             "routing-internal",
             asset,
             EntrySide::Credit,
@@ -142,7 +149,7 @@ pub(super) fn add_external_invoice_credits(
         let ordinary_msats = remaining_requested.min(invoice.gross_msats());
         add_invoice_credit(
             postings,
-            invoice.wallet(),
+            Instrument::unattributed(invoice.wallet()),
             "receipt-counterparty",
             asset,
             ordinary_msats,
@@ -150,7 +157,7 @@ pub(super) fn add_external_invoice_credits(
         )?;
         add_invoice_credit(
             postings,
-            invoice.wallet(),
+            Instrument::unattributed(invoice.wallet()),
             "overpayment",
             asset,
             msats_difference(invoice.gross_msats(), ordinary_msats, "invoice overpayment")?,
@@ -161,6 +168,7 @@ pub(super) fn add_external_invoice_credits(
 
     for part in invoice.htlc_parts() {
         let prefix = htlc_prefix(part.lineage());
+        let instrument = lineage_instrument(invoice.wallet(), Some(part.lineage()));
         let ordinary_msats = remaining_requested.min(part.gross_msats());
         remaining_requested = msats_difference(
             remaining_requested,
@@ -169,7 +177,7 @@ pub(super) fn add_external_invoice_credits(
         )?;
         add_invoice_credit(
             postings,
-            invoice.wallet(),
+            instrument,
             &format!("{prefix}:receipt-counterparty"),
             asset,
             ordinary_msats,
@@ -177,7 +185,7 @@ pub(super) fn add_external_invoice_credits(
         )?;
         add_invoice_credit(
             postings,
-            invoice.wallet(),
+            instrument,
             &format!("{prefix}:overpayment"),
             asset,
             msats_difference(
@@ -192,7 +200,7 @@ pub(super) fn add_external_invoice_credits(
 }
 pub(super) fn add_invoice_credit(
     postings: &mut Vec<PostingIntent>,
-    wallet: ConnectionId,
+    instrument: Instrument,
     suffix: &str,
     asset: AssetId,
     amount_msats: u64,
@@ -200,7 +208,7 @@ pub(super) fn add_invoice_credit(
 ) -> Result<(), LightningPlanError> {
     if amount_msats > 0 {
         postings.push(intent(
-            wallet,
+            instrument,
             suffix,
             asset,
             EntrySide::Credit,
@@ -233,8 +241,18 @@ pub(super) const fn asset_role(location: &SettlementAssetLocation) -> AccountRol
         SettlementAssetLocation::ChannelClaim(_) => AccountRole::ChannelClaim,
     }
 }
-pub(super) fn intent(
+#[doc = r" The channel an HTLC moved through, when the node named it, else the unattributed instrument."]
+pub(super) fn lineage_instrument(
     wallet: ConnectionId,
+    lineage: Option<&super::super::HtlcLineage>,
+) -> Instrument {
+    crate::instruments::channel_or_unattributed(
+        wallet,
+        lineage.and_then(super::super::HtlcLineage::funding),
+    )
+}
+pub(super) fn intent(
+    instrument: Instrument,
     suffix: &str,
     asset: AssetId,
     side: EntrySide,
@@ -242,14 +260,14 @@ pub(super) fn intent(
     role: AccountRole,
     activity: crate::LightningActivityKind,
 ) -> Result<PostingIntent, LightningPlanError> {
-    let line_value = format!("wallet:{wallet}:{suffix}");
+    let line_value = format!("wallet:{}:{suffix}", instrument.connection_id());
     let line_id = LineId::new(&line_value).map_err(|source| LightningPlanError::LineId {
         value: line_value,
         source,
     })?;
     Ok(PostingIntent::new(
         line_id,
-        wallet,
+        instrument,
         asset,
         side,
         Amount::from_msats(amount_msats),

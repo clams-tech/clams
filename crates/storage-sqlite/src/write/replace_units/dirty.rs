@@ -25,7 +25,8 @@ pub(in crate::write) fn contains(
     .is_some_and(|network| dirty.networks.contains(&network))
 }
 
-#[doc = "Deletes every stored journal, posting and journal index row of the dirty units."]
+#[doc = "Deletes every stored journal, posting and journal index row of the dirty units, and the instruments of"]
+#[doc = "deleted connections no posting names any more."]
 pub(in crate::write) fn delete_units(
     transaction: &rusqlite::Connection,
     dirty: &DirtyUnits,
@@ -37,5 +38,6 @@ pub(in crate::write) fn delete_units(
              DELETE FROM journals WHERE journal_key IN (SELECT journal_key FROM dirty_journals);",
         )
         .map_err(|error| map_sql_error("deleting the journals of dirty units", error))?;
+    crate::write::deletion::release_instruments(transaction)?;
     journal::dirty_set::clear(transaction)
 }

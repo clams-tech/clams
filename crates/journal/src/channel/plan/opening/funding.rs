@@ -172,7 +172,7 @@ fn append_contribution_postings(
     let contribution_msats = sats_to_msats(party.contribution_sats)?;
     postings.push(intent(
         format!("{stem}:funding:lightning"),
-        lightning_wallet,
+        crate::instruments::channel(lightning_wallet, channel.funding_outpoint),
         asset,
         EntrySide::Debit,
         contribution_msats,
@@ -181,7 +181,7 @@ fn append_contribution_postings(
     if !has_claims {
         postings.push(intent(
             format!("{stem}:funding:wallet"),
-            onchain_wallet,
+            clams_ledger::Instrument::wallet(onchain_wallet),
             asset,
             EntrySide::Credit,
             contribution_msats,

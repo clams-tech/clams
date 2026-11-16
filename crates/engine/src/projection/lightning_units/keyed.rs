@@ -83,6 +83,7 @@ pub(super) fn project_keyed<'a>(
     let options = GroupOptions {
         native: &native,
         nwc: members.nwc_options(),
+        channels: members.channels(),
     };
     for key in &keys {
         if cancellation.is_cancelled() {

@@ -9,6 +9,7 @@ use std::fmt;
 pub struct ChannelRecord<'a> {
     pub(in crate::lnd_grpc) original: &'a [u8],
     pub(in crate::lnd_grpc) funding_outpoint: OutPoint,
+    pub(in crate::lnd_grpc) short_channel_id: Option<u64>,
     pub(in crate::lnd_grpc) source_id: SourceRecordId,
 }
 
@@ -23,6 +24,12 @@ impl<'a> ChannelRecord<'a> {
     #[must_use]
     pub const fn funding_outpoint(&self) -> OutPoint {
         self.funding_outpoint
+    }
+
+    #[doc = r" The nonzero LND `chan_id` (short channel ID) the row reports, if any."]
+    #[must_use]
+    pub const fn short_channel_id(&self) -> Option<u64> {
+        self.short_channel_id
     }
 
     #[doc = r" `lnd-open-channel:<outpoint>` or `lnd-closed-channel:<outpoint>`,"]

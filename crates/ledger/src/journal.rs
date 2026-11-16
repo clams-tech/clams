@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 
-use crate::{AccountId, Amount, AssetId, ConnectionId, JournalId, LineId};
+use crate::{AccountId, Amount, AssetId, ConnectionId, Instrument, JournalId, LineId};
 
 #[doc = r" The accounting side of a posting."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,7 +56,7 @@ impl PostingRole {
 
 #[doc = r" One exact, asset-denominated accounting line."]
 #[doc = r""]
-#[doc = r" Journal identity and time belong to the containing [`JournalGroup`]. Connection"]
+#[doc = r" Journal identity and time belong to the containing [`JournalGroup`]. Instrument"]
 #[doc = r" attribution remains on each line so transfers can retain both wallet origins."]
 #[doc = r" The caller supplies the posting role explicitly; the ledger does not infer it from"]
 #[doc = r" the account, and tax treatment remains outside this crate."]
@@ -64,7 +64,7 @@ impl PostingRole {
 pub struct Posting {
     line_id: LineId,
     account_id: AccountId,
-    connection_id: ConnectionId,
+    instrument: Instrument,
     asset_id: AssetId,
     side: EntrySide,
     amount: Amount,
@@ -77,7 +77,7 @@ impl Posting {
     pub const fn new(
         line_id: LineId,
         account_id: AccountId,
-        connection_id: ConnectionId,
+        instrument: Instrument,
         asset_id: AssetId,
         side: EntrySide,
         amount: Amount,
@@ -86,7 +86,7 @@ impl Posting {
         Self {
             line_id,
             account_id,
-            connection_id,
+            instrument,
             asset_id,
             side,
             amount,
@@ -106,10 +106,16 @@ impl Posting {
         self.account_id
     }
 
-    #[doc = r" Returns the wallet or provider connection attributed to this line."]
+    #[doc = r" Returns the instrument this line moves."]
+    #[must_use]
+    pub const fn instrument(&self) -> Instrument {
+        self.instrument
+    }
+
+    #[doc = r" Returns the connection that owns this line's instrument."]
     #[must_use]
     pub const fn connection_id(&self) -> ConnectionId {
-        self.connection_id
+        self.instrument.connection_id()
     }
 
     #[doc = r" Returns the asset in which this line is denominated."]
@@ -221,6 +227,17 @@ impl JournalGroup {
     #[must_use]
     pub const fn timestamp(&self) -> DateTime<Utc> {
         self.timestamp
+    }
+
+    #[doc = r" The same journal with each posting's instrument replaced by `place(instrument)`."]
+    #[doc = r""]
+    #[doc = r" Instruments take no part in the balancing invariants, so the group stays valid."]
+    #[must_use]
+    pub fn map_instruments(mut self, place: impl Fn(Instrument) -> Instrument) -> Self {
+        for posting in &mut self.postings {
+            posting.instrument = place(posting.instrument);
+        }
+        self
     }
 
     #[doc = r" Returns posting lines in canonical ascending [`LineId`] order."]

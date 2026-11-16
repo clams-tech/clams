@@ -11,6 +11,7 @@ use std::{collections::BTreeSet, fmt};
 pub struct ChannelSnapshotRecord<'a> {
     original: &'a [u8],
     funding_outpoint: OutPoint,
+    short_channel_id: Option<u64>,
     source_id: SourceRecordId,
 }
 
@@ -38,6 +39,11 @@ impl<'a> ChannelSnapshotRecord<'a> {
     #[must_use]
     pub const fn funding_outpoint(&self) -> OutPoint {
         self.funding_outpoint
+    }
+    #[doc = r" The nonzero `chan_id` (short channel ID) the row reports, if any."]
+    #[must_use]
+    pub const fn short_channel_id(&self) -> Option<u64> {
+        self.short_channel_id
     }
     #[doc = r" Request-selected open or closed source identity."]
     #[must_use]
@@ -132,6 +138,7 @@ fn decode<'a>(
             Ok(ChannelSnapshotRecord {
                 original,
                 funding_outpoint: identity.funding_outpoint(),
+                short_channel_id: identity.short_channel_id(),
                 source_id: identity.source_id().clone(),
             })
         })

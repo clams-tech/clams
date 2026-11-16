@@ -200,7 +200,7 @@ fn plan(
                 terms.departure_at,
                 EventId::try_new(&format!("{from} 0000:{}:0", link.id))?,
             ),
-            CustodyId::try_new(&format!("{from_connection}:{from_account}"))?,
+            CustodyId::try_new(&super::custody::custody_text(from_connection, from_account))?,
             Amount::from_msats(0),
         )?,
         TransferEndpoint::try_new(
@@ -208,7 +208,7 @@ fn plan(
                 terms.arrival_at,
                 EventId::try_new(&format!("{to} 0000:{}:1", link.id))?,
             ),
-            CustodyId::try_new(&format!("{to_connection}:{to_account}"))?,
+            CustodyId::try_new(&super::custody::custody_text(to_connection, to_account))?,
             Amount::from_msats(0),
         )?,
         terms.principal,

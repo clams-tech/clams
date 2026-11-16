@@ -30,6 +30,10 @@ pub(super) fn receipt(receipt: &clams_engine::HoldingsReceipt) -> Value {
             "custody_id": position.custody_id.as_str(),
             "quantity": amount_json(position.quantity),
         })).collect::<Vec<_>>(),
+        "connections": receipt.connections.iter().map(|connection| json!({
+            "connection_id": connection.connection_id.to_string(),
+            "quantity": amount_json(connection.quantity),
+        })).collect::<Vec<_>>(),
         "totals": totals_json(report.totals()),
     })
 }

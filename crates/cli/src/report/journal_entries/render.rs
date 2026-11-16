@@ -83,7 +83,7 @@ impl Serialize for ReportRow<'_> {
     {
         use serde::ser::SerializeStruct as _;
         let row = self.0;
-        let mut record = serializer.serialize_struct("JournalEntry", 19)?;
+        let mut record = serializer.serialize_struct("JournalEntry", 22)?;
         record.serialize_field("timestamp", &row.timestamp().to_rfc3339())?;
         record.serialize_field("journal_id", row.journal_id().as_str())?;
         record.serialize_field("event_id", &row.event_id())?;
@@ -93,6 +93,9 @@ impl Serialize for ReportRow<'_> {
         record.serialize_field("account_label", row.account_label())?;
         record.serialize_field("connection_id", &row.connection_id().to_string())?;
         record.serialize_field("connection_label", row.connection_label())?;
+        record.serialize_field("instrument_kind", row.instrument_kind())?;
+        record.serialize_field("instrument_id", &row.instrument_id())?;
+        record.serialize_field("instrument_label", &row.instrument_label())?;
         record.serialize_field(
             "network",
             row.network().unwrap_or(clams_reports::UNSCOPED_NETWORK),
@@ -200,10 +203,19 @@ fn write_human_retained_evidence(
     Ok(())
 }
 
+fn instrument_suffix(row: &JournalEntryRow) -> String {
+    let id = row.instrument_id();
+    match (id.is_empty(), row.instrument_label()) {
+        (true, _) => String::new(),
+        (false, Some(label)) => format!(":{id} ({label})"),
+        (false, None) => format!(":{id}"),
+    }
+}
+
 fn write_human_row(output: &mut impl fmt::Write, row: &JournalEntryRow) -> Result<(), RenderError> {
     write!(
         output,
-        "{}  journal={} line={} posting={} account={} ({}) connection={} ({}){} asset={} ({}, {}) {} {} role={}",
+        "{}  journal={} line={} posting={} account={} ({}) connection={} ({}){} instrument={}{} asset={} ({}, {}) {} {} role={}",
         row.timestamp().to_rfc3339(),
         row.journal_id(),
         row.line_id(),
@@ -217,6 +229,8 @@ fn write_human_row(output: &mut impl fmt::Write, row: &JournalEntryRow) -> Resul
         } else {
             ""
         },
+        row.instrument_kind(),
+        instrument_suffix(row),
         row.asset_code(),
         row.asset_id(),
         row.unit(),

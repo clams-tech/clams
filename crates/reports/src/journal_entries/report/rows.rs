@@ -6,7 +6,8 @@ use super::{JournalAnnotation, ReportRange};
 use crate::{ReportCoverage, ReportStatus};
 use chrono::{DateTime, Utc};
 use clams_ledger::{
-    AccountId, Amount, AssetId, ConnectionId, EntrySide, JournalId, LineId, PostingId, PostingRole,
+    AccountId, Amount, AssetId, ConnectionId, EntrySide, Instrument, JournalId, LineId, PostingId,
+    PostingRole,
 };
 
 #[doc = r" One owned posting projection suitable for display or transport encoding."]
@@ -22,7 +23,8 @@ pub struct JournalEntryRow {
     pub(super) timestamp: DateTime<Utc>,
     pub(super) account_id: AccountId,
     pub(super) account_label: String,
-    pub(super) connection_id: ConnectionId,
+    pub(super) instrument: Instrument,
+    pub(super) instrument_label: Option<String>,
     pub(super) connection_label: String,
     pub(super) network: Option<String>,
     pub(super) connection_deleted: bool,
@@ -81,13 +83,37 @@ impl JournalEntryRow {
     #[doc = r" Returns the posting's wallet or provider connection identifier."]
     #[must_use]
     pub const fn connection_id(&self) -> ConnectionId {
-        self.connection_id
+        self.instrument.connection_id()
     }
 
     #[doc = r" Returns the connection label captured for this report."]
     #[must_use]
     pub fn connection_label(&self) -> &str {
         &self.connection_label
+    }
+
+    #[doc = r" Returns the instrument the posting moves."]
+    #[must_use]
+    pub const fn instrument(&self) -> Instrument {
+        self.instrument
+    }
+
+    #[doc = r" Returns the instrument's kind label, such as `channel` or `node_wallet`."]
+    #[must_use]
+    pub const fn instrument_kind(&self) -> &'static str {
+        self.instrument.kind().as_str()
+    }
+
+    #[doc = r" Returns the provider's identifier of the instrument; empty for singleton kinds."]
+    #[must_use]
+    pub fn instrument_id(&self) -> String {
+        self.instrument.reference()
+    }
+
+    #[doc = r" Returns the source's label for the instrument, when it reported one."]
+    #[must_use]
+    pub fn instrument_label(&self) -> Option<&str> {
+        self.instrument_label.as_deref()
     }
 
     #[doc = r" Returns this posting's retained source network, absent when unscoped."]

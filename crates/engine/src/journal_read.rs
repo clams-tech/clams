@@ -182,6 +182,7 @@ impl<'read> EngineJournalRead<'read> {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| report_metadata_corruption(&error))?;
         clams_reports::ReportMetadata::try_new(accounts, assets, connections)
+            .map(|report| report.with_instrument_labels(metadata.instrument_labels))
             .map_err(|error| report_metadata_corruption(&error))
     }
 

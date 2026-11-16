@@ -168,6 +168,15 @@ impl JournalEnvelope {
     pub fn postings(&self) -> &[clams_ledger::Posting] {
         self.journal.postings()
     }
+    #[doc = r" The same journal with each posting's instrument replaced by `place(instrument)`."]
+    #[must_use]
+    pub fn map_instruments(
+        mut self,
+        place: impl Fn(clams_ledger::Instrument) -> clams_ledger::Instrument,
+    ) -> Self {
+        self.journal = self.journal.map_instruments(place);
+        self
+    }
     #[doc = r" Takes the ledger journal, explicitly discarding classification."]
     #[must_use]
     pub fn into_journal(self) -> JournalGroup {

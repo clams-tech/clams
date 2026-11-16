@@ -4,7 +4,7 @@ use super::{
     AccountRole, ChannelPlanError, CloseOutputIdentity, ClosePostings, EntrySide, PartySide,
     PartyTotals, add, close_output_line_stem, intent, sats_to_msats,
 };
-use clams_ledger::ConnectionId;
+use clams_ledger::{ConnectionId, Instrument};
 
 #[doc = r" A close output posted to its party's own wallet or claim account."]
 #[derive(Clone, Copy)]
@@ -51,6 +51,16 @@ impl OwnedOutput {
             }
         }
     }
+
+    #[doc = r" Wallet outputs land on the onchain wallet; burns and claims stay on the channel."]
+    fn instrument(self, context: &ClosePartyContext<'_>, wallet: ConnectionId) -> Instrument {
+        match self {
+            Self::Wallet => Instrument::wallet(wallet),
+            Self::Unspendable | Self::Claim | Self::ConditionalClaim { .. } => {
+                context.in_channel(wallet)
+            }
+        }
+    }
 }
 
 pub(super) fn append_owned_output(
@@ -82,7 +92,7 @@ pub(super) fn append_owned_output(
     );
     let posting = intent(
         format!("{stem}:owner:{wallet}:{}", output.line_suffix()),
-        wallet,
+        output.instrument(context, wallet),
         context.asset,
         EntrySide::Debit,
         value_msats,
@@ -117,7 +127,7 @@ pub(super) fn append_funded_claim(
     match (source_wallet, beneficiary_wallet) {
         (_, Some(wallet)) => postings.regular_postings.push(intent(
             format!("{stem}:owner:{wallet}:claim"),
-            wallet,
+            context.in_channel(wallet),
             context.asset,
             EntrySide::Debit,
             value_msats,
@@ -125,7 +135,7 @@ pub(super) fn append_funded_claim(
         )?),
         (Some(wallet), None) => postings.regular_postings.push(intent(
             format!("{stem}:owner:{wallet}:external-beneficiary"),
-            wallet,
+            context.in_channel(wallet),
             context.asset,
             EntrySide::Debit,
             value_msats,
@@ -138,7 +148,7 @@ pub(super) fn append_funded_claim(
     {
         postings.regular_postings.push(intent(
             format!("{stem}:owner:{wallet}:external-source"),
-            wallet,
+            context.in_channel(wallet),
             context.asset,
             EntrySide::Credit,
             value_msats,

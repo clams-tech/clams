@@ -72,6 +72,17 @@ pub enum LotsError {
     #[doc = r" Holdings validation or arithmetic failed."]
     #[error(transparent)]
     Holdings(#[from] clams_reports::holdings::HoldingsError),
+    #[doc = r" A lot custody identity does not start with the connection that holds it."]
+    #[error(
+        "lot custody {custody} does not name its connection; run journals process --full to rebuild lots"
+    )]
+    Custody {
+        #[doc = r" The custody identity that was read."]
+        custody: String,
+        #[doc = r" Why its connection prefix is not a connection identity."]
+        #[source]
+        source: clams_ledger::IdError,
+    },
 }
 
 #[doc = r" Why an acquisition could not be valued."]

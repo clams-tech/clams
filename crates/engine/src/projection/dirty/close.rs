@@ -1,10 +1,12 @@
-#![doc = r" Closes the seeds over link keys and adds the units of every network whose context changed."]
+#![doc = r" Closes the seeds over link keys and adds the units of every network whose context changed and the unattributed Lightning records of every node whose channels changed."]
 
 use std::collections::BTreeSet;
 
 use clams_journal::artifact::{DirtyUnits, SourceContext};
+use clams_ledger::Instrument;
 use clams_storage_sqlite::{
-    LN_CHAIN_MOVE_ORIGIN, LN_CHANNEL_ORIGIN, ONCHAIN_TRANSACTION_ORIGIN, movement_units,
+    LN_CHAIN_MOVE_ORIGIN, LN_CHANNEL_ORIGIN, ONCHAIN_TRANSACTION_ORIGIN,
+    UNIT_KIND_LIGHTNING_RECORD, movement_units,
 };
 
 use super::{Dirty, Pending, RecordUnits, seed};
@@ -43,6 +45,36 @@ fn seeds(
     Ok(seeds)
 }
 
+#[doc = r" The Lightning record units, of every node whose channel rows the closure reached, whose journal posts"]
+#[doc = r" to that node's unattributed instrument. A channel row maps the channel ids the node's payments,"]
+#[doc = r" invoices and forwards name to the funding they post to, so a row that arrives or changes later can"]
+#[doc = r" move such a record onto a channel. A record already posted to a channel is not redone when the node's"]
+#[doc = r" channel identifiers later change, so a channel row restamped by a balance change redoes only the"]
+#[doc = r" node's unattributed records."]
+fn unattributed_record_units(
+    engine: &Engine,
+    reached: &[clams_storage_sqlite::ChangedMovement],
+) -> Result<Vec<(i64, Vec<u8>)>, ProjectionError> {
+    let nodes: BTreeSet<_> = reached
+        .iter()
+        .filter(|movement| movement.origin_kind == LN_CHANNEL_ORIGIN)
+        .map(|movement| movement.connection_id)
+        .collect();
+    let mut units = Vec::new();
+    for node in nodes {
+        units.extend(
+            storage(
+                engine
+                    .store
+                    .journal_units_of_instrument(Instrument::unattributed(node)),
+            )?
+            .into_iter()
+            .filter(|(kind, _)| *kind == UNIT_KIND_LIGHTNING_RECORD),
+        );
+    }
+    Ok(units)
+}
+
 fn network_of(
     contexts: &[SourceContext],
     connection: clams_ledger::ConnectionId,
@@ -70,8 +102,8 @@ fn chain_fact_network(
     None
 }
 
-#[doc = r" The Lightning record and Liquid transaction units the seeds reach, before the build's source contexts"]
-#[doc = r" are known."]
+#[doc = r" The Lightning record and Liquid transaction units the seeds reach, with the unattributed Lightning"]
+#[doc = r" records of nodes whose channels changed, before the build's source contexts are known."]
 pub(super) fn record_units(
     engine: &Engine,
     pending: &Pending,
@@ -82,6 +114,7 @@ pub(super) fn record_units(
             .close_links(&seeds(engine, pending)?, &pending.keys),
     )?;
     let mut units = pending.units.clone();
+    units.extend(unattributed_record_units(engine, &reached)?);
     for movement in reached {
         units.extend(movement_units(
             movement.connection_id,
@@ -99,13 +132,14 @@ pub(super) fn record_units(
         ..DirtyUnits::default()
     };
     Ok(RecordUnits {
-        lightning: of_kind(clams_storage_sqlite::UNIT_KIND_LIGHTNING_RECORD),
+        lightning: of_kind(UNIT_KIND_LIGHTNING_RECORD),
         liquid: of_kind(clams_storage_sqlite::UNIT_KIND_LIQUID_TRANSACTION),
     })
 }
 
-#[doc = r" The dirty units: those reached from the seeds and from every connection whose context changed,"]
-#[doc = r" the networks whose on-chain units are all dirty, and the networks whose node facts changed."]
+#[doc = r" The dirty units: those reached from the seeds and from every connection whose context changed, the"]
+#[doc = r" unattributed Lightning records of nodes whose channels changed, the networks whose on-chain units"]
+#[doc = r" are all dirty, and the networks whose node facts changed."]
 pub(super) fn units(
     engine: &Engine,
     mut pending: Pending,
@@ -119,6 +153,7 @@ pub(super) fn units(
     )?;
     let mut node_networks = BTreeSet::new();
     let mut units = std::mem::take(&mut pending.units);
+    units.extend(unattributed_record_units(engine, &reached)?);
     for movement in reached {
         let chain_fact = chain_fact_network(&pending, contexts, &movement);
         node_networks.extend(chain_fact.clone());

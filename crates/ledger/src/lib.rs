@@ -7,6 +7,7 @@ mod coverage;
 mod currency;
 mod exact_ratio;
 mod ids;
+mod instrument;
 mod journal;
 mod time_range;
 
@@ -24,6 +25,7 @@ pub use ids::{
     JournalId, JournalIdError, LineId, OnchainSourceId, OnchainSourceIdTag, PostingId, UuidId,
     UuidIdTag,
 };
+pub use instrument::{Instrument, InstrumentError, InstrumentKind, MAX_INSTRUMENT_KEY_BYTES};
 pub use journal::{
     AssetTotals, EntrySide, JournalError, JournalGroup, Posting, PostingRole, sort_groups,
 };

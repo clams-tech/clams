@@ -1,6 +1,6 @@
 #![doc = "Builds the candidates of one root settlement correlation group."]
 
-use super::{NativeIdentity, NativeKind};
+use super::{GroupOptions, NativeIdentity, NativeKind};
 use crate::projection::settlements::{
     ArchivedJournalIssue, ArchivedSettlementFact, ArchivedSettlementRecord, ArchivedSettlementRole,
     failed_settlement_issue,
@@ -27,8 +27,9 @@ pub(super) struct GroupCandidates<'a> {
 pub(super) fn group_candidates<'a>(
     records: &'a [ArchivedSettlementRecord],
     network: Network,
-    nwc_options: &BTreeMap<ConnectionId, crate::projection::ArchivedLightningOptions>,
+    options: &GroupOptions<'_>,
 ) -> Result<GroupCandidates<'a>, ProjectionError> {
+    let no_channels = clams_journal::instruments::ChannelDirectory::default();
     let mut candidates = GroupCandidates {
         payments: Vec::new(),
         invoices: Vec::new(),
@@ -46,23 +47,18 @@ pub(super) fn group_candidates<'a>(
         let wallet = ConnectionId::from_str(&record.connection_id).or(Err(
             ProjectionError::InvalidRequest("invalid settlement source wallet"),
         ))?;
+        let channels = options.channels.get(&wallet).unwrap_or(&no_channels);
         match &record.fact {
             ArchivedSettlementFact::Payment(fact) => {
-                candidates
-                    .identities
-                    .entry(NativeIdentity {
-                        kind: NativeKind::Payment,
-                        wallet,
-                        source_id: record.source_id.clone(),
-                    })
-                    .or_default()
-                    .push(record);
+                record_identity(&mut candidates, NativeKind::Payment, wallet, record);
                 match crate::projection::lightning::settled_root_payment(
                     &record.source_id,
                     wallet,
                     fact,
                     network,
-                ) {
+                )
+                .map(|payment| payment.with_channel_fundings(channels))
+                {
                     Ok(payment) => candidates.payments.push(payment),
                     Err(detail) => retain_invalid_candidate(
                         &mut candidates,
@@ -77,15 +73,7 @@ pub(super) fn group_candidates<'a>(
                 }
             }
             ArchivedSettlementFact::Invoice(fact) => {
-                candidates
-                    .identities
-                    .entry(NativeIdentity {
-                        kind: NativeKind::Invoice,
-                        wallet,
-                        source_id: record.source_id.clone(),
-                    })
-                    .or_default()
-                    .push(record);
+                record_identity(&mut candidates, NativeKind::Invoice, wallet, record);
                 let correlation = invoice_correlation(fact).or(Err(
                     ProjectionError::InvalidRequest("invalid native invoice correlation"),
                 ))?;
@@ -95,7 +83,9 @@ pub(super) fn group_candidates<'a>(
                     fact,
                     network,
                     correlation.clone(),
-                ) {
+                )
+                .map(|invoice| invoice.with_channel_fundings(channels))
+                {
                     Ok(invoice) => candidates.invoices.push(invoice),
                     Err(detail) => retain_invalid_candidate(
                         &mut candidates,
@@ -115,7 +105,7 @@ pub(super) fn group_candidates<'a>(
             }
         }
     }
-    let nwc = super::nwc::candidates(records, network, nwc_options, owned)?;
+    let nwc = super::nwc::candidates(records, network, options.nwc, owned)?;
     candidates.payments.extend(nwc.payments);
     candidates.invoices.extend(nwc.invoices);
     candidates.identities.extend(nwc.identities);
@@ -124,6 +114,23 @@ pub(super) fn group_candidates<'a>(
         .reviewed_observations
         .extend(nwc.reviewed_observations);
     Ok(candidates)
+}
+
+fn record_identity<'a>(
+    candidates: &mut GroupCandidates<'a>,
+    kind: NativeKind,
+    wallet: ConnectionId,
+    record: &'a ArchivedSettlementRecord,
+) {
+    candidates
+        .identities
+        .entry(NativeIdentity {
+            kind,
+            wallet,
+            source_id: record.source_id.clone(),
+        })
+        .or_default()
+        .push(record);
 }
 
 fn retain_invalid_candidate<'a>(

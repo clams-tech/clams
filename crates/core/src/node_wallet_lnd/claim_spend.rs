@@ -1,7 +1,7 @@
 #![doc = "Planning of LND claim spends from node records."]
 use bitcoin::{OutPoint, Txid};
 use clams_journal::channel::{
-    NodeWalletClaimSpend, NodeWalletClaimSpendKind, NodeWalletClaimSpendOutcome,
+    NodeWalletClaim, NodeWalletClaimSpend, NodeWalletClaimSpendKind, NodeWalletClaimSpendOutcome,
     plan_node_wallet_claim_spend,
 };
 
@@ -79,10 +79,10 @@ pub fn prepare_lnd_claim_spend(
         &NodeWalletClaimSpend {
             kind,
             owner: facts.node.node,
-            claims: consumed.clone(),
+            claims: with_fundings(facts, &consumed),
             wallet_inputs: inputs.wallet,
             wallet_outputs: created.wallet,
-            continuations: created.continuations.clone(),
+            continuations: with_fundings(facts, &created.continuations),
         },
     )
     .map_err(LndLifecycleError::Plan)?;
@@ -215,6 +215,29 @@ fn terminal_report(facts: LndClaimSpendFacts<'_>, point: OutPoint, stage: &LndRe
         }
         (Some(_) | None, _) => false,
     }
+}
+
+#[doc = r" Names the channel of each claim: the closed channel whose close"]
+#[doc = r" transaction created it or whose resolutions report it."]
+fn with_fundings(facts: LndClaimSpendFacts<'_>, claims: &Outputs) -> Vec<NodeWalletClaim> {
+    claims
+        .iter()
+        .map(|(outpoint, sats)| NodeWalletClaim {
+            outpoint: *outpoint,
+            sats: *sats,
+            funding: facts
+                .channels
+                .iter()
+                .find(|channel| {
+                    channel.closing_txid == outpoint.txid
+                        || channel
+                            .resolutions
+                            .iter()
+                            .any(|resolution| resolution.outpoint == *outpoint)
+                })
+                .map(|channel| channel.funding),
+        })
+        .collect()
 }
 
 fn resolution(facts: LndClaimSpendFacts<'_>, point: OutPoint) -> Option<&LndResolution> {

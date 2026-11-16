@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, btree_map::Entry};
 
 use clams_chart::ChartOfAccounts;
 use clams_ledger::{
-    AccountId, AssetId,
+    AccountId, AssetId, ConnectionId, Instrument,
     balances::{BalanceProjection, MovementTotals, NetBalance},
 };
 
@@ -103,8 +103,13 @@ pub fn build_account_balances_report(
                 })?;
         }
     }
-    if options.connection_breakdown == ConnectionBreakdown::Include {
-        add_connections(&mut rows, projection, metadata)?;
+    if options.connection_breakdown != ConnectionBreakdown::Omit {
+        add_connections(
+            &mut rows,
+            projection,
+            metadata,
+            options.connection_breakdown,
+        )?;
     }
     let accounts = account_rows(rows, chart);
     Ok(AccountBalancesReport {
@@ -134,22 +139,43 @@ fn account_rows(
         .collect()
 }
 
-#[doc = r" Groups concrete connection details and attaches them to account/asset rows."]
+#[doc = r" Sums concrete keys per connection, or per instrument, and attaches them to account/asset rows."]
 #[doc = r" The ledger owner guarantees each concrete key has a consolidated row."]
 fn add_connections(
     rows: &mut BTreeMap<(AccountId, AssetId), AccountAssetRow>,
     projection: &BalanceProjection,
     metadata: &AccountBalanceMetadata,
+    breakdown: ConnectionBreakdown,
 ) -> Result<(), AccountBalanceError> {
-    let mut connections_by_account_asset: BTreeMap<
-        (AccountId, AssetId),
-        Vec<AccountConnectionRow>,
+    let mut breakdown_rows: BTreeMap<
+        (AccountId, AssetId, ConnectionId, Option<Instrument>),
+        BalanceQuantities,
     > = BTreeMap::new();
     for balance in projection.balances() {
         let key = balance.key();
         let account_id = key.account_id();
         let asset_id = key.asset_id();
-        let connection_id = key.connection_id();
+        let instrument = (breakdown == ConnectionBreakdown::Instrument).then(|| key.instrument());
+        let quantities = quantities(
+            balance.movements(),
+            balance.opening(),
+            balance.observed_net(),
+        );
+        match breakdown_rows.entry((account_id, asset_id, key.connection_id(), instrument)) {
+            Entry::Vacant(entry) => {
+                entry.insert(quantities);
+            }
+            Entry::Occupied(mut entry) => {
+                let total = add_quantities(*entry.get(), quantities, account_id, asset_id)?;
+                entry.insert(total);
+            }
+        }
+    }
+    let mut connections_by_account_asset: BTreeMap<
+        (AccountId, AssetId),
+        Vec<AccountConnectionRow>,
+    > = BTreeMap::new();
+    for ((account_id, asset_id, connection_id, instrument), quantities) in breakdown_rows {
         let connection =
             metadata
                 .connection(connection_id)
@@ -163,11 +189,12 @@ fn add_connections(
             .or_default()
             .push(AccountConnectionRow {
                 connection: connection.clone(),
-                quantities: quantities(
-                    balance.movements(),
-                    balance.opening(),
-                    balance.observed_net(),
-                ),
+                instrument_label: instrument
+                    .as_ref()
+                    .and_then(|instrument| metadata.instrument_label(instrument))
+                    .map(str::to_owned),
+                instrument,
+                quantities,
             });
     }
     for ((account_id, asset_id), row) in rows {

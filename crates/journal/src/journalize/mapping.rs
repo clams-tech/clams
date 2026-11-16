@@ -121,7 +121,7 @@ pub fn apply_account_rules(
         postings.push(Posting::new(
             intent.line_id().clone(),
             decision.account_id,
-            intent.connection_id(),
+            intent.instrument(),
             intent.asset_id(),
             intent.side(),
             intent.amount(),

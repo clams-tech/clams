@@ -6,19 +6,19 @@ use super::{
     ChannelId, ChannelPlanError, JournalPlan, PartySide, PushTreatment, plan, push_journal,
     push_line_stem, received_push_postings,
 };
-use crate::bitcoin::{Network, Txid};
+use crate::bitcoin::{Network, OutPoint};
 
 #[doc = r" One push a peer made to the node's Lightning balance when it opened a channel."]
 #[doc = r""]
 #[doc = r" The peer's funding transaction is not an input: its inputs are never owned"]
-#[doc = r" and cannot be known, so only the transaction identity and the push time"]
-#[doc = r" are needed."]
+#[doc = r" and cannot be known, so only the funding output and the push time are"]
+#[doc = r" needed."]
 #[derive(Debug, Clone)]
 pub struct NodeWalletReceivedPush {
     #[doc = r" Network of the funding transaction."]
     pub network: Network,
-    #[doc = r" Peer funding transaction that opened the channel."]
-    pub txid: Txid,
+    #[doc = r" Funding output of the peer's transaction that opened the channel."]
+    pub funding_outpoint: OutPoint,
     #[doc = r" Stable channel identity."]
     pub channel_id: ChannelId,
     #[doc = r" Lightning wallet of the receiving node."]
@@ -47,9 +47,15 @@ pub fn plan_node_wallet_received_push(
         PushTreatment::Counterparty,
     );
     plan(
-        push_journal(push.network, push.txid, &push.channel_id),
+        push_journal(push.network, push.funding_outpoint.txid, &push.channel_id),
         push.timestamp,
         crate::ChannelActivityKind::Push,
-        received_push_postings(&stem, push.lightning_wallet, asset, push.amount_msats)?.into(),
+        received_push_postings(
+            &stem,
+            crate::instruments::channel(push.lightning_wallet, push.funding_outpoint),
+            asset,
+            push.amount_msats,
+        )?
+        .into(),
     )
 }

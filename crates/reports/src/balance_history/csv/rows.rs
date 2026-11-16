@@ -2,7 +2,7 @@
 
 use std::io::Write;
 
-use clams_ledger::EntrySide;
+use clams_ledger::{EntrySide, Instrument};
 
 use super::{
     BalanceHistoryCsvError,
@@ -46,6 +46,22 @@ fn write_asset(
             quantities_record(&mut record, sample, quantities);
             records::write(csv, record)?;
         }
+    }
+    for connection in asset.connections() {
+        let instrument = connection.instrument();
+        let mut record = asset_record(network, sample, account, asset);
+        record.view = Some(if instrument.is_some() {
+            "instrument"
+        } else {
+            "connection"
+        });
+        record.connection_id = Some(connection.connection().id().to_string());
+        record.connection_label = Some(connection.connection().label());
+        record.instrument_kind = instrument.map(|instrument| instrument.kind().as_str());
+        record.instrument_id = instrument.map(Instrument::reference);
+        record.instrument_label = connection.instrument_label();
+        quantities_record(&mut record, sample, connection.quantities());
+        records::write(csv, record)?;
     }
     Ok(())
 }

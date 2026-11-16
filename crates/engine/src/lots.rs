@@ -1,5 +1,6 @@
 #![doc = r" Report-time Bitcoin lots: the active journal generation's owned-account postings folded under a chosen selection method."]
 
+mod custody;
 mod folded;
 mod holdings;
 mod lightning;
@@ -11,7 +12,8 @@ mod postings;
 mod realized_gains;
 mod types;
 
-pub use holdings::{HoldingsReceipt, HoldingsRequest};
+pub use custody::ConnectionCustody;
+pub use holdings::{HoldingsBreakdown, HoldingsReceipt, HoldingsRequest};
 pub use portfolio_history::{PortfolioHistoryReceipt, PortfolioHistoryRequest};
 pub use realized_gains::{
     DisposalRate, RealizedGainsCsvNetwork, RealizedGainsCsvReceipt, RealizedGainsCsvRequest,

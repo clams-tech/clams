@@ -254,21 +254,21 @@ fn endpoint(
         return Ok(None);
     };
     let mut custodies = Vec::new();
-    if let Some(bytes) = row.get::<_, Option<Vec<u8>>>(17).map_err(error)? {
+    if let Some(bytes) = row.get::<_, Option<Vec<u8>>>(19).map_err(error)? {
         let account = crate::codec::decode_account(&bytes)?;
         if owned.contains(&account) {
             let connection =
-                crate::codec::decode_connection(&row.get::<_, Vec<u8>>(18).map_err(error)?)?;
+                crate::codec::decode_connection(&row.get::<_, Vec<u8>>(20).map_err(error)?)?;
             custodies.push((connection, account));
         }
     }
-    let unit: i64 = row.get(13).map_err(error)?;
+    let unit: i64 = row.get(15).map_err(error)?;
     let configuration: Option<crate::api::catalogue::ConnectionConfigurationRecord> = row
-        .get::<_, Option<Vec<u8>>>(20)
+        .get::<_, Option<Vec<u8>>>(22)
         .map_err(error)?
         .map(|bytes| crate::catalogue::decode(&bytes))
         .transpose()?;
-    let reported = row.get::<_, Option<String>>(21).map_err(error)?;
+    let reported = row.get::<_, Option<String>>(23).map_err(error)?;
     let network = configuration.as_ref().and_then(|record| {
         crate::journal_read::connection_network(record.configuration.settings.as_ref(), reported)
     });
@@ -277,18 +277,18 @@ fn endpoint(
         counterparty: account.kind() != clams_chart::AccountKind::Asset,
         custodies,
         at: decode_datetime(
-            row.get(14).map_err(error)?,
-            row.get(15).map_err(error)?,
+            row.get(16).map_err(error)?,
+            row.get(17).map_err(error)?,
             "transfer journal",
         )?,
-        network: network.or(row.get(16).map_err(error)?),
+        network: network.or(row.get(18).map_err(error)?),
         side: posting.side(),
         asset: posting.asset_id(),
         amount: posting.amount(),
         ledger_role: posting.role(),
-        excluded: row.get(11).map_err(error)?,
+        excluded: row.get(13).map_err(error)?,
         account_override: row
-            .get::<_, bool>(12)
+            .get::<_, bool>(14)
             .map_err(error)?
             .then_some(posting.account_id()),
         native_relation: matches!(
@@ -297,7 +297,7 @@ fn endpoint(
                 | crate::UNIT_KIND_LIQUID_TRANSACTION
                 | crate::UNIT_KIND_LIGHTNING_HASH
                 | crate::UNIT_KIND_LIGHTNING_RECORD
-        ) && row.get::<_, bool>(19).map_err(error)?,
+        ) && row.get::<_, bool>(21).map_err(error)?,
     }))
 }
 

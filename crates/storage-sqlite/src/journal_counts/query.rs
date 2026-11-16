@@ -4,7 +4,7 @@ use super::{
     JournalPageQuery, Value, account_blob, asset_blob, connection_blob, normalize_event_note_search,
 };
 use crate::codec::next_placeholder;
-use crate::journal_members::{MemberColumn, member_driver};
+use crate::journal_members::{MemberColumn, MemberWalk, member_driver, of_connection};
 
 pub(super) fn matched_query(query: &JournalPageQuery) -> (String, String, Vec<Value>) {
     let mut clauses = Vec::new();
@@ -36,8 +36,8 @@ pub(super) fn matched_query(query: &JournalPageQuery) -> (String, String, Vec<Va
         parameters.push(Value::Blob(connection_blob(connection_id).to_vec()));
         clauses.push(format!(
             "EXISTS(SELECT 1 FROM postings c \
-             WHERE c.journal_key=j.journal_key AND c.connection_id=?{})",
-            parameters.len()
+             WHERE c.journal_key=j.journal_key AND {})",
+            of_connection("c.instrument_key", &format!("?{}", parameters.len()))
         ));
     }
     if query.account_id.is_some() || query.connection_id.is_some() || query.asset_ids.len() != 1 {
@@ -132,10 +132,16 @@ fn count_driver(
         member_driver(
             MemberColumn::Connection,
             connection_blob(connection_id),
+            MemberWalk::Postings,
             parameters,
         )
     } else if let [asset_id] = query.asset_ids.as_slice() {
-        member_driver(MemberColumn::Asset, asset_blob(*asset_id), parameters)
+        member_driver(
+            MemberColumn::Asset,
+            asset_blob(*asset_id),
+            MemberWalk::Postings,
+            parameters,
+        )
     } else if let Some(tag) = query.tags.first() {
         parameters.push(Value::Text(tag.clone()));
         clauses.push(format!("d.tag=?{}", parameters.len()));

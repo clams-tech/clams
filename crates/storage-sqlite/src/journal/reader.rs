@@ -5,12 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use clams_journal::artifact::ArtifactError;
 use clams_journal::{JournalEnvelope, JournalKind, JournalOrigin};
 use clams_ledger::{
-    AccountId, Amount, AssetId, ConnectionId, DateTime, Decimal, EntrySide, JournalGroup,
-    JournalId, LineId, Posting, PostingRole, Utc, Uuid,
+    AccountId, Amount, AssetId, ConnectionId, DateTime, Decimal, EntrySide, Instrument,
+    InstrumentKind, JournalGroup, JournalId, LineId, Posting, PostingRole, Utc, Uuid,
 };
 use rusqlite::{Connection, params_from_iter};
 
-const SQLITE_VARIABLE_CHUNK: usize = 900;
+#[doc = "The most journal keys bound in one statement, below SQLite's default variable limit."]
+pub(super) const SQLITE_VARIABLE_CHUNK: usize = 900;
 
 mod lookup;
 pub(crate) use lookup::get_many_envelopes;

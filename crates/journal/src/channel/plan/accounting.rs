@@ -4,6 +4,7 @@ use super::{
     ChannelTransaction, ConnectionId, EntrySide, FeeAllocation, FeeTreatment, InputDisposition,
     InputRole, JournalId, JournalPlan, LineId, OutputRole, PostingIntent,
 };
+use clams_ledger::Instrument;
 
 pub(super) fn compare_wallet_nets(
     transaction: &ChannelTransaction,
@@ -129,7 +130,7 @@ pub(super) fn add(
 
 pub(super) struct ChannelPosting {
     pub(super) line_id: LineId,
-    pub(super) connection: ConnectionId,
+    pub(super) instrument: Instrument,
     pub(super) asset: AssetId,
     pub(super) side: EntrySide,
     pub(super) amount: Amount,
@@ -137,7 +138,7 @@ pub(super) struct ChannelPosting {
 }
 pub(super) fn intent(
     line_value: String,
-    connection: ConnectionId,
+    instrument: Instrument,
     asset: AssetId,
     side: EntrySide,
     amount_msats: u64,
@@ -149,7 +150,7 @@ pub(super) fn intent(
     })?;
     Ok(ChannelPosting {
         line_id,
-        connection,
+        instrument,
         asset,
         side,
         amount: Amount::from_msats(amount_msats),
@@ -171,7 +172,7 @@ pub(super) fn plan(
         .map(|posting| {
             PostingIntent::new(
                 posting.line_id,
-                posting.connection,
+                posting.instrument,
                 posting.asset,
                 posting.side,
                 posting.amount,

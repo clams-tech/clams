@@ -22,18 +22,20 @@ pub use rows::{
 pub use selection::PostingSelection;
 pub(crate) use selection::in_subtree;
 
-#[doc = r" Whether to include direct per-connection alternatives to consolidated totals."]
+#[doc = r" Which direct alternatives to consolidated account totals a report carries."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionBreakdown {
-    #[doc = r" Omit connection rows and do not require their display metadata."]
+    #[doc = r" Omit breakdown rows and do not require connection display metadata."]
     Omit,
-    #[doc = r" Include direct connection rows; descendant connection rollups are absent."]
-    Include,
+    #[doc = r" One direct row per connection; descendant connection rollups are absent."]
+    Connection,
+    #[doc = r" One direct row per instrument (wallet, channel, account or unattributed) of each connection."]
+    Instrument,
 }
 
 #[doc = r" Explicit presentation choices for a report build."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AccountBalanceOptions {
-    #[doc = r" Whether to retain direct connection alternatives."]
+    #[doc = r" Which direct connection or instrument alternatives to retain."]
     pub connection_breakdown: ConnectionBreakdown,
 }

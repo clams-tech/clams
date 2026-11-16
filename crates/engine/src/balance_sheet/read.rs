@@ -112,11 +112,7 @@ impl PreparedBalanceSheetRead<'_, '_, '_> {
         let movements = movements
             .into_iter()
             .map(|movement| BalanceMovement {
-                key: BalanceKey::new(
-                    movement.account_id,
-                    movement.asset_id,
-                    movement.connection_id,
-                ),
+                key: BalanceKey::new(movement.account_id, movement.asset_id, movement.instrument),
                 side: movement.side,
                 amount: movement.amount,
             })

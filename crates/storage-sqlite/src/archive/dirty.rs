@@ -1,7 +1,7 @@
 #![doc = "Reads that find the sources, movements and statement events a journal build must redo since the last generation."]
 
 use crate::api::StorageError;
-use clams_ledger::ConnectionId;
+use clams_ledger::{ConnectionId, Instrument};
 use rusqlite::{Connection, params};
 
 use super::movements::ONCHAIN_TRANSACTION_ORIGIN;
@@ -273,7 +273,7 @@ impl SqliteStorage {
         let mut statement = self
             .connection
             .prepare_cached(
-                "SELECT DISTINCT j.unit_kind, j.unit_key FROM postings c JOIN journals j ON j.journal_key = c.journal_key WHERE c.connection_id = ?1",
+                "SELECT DISTINCT j.unit_kind, j.unit_key FROM postings c JOIN journals j ON j.journal_key = c.journal_key WHERE c.instrument_key IN (SELECT instrument_key FROM instruments WHERE connection_id = ?1)",
             )
             .map_err(|error| map_sql_error("reading the journal units of a connection", error))?;
         let rows = statement
@@ -281,6 +281,34 @@ impl SqliteStorage {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
             })
             .map_err(|error| map_sql_error("reading the journal units of a connection", error))?;
+        rows.map(|row| row.map_err(|error| map_sql_error("reading a journal unit", error)))
+            .collect()
+    }
+
+    #[doc = "The units of the journals with a posting on `instrument`."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Fails on database errors."]
+    pub fn journal_units_of_instrument(
+        &self,
+        instrument: Instrument,
+    ) -> Result<Vec<(i64, Vec<u8>)>, StorageError> {
+        let mut statement = self
+            .connection
+            .prepare_cached(
+                "SELECT DISTINCT j.unit_kind, j.unit_key FROM instruments i JOIN postings c ON c.instrument_key = i.instrument_key JOIN journals j ON j.journal_key = c.journal_key WHERE i.connection_id = ?1 AND i.kind = ?2 AND i.provider_key = ?3",
+            )
+            .map_err(|error| map_sql_error("reading the journal units of an instrument", error))?;
+        let rows = statement
+            .query_map(
+                params![
+                    connection_blob(instrument.connection_id()).to_vec(),
+                    i64::from(instrument.kind().code()),
+                    instrument.provider_key()
+                ],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)),
+            )
+            .map_err(|error| map_sql_error("reading the journal units of an instrument", error))?;
         rows.map(|row| row.map_err(|error| map_sql_error("reading a journal unit", error)))
             .collect()
     }

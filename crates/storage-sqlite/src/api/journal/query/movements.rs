@@ -1,6 +1,6 @@
 #![doc = r" Summed posting movements of the journals in an inclusive time window."]
 
-use clams_ledger::{AccountId, Amount, AssetId, ConnectionId, DateTime, EntrySide, Utc};
+use clams_ledger::{AccountId, Amount, AssetId, DateTime, EntrySide, Instrument, Utc};
 
 #[doc = r" An inclusive time window over journal timestamps."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,15 +20,15 @@ pub struct JournalWindowCounts {
     pub excluded: u64,
 }
 
-#[doc = r" The exact sum of one side's postings to one account, asset and connection."]
+#[doc = r" The exact sum of one side's postings to one account, asset and instrument."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JournalMovement {
     #[doc = r" Effective account after live account overrides."]
     pub account_id: AccountId,
     #[doc = r" Posted asset."]
     pub asset_id: AssetId,
-    #[doc = r" Posting connection."]
-    pub connection_id: ConnectionId,
+    #[doc = r" Posting instrument."]
+    pub instrument: Instrument,
     #[doc = r" Debit or credit."]
     pub side: EntrySide,
     #[doc = r" Exact sum at the postings' common precision."]

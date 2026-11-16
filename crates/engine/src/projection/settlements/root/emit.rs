@@ -26,6 +26,8 @@ pub(in crate::projection) struct GroupOptions<'a> {
     pub(in crate::projection) native: &'a BTreeMap<String, RootLightningOptions>,
     pub(in crate::projection) nwc:
         &'a BTreeMap<ConnectionId, crate::projection::ArchivedLightningOptions>,
+    pub(in crate::projection) channels:
+        &'a BTreeMap<ConnectionId, clams_journal::instruments::ChannelDirectory>,
 }
 
 #[doc = r" Journals and raises issues for the records of one correlation group of one partition."]
@@ -42,7 +44,7 @@ pub(in crate::projection) fn emit_group(
         .ok_or(ProjectionError::InvalidRequest(
             "native settlement group has no account rules",
         ))?;
-    let candidates = super::candidates::group_candidates(records, rules.network, options.nwc)?;
+    let candidates = super::candidates::group_candidates(records, rules.network, options)?;
     let mut emitter = GroupEmitter {
         partition,
         correlation,

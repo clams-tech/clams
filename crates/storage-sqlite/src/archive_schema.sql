@@ -290,3 +290,12 @@ CREATE TABLE movement_link_keys (
 
 CREATE INDEX movement_link_keys_by_key
     ON movement_link_keys(key_kind, key);
+
+CREATE TABLE instruments (
+    instrument_key INTEGER PRIMARY KEY,
+    connection_id BLOB NOT NULL CHECK (length(connection_id) = 16),
+    kind INTEGER NOT NULL CHECK (kind BETWEEN 0 AND 5),
+    provider_key BLOB NOT NULL CHECK (length(provider_key) <= 48),
+    label TEXT,
+    UNIQUE (connection_id, kind, provider_key)
+) STRICT;

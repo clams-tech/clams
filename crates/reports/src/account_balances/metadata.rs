@@ -1,7 +1,7 @@
 #![doc = r" Asset and connection metadata of the account balances report."]
 
 use crate::{AssetMetadata, ConnectionMetadata, MetadataError};
-use clams_ledger::{AssetId, ConnectionId};
+use clams_ledger::{AssetId, ConnectionId, Instrument};
 use std::collections::{BTreeMap, btree_map::Entry};
 
 #[doc = r" Display metadata independent of chart-owned account definitions."]
@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, btree_map::Entry};
 pub struct AccountBalanceMetadata {
     assets: BTreeMap<AssetId, AssetMetadata>,
     connections: BTreeMap<ConnectionId, ConnectionMetadata>,
+    instrument_labels: BTreeMap<Instrument, String>,
 }
 
 impl AccountBalanceMetadata {
@@ -47,6 +48,7 @@ impl AccountBalanceMetadata {
         Ok(Self {
             assets: asset_map,
             connections: connection_map,
+            instrument_labels: BTreeMap::new(),
         })
     }
 
@@ -60,5 +62,18 @@ impl AccountBalanceMetadata {
     #[must_use]
     pub fn connection(&self, id: ConnectionId) -> Option<&ConnectionMetadata> {
         self.connections.get(&id)
+    }
+
+    #[doc = r" The same metadata with the labels sources reported for their instruments."]
+    #[must_use]
+    pub fn with_instrument_labels(mut self, labels: BTreeMap<Instrument, String>) -> Self {
+        self.instrument_labels = labels;
+        self
+    }
+
+    #[doc = r" Looks up the label a source reported for an instrument."]
+    #[must_use]
+    pub fn instrument_label(&self, instrument: &Instrument) -> Option<&str> {
+        self.instrument_labels.get(instrument).map(String::as_str)
     }
 }

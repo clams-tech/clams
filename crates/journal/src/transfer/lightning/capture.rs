@@ -143,6 +143,7 @@ fn part_input(
         net_msat,
         child_payment_hash: child_hash.map(|hash| hash.to_string()),
         asset_location: location.map(location_input),
+        funding_outpoint: lineage.funding().map(|funding| funding.to_string()),
     }
 }
 
@@ -186,6 +187,8 @@ fn payment_input(
             attempt_id: attempt.attempt_id(),
             principal_msat: attempt.principal_msats(),
             fee_msat: attempt.fee_msats(),
+            first_hop_channel: attempt.first_hop_channel().map(ToString::to_string),
+            first_hop_funding: attempt.first_hop().map(|funding| funding.to_string()),
         })
         .collect();
     Ok(LightningTransferSourceInput::Payment {

@@ -71,7 +71,7 @@ fn snapshot<'a>(
     request: ChannelSnapshotRequest,
     record_field: u32,
     prefix: &'static str,
-    decode_row: impl Fn(&[u8]) -> Result<OutPoint, DecodeError>,
+    decode_row: impl Fn(&[u8]) -> Result<(OutPoint, Option<u64>), DecodeError>,
 ) -> Result<Vec<ChannelRecord<'a>>, DecodeError> {
     let limit = usize::from(request.max_records());
     let mut rows: Vec<&'a [u8]> = Vec::with_capacity(limit.min(1000));
@@ -90,7 +90,7 @@ fn snapshot<'a>(
     let mut seen = BTreeSet::new();
     let mut records = Vec::with_capacity(rows.len());
     for row in rows {
-        let funding_outpoint = decode_row(row)?;
+        let (funding_outpoint, short_channel_id) = decode_row(row)?;
         if !seen.insert(funding_outpoint) {
             return Err(DecodeError::InvalidField(Cause::Rejected));
         }
@@ -99,6 +99,7 @@ fn snapshot<'a>(
         records.push(ChannelRecord {
             original: row,
             funding_outpoint,
+            short_channel_id,
             source_id,
         });
     }
@@ -106,21 +107,27 @@ fn snapshot<'a>(
 }
 
 #[doc = r" Decodes one exact nested `Channel` row for modeled-wire validity and"]
-#[doc = r" extracts its canonical non-null funding outpoint."]
-fn decode_open_row(row: &[u8]) -> Result<OutPoint, DecodeError> {
+#[doc = r" extracts its canonical non-null funding outpoint and nonzero `chan_id`."]
+fn decode_open_row(row: &[u8]) -> Result<(OutPoint, Option<u64>), DecodeError> {
     scan::<_, ScanError>(row, CHANNEL_SCALARS, |_, _| Ok(())).map_err(DecodeError::from)?;
     let message =
         Channel::decode(row).map_err(|error| DecodeError::InvalidWire(Cause::from(error)))?;
-    funding_outpoint(&message.channel_point)
+    Ok((
+        funding_outpoint(&message.channel_point)?,
+        (message.chan_id > 0).then_some(message.chan_id),
+    ))
 }
 
 #[doc = r" Decodes one exact nested `ChannelCloseSummary` row for modeled-wire"]
-#[doc = r" validity and extracts its canonical non-null funding outpoint."]
-fn decode_closed_row(row: &[u8]) -> Result<OutPoint, DecodeError> {
+#[doc = r" validity and extracts its canonical non-null funding outpoint and nonzero `chan_id`."]
+fn decode_closed_row(row: &[u8]) -> Result<(OutPoint, Option<u64>), DecodeError> {
     scan::<_, ScanError>(row, CLOSE_SUMMARY_SCALARS, |_, _| Ok(())).map_err(DecodeError::from)?;
     let message = ChannelCloseSummary::decode(row)
         .map_err(|error| DecodeError::InvalidWire(Cause::from(error)))?;
-    funding_outpoint(&message.channel_point)
+    Ok((
+        funding_outpoint(&message.channel_point)?,
+        (message.chan_id > 0).then_some(message.chan_id),
+    ))
 }
 
 #[doc = r" Requires the canonical, non-null funding outpoint shared by both datasets."]

@@ -74,7 +74,7 @@ fn with_account_overrides<'a>(
                     .get(posting.line_id())
                     .copied()
                     .unwrap_or_else(|| posting.account_id()),
-                posting.connection_id(),
+                posting.instrument(),
                 posting.asset_id(),
                 posting.side(),
                 posting.amount(),

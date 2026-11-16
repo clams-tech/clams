@@ -2,7 +2,8 @@
 
 use super::{
     AccountId, Amount, ArtifactError, AssetId, ConnectionId, DateTime, Decimal, EntrySide,
-    JournalKind, JournalOrigin, LineId, Posting, PostingRole, Utc, Uuid,
+    Instrument, InstrumentKind, JournalKind, JournalOrigin, LineId, Posting, PostingRole, Utc,
+    Uuid,
 };
 use crate::codec::column;
 
@@ -38,29 +39,39 @@ pub(super) fn decode_i128(bytes: &[u8]) -> Result<i128, ArtifactError> {
             "amount mantissa is not 16 bytes",
         ))
 }
+#[doc = "Decodes a posting from the line id at `offset` followed by the account, instrument connection,"]
+#[doc = "instrument kind, provider key, asset, side, amount mantissa, precision and role columns."]
 pub(crate) fn decode_posting(
     row: &rusqlite::Row<'_>,
     offset: usize,
 ) -> Result<Posting, ArtifactError> {
     let line_id = LineId::new(&row.get::<_, String>(offset).map_err(adapter)?)?;
     let account_bytes = row.get::<_, Vec<u8>>(column(offset, 1)).map_err(adapter)?;
-    let connection_bytes = row.get::<_, Vec<u8>>(column(offset, 2)).map_err(adapter)?;
-    let asset_bytes = row.get::<_, Vec<u8>>(column(offset, 3)).map_err(adapter)?;
+    let instrument = decode_instrument(row, column(offset, 2))?;
+    let asset_bytes = row.get::<_, Vec<u8>>(column(offset, 5)).map_err(adapter)?;
     let account_id = AccountId::try_from(decode_uuid(&account_bytes)?)?;
-    let connection_id = ConnectionId::try_from(decode_uuid(&connection_bytes)?)?;
     let asset_id = AssetId::try_from(decode_uuid(&asset_bytes)?)?;
-    let side = decode_side(row, column(offset, 4))?;
-    let amount = decode_amount(row, column(offset, 5))?;
-    let role = decode_role(row, column(offset, 7))?;
+    let side = decode_side(row, column(offset, 6))?;
+    let amount = decode_amount(row, column(offset, 7))?;
+    let role = decode_role(row, column(offset, 9))?;
     Ok(Posting::new(
-        line_id,
-        account_id,
-        connection_id,
-        asset_id,
-        side,
-        amount,
-        role,
+        line_id, account_id, instrument, asset_id, side, amount, role,
     ))
+}
+
+#[doc = "Decodes an instrument from its connection column at `index` and kind and provider key after it."]
+fn decode_instrument(row: &rusqlite::Row<'_>, index: usize) -> Result<Instrument, ArtifactError> {
+    let connection_bytes = row.get::<_, Vec<u8>>(index).map_err(adapter)?;
+    let connection_id = ConnectionId::try_from(decode_uuid(&connection_bytes)?)?;
+    let code = u8::try_from(row.get::<_, i64>(column(index, 1)).map_err(adapter)?).map_err(
+        ArtifactError::invalid_data_because("invalid instrument kind"),
+    )?;
+    let kind = InstrumentKind::from_code(code)
+        .ok_or(ArtifactError::InvalidData("unknown instrument kind"))?;
+    let provider_key = row.get::<_, Vec<u8>>(column(index, 2)).map_err(adapter)?;
+    Instrument::try_new(connection_id, kind, &provider_key).map_err(
+        ArtifactError::invalid_data_because("invalid instrument provider key"),
+    )
 }
 pub(super) fn decode_side(
     row: &rusqlite::Row<'_>,

@@ -57,4 +57,6 @@ pub struct JournalReportMetadata {
     pub assets: Vec<JournalAssetMetadata>,
     #[doc = r" Connection rows ordered by identity."]
     pub connections: Vec<JournalConnectionMetadata>,
+    #[doc = r" Labels sources reported for their instruments; unlabelled instruments are absent."]
+    pub instrument_labels: std::collections::BTreeMap<clams_ledger::Instrument, String>,
 }

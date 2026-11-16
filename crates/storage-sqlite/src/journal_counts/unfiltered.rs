@@ -22,7 +22,6 @@ pub(super) fn unfiltered_counts(
     let mut groups = GroupedCounts::new(limits);
     kind_counts(view, &mut groups)?;
     connection_counts(view, &mut groups)?;
-    connection_kind_counts(view, &mut groups)?;
     Ok(groups.into_summary(total))
 }
 
@@ -48,6 +47,9 @@ fn kind_counts(view: &SqliteReadView, groups: &mut GroupedCounts) -> Result<(), 
     Ok(())
 }
 
+#[doc = r" Counts each connection's journals by kind and in total from one query. Each connection's"]
+#[doc = r" journals are found through its instruments' postings index, and a journal has one kind, so a"]
+#[doc = r" connection's total is the sum of its kind counts."]
 fn connection_counts(
     view: &SqliteReadView,
     groups: &mut GroupedCounts,
@@ -55,39 +57,13 @@ fn connection_counts(
     let mut statement = view
         .connection
         .prepare(
-            "SELECT connection_id,COUNT(*) \
-             FROM (SELECT DISTINCT connection_id,journal_key FROM postings) \
-             GROUP BY connection_id ORDER BY connection_id",
-        )
-        .map_err(|error| map_sql_error("preparing unfiltered journal connection counts", error))?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?))
-        })
-        .map_err(|error| map_sql_error("querying unfiltered journal connection counts", error))?;
-    for row in rows {
-        let (encoded, count) = row
-            .map_err(|error| map_sql_error("reading unfiltered journal connection count", error))?;
-        groups.charge()?;
-        groups.by_connection.push(JournalConnectionCount {
-            connection_id: decode_connection(&encoded)?,
-            count: decode_count(count)?,
-        });
-    }
-    Ok(())
-}
-
-fn connection_kind_counts(
-    view: &SqliteReadView,
-    groups: &mut GroupedCounts,
-) -> Result<(), StorageError> {
-    let mut statement = view
-        .connection
-        .prepare(
-            "SELECT h.connection_id,j.kind,COUNT(*) \
-             FROM (SELECT DISTINCT connection_id,journal_key FROM postings) h \
-             JOIN journals j ON j.journal_key=h.journal_key \
-             GROUP BY h.connection_id,j.kind ORDER BY h.connection_id,j.kind",
+            "SELECT c.id,j.kind,COUNT(*) \
+             FROM (SELECT DISTINCT connection_id AS id FROM instruments) c \
+             CROSS JOIN journals j \
+             WHERE j.journal_key IN (SELECT p.journal_key FROM postings p \
+                   WHERE p.instrument_key IN \
+                   (SELECT instrument_key FROM instruments WHERE connection_id=c.id)) \
+             GROUP BY c.id,j.kind ORDER BY c.id,j.kind",
         )
         .map_err(|error| map_sql_error("preparing unfiltered connection-kind counts", error))?;
     let rows = statement
@@ -99,15 +75,37 @@ fn connection_kind_counts(
             ))
         })
         .map_err(|error| map_sql_error("querying unfiltered connection-kind counts", error))?;
+    let mut kinds = Vec::new();
+    let mut totals: Vec<JournalConnectionCount> = Vec::new();
     for row in rows {
         let (encoded, kind, count) =
             row.map_err(|error| map_sql_error("reading unfiltered connection-kind count", error))?;
-        groups.charge()?;
-        groups.by_connection_kind.push(JournalConnectionKindCount {
-            connection_id: decode_connection(&encoded)?,
+        let connection_id = decode_connection(&encoded)?;
+        let count = decode_count(count)?;
+        match totals.last_mut() {
+            Some(total) if total.connection_id == connection_id => {
+                total.count = total.count.checked_add(count).ok_or_else(|| {
+                    StorageError::Corruption("journal connection count overflows".to_owned())
+                })?;
+            }
+            _ => totals.push(JournalConnectionCount {
+                connection_id,
+                count,
+            }),
+        }
+        kinds.push(JournalConnectionKindCount {
+            connection_id,
             kind,
-            count: decode_count(count)?,
+            count,
         });
+    }
+    for total in totals {
+        groups.charge()?;
+        groups.by_connection.push(total);
+    }
+    for kind in kinds {
+        groups.charge()?;
+        groups.by_connection_kind.push(kind);
     }
     Ok(())
 }

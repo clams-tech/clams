@@ -4,13 +4,16 @@ mod csv;
 mod human;
 mod json;
 
-use clams_engine::{HoldingsRequest, LocalEngine, LocalEngineFactory};
+use clams_engine::{HoldingsBreakdown, HoldingsRequest, LocalEngine, LocalEngineFactory};
 use clams_reports::holdings::HoldingsLimits;
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 use serde_json::json;
 
 use super::{bounded::bounded_render, journal_entries::parse_bound, lots::report_networks};
-use crate::{args::report::HoldingsArgs, storage::CliResult};
+use crate::{
+    args::report::{HoldingsArgs, HoldingsBy},
+    storage::CliResult,
+};
 
 const MAX_OUTPUT_ROWS: usize = 100_000;
 
@@ -35,6 +38,10 @@ pub(super) fn run(args: &HoldingsArgs, json_output: bool) -> CliResult<String> {
                 MAX_OUTPUT_ROWS,
                 MAX_OUTPUT_ROWS,
             )?,
+            breakdown: match args.by {
+                None => HoldingsBreakdown::Omit,
+                Some(HoldingsBy::Connection) => HoldingsBreakdown::Connection,
+            },
         })?);
     }
     if let Some(output) = &args.output {

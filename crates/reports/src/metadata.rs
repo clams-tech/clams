@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
 use clams_chart::ChartOfAccounts;
-use clams_ledger::{AccountId, AssetId, ConnectionId};
+use clams_ledger::{AccountId, AssetId, ConnectionId, Instrument};
 
 #[doc = r" The maximum UTF-8 byte length of a report metadata text field."]
 pub const MAX_METADATA_TEXT_BYTES: usize = 1_024;
@@ -199,6 +199,7 @@ pub struct ReportMetadata {
     accounts: BTreeMap<AccountId, AccountMetadata>,
     assets: BTreeMap<AssetId, AssetMetadata>,
     connections: BTreeMap<ConnectionId, ConnectionMetadata>,
+    instrument_labels: BTreeMap<Instrument, String>,
 }
 
 impl ReportMetadata {
@@ -259,6 +260,7 @@ impl ReportMetadata {
             accounts: account_map,
             assets: asset_map,
             connections: connection_map,
+            instrument_labels: BTreeMap::new(),
         })
     }
 
@@ -278,6 +280,19 @@ impl ReportMetadata {
     #[must_use]
     pub fn connection(&self, id: ConnectionId) -> Option<&ConnectionMetadata> {
         self.connections.get(&id)
+    }
+
+    #[doc = r" The same metadata with the labels sources reported for their instruments."]
+    #[must_use]
+    pub fn with_instrument_labels(mut self, labels: BTreeMap<Instrument, String>) -> Self {
+        self.instrument_labels = labels;
+        self
+    }
+
+    #[doc = r" Looks up the label a source reported for an instrument."]
+    #[must_use]
+    pub fn instrument_label(&self, instrument: &Instrument) -> Option<&str> {
+        self.instrument_labels.get(instrument).map(String::as_str)
     }
 
     #[doc = " Returns all asset metadata in stable identity order."]

@@ -14,6 +14,15 @@ pub(crate) use balance_history::BalanceHistoryArgs;
 pub(crate) use portfolio_history::{PortfolioHistoryArgs, PortfolioMetric};
 pub(crate) use postings::PostingFilters;
 
+#[doc = r" Direct alternatives to account totals a balance report adds beneath each account and asset."]
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum BalanceBy {
+    #[doc = r" One row per connection."]
+    Connection,
+    #[doc = r" One row per instrument: a wallet, node wallet, channel, managed account or unattributed position."]
+    Instrument,
+}
+
 #[doc = r" Lot selection method for disposals."]
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum LotMethod {
@@ -149,6 +158,7 @@ pub(crate) struct JournalEntriesArgs {
   clams-cli report holdings --as-of 2026-11-01T00:00:00Z --network bitcoin --method lifo
   clams-cli report holdings --output holdings.csv
   clams-cli report holdings --output - --json
+  clams-cli report holdings --by connection --json
 
 Reads Bitcoin acquisition lots remaining at an inclusive cutoff in an existing book. Use setup to initialize a book and journals process to build or refresh its journals. BTC is selected automatically. --fiat defaults to the reporting currency selected by setup and selects the registered fiat asset by code. That asset must use currency units, precision 2 and native-fiat valuation; register it with asset add first. This read never creates a book or asset.
 
@@ -162,6 +172,8 @@ Human output shows quantities in satoshis, cost basis, market value, unrealized 
 
 --output FILE writes CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.holdings-csv.v1. CSV has one lot record per remaining lot and one total record per network (record_type), each repeating network, fiat, cutoff_utc, status, coverage, selection_policy, market_rate_status and market_price. Amounts are exact decimals; a blank field means unavailable or not applicable (unknown cost basis, unpriced value, unknown gain), never zero. Losses are negative.
 
+--by connection adds the custody each connection holds at the cutoff (in transit excluded): connections in JSON, Connection custody lines in human output and connection records (record_type connection, with connection_id and quantity_sats) in CSV. Per-channel and per-account positions are in report balance-sheet --by instrument.
+
 Exit 0 means the report was produced, including incomplete history, unknown basis or unpriced holdings. Exit 1 means invalid input, missing or incompatible catalogue data, missing/stale journals, report limits or a storage failure. Exit 2 means invalid command arguments."#)]
 pub(crate) struct HoldingsArgs {
     #[command(flatten)]
@@ -172,16 +184,27 @@ pub(crate) struct HoldingsArgs {
     #[doc = "Inclusive RFC 3339 cutoff; defaults to the current UTC time."]
     #[arg(long, value_name = "RFC3339")]
     pub as_of: Option<String>,
+    #[doc = "Show the custody each connection holds at the cutoff."]
+    #[arg(long, value_enum, value_name = "DIMENSION")]
+    pub by: Option<HoldingsBy>,
     #[doc = "Write CSV to FILE, or - for stdout with the receipt on stderr."]
     #[arg(long, value_name = "FILE")]
     pub output: Option<PathBuf>,
+}
+
+#[doc = r" Breakdown of remaining holdings custody."]
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum HoldingsBy {
+    #[doc = r" The custody each connection holds."]
+    Connection,
 }
 
 #[derive(Args)]
 #[command(after_help = r#"Examples:
   clams-cli report balance-sheet
   clams-cli report balance-sheet --as-of 2026-11-07T00:00:00Z --json
-  clams-cli report balance-sheet --connection-breakdown
+  clams-cli report balance-sheet --by connection
+  clams-cli report balance-sheet --by instrument --json
   clams-cli report balance-sheet --connection "My node" --asset ASSET_UUID --json
   clams-cli report balance-sheet --output balance-sheet.csv
   clams-cli report balance-sheet --output - --json
@@ -192,11 +215,11 @@ Assumes a zero opening balance before the recorded history. Missing source cover
 
 --account (UUID or exact label, with its descendants), --connection and --asset restrict which postings count toward every row and total; omitted filters keep all postings. Restricted totals describe only the selected postings, so they need not balance.
 
-Reports native asset units from the saved catalogue, separately for each network. It does not convert balances into a reporting currency. --connection-breakdown adds each connection's direct contribution beneath its account and asset. Direct, subtree and connection amounts are overlapping views; do not add them together.
+Reports native asset units from the saved catalogue, separately for each network. It does not convert balances into a reporting currency. --by connection adds each connection's direct contribution beneath its account and asset; --by instrument splits it further into each wallet, node wallet, channel (by funding outpoint), managed account or unattributed position. Direct, subtree and breakdown amounts are overlapping views; do not add them together.
 
 Results go to stdout; errors go to stderr. JSON uses schema clams.balance-sheet.v1 with selection, networks, provenance and issues. Each network includes as_of, status, coverage, origin, accounts and totals. --plain prints the same fields as key/value lines.
 
---output FILE writes CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.balance-sheet-csv.v1. CSV record_type is account or total. Account records carry view direct, subtree or connection (with --connection-breakdown); total records carry view assets, liabilities, equity, unclosed_earnings or residual. Amounts are exact native decimals. A blank opening means unknown, a blank side means a zero net, and absent direct rows stay absent.
+--output FILE writes CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.balance-sheet-csv.v1. CSV record_type is account or total. Account records carry view direct, subtree, connection (with --by connection) or instrument (with --by instrument, filling instrument_kind, instrument_id and instrument_label); total records carry view assets, liabilities, equity, unclosed_earnings or residual. Amounts are exact native decimals. A blank opening means unknown, a blank side means a zero net, and absent direct rows stay absent.
 
 Exit 0 means a report was produced, including incomplete or unknown status; inspect status and coverage. Exit 1 means invalid input, a missing book or an unavailable/stale generation. Exit 2 means invalid command arguments."#)]
 pub(crate) struct BalanceSheetArgs {
@@ -205,9 +228,9 @@ pub(crate) struct BalanceSheetArgs {
     #[doc = r" Inclusive RFC 3339 report cutoff; defaults to the current UTC time."]
     #[arg(long, value_name = "RFC3339")]
     pub as_of: Option<String>,
-    #[doc = r" Show each connection's direct contribution to each account and asset balance."]
-    #[arg(long)]
-    pub connection_breakdown: bool,
+    #[doc = r" Show each connection's or instrument's direct contribution to each account and asset balance."]
+    #[arg(long, value_enum, value_name = "DIMENSION")]
+    pub by: Option<BalanceBy>,
     #[doc = "Write CSV to FILE, or - for stdout with the receipt on stderr."]
     #[arg(long, value_name = "FILE")]
     pub output: Option<PathBuf>,

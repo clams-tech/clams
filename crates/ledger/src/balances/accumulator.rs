@@ -96,7 +96,7 @@ impl Accumulator {
                 key: BalanceKey::new(
                     posting.account_id(),
                     posting.asset_id(),
-                    posting.connection_id(),
+                    posting.instrument(),
                 ),
                 side: posting.side(),
                 amount: posting.amount(),
