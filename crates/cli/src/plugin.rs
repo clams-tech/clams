@@ -1,15 +1,19 @@
-#![doc = "Installs, lists and removes the connector plugins in `$HOME/.clams/plugins`, shared by every book on this machine."]
+#![doc = "Installs, updates, lists and removes the connector plugins in `$HOME/.clams/plugins`, shared by every book on this machine."]
+
+mod install;
+mod update;
 
 use std::path::{Path, PathBuf};
 
 use clams_engine::plugins::{
-    InstalledPlugin, Manifest, PluginPackage, installed_plugins, remove_plugin,
+    InstalledPlugin, Manifest, PluginSource, PublisherKey, Signer, admit, installed_plugins,
+    remove_plugin,
 };
 use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_journal::plugin::PluginId;
 use serde_json::{Value, json};
 
-use crate::args::plugin::{InstallArgs, PluginCommand, RemoveArgs};
+use crate::args::plugin::{PluginCommand, RemoveArgs};
 use crate::presentation::confirm_removal;
 use crate::storage::{CliResult, Output, output, record_output};
 use crate::write_status::WriteStatus;
@@ -17,7 +21,8 @@ use crate::write_status::WriteStatus;
 pub(crate) fn run(command: PluginCommand) -> CliResult<Output> {
     let directory = crate::args::plugins_dir();
     match command {
-        PluginCommand::Install(args) => install(&args, &directory),
+        PluginCommand::Install(args) => install::run(&args, &directory),
+        PluginCommand::Update(args) => update::run(&args, &directory),
         PluginCommand::List => list(&directory),
         PluginCommand::Remove(args) => remove(&args, &directory),
     }
@@ -27,46 +32,51 @@ fn origins(manifest: &Manifest) -> Vec<String> {
     manifest.origins().iter().map(ToString::to_string).collect()
 }
 
-fn describe(manifest: &Manifest) -> Value {
+#[doc = "What a plugin may contact, as one clause: `which may contact A, B`."]
+fn access(manifest: &Manifest) -> String {
+    format!("which may contact {}", origins(manifest).join(", "))
+}
+
+fn describe(
+    manifest: &Manifest,
+    source: Option<&PluginSource>,
+    publisher: Option<&PublisherKey>,
+) -> Value {
     json!({
         "plugin": manifest.id().as_str(),
         "version": manifest.version().to_string(),
         "origins": origins(manifest),
+        "source": source.map(ToString::to_string),
+        "publisher": publisher.map(PublisherKey::as_str),
     })
 }
 
-fn install(args: &InstallArgs, directory: &Path) -> CliResult<Output> {
-    let manifest_path = args
-        .manifest
-        .clone()
-        .unwrap_or_else(|| args.file.with_extension("toml"));
-    let package = PluginPackage::read(&args.file, &manifest_path)?;
-    let manifest = package.manifest();
-    let origins = origins(manifest);
-    let access = if origins.is_empty() {
-        "which may contact no host".to_owned()
+#[doc = "Whether `source` is in the Clams plugin registry."]
+pub(crate) fn in_clams_registry(source: Option<&PluginSource>) -> bool {
+    let registry = crate::args::plugin::clams_registry();
+    source.is_some_and(|source| source.to_string().starts_with(&registry))
+}
+
+#[doc = "Admits `signer` for `plugin` from `source`: the Clams plugin registry demands its own key, and"]
+#[doc = "a plugin already installed with a publisher accepts only that publisher."]
+fn admit_signer(
+    plugin: &PluginId,
+    signer: &Signer,
+    source: Option<&PluginSource>,
+    installed: Option<&InstalledPlugin>,
+) -> CliResult<()> {
+    let required = if in_clams_registry(source) {
+        Some(crate::args::plugin::clams_registry_key()?)
     } else {
-        format!("which may contact {}", origins.join(", "))
+        None
     };
-    let subject = format!("plugin {} {}", manifest.id(), manifest.version());
-    confirm_removal(args.confirm, &format!("installing {subject}, {access}"))?;
-    let (status, message) = if args.confirm.dry_run {
-        (
-            WriteStatus::DryRun { would_change: true },
-            format!("Would install {subject}, {access}"),
-        )
-    } else {
-        package.install(directory)?;
-        (
-            WriteStatus::Applied,
-            format!("Installed {subject}, {access}"),
-        )
-    };
-    let mut value = describe(manifest);
-    if let Some(object) = value.as_object_mut() {
-        object.insert("schema".to_owned(), json!("clams.plugin-install.v1"));
-    }
-    record_output(message, status.with(value))
+    admit(
+        plugin,
+        signer,
+        installed.and_then(InstalledPlugin::publisher),
+        required.as_ref(),
+    )?;
+    Ok(())
 }
 
 fn list(directory: &Path) -> CliResult<Output> {
@@ -79,19 +89,28 @@ fn list(directory: &Path) -> CliResult<Output> {
                 manifest.id().to_string(),
                 manifest.version().to_string(),
                 origins(manifest).join(" "),
+                plugin
+                    .source()
+                    .map_or_else(|| "local file".to_owned(), ToString::to_string),
+                plugin
+                    .publisher()
+                    .map_or_else(|| "unsigned".to_owned(), ToString::to_string),
             ]
         })
         .collect::<Vec<_>>();
     let message = if rows.is_empty() && !crate::presentation::plain() {
-        "No plugins are installed; install one with clams-cli plugin install FILE".to_owned()
+        "No plugins are installed; install one with clams-cli plugin install PLUGIN".to_owned()
     } else {
-        crate::table::render(&["PLUGIN", "VERSION", "ORIGINS"], &rows)
+        crate::table::render(
+            &["PLUGIN", "VERSION", "ORIGINS", "SOURCE", "PUBLISHER"],
+            &rows,
+        )
     };
     output(
         message,
         json!({
             "schema": "clams.plugin-list.v1",
-            "plugins": plugins.iter().map(InstalledPlugin::manifest).map(describe).collect::<Vec<_>>(),
+            "plugins": plugins.iter().map(|plugin| describe(plugin.manifest(), plugin.source(), plugin.publisher())).collect::<Vec<_>>(),
         }),
     )
 }

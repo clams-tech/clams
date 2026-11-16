@@ -45,7 +45,8 @@ impl Plugin {
         })
     }
 
-    #[doc = r" Asks the plugin whether the authorization started with `poll_state` is answered."]
+    #[doc = r" Asks the plugin whether the authorization started with `poll_state` is answered. A failure"]
+    #[doc = r" or denial reason has `poll_state` redacted, since it may be a bearer token."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r""]
@@ -59,13 +60,13 @@ impl Plugin {
             self.call(store, instance, &self.exports.poll_authorization, params)
         })?;
         Ok(
-            match status.map_err(|message| self.failed(&message, &[]))? {
+            match status.map_err(|message| self.failed(&message, &poll_state.0))? {
                 wit::AuthorizationStatus::Pending => AuthorizationStatus::Pending,
                 wit::AuthorizationStatus::Authorized(bytes) => {
                     AuthorizationStatus::Authorized(Credential::new(bytes))
                 }
                 wit::AuthorizationStatus::Denied(reason) => {
-                    AuthorizationStatus::Denied(plugin_text(&reason, &[]))
+                    AuthorizationStatus::Denied(plugin_text(&reason, &poll_state.0))
                 }
             },
         )

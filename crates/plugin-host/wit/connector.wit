@@ -1,42 +1,427 @@
+/// Clams connector plugins: WebAssembly components that sync one provider's
+/// deposit and credit accounts, such as bank and card accounts, into a Clams
+/// book.
+///
+/// Lifecycle, all driven by the host:
+///
+/// 1. Install. The user installs the component with its manifest beside it.
+///    The manifest is TOML of at most 16 KiB with exactly the keys `id`
+///    (1 to 64 bytes of lowercase ASCII letters, digits and `-`, starting with
+///    a letter), `version` (`MAJOR.MINOR.PATCH`), `world`
+///    (`clams:connector/connector-plugin@1.0.0`) and `origins` (1 to 16
+///    distinct bare `https://host[:port]` origins with no path, query or
+///    user), and optionally `publisher`, the publisher's minisign public key.
+///    The user approves the origins at install; they are the only places the
+///    plugin can reach. A manifest that names a publisher must come with
+///    minisign signatures of the component and the manifest, `NAME.wasm.minisig`
+///    and `NAME.toml.minisig`, both with the trusted comment
+///    `clams-plugin <id> <version>`; the host refuses the install otherwise, and
+///    every later update must be signed by the same publisher.
+/// 2. Authorize. `begin-authorization` returns a page the user opens and
+///    signs in on; the host polls `poll-authorization`
+///    until it answers and saves the issued credential privately.
+/// 3. Sync. Each sync first re-maps, through `remap`, every stored record
+///    whose mapping version differs from `mapping-version`, then calls
+///    `sync-page` repeatedly, committing each page in one transaction, until
+///    a page reports `done`.
+/// 4. Revoke. `revoke` is called when the user deauthorizes or deletes the
+///    connection.
+///
+/// Build the component for `wasm32-unknown-unknown`, for example with
+/// `wit-bindgen` and `wasm-tools component new`. A `wasm32-wasip2` std build
+/// imports WASI interfaces, and the host refuses to load a component that
+/// imports anything other than `clams:connector/http@1.0.0`. The component
+/// file is at most 64 MiB.
+///
+/// Every call runs in a fresh instance in a fresh store, so no state survives
+/// between calls: carry what you need in the cursor, the poll state or the
+/// credential. A call may run at most 300 seconds of wall time, including its
+/// HTTP requests, and may grow to at most 256 MiB of linear memory and 100000
+/// table elements in total. Breaking a bound, trapping or fetching an
+/// unapproved origin stops the call, and nothing it returned is kept.
+///
+/// An `err` string a function returns is shown to the user as the plugin's
+/// failure, with every character that is not printable ASCII replaced by `?`
+/// and cut to 512 characters. Never put secrets in it: the host removes exact
+/// copies of the credential (from `sync-page` and `revoke`) and of the account
+/// key (from `begin-authorization`), and nothing else.
 package clams:connector@1.0.0;
 
+/// The plugin's only import: HTTPS requests to the origins its manifest
+/// approved.
 interface http {
-  record request { method: string, url: string, headers: list<tuple<string, string>>, body: list<u8> }
-  record response { status: u16, headers: list<tuple<string, string>>, body: list<u8> }
+  /// One HTTP request.
+  record request {
+    /// The HTTP method, such as `GET` or `POST`. An invalid method fails the
+    /// request with an error string.
+    method: string,
+    /// The absolute URL. It must be `https` on an approved origin: scheme,
+    /// host and port all match. A URL that is not, stops the whole call, not
+    /// just this request. Text that does not parse as a URL fails the request
+    /// with an error string.
+    url: string,
+    /// Request headers as `(name, value)` pairs, sent in order; a repeated
+    /// name is sent repeatedly. The host adds no credentials. An invalid
+    /// header name or value fails the request with an error string.
+    headers: list<tuple<string, string>>,
+    /// The request body bytes, sent as given; empty for none.
+    body: list<u8>,
+  }
+
+  /// One HTTP response, returned for every status.
+  record response {
+    /// The HTTP status code. Non-2xx statuses are returned, not errors.
+    /// Redirects are never followed: a 3xx arrives here, and fetching its
+    /// `location` is checked like any other URL.
+    status: u16,
+    /// Response headers as `(lowercase name, value)` pairs. A header value
+    /// that is not visible ASCII fails the request instead.
+    headers: list<tuple<string, string>>,
+    /// The response body bytes exactly as received, at most 16 MiB. The host
+    /// never decompresses them, so do not ask for an encoding you cannot
+    /// decode.
+    body: list<u8>,
+  }
+
+  /// Sends `req` and returns its response.
+  ///
+  /// Each request has a 60 second deadline, cut short by the call's remaining
+  /// wall time, and its body is bounded at 16 MiB. The host never retries and
+  /// never follows redirects. Network, DNS, TLS, timeout and response-size
+  /// failures, and an invalid method, URL or header, return `err` with text
+  /// describing the failure, and the call continues. A URL that is not
+  /// `https` on an approved origin stops the call instead.
   fetch: func(req: request) -> result<response, string>;
 }
 
+/// The plugin's export: authorization, paged sync, and re-mapping of stored
+/// provider records into balanced managed-balance activities.
+///
+/// The plugin receives only what each function's parameters carry and never
+/// sees the user's book. The output of `sync-page` and of one sync's `remap`
+/// calls is validated as a whole: one invalid record, account or leg rejects
+/// all of it, and nothing of it is stored.
 interface connector {
-  enum mode { full, incremental }
-  variant account-kind { deposit, credit }
-  variant effect { increase, decrease }
-  variant side { debit, credit }
-  record managed-account { provider-key: string, kind: account-kind, label: option<string> }
-  record account-target { provider-key: string, kind: account-kind }
-  record unclassified-target { source-kind: option<string>, increases-on: side }
+  /// Which pass a `sync-page` call belongs to.
+  enum mode {
+    /// Fetch the provider's whole history. The first page of a full pass gets
+    /// no cursor; each later page gets the cursor the previous page returned.
+    /// When the pass's `done` page commits, every stored record of the
+    /// connection the pass did not return is removed with its activity, and
+    /// that page's cursor is stored. Until then the previously stored cursor
+    /// stays, so a pass stopped early by a time limit, Ctrl-C or a failure
+    /// removes nothing, and the next sync resumes incrementally from the old
+    /// cursor.
+    full,
+    /// Resume from the cursor. Each page's cursor is stored in the same
+    /// commit as its records. The very first sync of a connection is
+    /// incremental with no cursor unless the user asks for a full one; return
+    /// `full-resync-required` or start from the beginning.
+    incremental,
+  }
+
+  /// What a provider account is to its owner.
+  variant account-kind {
+    /// An asset account, such as a checking or savings account. Its balance
+    /// increases on the debit side.
+    deposit,
+    /// A liability account, such as a credit card. Its balance increases on
+    /// the credit side.
+    credit,
+  }
+
+  /// Whether a leg increases or decreases the balance of its target.
+  ///
+  /// A leg's accounting side is the side its target increases on for
+  /// `increase`, and the opposite side for `decrease`. A `deposit` managed
+  /// account, `expense`, `fee` and `transfer-clearing` increase on the debit
+  /// side; a `credit` managed account and `income` on the credit side;
+  /// `unclassified` on its `increases-on`.
+  variant effect {
+    /// The target's balance grows.
+    increase,
+    /// The target's balance shrinks.
+    decrease,
+  }
+
+  /// An accounting side.
+  variant side {
+    /// The debit side.
+    debit,
+    /// The credit side.
+    credit,
+  }
+
+  /// A deposit or credit account of the connection as the provider reports
+  /// it.
+  ///
+  /// Each is upserted as one of the connection's accounts, keyed by
+  /// `provider-key` and `kind`. Reported accounts are kept across syncs and
+  /// are never removed, not even by a full pass.
+  record managed-account {
+    /// The provider's account identifier, 1 to 48 bytes. Use printable ASCII
+    /// without spaces, because a `managed-account` leg naming it must.
+    provider-key: string,
+    /// Whether it is a deposit or a credit account. A key reported as both
+    /// kinds raises an account issue, for the user to resolve, on every
+    /// activity that names it, and those activities are not journaled.
+    kind: account-kind,
+    /// The provider's display name, at most 256 bytes. The latest answer
+    /// overwrites the stored label; `none` clears it.
+    label: option<string>,
+  }
+
+  /// A leg target that is one of the connection's accounts.
+  record account-target {
+    /// The account's provider key: 1 to 48 printable ASCII bytes without
+    /// spaces. It must match an account this connection reported in
+    /// `page-output.accounts`, on any page of any sync, with the same `kind`.
+    /// Otherwise the activity is stored but not journaled, and the user sees
+    /// an unknown-account issue.
+    provider-key: string,
+    /// The account's kind, which decides the side its balance increases on.
+    kind: account-kind,
+  }
+
+  /// A leg the plugin cannot classify. It posts against an unknown
+  /// counterparty and raises an issue the user must resolve.
+  record unclassified-target {
+    /// The provider's own kind for the leg, when it reports one, shown to the
+    /// user: 1 to 256 printable ASCII bytes without spaces.
+    source-kind: option<string>,
+    /// The side on which this leg increases, so the activity can balance.
+    /// `credit` reads as money received from the counterparty, `debit` as
+    /// money sent to it.
+    increases-on: side,
+  }
+
+  /// What one leg moves.
+  ///
+  /// A category, when present, is 1 to 64 bytes of lowercase ASCII letters,
+  /// digits, `_`, `-` or `.`. Categories are the source's labels; the user's
+  /// rules, not the category, choose ledger accounts. The income category
+  /// `interest` marks an interest payout.
   variant target {
+    /// One of the connection's accounts. Every activity needs at least one
+    /// such leg. The activity's other legs post on the account of its first
+    /// managed-account leg in leg-id order.
     managed-account(account-target),
+    /// Income, with the source's category when it has one.
     income(option<string>),
+    /// An expense, with the source's category when it has one.
     expense(option<string>),
+    /// A fee the provider charged (`increase`) or rebated (`decrease`), with
+    /// the source's category when it has one.
     fee(option<string>),
+    /// One side of a transfer, carrying a link key of 1 to 128 printable
+    /// ASCII bytes without spaces, such as the provider's transfer
+    /// identifier. An activity has at most one such leg. Two activities in
+    /// the book, from this or any other connection, pair into one transfer
+    /// when their clearing legs share the link key, asset and amount and have
+    /// opposite effects. With no partner, more than two, or two that move the
+    /// same way, each activity posts alone and the user sees a transfer
+    /// issue.
     transfer-clearing(string),
+    /// A leg the plugin cannot classify.
     unclassified(unclassified-target),
   }
-  record leg { id: string, target: target, effect: effect, amount: string, instrument-ref: option<string> }
-  record activity { occurred-at: s64, asset: string, description: option<string>, legs: list<leg> }
-  variant outcome { activity(activity), archive-only, delete }
-  record item { provider-id: string, %record: list<u8>, outcome: outcome }
-  record page-input { credential: list<u8>, cursor: option<list<u8>>, mode: mode, now-millis: s64 }
-  record page-output { accounts: list<managed-account>, items: list<item>,
-                       cursor: list<u8>, done: bool, full-resync-required: bool }
+
+  /// One component of an activity.
+  record leg {
+    /// The leg's identity, unique within its activity: 1 to 128 printable
+    /// ASCII bytes without spaces. Keep it stable for the same provider
+    /// record across syncs.
+    id: string,
+    /// What the leg moves.
+    target: target,
+    /// Whether the target's balance increases or decreases.
+    effect: effect,
+    /// The positive amount in the activity's asset as plain decimal text:
+    /// digits with at most one `.`, an optional leading `+`, and no `-`,
+    /// whitespace, separators or exponent. It may have fewer fractional
+    /// digits than the asset's catalogue precision (`5` and `5.0` mean `5.00`
+    /// at precision 2); any digits beyond the precision must be zeros, since
+    /// nothing is rounded. Zero is rejected: direction comes from `effect`,
+    /// never from a sign.
+    amount: string,
+    /// The card or other instrument the provider names for the leg, kept only
+    /// as evidence: 1 to 256 printable ASCII bytes without spaces.
+    instrument-ref: option<string>,
+  }
+
+  /// One balanced, single-asset provider event.
+  record activity {
+    /// When the event happened, in Unix seconds (UTC), not milliseconds.
+    occurred-at: s64,
+    /// The asset's code in the book's catalogue, matched exactly, such as
+    /// `USD`. A code the catalogue lacks rejects the page.
+    asset: string,
+    /// The provider's description, kept as evidence; at most 4096 bytes.
+    description: option<string>,
+    /// 2 to 256 legs with distinct ids, at least one `managed-account` leg
+    /// and at most one `transfer-clearing` leg. The legs must balance: the
+    /// amounts of the debit-side legs sum exactly to those of the credit-side
+    /// legs (see `effect`). For example, a 10.00 card purchase from a deposit
+    /// account is a `managed-account` deposit leg that decreases by 10.00 and
+    /// an `expense` leg that increases by 10.00.
+    legs: list<leg>,
+  }
+
+  /// What a provider record means for the book.
+  ///
+  /// The record itself is stored in every case. `archive-only` and `delete`
+  /// are stored alike: the record is kept and any activity stored for it
+  /// earlier is removed. Only the end of a full pass removes records.
+  variant outcome {
+    /// The record's activity, replacing any activity stored for it earlier.
+    activity(activity),
+    /// The record has no activity, for now or at all, such as a pending
+    /// transaction.
+    archive-only,
+    /// The provider cancelled, reversed or deleted the event.
+    delete,
+  }
+
+  /// One provider record and what it maps to.
+  record item {
+    /// The provider's identifier for the record, unique within the
+    /// connection and within one page: 1 to 256 bytes. When the outcome is
+    /// an activity it must be printable ASCII without spaces, as it becomes
+    /// the activity's identity. A record with a stored id overwrites the
+    /// stored one.
+    provider-id: string,
+    /// The provider's record bytes, at most 256 KiB. Stored as given and
+    /// passed back to `remap`; the host never reads them.
+    %record: list<u8>,
+    /// What the record maps to under the current mapping version.
+    outcome: outcome,
+  }
+
+  /// Everything one `sync-page` call receives, and nothing else.
+  record page-input {
+    /// The credential `poll-authorization` issued, as saved: printable ASCII
+    /// with surrounding whitespace trimmed.
+    credential: list<u8>,
+    /// The cursor this plugin returned last, exactly as returned, possibly
+    /// empty. `none` on the first page of a full pass, and on an incremental
+    /// sync before any page of the connection has committed. Later pages of
+    /// a full pass get the previous page's cursor; an incremental page gets
+    /// the stored one.
+    cursor: option<list<u8>>,
+    /// Full when the user asked for a full resync or this plugin returned
+    /// `full-resync-required`; otherwise incremental.
+    mode: mode,
+    /// The current time in Unix milliseconds; the plugin has no clock of its
+    /// own.
+    now-millis: s64,
+  }
+
+  /// One page of sync, committed in one transaction with its cursor.
+  record page-output {
+    /// Accounts to upsert, at most 1000, none repeated with the same key and
+    /// kind. Report every account a `managed-account` leg names, on this page
+    /// or an earlier one.
+    accounts: list<managed-account>,
+    /// Records to store, at most 10000, each `provider-id` at most once.
+    items: list<item>,
+    /// The cursor after this page, at most 65536 bytes, opaque to the host.
+    /// It is passed to the next page, and stored with this page outside a
+    /// full pass or on a full pass's last page.
+    cursor: list<u8>,
+    /// This sync has no further page. Until a page sets it, the host calls
+    /// `sync-page` again with this page's cursor, unless the user's time
+    /// limit or Ctrl-C stops the sync between pages. The next sync resumes
+    /// from the stored cursor.
+    done: bool,
+    /// The cursor is unusable and the connection must resync in full. The
+    /// host discards this page, which must still be valid (return it empty),
+    /// and restarts as a full pass with no cursor. Returning it during a full
+    /// pass fails the sync with a resync-loop error.
+    full-resync-required: bool,
+  }
+
+  /// Returns the page of the provider's history after `input.cursor`.
+  ///
+  /// The host calls `mapping-version` in the same instance first and stamps
+  /// every returned record with it. An `err` fails the sync; pages already
+  /// committed stay committed.
   sync-page: func(input: page-input) -> result<page-output, string>;
+
+  /// Maps one stored record again under the plugin's current mapping, from
+  /// the stored bytes alone: it receives no credential and must not refetch.
+  ///
+  /// At the start of every sync, before any `sync-page`, the host calls
+  /// `remap` for every stored record of the connection whose mapping version
+  /// differs from `mapping-version` (higher or lower), with the
+  /// `provider-id` and `record` the plugin returned. The outcomes are
+  /// validated like `item.outcome` and committed together, each record then
+  /// stamped with the current version. Any `err` or invalid outcome writes
+  /// nothing and fails the sync before paging.
   remap: func(provider-id: string, %record: list<u8>) -> result<outcome, string>;
+
+  /// The version of the mapping from provider records to outcomes. Return a
+  /// constant, and change it whenever the outcome of an already stored
+  /// record changes, so the next sync re-maps stored records through `remap`.
   mapping-version: func() -> u32;
-  record authorization-start { url: string, poll-state: list<u8> }
-  variant authorization-status { pending, authorized(list<u8>), denied(string) }
+
+  /// A started authorization.
+  record authorization-start {
+    /// The page where the user approves the connection: an `https` URL on an
+    /// approved origin, at most 2048 bytes; anything else rejects the start.
+    /// The host prints it and opens it in the user's browser.
+    url: string,
+    /// Opaque state passed back unchanged to every `poll-authorization`, at
+    /// most 64 KiB. The host keeps it in memory only.
+    poll-state: list<u8>,
+  }
+
+  /// Where an authorization stands.
+  variant authorization-status {
+    /// The user has not answered; the host polls again in 2 seconds.
+    pending,
+    /// The user approved. The payload is the connection's credential: after
+    /// the host trims surrounding whitespace, 1 to 16 KiB of printable ASCII,
+    /// or saving fails. The host saves it as the connection's private
+    /// credential and passes it to every `sync-page` and to `revoke`.
+    authorized(list<u8>),
+    /// The user denied or the authorization failed. The reason is shown to
+    /// the user as printable ASCII of at most 512 characters, and is not
+    /// redacted. Nothing is saved.
+    denied(string),
+  }
+
+  /// Starts authorizing a connection.
+  ///
+  /// `account-key` is empty unless the plugin was installed from the Clams
+  /// plugin registry. Only those plugins receive the user's Clams account key:
+  /// 1 to 4096 bytes of printable ASCII, surrounding whitespace trimmed. Any
+  /// other plugin must sign the user in on its own authorization page. Only
+  /// this call receives the key, and the host never stores it. An `err` fails
+  /// the authorization.
   begin-authorization: func(account-key: list<u8>) -> result<authorization-start, string>;
+
+  /// Asks whether the authorization `poll-state` belongs to is answered.
+  ///
+  /// The host calls it at once, then every 2 seconds, until it returns
+  /// `authorized` or `denied` or the user's wait (1 to 600 seconds, 600 by
+  /// default) runs out, which saves nothing. An `err` fails the authorization
+  /// at once and is not redacted, so return it only for a permanent failure,
+  /// such as an expired authorization, another 4xx or a malformed answer.
+  /// Report a transient failure, such as a failed request or a 5xx from your
+  /// server, as `pending`: the host polls again until the wait runs out.
   poll-authorization: func(poll-state: list<u8>) -> result<authorization-status, string>;
+
+  /// Revokes `credential` at the server that issued it.
+  ///
+  /// Called when the user deauthorizes the connection and before the user
+  /// deletes it. On deauthorize, an `err` keeps the credential saved and
+  /// fails the command; on delete, an `err` is reported and the connection
+  /// is deleted anyway.
   revoke: func(credential: list<u8>) -> result<_, string>;
 }
 
-world connector-plugin { import http; export connector; }
+/// A connector plugin: imports only `http` and exports `connector`.
+world connector-plugin {
+  import http;
+  export connector;
+}

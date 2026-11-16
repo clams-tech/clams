@@ -1,0 +1,4 @@
+id = "example-bank"
+version = "1.0.0"
+world = "clams:connector/connector-plugin@1.0.0"
+origins = ["https://bank.example"]

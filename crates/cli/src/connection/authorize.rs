@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use clams_engine::connections::{
     MAX_ACCOUNT_KEY_BYTES, PendingAuthorization, PluginAuthorizationError, Revocation,
 };
-use clams_engine::plugins::InstalledPlugins;
+use clams_engine::plugins::{InstalledPlugins, installed_plugins};
 use clams_engine::{LocalEngine, LocalEngineFactory};
+use clams_journal::plugin::PluginId;
 use serde_json::json;
 
 use crate::args::connection::authorize::{AuthorizeArgs, DeauthorizeArgs};
@@ -18,6 +19,58 @@ use crate::{failure::context, presentation};
 
 #[doc = r" Room for surrounding whitespace, such as a trailing newline, beyond the key's own bound."]
 const WHITESPACE_BYTES: usize = 64;
+
+#[doc = r" Where an installed plugin came from."]
+enum Installed {
+    #[doc = r" Not installed; authorizing reports that."]
+    Missing,
+    #[doc = r" From a local file."]
+    File,
+    #[doc = r" From this URL, signed by the Clams plugin registry's key or not."]
+    Url(String, bool),
+}
+
+fn installed_source(plugin: &PluginId) -> CliResult<Installed> {
+    let found = installed_plugins(&crate::args::plugins_dir())?
+        .into_iter()
+        .find(|installed| installed.manifest().id() == plugin);
+    Ok(match found {
+        None => Installed::Missing,
+        Some(installed) => match installed.source() {
+            None => Installed::File,
+            Some(source) => {
+                let key = crate::args::plugin::clams_registry_key()?;
+                let signed = crate::plugin::in_clams_registry(Some(source))
+                    && installed.publisher() == Some(&key);
+                Installed::Url(source.to_string(), signed)
+            }
+        },
+    })
+}
+
+#[doc = r" Reads the account key when `plugin` came from the Clams plugin registry, the only plugins that"]
+#[doc = r" receive it; refuses a key offered to any other plugin and a missing key for a registry plugin."]
+fn account_key(args: &AuthorizeArgs, plugin: &PluginId) -> CliResult<Option<Vec<u8>>> {
+    let offered = args.key_file.is_some() || args.key_stdin;
+    let registry = crate::args::plugin::clams_registry();
+    let (source, trusted) = match installed_source(plugin)? {
+        Installed::Missing => return Ok(None),
+        Installed::File => ("a local file".to_owned(), false),
+        Installed::Url(url, signed) => (url, signed),
+    };
+    match (trusted, offered) {
+        (true, true) => read_key(args).map(Some),
+        (true, false) => Err(format!(
+            "plugin {plugin} from the Clams plugin registry needs your Clams account key; pass --key-file or --key-stdin"
+        )
+        .into()),
+        (false, true) => Err(format!(
+            "plugin {plugin} was installed from {source}, not signed by the Clams plugin registry {registry}, so it never receives your Clams account key; run connection authorize without --key-file or --key-stdin"
+        )
+        .into()),
+        (false, false) => Ok(None),
+    }
+}
 
 fn read_key(args: &AuthorizeArgs) -> CliResult<Vec<u8>> {
     let maximum = MAX_ACCOUNT_KEY_BYTES.saturating_add(WHITESPACE_BYTES);
@@ -37,15 +90,16 @@ fn read_key(args: &AuthorizeArgs) -> CliResult<Vec<u8>> {
     Ok(bytes)
 }
 
-#[doc = r" The platform command that opens `url` in the default browser."]
+#[doc = r" The platform command that opens `url` in the default browser. None of them runs a shell, so"]
+#[doc = r" characters such as `&` in a plugin-chosen URL are never interpreted as commands."]
 fn opener(url: &str) -> Command {
     if cfg!(target_os = "macos") {
         let mut command = Command::new("open");
         command.arg(url);
         command
     } else if cfg!(windows) {
-        let mut command = Command::new("cmd");
-        command.args(["/C", "start", "", url]);
+        let mut command = Command::new("rundll32");
+        command.args(["url.dll,FileProtocolHandler", url]);
         command
     } else {
         let mut command = Command::new("xdg-open");
@@ -110,12 +164,15 @@ fn unanswered(connection: &str, error: PluginAuthorizationError) -> CliResult<Ou
 }
 
 pub(super) fn authorize(args: &AuthorizeArgs) -> CliResult<Output> {
-    let key = read_key(args)?;
     let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
     let id = super::selector::resolve_connection(&engine, &args.connection)?;
+    let plugin = engine.connection_plugin_id(id).map_err(context(format!(
+        "could not start authorizing connection {id}"
+    )))?;
+    let key = account_key(args, &plugin)?;
     let mut plugins = InstalledPlugins::new(crate::args::plugins_dir());
     let pending = engine
-        .begin_plugin_authorization(id, &key, &mut plugins)
+        .begin_plugin_authorization(id, key.as_deref(), &mut plugins)
         .map_err(context(format!(
             "could not start authorizing connection {id}"
         )))?;

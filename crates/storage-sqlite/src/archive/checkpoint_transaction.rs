@@ -23,6 +23,7 @@ pub(crate) struct CheckpointTransaction<'conn> {
     operation: &'static str,
     connection_id: ConnectionId,
     work_items: usize,
+    progress_rows: usize,
 }
 
 impl<'conn> CheckpointTransaction<'conn> {
@@ -53,6 +54,7 @@ impl<'conn> CheckpointTransaction<'conn> {
             operation,
             connection_id,
             work_items: 0,
+            progress_rows: 0,
         })
     }
 
@@ -66,8 +68,15 @@ impl<'conn> CheckpointTransaction<'conn> {
         self.work_items = self.work_items.saturating_add(rows);
     }
 
+    #[doc = "Counts rows that only record sync progress, such as a cursor whose position or read time moved."]
+    #[doc = "They are committed but change no accounting data, so alone they advance no revision."]
+    pub(crate) const fn record_progress_rows(&mut self, rows: usize) {
+        self.progress_rows = self.progress_rows.saturating_add(rows);
+    }
+
     #[doc = "Advances the connection and root revisions once and commits, returning the new revision."]
-    #[doc = "When no row changed, rolls back and returns the unchanged root revision."]
+    #[doc = "When only progress rows changed, commits them and returns the unchanged root revision; when"]
+    #[doc = "no row changed, rolls back and returns the unchanged root revision."]
     #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Fails when a revision cannot advance or SQLite refuses the commit; nothing is written."]
@@ -81,9 +90,14 @@ impl<'conn> CheckpointTransaction<'conn> {
                     |row| row.get(0),
                 )
                 .map_err(|error| map_sql_error("reading root revision", error))?;
-            self.transaction
-                .rollback()
-                .map_err(|error| map_sql_error(self.operation, error))?;
+            if self.progress_rows == 0 {
+                self.transaction
+                    .rollback()
+                    .map_err(|error| map_sql_error(self.operation, error))?;
+            } else {
+                commit_traced(self.transaction, self.progress_rows)
+                    .map_err(|error| map_sql_error(self.operation, error))?;
+            }
             return Ok(Revision(current));
         }
         self.transaction
@@ -93,8 +107,11 @@ impl<'conn> CheckpointTransaction<'conn> {
             )
             .map_err(|error| map_sql_error(self.operation, error))?;
         let revision = bump_revision(&self.transaction)?;
-        commit_traced(self.transaction, self.work_items)
-            .map_err(|error| map_sql_error(self.operation, error))?;
+        commit_traced(
+            self.transaction,
+            self.work_items.saturating_add(self.progress_rows),
+        )
+        .map_err(|error| map_sql_error(self.operation, error))?;
         Ok(revision)
     }
 }

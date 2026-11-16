@@ -7,16 +7,21 @@ use std::path::{Path, PathBuf};
 use clams_journal::plugin::PluginId;
 use clams_plugin_host::{Manifest, Plugin};
 
-use super::PluginStoreError;
 use super::files::{
-    COMPONENT_EXTENSION, MANIFEST_EXTENSION, installed_version, plugin_directory, read_component,
-    read_manifest, versioned,
+    COMPONENT_EXTENSION, MANIFEST_EXTENSION, PUBLISHER_FILE, SOURCE_FILE, installed_version,
+    plugin_directory, read_bounded, read_component, read_manifest, versioned,
 };
+use super::{PluginSource, PluginStoreError, PublisherKey};
 
-#[doc = r" One installed plugin: its manifest, as approved at install."]
+#[doc = r" Longest stored source URL or publisher key, in bytes."]
+const MAX_SOURCE_BYTES: usize = 4096;
+
+#[doc = r" One installed plugin: its manifest, as approved at install, and where it was downloaded from."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstalledPlugin {
     pub(super) manifest: Manifest,
+    pub(super) source: Option<PluginSource>,
+    pub(super) publisher: Option<PublisherKey>,
 }
 
 impl InstalledPlugin {
@@ -25,6 +30,30 @@ impl InstalledPlugin {
     pub const fn manifest(&self) -> &Manifest {
         &self.manifest
     }
+
+    #[doc = r" The URL the plugin was downloaded from; `None` when it was installed from a local file."]
+    #[must_use]
+    pub const fn source(&self) -> Option<&PluginSource> {
+        self.source.as_ref()
+    }
+
+    #[doc = r" The publisher the plugin is pinned to; `None` when it was installed unsigned."]
+    #[must_use]
+    pub const fn publisher(&self) -> Option<&PublisherKey> {
+        self.publisher.as_ref()
+    }
+}
+
+#[doc = r" Reads the text file `name` in `folder`, trimmed; `None` when there is none."]
+fn read_text(folder: &Path, name: &str) -> Result<Option<String>, PluginStoreError> {
+    let path = folder.join(name);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let bytes = read_bounded(&path, MAX_SOURCE_BYTES)?;
+    let text = String::from_utf8(bytes)
+        .map_err(|source| PluginStoreError::ManifestText { path, source })?;
+    Ok(Some(text.trim().to_owned()))
 }
 
 #[doc = r" Reads the installed manifest of `plugin`, checked against its path; `None` when not installed."]
@@ -66,7 +95,18 @@ pub fn installed_plugins(directory: &Path) -> Result<Vec<InstalledPlugin>, Plugi
             continue;
         };
         if let Some((manifest, _)) = installed(directory, &plugin)? {
-            plugins.push(InstalledPlugin { manifest });
+            let folder = plugin_directory(directory, &plugin);
+            let source = read_text(&folder, SOURCE_FILE)?
+                .map(|text| PluginSource::parse(&text))
+                .transpose()?;
+            let publisher = read_text(&folder, PUBLISHER_FILE)?
+                .map(|text| PublisherKey::parse(&text))
+                .transpose()?;
+            plugins.push(InstalledPlugin {
+                manifest,
+                source,
+                publisher,
+            });
         }
     }
     plugins.sort_by(|left, right| left.manifest.id().cmp(right.manifest.id()));

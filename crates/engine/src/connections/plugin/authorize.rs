@@ -81,21 +81,40 @@ pub enum Revocation {
 }
 
 impl Engine {
-    #[doc = r" Starts authorizing the plugin connection `connection_id` with the user's `account_key`,"]
-    #[doc = r" trimmed of surrounding whitespace. The key goes only to the plugin and is never stored."]
+    #[doc = r" The plugin the active plugin connection `connection_id` syncs through."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`PluginConnectionError`] for a missing, inactive or non-plugin connection."]
+    pub fn connection_plugin_id(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<PluginId, PluginConnectionError> {
+        Ok(self.plugin_connection(connection_id)?.plugin)
+    }
+
+    #[doc = r" Starts authorizing the plugin connection `connection_id`. With `Some(account_key)`, the"]
+    #[doc = r" user's Clams account key, trimmed of surrounding whitespace, goes to the plugin and is never"]
+    #[doc = r" stored; with `None` the plugin receives an empty key. Callers pass the key only to plugins"]
+    #[doc = r" installed from the Clams plugin registry. A connection that already has a saved credential"]
+    #[doc = r" is deauthorized first, so its old authorization is revoked at the plugin's server and stops"]
+    #[doc = r" counting toward the account before the new one starts."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns [`PluginAuthorizationError`] for an invalid key, a missing, inactive or non-plugin"]
-    #[doc = r" connection, an uninstalled plugin, or a plugin failure such as a page off its approved"]
-    #[doc = r" origins. Nothing is written."]
+    #[doc = r" connection, an uninstalled plugin, a revocation of the saved credential that failed, which"]
+    #[doc = r" keeps it saved, or a plugin failure such as a page off its approved origins."]
     pub fn begin_plugin_authorization(
-        &self,
+        &mut self,
         connection_id: ConnectionId,
-        account_key: &[u8],
+        account_key: Option<&[u8]>,
         plugins: &mut InstalledPlugins,
     ) -> Result<PendingAuthorization, PluginAuthorizationError> {
-        let key = printable(account_key, MAX_ACCOUNT_KEY_BYTES)
-            .ok_or(PluginAuthorizationError::InvalidAccountKey)?;
+        let key = match account_key {
+            Some(key) => printable(key, MAX_ACCOUNT_KEY_BYTES)
+                .ok_or(PluginAuthorizationError::InvalidAccountKey)?,
+            None => Vec::new(),
+        };
+        self.deauthorize_plugin_connection(connection_id, plugins)?;
         let connection = self.plugin_connection(connection_id)?;
         let started = plugins
             .plugin(&connection.plugin)?

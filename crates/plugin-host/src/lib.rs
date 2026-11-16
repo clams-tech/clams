@@ -31,8 +31,8 @@ pub use limits::{
     MAX_MEMORY_BYTES, MAX_REQUEST_TIMEOUT, MAX_RESPONSE_BYTES, MAX_TABLE_ELEMENTS,
 };
 pub use manifest::{
-    CONNECTOR_WORLD, MAX_MANIFEST_BYTES, MAX_ORIGINS, Manifest, ManifestError, Origin,
-    PluginVersion,
+    CONNECTOR_WORLD, MAX_MANIFEST_BYTES, MAX_ORIGINS, MAX_PUBLISHER_BYTES, Manifest, ManifestError,
+    Origin, PluginVersion,
 };
 pub use output::{CatalogueAsset, Page};
 pub use plugin::Plugin;

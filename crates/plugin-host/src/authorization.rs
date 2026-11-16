@@ -36,9 +36,24 @@ impl fmt::Debug for AccountKey {
     }
 }
 
-#[doc = r" The plugin's opaque authorization state, passed back unchanged on every poll."]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = r" The plugin's opaque authorization state, passed back unchanged on every poll; `Debug` is"]
+#[doc = r" redacted because it may be a bearer token."]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PollState(pub(crate) Vec<u8>);
+
+impl fmt::Debug for PollState {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("PollState(<redacted>)")
+    }
+}
+
+impl PollState {
+    #[doc = r" The state's bytes, for redacting them from anything the plugin reports."]
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
 
 #[doc = r" A started authorization: the page the user approves it on, and the state to poll with."]
 #[derive(Clone, Debug, PartialEq, Eq)]

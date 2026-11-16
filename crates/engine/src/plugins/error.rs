@@ -10,7 +10,9 @@ use clams_plugin_host::{LimitsError, ManifestError, PluginError};
 #[derive(Debug, thiserror::Error)]
 pub enum PluginStoreError {
     #[doc = r" No version of the plugin is installed."]
-    #[error("plugin {plugin} is not installed; install it with `clams-cli plugin install <file>`")]
+    #[error(
+        "plugin {plugin} is not installed; install it with `clams-cli plugin install <plugin>`"
+    )]
     NotInstalled {
         #[doc = r" The plugin a connection or command named."]
         plugin: PluginId,
@@ -57,6 +59,71 @@ pub enum PluginStoreError {
     Mismatch {
         #[doc = r" The installed manifest."]
         path: PathBuf,
+    },
+    #[doc = r" A plugin or registry URL is not usable."]
+    #[error(
+        "plugin URL {url} must be https:// (or http:// to a loopback address) ending in NAME.wasm, with no query, fragment or user"
+    )]
+    Source {
+        #[doc = r" The rejected URL."]
+        url: String,
+    },
+    #[doc = r" A plugin file could not be downloaded."]
+    #[error("could not download {url}: {source}")]
+    Download {
+        #[doc = r" The file's URL."]
+        url: String,
+        #[doc = r" The transport failure."]
+        #[source]
+        source: clams_http::Error,
+    },
+    #[doc = r" A plugin file's server answered with something other than 200 OK."]
+    #[error("could not download {url}: the server answered HTTP {status}")]
+    DownloadStatus {
+        #[doc = r" The file's URL."]
+        url: String,
+        #[doc = r" The HTTP status."]
+        status: u16,
+    },
+    #[doc = r" A publisher key is not a minisign public key."]
+    #[error("publisher key {key} is not a minisign public key: {reason}")]
+    PublisherKey {
+        #[doc = r" The rejected key text."]
+        key: String,
+        #[doc = r" Why it was rejected."]
+        reason: String,
+    },
+    #[doc = r" A signed plugin's signatures are missing or invalid."]
+    #[error("plugin {plugin} is not validly signed: {reason}; nothing was installed")]
+    Signature {
+        #[doc = r" The plugin."]
+        plugin: PluginId,
+        #[doc = r" What failed."]
+        reason: String,
+    },
+    #[doc = r" A source that demands a publisher served a plugin not signed by it."]
+    #[error(
+        "plugin {plugin} must be signed by {required}, but this version is {found}; nothing was installed"
+    )]
+    PublisherRequired {
+        #[doc = r" The plugin."]
+        plugin: PluginId,
+        #[doc = r" The publisher the source demands."]
+        required: super::PublisherKey,
+        #[doc = r" Who signed what was served."]
+        found: String,
+    },
+    #[doc = r" A plugin pinned to a publisher was offered a version not signed by that publisher."]
+    #[error(
+        "plugin {plugin} is pinned to publisher {pinned}, but this version is {found}; nothing was installed. If you trust the new publisher, run plugin remove and then plugin install"
+    )]
+    PublisherChanged {
+        #[doc = r" The plugin."]
+        plugin: PluginId,
+        #[doc = r" The installed plugin's publisher."]
+        pinned: super::PublisherKey,
+        #[doc = r" Who signed what was offered."]
+        found: String,
     },
     #[doc = r" The component could not be loaded into the sandbox."]
     #[error(transparent)]

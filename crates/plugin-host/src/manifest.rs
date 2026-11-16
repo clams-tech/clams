@@ -11,6 +11,8 @@ use url::Url;
 pub const CONNECTOR_WORLD: &str = "clams:connector/connector-plugin@1.0.0";
 #[doc = r" Maximum bytes of a manifest file."]
 pub const MAX_MANIFEST_BYTES: usize = 16 * 1024;
+#[doc = r" Maximum bytes of a manifest's publisher key."]
+pub const MAX_PUBLISHER_BYTES: usize = 128;
 #[doc = r" Maximum approved origins in one manifest."]
 pub const MAX_ORIGINS: usize = 16;
 
@@ -20,9 +22,10 @@ pub enum ManifestError {
     #[doc = r" The manifest is larger than [`MAX_MANIFEST_BYTES`]."]
     #[error("a plugin manifest must be at most {MAX_MANIFEST_BYTES} bytes")]
     TooLarge,
-    #[doc = r" The manifest is not TOML with exactly the fields `id`, `version`, `world` and `origins`."]
+    #[doc = r" The manifest is not TOML with the fields `id`, `version`, `world` and `origins` and an"]
+    #[doc = r" optional `publisher`, and no others."]
     #[error(
-        "a plugin manifest must be TOML with exactly the fields id, version, world and origins"
+        "a plugin manifest must be TOML with the fields id, version, world and origins, an optional publisher, and no others"
     )]
     Syntax(#[source] toml::de::Error),
     #[doc = r" The plugin identifier is invalid."]
@@ -40,6 +43,11 @@ pub enum ManifestError {
     #[doc = r" An origin is not a bare `https://host[:port]`."]
     #[error("plugin origin {0} must be a bare https://host[:port] with no path, query or user")]
     Origin(String),
+    #[doc = r" The publisher key is empty, too long or not printable text."]
+    #[error(
+        "the plugin manifest publisher must be the publisher's minisign public key: 1 to {MAX_PUBLISHER_BYTES} bytes of printable ASCII"
+    )]
+    Publisher,
     #[doc = r" An origin appears twice."]
     #[error("plugin origin {0} appears twice")]
     DuplicateOrigin(String),
@@ -122,6 +130,7 @@ struct RawManifest {
     version: String,
     world: String,
     origins: Vec<String>,
+    publisher: Option<String>,
 }
 
 #[doc = r" A validated plugin manifest."]
@@ -130,12 +139,14 @@ pub struct Manifest {
     id: PluginId,
     version: PluginVersion,
     origins: Vec<Origin>,
+    publisher: Option<String>,
 }
 
 impl Manifest {
     #[doc = r" Parses a TOML manifest with exactly the keys `id` (a plugin id), `version`"]
     #[doc = r" (`MAJOR.MINOR.PATCH`), `world` ([`CONNECTOR_WORLD`]) and `origins` (1 to"]
-    #[doc = r" [`MAX_ORIGINS`] bare `https://host[:port]` origins)."]
+    #[doc = r" [`MAX_ORIGINS`] bare `https://host[:port]` origins), and optionally `publisher`, the"]
+    #[doc = r" publisher's minisign public key that signs the component and manifest."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r""]
@@ -161,10 +172,18 @@ impl Manifest {
             }
             origins.push(origin);
         }
+        if fields.publisher.as_ref().is_some_and(|publisher| {
+            publisher.is_empty()
+                || publisher.len() > MAX_PUBLISHER_BYTES
+                || !publisher.bytes().all(|byte| byte.is_ascii_graphic())
+        }) {
+            return Err(ManifestError::Publisher);
+        }
         Ok(Self {
             id: fields.id.parse().map_err(ManifestError::Id)?,
             version: fields.version.parse()?,
             origins,
+            publisher: fields.publisher,
         })
     }
 
@@ -178,6 +197,12 @@ impl Manifest {
     #[must_use]
     pub const fn version(&self) -> PluginVersion {
         self.version
+    }
+
+    #[doc = r" The publisher's minisign public key, as written; `None` for an unsigned plugin."]
+    #[must_use]
+    pub fn publisher(&self) -> Option<&str> {
+        self.publisher.as_deref()
     }
 
     #[doc = r" The origins the plugin may fetch from, in manifest order."]

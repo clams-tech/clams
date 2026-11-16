@@ -181,14 +181,13 @@ impl SqliteStorage {
             .saturating_add(removed)
             .saturating_add(remove_unreturned(transaction, connection, full_pass)?)
             .saturating_add(clear_cursors(transaction, connection, full_pass)?);
-        if full_pass.is_none_or(|pass| pass.finish) {
-            rows = rows.saturating_add(upsert_cursor(
-                transaction,
-                checkpoint.connection_id,
-                &cursor,
-            )?);
-        }
+        let progress = if full_pass.is_none_or(|pass| pass.finish) {
+            upsert_cursor(transaction, checkpoint.connection_id, &cursor)?
+        } else {
+            0
+        };
         writer.record_rows(rows);
+        writer.record_progress_rows(progress);
         writer.commit()
     }
 }

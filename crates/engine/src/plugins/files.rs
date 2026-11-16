@@ -11,6 +11,10 @@ use super::PluginStoreError;
 
 pub(super) const COMPONENT_EXTENSION: &str = "wasm";
 pub(super) const MANIFEST_EXTENSION: &str = "toml";
+#[doc = r" File in a plugin's directory holding the URL it was downloaded from."]
+pub(super) const SOURCE_FILE: &str = "source";
+#[doc = r" File in a plugin's directory holding the publisher key it is pinned to."]
+pub(super) const PUBLISHER_FILE: &str = "publisher";
 
 #[doc = r" Reads at most `maximum` bytes of `path`, rejecting a larger file."]
 pub(super) fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>, PluginStoreError> {

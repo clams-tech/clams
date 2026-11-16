@@ -684,6 +684,7 @@ dependencies = [
  "csv",
  "elements 0.26.2",
  "fs4",
+ "minisign-verify",
  "rust_decimal",
  "serde",
  "serde_json",
@@ -2627,6 +2628,12 @@ dependencies = [
  "bech32 0.11.1",
  "bitcoin",
 ]
+
+[[package]]
+name = "minisign-verify"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "871285dc19d8d0ebe0eef3d0e99a205f2a71363b122632cbbfa4a6c370a960ce"
 
 [[package]]
 name = "mio"
