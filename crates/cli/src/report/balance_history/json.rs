@@ -26,7 +26,7 @@ pub(super) fn render(
         },
         "range": {"from": request.from.to_rfc3339(), "to": request.to.to_rfc3339(), "endpoints_inclusive": true},
         "interval": request.interval.as_str(),
-        "timezone": crate::report::history::timezone_text(request.timezone),
+        "timezone": request.timezone.to_string(),
         "networks": receipt.networks.iter().map(|network| json!({
             "network": network.network,
             "samples": network.samples.iter().map(sample).collect::<Vec<_>>(),

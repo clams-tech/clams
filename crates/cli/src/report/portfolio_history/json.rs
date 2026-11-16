@@ -9,7 +9,6 @@ use crate::{
     args::report::PortfolioHistoryArgs,
     report::{
         bounded::bounded_render,
-        history,
         lots::json::{amount_json, coverage_json, key_json, origin_json, scope_json},
     },
     storage::CliResult,
@@ -24,7 +23,7 @@ pub(super) fn render(
         "schema": "clams.portfolio-history.v1",
         "range": {"from": request.from.to_rfc3339(), "to": request.to.to_rfc3339(), "endpoints_inclusive": true},
         "interval": request.interval.as_str(),
-        "timezone": history::timezone_text(request.timezone),
+        "timezone": request.timezone.to_string(),
         "metric": selection::metric_name(args.metric),
         "networks": receipts.iter().map(|receipt| json!({
             "network": receipt.network,

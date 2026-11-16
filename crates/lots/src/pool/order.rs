@@ -5,17 +5,17 @@ use std::num::NonZeroU128;
 
 use clams_ledger::Amount;
 
-use super::Inventory;
+use super::Pool;
 use crate::{Basis, EventKey, LotError, OpenLot, SelectionPolicy};
 
-type Take<'a> = (&'a EventKey, &'a OpenLot, Amount);
+pub(crate) type Take<'a> = (&'a EventKey, &'a OpenLot, Amount);
 
 #[doc = r" Position of one lot in the cost-ranked index used by HIFO and LOFO."]
 #[doc = r""]
 #[doc = r" The rank depends only on the lot's original basis and quantity, which never"]
 #[doc = r" change while the lot is open, so partial consumption never moves an entry."]
 #[derive(Debug, Clone)]
-pub(super) struct CostRank {
+pub(crate) struct CostRank {
     unit_cost: Option<(u128, NonZeroU128)>,
     highest_first: bool,
     key: EventKey,
@@ -29,23 +29,45 @@ impl PartialEq for CostRank {
 
 impl Eq for CostRank {}
 
+#[doc = r" A lot's original basis over its original quantity, or `None` for unknown basis."]
+fn unit_cost(lot: &OpenLot) -> Option<(u128, NonZeroU128)> {
+    let acquisition = lot.acquisition();
+    match acquisition.basis() {
+        Basis::Known(basis) => {
+            NonZeroU128::new(acquisition.quantity().value().mantissa().unsigned_abs())
+                .map(|quantity| (basis.value().mantissa().unsigned_abs(), quantity))
+        }
+        Basis::Unknown { .. } => None,
+    }
+}
+
 impl CostRank {
     fn new(lot: &OpenLot, policy: SelectionPolicy) -> Self {
-        let acquisition = lot.acquisition();
-        let unit_cost = match acquisition.basis() {
-            Basis::Known(basis) => {
-                NonZeroU128::new(acquisition.quantity().value().mantissa().unsigned_abs())
-                    .map(|quantity| (basis.value().mantissa().unsigned_abs(), quantity))
-            }
-            Basis::Unknown { .. } => None,
-        };
         Self {
-            unit_cost,
+            unit_cost: unit_cost(lot),
             highest_first: policy == SelectionPolicy::Hifo,
-            key: acquisition.key().clone(),
+            key: lot.acquisition().key().clone(),
         }
     }
 }
+
+#[doc = r" A lot's tax class at one disposal price, in the order tax-optimized selection consumes them."]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TaxClass {
+    ShortLoss,
+    LongLoss,
+    LongGain,
+    ShortGain,
+    UnknownBasis,
+}
+
+const TAX_ORDER: [TaxClass; 5] = [
+    TaxClass::ShortLoss,
+    TaxClass::LongLoss,
+    TaxClass::LongGain,
+    TaxClass::ShortGain,
+    TaxClass::UnknownBasis,
+];
 
 impl Ord for CostRank {
     fn cmp(&self, other: &Self) -> Ordering {
@@ -104,7 +126,7 @@ fn compare_ratios(mut left: (u128, NonZeroU128), mut right: (u128, NonZeroU128))
     }
 }
 
-impl Inventory {
+impl Pool {
     pub(super) fn insert_lot(&mut self, lot: OpenLot) {
         if self.is_cost_ranked() {
             self.ranked.insert(CostRank::new(&lot, self.policy));
@@ -136,7 +158,7 @@ impl Inventory {
     }
 
     #[doc = r" Plans the quantity taken from each lot, in consumption order."]
-    pub(super) fn select_takes(&self, quantity: Amount) -> Result<Vec<Take<'_>>, LotError> {
+    pub(crate) fn select_takes(&self, quantity: Amount) -> Result<Vec<Take<'_>>, LotError> {
         match self.policy {
             SelectionPolicy::AverageCost => self.pro_rata_takes(quantity),
             SelectionPolicy::Fifo
@@ -153,16 +175,69 @@ impl Inventory {
             if remaining.value().is_zero() {
                 break;
             }
-            if takes.len() >= self.limits.max_selections() {
-                return Err(LotError::SelectionLimit);
-            }
-            let take = if remaining.value() < lot.remaining_quantity().value() {
-                remaining
-            } else {
-                lot.remaining_quantity()
+            self.push_take(&mut takes, &mut remaining, key, lot)?;
+        }
+        if !remaining.value().is_zero() {
+            return Err(LotError::InsufficientInventory);
+        }
+        Ok(takes)
+    }
+
+    #[doc = r" Plans taking the rest of `remaining`, or all of `lot` when it holds less."]
+    fn push_take<'pool>(
+        &self,
+        takes: &mut Vec<Take<'pool>>,
+        remaining: &mut Amount,
+        key: &'pool EventKey,
+        lot: &'pool OpenLot,
+    ) -> Result<(), LotError> {
+        if takes.len() >= self.max_selections {
+            return Err(LotError::SelectionLimit);
+        }
+        let take = if remaining.value() < lot.remaining_quantity().value() {
+            *remaining
+        } else {
+            lot.remaining_quantity()
+        };
+        takes.push((key, lot, take));
+        *remaining = remaining.checked_sub(take)?;
+        Ok(())
+    }
+
+    #[doc = r" Plans taking `quantity` in tax-optimized order at the disposal's `price` per unit (proceeds"]
+    #[doc = r" over quantity, in the same units as lot basis over lot quantity): short-term losses,"]
+    #[doc = r" long-term losses, long-term gains, short-term gains, then unknown-basis lots, each class in"]
+    #[doc = r" this pool's order. In a HIFO pool that is the largest loss or smallest gain per unit first."]
+    pub(crate) fn optimized_takes(
+        &self,
+        quantity: Amount,
+        price: (u128, NonZeroU128),
+        long_term: impl Fn(&OpenLot) -> bool,
+    ) -> Result<Vec<Take<'_>>, LotError> {
+        let class = |lot: &OpenLot| {
+            let Some(cost) = unit_cost(lot) else {
+                return TaxClass::UnknownBasis;
             };
-            takes.push((key, lot, take));
-            remaining = remaining.checked_sub(take)?;
+            let loss = compare_ratios(cost, price) == Ordering::Greater;
+            match (loss, long_term(lot)) {
+                (true, false) => TaxClass::ShortLoss,
+                (true, true) => TaxClass::LongLoss,
+                (false, true) => TaxClass::LongGain,
+                (false, false) => TaxClass::ShortGain,
+            }
+        };
+        let mut remaining = quantity;
+        let mut takes = Vec::new();
+        for wanted in TAX_ORDER {
+            for (key, lot) in self.selection_order() {
+                if remaining.value().is_zero() {
+                    return Ok(takes);
+                }
+                if class(lot) != wanted {
+                    continue;
+                }
+                self.push_take(&mut takes, &mut remaining, key, lot)?;
+            }
         }
         if !remaining.value().is_zero() {
             return Err(LotError::InsufficientInventory);
@@ -185,7 +260,7 @@ impl Inventory {
             let take = taken_through.checked_sub(taken_before)?;
             taken_before = taken_through;
             if !take.value().is_zero() {
-                if takes.len() >= self.limits.max_selections() {
+                if takes.len() >= self.max_selections {
                     return Err(LotError::SelectionLimit);
                 }
                 takes.push((key, lot, take));

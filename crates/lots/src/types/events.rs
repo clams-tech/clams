@@ -115,6 +115,28 @@ impl PositionEvent<Basis> {
     pub const fn basis(&self) -> &Basis {
         &self.detail
     }
+
+    #[doc = r" The same acquisition restated as a part with its own quantity and basis."]
+    pub(crate) fn with_quantity_and_basis(
+        &self,
+        quantity: Amount,
+        basis: Basis,
+    ) -> Result<Self, LotError> {
+        validate_quantity(quantity)?;
+        Ok(Self {
+            quantity,
+            detail: basis,
+            ..self.clone()
+        })
+    }
+
+    #[doc = r" The same acquisition under another identity at the same causal time."]
+    pub(crate) fn with_id(&self, id: super::EventId) -> Self {
+        Self {
+            key: EventKey::new(self.key.at(), id),
+            ..self.clone()
+        }
+    }
 }
 
 impl PositionEvent<()> {

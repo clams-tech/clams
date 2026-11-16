@@ -3,9 +3,11 @@
 use clams_ledger::Amount;
 
 use super::{
-    DisposalGains, DisposalLeg, GainRow, GainsError, Proceeds, ProceedsValue, SignedAmount,
+    DisposalGains, DisposalLeg, GainRow, GainsError, Proceeds, ProceedsValue, RowSelection,
+    SignedAmount,
 };
-use crate::{Basis, DisposalOutcome, LotSelection};
+use crate::pool::{add_totals, empty_totals};
+use crate::{Basis, Disposal, DisposalOutcome, LotSelection, PoolScope};
 
 #[doc = r" Allocates explicit proceeds over existing economic selections without changing inventory."]
 #[doc = r""]
@@ -20,20 +22,47 @@ pub fn calculate_disposal(
     max_rows: usize,
 ) -> Result<DisposalGains, GainsError> {
     validate(outcome, proceeds, max_rows)?;
+    let selections = outcome
+        .selections
+        .iter()
+        .cloned()
+        .map(RowSelection::from)
+        .collect();
+    allocate(
+        outcome.scope.clone(),
+        outcome.disposal.clone(),
+        selections,
+        leg,
+        proceeds,
+    )
+}
+
+#[doc = r" Allocates proceeds over selections by cumulative quantity, without validation."]
+pub(crate) fn allocate(
+    scope: PoolScope,
+    disposal: Disposal,
+    selections: Vec<RowSelection>,
+    leg: DisposalLeg,
+    proceeds: &Proceeds,
+) -> Result<DisposalGains, GainsError> {
     let mut cumulative = Amount::from_msats(0);
     let mut allocated = Amount::zero(proceeds.precision())?;
-    let mut rows = Vec::with_capacity(outcome.selections.len());
-    for selection in &outcome.selections {
+    let mut totals = empty_totals(scope.zero_basis());
+    let mut rows = Vec::with_capacity(selections.len());
+    for selection in selections {
+        totals = add_totals(&totals, selection.quantity, &selection.basis)?;
         rows.push(calculate_row(
             selection,
-            outcome.disposal.quantity(),
+            disposal.quantity(),
             proceeds,
             &mut cumulative,
             &mut allocated,
         )?);
     }
     Ok(DisposalGains {
-        outcome: outcome.clone(),
+        scope,
+        disposal,
+        totals,
         leg,
         proceeds: proceeds.clone(),
         rows,
@@ -41,7 +70,7 @@ pub fn calculate_disposal(
 }
 
 fn calculate_row(
-    selection: &LotSelection,
+    selection: RowSelection,
     disposal_quantity: Amount,
     proceeds: &Proceeds,
     cumulative: &mut Amount,
@@ -66,7 +95,7 @@ fn calculate_row(
         _ => None,
     };
     Ok(GainRow {
-        selection: selection.clone(),
+        selection,
         proceeds: value,
         gain,
     })

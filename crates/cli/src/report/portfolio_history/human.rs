@@ -8,10 +8,7 @@ use clams_reports::portfolio_history::{PortfolioPrice, PortfolioSample};
 use super::selection;
 use crate::{
     args::report::PortfolioHistoryArgs,
-    report::{
-        bounded::{BoundedOutput, MAX_CLI_OUTPUT_BYTES},
-        history,
-    },
+    report::bounded::{BoundedOutput, MAX_CLI_OUTPUT_BYTES},
     storage::CliResult,
     table,
 };
@@ -47,7 +44,7 @@ fn write(
         request.from.to_rfc3339(),
         request.to.to_rfc3339(),
         request.interval.as_str(),
-        history::timezone_text(request.timezone)
+        request.timezone
     )?;
     for receipt in receipts {
         writeln!(

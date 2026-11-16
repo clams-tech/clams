@@ -120,7 +120,7 @@ impl ManualTransfers {
             let depart = event.journal.id() == departure;
             let arrive = event.journal.id() == arrival;
             if depart {
-                match fold.inventory_mut().depart(plan.clone()) {
+                match fold.depart(plan.clone()) {
                     Ok(_) => {}
                     Err(LotError::InsufficientCustodyBalance) => {
                         failed.push(*id);
@@ -130,7 +130,7 @@ impl ManualTransfers {
                 }
             }
             if arrive {
-                fold.inventory_mut().arrive(plan.clone())?;
+                fold.arrive(plan.clone())?;
             }
         }
         for id in failed {

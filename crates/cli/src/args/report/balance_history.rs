@@ -34,7 +34,7 @@ impl From<HistoryInterval> for CalendarInterval {
 
 Reads a fresh accepted journal generation offline. This command does not sync, process journals or fetch rates. It assumes an explicit known-zero opening before recorded history. All supporting history before --from contributes to the first sample. Missing coverage, retained issues and inactive user transfer links keep incomplete or unknown status explicit; they do not become zero balances.
 
---from and --to are required RFC 3339 timestamps with timezones. Both endpoints are sampled inclusively and exactly once; equal endpoints produce one point. Calendar interiors are local midnights, Mondays for weeks and the first day for months. All journals at a cutoff, including timestamp ties, are included. --tz accepts UTC or a signed HH:MM fixed offset such as +10:00 or -04:00, defaults to UTC and does not apply daylight-saving changes or accept named IANA zones. Cutoffs are printed in UTC. Reversed ranges and date-only timestamps are rejected.
+--from and --to are required RFC 3339 timestamps with timezones. Both endpoints are sampled inclusively and exactly once; equal endpoints produce one point. Calendar interiors are local midnights, Mondays for weeks and the first day for months. All journals at a cutoff, including timestamp ties, are included. --tz accepts UTC, a signed HH:MM fixed offset such as +10:00 or -04:00, or an IANA zone name such as America/New_York, whose daylight-saving changes move local midnights, and defaults to UTC. Cutoffs are printed in UTC. Reversed ranges and date-only timestamps are rejected.
 
 Reports all chart account kinds and native asset units separately for every retained source network; there is no combined network total or fiat conversion. --account (UUID or exact label) presents that account and its descendants and counts only their postings; --connection and --asset count only postings from that connection or in that asset. Omitted filters keep all postings. Direct and inclusive subtree views overlap; do not add them together. --by connection adds each connection's direct contribution beneath every account and asset, and --by instrument each wallet, node wallet, channel, managed account or unattributed position; these rows also overlap direct totals. Missing direct rows stay absent. Observed quantities remain available when absolute closing balances are unknown.
 
@@ -56,12 +56,12 @@ pub(crate) struct BalanceHistoryArgs {
     pub interval: HistoryInterval,
     #[command(flatten)]
     pub postings: super::PostingFilters,
-    #[doc = "Reporting timezone: UTC or signed HH:MM fixed offset."]
+    #[doc = "Reporting time zone: UTC, signed HH:MM fixed offset or IANA zone name."]
     #[arg(
         long,
         default_value = "UTC",
         allow_hyphen_values = true,
-        value_name = "OFFSET"
+        value_name = "ZONE"
     )]
     pub tz: String,
     #[doc = "Show each connection's or instrument's direct contribution to each account and asset balance."]

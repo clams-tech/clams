@@ -6,6 +6,7 @@ mod bounded;
 mod catalogue;
 mod csv_export;
 mod evidence;
+pub(crate) mod gains_policy;
 mod history;
 mod holdings;
 mod human;

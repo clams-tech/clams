@@ -31,6 +31,21 @@ fn set(args: &SettingsSetArgs) -> CliResult<Output> {
     if let Some(method) = args.method {
         settings.method = Some(method.into());
     }
+    match args.gains_method {
+        Some(method) => {
+            let policy = crate::report::gains_policy::build(method, &args.gains)?;
+            settings.gains = Some(match args.effective_from.as_deref() {
+                Some(at) => crate::report::gains_policy::dated(settings.gains.take(), at, policy)?,
+                None => policy.into(),
+            });
+        }
+        None if args.gains.any() => {
+            return Err(
+                "gains policy flags are saved only with --gains-method; nothing was changed".into(),
+            );
+        }
+        None => {}
+    }
     if let Some(proxy) = proxy {
         settings.tor_proxy = Some(proxy);
     }
@@ -65,6 +80,9 @@ fn unset(args: &SettingsUnsetArgs) -> CliResult<Output> {
     if args.preferences.tor_proxy {
         settings.tor_proxy = None;
     }
+    if args.preferences.gains {
+        settings.gains = None;
+    }
     crate::presentation::confirm_removal(args.removal, "unsetting saved settings")?;
     let status = if args.removal.dry_run {
         WriteStatus::DryRun {
@@ -97,6 +115,13 @@ fn present(
         ("basis_asset", basis.map(|id| id.to_string())),
         ("asset", asset.map(|id| id.to_string())),
         ("method", Some(method.to_owned())),
+        (
+            "gains_method",
+            settings
+                .gains
+                .as_ref()
+                .map(crate::report::gains_policy::schedule_text),
+        ),
         ("tor_proxy", proxy.clone()),
     ];
     let mut lines = match status {
@@ -112,7 +137,7 @@ fn present(
             .iter()
             .map(|(key, value)| format!("{key}: {}", value.as_deref().unwrap_or("unset"))),
     );
-    let value = json!({"schema":schema,"fiat":fiat,"basis_asset":basis.map(|id|id.to_string()),"asset":asset.map(|id|id.to_string()),"method":method,"tor_proxy":proxy});
+    let value = json!({"schema":schema,"fiat":fiat,"basis_asset":basis.map(|id|id.to_string()),"asset":asset.map(|id|id.to_string()),"method":method,"gains_policies":settings.gains.as_ref().map(crate::report::gains_policy::schedule_json),"tor_proxy":proxy});
     record_output(
         lines.join("\n"),
         match status {

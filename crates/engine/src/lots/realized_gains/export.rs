@@ -101,7 +101,12 @@ pub(super) fn header(fiat: &str) -> Vec<String> {
             "Rate Granularity",
             "Unknown Basis Evidence",
             "Unknown Proceeds Evidence",
-            "Selection Policy",
+            "Cost Method",
+            "Settlement",
+            "Matched By",
+            "Basis Adjustment",
+            "Disallowed Loss",
+            "Designated At (UTC)",
             "Network",
             "Disposal Lot ID",
             "Acquisition Lot ID",
@@ -135,18 +140,56 @@ fn connections_json(
     .to_string()
 }
 
+#[doc = r" Acquisition event, time, evidence, lot, journal, note and connections; all empty for a"]
+#[doc = r" pooled row and the source columns empty when earlier funding is unknown."]
+fn acquisition_columns(row: &RealizedGainsRow) -> [String; 7] {
+    let Some(acquisition) = &row.acquisition else {
+        return [
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            "null".to_owned(),
+        ];
+    };
+    let source = acquisition.source.as_ref();
+    [
+        source.map_or_else(String::new, |source| source.event_id().to_string()),
+        time(acquisition.at),
+        acquisition.evidence.clone(),
+        acquisition.lot_id.clone(),
+        source.map_or_else(String::new, |source| source.journal_id().to_string()),
+        source
+            .and_then(|source| source.note().map(str::to_owned))
+            .unwrap_or_default(),
+        source.map_or_else(
+            || "null".to_owned(),
+            |source| connections_json(source.connections()),
+        ),
+    ]
+}
+
 pub(super) fn record(row: &RealizedGainsRow, network: &str) -> Vec<String> {
     let [disposal_hour, rate_hour, price, source, granularity] = rate_columns(&row.rate);
+    let [
+        acquisition_event,
+        acquisition_at,
+        acquisition_evidence,
+        acquisition_lot,
+        acquisition_journal,
+        acquisition_note,
+        acquisition_connections,
+    ] = acquisition_columns(row);
     vec![
         row.disposal_source.event_id().to_string(),
         time(row.disposal_at),
         row.disposal_evidence.clone(),
         leg(row.leg).to_owned(),
-        row.acquisition_source
-            .as_ref()
-            .map_or_else(String::new, |source| source.event_id().to_string()),
-        time(row.acquisition_at),
-        row.acquisition_evidence.clone(),
+        acquisition_event,
+        acquisition_at,
+        acquisition_evidence,
         row.quantity.to_string(),
         known(&row.cost_basis),
         proceeds_text(&row.proceeds),
@@ -159,27 +202,26 @@ pub(super) fn record(row: &RealizedGainsRow, network: &str) -> Vec<String> {
         granularity,
         unknown_reference(&row.cost_basis),
         proceeds_reference(&row.proceeds),
-        row.policy.as_str().to_owned(),
+        row.method.as_str().to_owned(),
+        row.settlement.as_str().to_owned(),
+        row.matched_by.as_text(),
+        row.basis_adjustment
+            .map_or_else(String::new, |amount| amount.to_string()),
+        row.disallowed_loss
+            .map_or_else(String::new, |amount| amount.to_string()),
+        row.designated_at.map_or_else(String::new, time),
         network.to_owned(),
         row.disposal_lot_id.clone(),
-        row.acquisition_lot_id.clone(),
+        acquisition_lot,
         row.disposal_source.journal_id().to_string(),
-        row.acquisition_source
-            .as_ref()
-            .map_or_else(String::new, |source| source.journal_id().to_string()),
+        acquisition_journal,
         row.disposal_source
             .note()
             .map(str::to_owned)
             .unwrap_or_default(),
-        row.acquisition_source
-            .as_ref()
-            .and_then(|source| source.note().map(str::to_owned))
-            .unwrap_or_default(),
+        acquisition_note,
         connections_json(row.disposal_source.connections()),
-        row.acquisition_source.as_ref().map_or_else(
-            || "null".to_owned(),
-            |source| connections_json(source.connections()),
-        ),
+        acquisition_connections,
     ]
 }
 

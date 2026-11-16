@@ -26,7 +26,7 @@ impl Inventory {
                     event.spend().custody_id().clone(),
                     fee,
                 )?,
-                self.prepare_consumption(fee)?,
+                self.pool.prepare(fee)?,
             ))
         };
         let fee = self.commit_fee(prepared);

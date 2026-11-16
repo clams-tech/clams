@@ -1,108 +1,60 @@
 #![doc = "Realized gains report: folds the generation under a lot method and values each disposal."]
 
+use clams_ledger::{Amount, JournalId};
 use std::collections::BTreeSet;
 
-use clams_ledger::{Amount, JournalId};
-use clams_lots::{Disposed, EvidenceRef, InventoryOrigin, Leg};
+use clams_lots::realized_gains::DisposalLeg;
+use clams_lots::{
+    CostMethod, Designation, Disposed, EvidenceRef, GainsLedger, InventoryOrigin, Leg,
+    PolicySchedule, SelectionPolicy,
+};
 use clams_rates::{CurrencyPair, UtcHour};
-use clams_reports::realized_gains::{DisposalLeg, GainsProjector, GainsRange};
+use clams_reports::realized_gains::{GainsProjector, GainsRange};
+use clams_reports::{ReportCoverage, ReportIssue};
+use clams_storage_sqlite::api::cutover_allocations::CutoverAllocation;
 
+use super::other_assets::OtherAssets;
 use super::types::{
-    DisposalRate, RealizedGainsError, RealizedGainsReceipt, RealizedGainsRequest, ValuedDisposal,
+    DesignationUnused, RealizedGainsError, RealizedGainsReceipt, RealizedGainsRequest,
+    UnusedDesignation, ValuedDisposal,
 };
-use super::valuation::{
-    Valuation, journal_proceeds, treat_fees, unreported_proceeds, value_disposal,
-};
-use crate::EngineRead;
-use crate::lots::{LotsError, LotsRequest, folded::snapshot};
+use super::valuation::{Valuation, journal_proceeds, value_disposal};
+use crate::lots::cutover_allocations::attach;
+use crate::lots::designations::DesignatedTimes;
+use crate::lots::folded::{FoldRun, Replay, snapshot};
+use crate::lots::{LotsError, LotsRequest};
 use crate::rates::RatesError;
+use crate::{CancellationToken, EngineRead};
 
-struct Stream<'read, 'engine> {
-    read: &'read EngineRead<'engine>,
-    pair: CurrencyPair,
-    range: GainsRange,
-    projector: GainsProjector,
-    disposals: Vec<ValuedDisposal>,
-    rate_gap_disposals: u64,
-    fee_cost: Amount,
+pub(super) struct Stream<'read, 'engine> {
+    pub(super) read: &'read EngineRead<'engine>,
+    pub(super) schedule: PolicySchedule,
+    pub(super) pair: CurrencyPair,
+    pub(super) range: GainsRange,
+    pub(super) projector: GainsProjector,
+    pub(super) disposals: Vec<ValuedDisposal>,
+    pub(super) rate_gap_disposals: u64,
+    pub(super) provisional_disposals: u64,
+    pub(super) disallowed_loss: Amount,
+    pub(super) fee_cost: Amount,
+    #[doc = r" Digital assets other than Bitcoin, tracked only for the proportional portfolio method."]
+    pub(super) other: Option<OtherAssets<'read>>,
+    #[doc = r" Review issues the replay raised, added to the fold's coverage."]
+    pub(super) issues: Vec<ReportIssue>,
 }
 
 impl Stream<'_, '_> {
-    #[doc = r" Projects one disposal and the fee leg its payment carries, if any."]
-    #[doc = r""]
-    #[doc = r" An attached fee is valued first, because its value comes off the principal's proceeds"]
-    #[doc = r" as a selling expense. A fee with no principal is a disposal whose whole known value is a"]
-    #[doc = r" fee cost."]
-    fn disposal(
-        &mut self,
-        disposed: &Disposed,
-        fee: Option<&Disposed>,
-        unpaired: &BTreeSet<JournalId>,
-    ) -> Result<(), RealizedGainsError> {
-        if !self
-            .range
-            .contains(disposed.outcome.disposal.recognized_at())
-        {
-            self.project(disposed, None)?;
-            return fee.map_or(Ok(()), |fee| self.project(fee, None));
-        }
-        let valuation = self.value(disposed, unpaired)?;
-        let fee_valuation = fee.map(|fee| self.value(fee, unpaired)).transpose()?;
-        let treated = treat_fees(disposed.leg, valuation, fee_valuation)?;
-        if let Some(value) = treated.fee_cost {
-            self.fee_cost = self.fee_cost.checked_add(value)?;
-        }
-        self.project(disposed, Some(treated.disposal))?;
-        match (fee, treated.fee) {
-            (Some(fee), Some(valuation)) => self.project(fee, Some(valuation)),
-            _ => Ok(()),
-        }
-    }
-
-    fn project(
-        &mut self,
-        disposed: &Disposed,
-        valued: Option<Valuation>,
-    ) -> Result<(), RealizedGainsError> {
-        let leg = match disposed.leg {
-            Leg::Principal => DisposalLeg::Principal,
-            Leg::Fee => DisposalLeg::Fee,
-        };
-        let outcome = &disposed.outcome;
-        let proceeds = match &valued {
-            Some(valuation) => valuation.proceeds.clone(),
-            None => unreported_proceeds(outcome)?,
-        };
-        match (self.projector.project(outcome, leg, &proceeds)?, valued) {
-            (Some(gains), Some(valuation)) => {
-                if matches!(
-                    valuation.rate,
-                    DisposalRate::Stale { .. } | DisposalRate::Missing { .. }
-                ) {
-                    self.rate_gap_disposals = self.rate_gap_disposals.saturating_add(1);
-                }
-                self.disposals.push(ValuedDisposal {
-                    gains,
-                    rate: valuation.rate,
-                });
-                Ok(())
-            }
-            (Some(_), None) => Err(RealizedGainsError::Inconsistent),
-            (None, _) => Ok(()),
-        }
-    }
-
-    fn value(
+    pub(super) fn value(
         &self,
         disposed: &Disposed,
-        unpaired: &BTreeSet<JournalId>,
+        run: &FoldRun<'_, '_>,
     ) -> Result<Valuation, RealizedGainsError> {
         let outcome = &disposed.outcome;
         let journal = JournalId::new(clams_lots::journal_evidence_id(
             outcome.disposal.evidence(),
         )?)
         .map_err(LotsError::from)?;
-        if disposed.leg == Leg::Principal && unpaired.contains(&journal) {
+        if disposed.leg == Leg::Principal && run.is_unpaired(&journal) {
             return journal_proceeds(outcome, None);
         }
         if let Some(total) = disposed.proceeds {
@@ -131,6 +83,9 @@ impl EngineRead<'_> {
     #[doc = r" to those proceeds. Any other known fee value is reported as `fee_cost`. Purchase fees"]
     #[doc = r" are already in the acquired lot's settled cost."]
     #[doc = r""]
+    #[doc = r" Saved designations that no disposal of any reported network used are listed on every"]
+    #[doc = r" receipt as unused, with the reason; they are warnings, never errors or issues."]
+    #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns a missing or stale generation, storage failures, journals that do not fold,"]
     #[doc = r" rejected streams from the pure calculation, and bound or arithmetic failures."]
@@ -145,75 +100,178 @@ impl EngineRead<'_> {
             Some(network) => vec![network.clone()],
             None => networks,
         };
-        selected
+        let stored = self.lot_designations().map_err(LotsError::from)?;
+        let designations = stored
+            .iter()
+            .map(crate::lots::designations::policy)
+            .collect::<Result<Vec<_>, _>>()?;
+        let allocations = self.cutover_allocations().map_err(LotsError::from)?;
+        let designated: DesignatedTimes = designations
+            .iter()
+            .zip(&stored)
+            .map(|(designation, saved)| {
+                (
+                    (designation.disposal().clone(), designation.leg()),
+                    saved.designated_at,
+                )
+            })
+            .collect();
+        let mut receipts = selected
             .into_iter()
-            .map(|network| self.realized_gains_network(request, network))
-            .collect()
+            .map(|network| {
+                self.realized_gains_network(
+                    request,
+                    network,
+                    &designations,
+                    &designated,
+                    &allocations,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let unused_in = |receipt: &RealizedGainsReceipt| -> BTreeSet<(String, DisposalLeg)> {
+            receipt
+                .unused_designations
+                .iter()
+                .map(|unused| (unused.disposal_lot_id.clone(), unused.leg))
+                .collect()
+        };
+        let mut everywhere = receipts.first().map(unused_in).unwrap_or_default();
+        for receipt in receipts.iter().skip(1) {
+            everywhere = &everywhere & &unused_in(receipt);
+        }
+        for receipt in &mut receipts {
+            receipt.unused_designations.retain(|unused| {
+                everywhere.contains(&(unused.disposal_lot_id.clone(), unused.leg))
+            });
+        }
+        Ok(receipts)
     }
 
+    #[doc = r" Folds the history in FIFO order only for its lot events, whose quantities no selection"]
+    #[doc = r" order changes; the gains ledger decides every cost under the policy, so the fold never"]
+    #[doc = r" spends work per open lot on a disposal."]
     fn realized_gains_network(
         &self,
         request: &RealizedGainsRequest,
         network: String,
+        designations: &[Designation],
+        designated: &DesignatedTimes,
+        allocations: &[CutoverAllocation],
     ) -> Result<RealizedGainsReceipt, RealizedGainsError> {
+        let order = request.policy.first().order();
         let lots = LotsRequest::registered(
             self,
             &request.fiat,
-            request.method,
+            SelectionPolicy::Fifo,
             Some(network),
             None,
             request.read_limits,
         )?;
-        let folded = self.lot_disposals(&lots)?;
-        let reference = EvidenceRef::try_new(&snapshot(
-            &folded.generation,
-            request.method,
-            &folded.network,
-        ))
-        .map_err(crate::lots::LotsError::from)?;
+        let cancellation = CancellationToken::default();
+        let mut run = FoldRun::start(self, &lots, &[], &cancellation, Replay::Events)?;
+        let (schedule, unapplied) = attach(&request.policy, allocations, |custody| {
+            run.holds_custody(custody)
+        })?;
+        let schedule = &schedule;
+        let reference = EvidenceRef::try_new(&snapshot(&run.generation, order, run.network()))
+            .map_err(LotsError::from)?;
         let projector = GainsProjector::try_new(
-            folded.scope.clone(),
-            request.method,
+            run.scope.clone(),
+            order,
             InventoryOrigin::Inception {
                 reference: reference.clone(),
             },
             request.range,
             reference,
-            folded.coverage.clone(),
             request.limits,
         )?;
+        let other = if schedule
+            .policies()
+            .any(|policy| policy.method() == CostMethod::PortfolioProportional)
+        {
+            OtherAssets::load(self, &lots.owned_accounts, request.read_limits)?
+        } else {
+            None
+        };
         let mut stream = Stream {
             read: self,
+            schedule: schedule.clone(),
             pair: CurrencyPair::btc_to(request.fiat.clone()),
             range: request.range,
             projector,
             disposals: Vec::new(),
             rate_gap_disposals: 0,
-            fee_cost: Amount::zero(folded.scope.basis_precision())?,
+            provisional_disposals: 0,
+            disallowed_loss: Amount::zero(run.scope.basis_precision())?,
+            fee_cost: Amount::zero(run.scope.basis_precision())?,
+            other,
+            issues: unapplied.issues()?,
         };
-        let mut legs = folded.legs.iter().peekable();
-        while let Some(disposed) = legs.next() {
-            let fee = legs.next_if(|next| {
-                disposed.leg == Leg::Principal
-                    && next.leg == Leg::Fee
-                    && next.outcome.disposal.key() == disposed.outcome.disposal.key()
-            });
-            stream.disposal(disposed, fee, &folded.unpaired)?;
-        }
-        let report = stream.projector.finish()?;
-        let status = report.status();
-        let rows = super::provenance::rows(self, &lots, &stream.disposals, &folded.assets)?;
+        let ledger = GainsLedger::new(
+            schedule.clone(),
+            run.scope.clone(),
+            designations.to_vec(),
+            request.limits.rows(),
+        )?;
+        let unused_designations = unused(schedule, stream.replay(&mut run, ledger)?);
+        let folded = run.finish()?;
+        let coverage = ReportCoverage::new(
+            folded.coverage.input(),
+            [folded.coverage.issues(), &stream.issues].concat(),
+        );
+        let report = stream.projector.finish(coverage)?;
+        let status = if stream.provisional_disposals == 0 {
+            report.status()
+        } else {
+            clams_reports::ReportStatus::Incomplete
+        };
+        let rows = super::provenance::rows(
+            self,
+            &lots,
+            schedule,
+            &stream.disposals,
+            &folded.assets,
+            designated,
+        )?;
         Ok(RealizedGainsReceipt {
             rows,
+            policy: schedule.clone(),
+            provisional_disposals: stream.provisional_disposals,
+            disallowed_loss: stream.disallowed_loss,
             network: folded.network,
             report,
             fiat: request.fiat.clone(),
             rate_gap_disposals: stream.rate_gap_disposals,
             fee_cost: stream.fee_cost,
-            history_gaps: folded.history_gaps,
+            unused_designations,
+            history_gaps: u64::try_from(folded.gaps.len()).unwrap_or(u64::MAX),
             status,
             generation: folded.generation,
             root_revision: folded.root_revision,
         })
     }
+}
+
+#[doc = r" The designations no disposal applied, as unused for want of a disposal when some policy is"]
+#[doc = r" specific identification and otherwise because of the method."]
+fn unused(
+    schedule: &PolicySchedule,
+    designations: Vec<(clams_lots::EventId, DisposalLeg)>,
+) -> Vec<UnusedDesignation> {
+    let reason = if schedule
+        .policies()
+        .any(|policy| matches!(policy.method(), CostMethod::SpecificIdentification { .. }))
+    {
+        DesignationUnused::NoDisposal
+    } else {
+        DesignationUnused::Method
+    };
+    designations
+        .into_iter()
+        .map(|(disposal, leg)| UnusedDesignation {
+            disposal_lot_id: disposal.as_str().to_owned(),
+            leg,
+            reason,
+        })
+        .collect()
 }

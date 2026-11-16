@@ -1,21 +1,12 @@
-#![doc = "Parses and presents the fixed reporting offset shared by calendar history commands."]
+#![doc = "Parses and presents the `--tz` time zone shared by calendar, tax-year and gains-policy commands."]
 
 use crate::storage::CliResult;
-use clams_ledger::FixedOffset;
+use clams_ledger::Zone;
 
 pub(super) use clams_engine::balance_history::MAX_HISTORY_SAMPLES;
 
-pub(super) fn timezone(value: &str) -> CliResult<FixedOffset> {
-    let value = if value == "UTC" { "+00:00" } else { value };
+pub(super) fn timezone(value: &str) -> CliResult<Zone> {
     value.parse().map_err(crate::failure::context(
-        "--tz must be UTC or a valid signed HH:MM fixed offset",
+        "--tz must be UTC, a signed HH:MM fixed offset or an IANA zone name",
     ))
-}
-
-pub(super) fn timezone_text(timezone: FixedOffset) -> String {
-    if timezone.local_minus_utc() == 0 {
-        "UTC".to_owned()
-    } else {
-        timezone.to_string()
-    }
 }

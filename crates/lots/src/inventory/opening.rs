@@ -1,6 +1,6 @@
 #![doc = r" Restoring inventory from opening lots and positions."]
 
-use super::{Inventory, add_totals};
+use super::Inventory;
 use crate::{
     CustodyBalance, EventKey, InventoryLimits, InventoryOrigin, LotError, OpenLot,
     OpeningInventory, PendingTransfer, PoolScope, SelectionPolicy,
@@ -29,7 +29,7 @@ impl Inventory {
             position_total =
                 inventory.restore_opening_transfer(pending, &opening.through, position_total)?;
         }
-        if position_total != inventory.totals.quantity {
+        if position_total != inventory.pool.totals().quantity {
             return Err(LotError::OpeningQuantityMismatch);
         }
         inventory.cursor = Some(opening.through.clone());
@@ -54,12 +54,7 @@ impl Inventory {
             if !self.ids.insert(acquisition.key().id().clone()) {
                 return Err(LotError::DuplicateLot);
             }
-            self.totals = add_totals(
-                &self.totals,
-                lot.remaining_quantity(),
-                &lot.remaining_basis()?,
-            )?;
-            self.insert_lot(lot);
+            self.pool.add(lot)?;
         }
         Ok(())
     }

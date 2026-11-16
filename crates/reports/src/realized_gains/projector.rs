@@ -1,20 +1,21 @@
 #![doc = r" The projector that builds the realized gains report."]
 
-use super::{
-    DisposalGains, DisposalLeg, GainsError, GainsLimits, GainsRange, GainsTotals, Proceeds,
-    calculate_disposal,
-};
+use super::{DisposalGains, DisposalLeg, GainsError, GainsLimits, GainsRange, GainsTotals};
 use crate::{ReportCoverage, ReportStatus};
-use clams_lots::{
-    Basis, DisposalOutcome, EvidenceRef, InventoryOrigin, PoolScope, SelectionPolicy,
-};
+use clams_lots::{EventKey, EvidenceRef, InventoryOrigin, PoolScope, SelectionPolicy};
 
 #[doc = r" Bounded stream over one immutable owner-wide supporting history."]
 #[derive(Debug)]
 pub struct GainsProjector {
-    report: GainsReport,
+    scope: PoolScope,
+    policy: SelectionPolicy,
+    origin: InventoryOrigin,
+    range: GainsRange,
+    snapshot: EvidenceRef,
+    totals: GainsTotals,
+    processed_disposals: u64,
     limits: GainsLimits,
-    previous: Option<(DisposalOutcome, DisposalLeg)>,
+    previous: Option<(EventKey, DisposalLeg)>,
     failed: bool,
 }
 
@@ -31,24 +32,21 @@ pub struct GainsReport {
     processed_disposals: u64,
 }
 impl GainsProjector {
-    #[doc = r" Binds scope, origin and coverage of ALL supporting history to one snapshot."]
+    #[doc = r" Binds scope and origin of ALL supporting history to one snapshot; its coverage is"]
+    #[doc = r" stated at [`Self::finish`], once the history has been read."]
     #[doc = r""]
     #[doc = r" Source immutability, global identity uniqueness and authentic inventory"]
-    #[doc = r" outcomes are caller assertions. Coverage includes pre-period history."]
+    #[doc = r" outcomes are caller assertions."]
     #[doc = r" # Errors"]
-    #[doc = r" Rejects coverage bounds or an opening at/after the period start."]
+    #[doc = r" Rejects an opening at/after the period start."]
     pub fn try_new(
         scope: PoolScope,
         policy: SelectionPolicy,
         origin: InventoryOrigin,
         range: GainsRange,
         snapshot: EvidenceRef,
-        coverage: ReportCoverage,
         limits: GainsLimits,
     ) -> Result<Self, GainsError> {
-        if coverage.issues().len() > limits.issues() {
-            return Err(GainsError::Limit);
-        }
         if let InventoryOrigin::Opening { through, .. } = &origin
             && range.start().is_none_or(|start| through.at() >= start)
         {
@@ -56,84 +54,71 @@ impl GainsProjector {
         }
         let totals = GainsTotals::zero(scope.basis_precision())?;
         Ok(Self {
-            report: GainsReport {
-                scope,
-                policy,
-                origin,
-                range,
-                snapshot,
-                coverage,
-                totals,
-                processed_disposals: 0,
-            },
+            scope,
+            policy,
+            origin,
+            range,
+            snapshot,
+            totals,
+            processed_disposals: 0,
             limits,
             previous: None,
             failed: false,
         })
     }
 
-    #[doc = r" Checks every disposition, including outside the presentation period."]
+    #[doc = r" Admits disposal costs a gains ledger already settled under a policy, in disposal order."]
     #[doc = r""]
-    #[doc = r" Returns an owned selected batch, provisional until successful `finish`."]
-    #[doc = r" Any error permanently poisons this projector; replay with a new instance."]
+    #[doc = r" Checks scope, order, bounds and period without recalculating the ledger's cost, and"]
+    #[doc = r" returns the disposal when the presentation period selects it. Any error permanently"]
+    #[doc = r" poisons this projector; replay with a new instance."]
     #[doc = r" # Errors"]
-    #[doc = r" Rejects scope, order, bounds, malformed outcomes or arithmetic overflow."]
-    pub fn project(
+    #[doc = r" Rejects scope, order, bounds or arithmetic overflow."]
+    pub fn project_settled(
         &mut self,
-        outcome: &DisposalOutcome,
-        leg: DisposalLeg,
-        proceeds: &Proceeds,
+        gains: DisposalGains,
     ) -> Result<Option<DisposalGains>, GainsError> {
         if self.failed {
             return Err(GainsError::StreamFailed);
         }
-        let result = self.project_inner(outcome, leg, proceeds);
+        let result = self
+            .admit(&gains)
+            .and_then(|selected| self.record(selected, gains));
         if result.is_err() {
             self.failed = true;
         }
         result
     }
 
-    fn project_inner(
-        &mut self,
-        outcome: &DisposalOutcome,
-        leg: DisposalLeg,
-        proceeds: &Proceeds,
-    ) -> Result<Option<DisposalGains>, GainsError> {
-        if outcome.scope != self.report.scope {
+    #[doc = r" Checks one disposal against the stream and returns whether the period selects it."]
+    fn admit(&self, gains: &DisposalGains) -> Result<bool, GainsError> {
+        let leg = gains.leg();
+        if *gains.scope() != self.scope {
             return Err(GainsError::Scope);
         }
-        if outcome.selections.len() > self.limits.rows() {
+        if gains.rows().len() > self.limits.rows() {
             return Err(GainsError::Limit);
         }
-        if self.report.processed_disposals >= self.limits.disposals() {
+        if self.processed_disposals >= self.limits.disposals() {
             return Err(GainsError::Limit);
         }
-        let key = outcome.disposal.key();
+        let key = gains.disposal().key();
         if self
             .previous
             .as_ref()
-            .is_some_and(|(previous, previous_leg)| {
-                (previous.disposal.key(), *previous_leg) >= (key, leg)
-            })
+            .is_some_and(|(previous, previous_leg)| (previous, *previous_leg) >= (key, leg))
         {
             return Err(GainsError::Order);
         }
-        if let Some((previous, _)) = &self.previous
-            && previous.disposal.key() == key
-        {
-            validate_pair(previous, outcome)?;
-        }
-        if let InventoryOrigin::Opening { through, .. } = &self.report.origin
+        if let InventoryOrigin::Opening { through, .. } = &self.origin
             && key <= through
         {
             return Err(GainsError::Order);
         }
-        let selected = self.report.range.contains(outcome.disposal.recognized_at());
+        let selected = self.range.contains(gains.disposal().recognized_at());
         if selected {
-            let rows = u64::try_from(outcome.selections.len())?;
+            let rows = u64::try_from(gains.rows().len())?;
             if self
-                .report
                 .totals
                 .selection_count()
                 .checked_add(rows)
@@ -143,68 +128,51 @@ impl GainsProjector {
                 return Err(GainsError::Limit);
             }
         }
-        let calculated = calculate_disposal(outcome, leg, proceeds, self.limits.rows())?;
-        self.previous = Some((outcome.clone(), leg));
-        self.report.processed_disposals = self
-            .report
+        Ok(selected)
+    }
+
+    fn record(
+        &mut self,
+        selected: bool,
+        calculated: DisposalGains,
+    ) -> Result<Option<DisposalGains>, GainsError> {
+        self.previous = Some((calculated.disposal().key().clone(), calculated.leg()));
+        self.processed_disposals = self
             .processed_disposals
             .checked_add(1)
             .ok_or(GainsError::Limit)?;
         if !selected {
             return Ok(None);
         }
-        self.report.totals.add(&calculated)?;
+        self.totals.add(&calculated)?;
         Ok(Some(calculated))
     }
 
-    #[doc = r" Finalizes provisional batches without retaining their rows."]
+    #[doc = r" Finalizes provisional batches without retaining their rows, with the coverage of all"]
+    #[doc = r" supporting history, including before the period."]
     #[doc = r" # Errors"]
-    #[doc = r" Returns `StreamFailed` after any prior projection error."]
-    pub fn finish(self) -> Result<GainsReport, GainsError> {
+    #[doc = r" Returns `StreamFailed` after any prior projection error and `Limit` when the coverage"]
+    #[doc = r" has more issues than the limits allow."]
+    pub fn finish(self, coverage: ReportCoverage) -> Result<GainsReport, GainsError> {
         if self.failed {
             return Err(GainsError::StreamFailed);
         }
-        Ok(self.report)
+        if coverage.issues().len() > self.limits.issues() {
+            return Err(GainsError::Limit);
+        }
+        Ok(GainsReport {
+            scope: self.scope,
+            policy: self.policy,
+            origin: self.origin,
+            range: self.range,
+            snapshot: self.snapshot,
+            coverage,
+            totals: self.totals,
+            processed_disposals: self.processed_disposals,
+        })
     }
 }
 
-fn validate_pair(principal: &DisposalOutcome, fee: &DisposalOutcome) -> Result<(), GainsError> {
-    if principal.disposal.recognized_at() != fee.disposal.recognized_at()
-        || principal.disposal.custody_id() != fee.disposal.custody_id()
-        || principal.disposal.evidence() != fee.disposal.evidence()
-    {
-        return Err(GainsError::Outcome);
-    }
-    let acquisitions: std::collections::BTreeMap<_, _> = principal
-        .selections
-        .iter()
-        .map(|selection| (selection.acquisition.key().id(), selection))
-        .collect();
-    for selection in &fee.selections {
-        if let Some(other) = acquisitions.get(selection.acquisition.key().id()) {
-            if other.acquisition != selection.acquisition {
-                return Err(GainsError::Outcome);
-            }
-            let quantity = other.quantity.checked_add(selection.quantity)?;
-            if quantity.value() > selection.acquisition.quantity().value() {
-                return Err(GainsError::Outcome);
-            }
-            if let (Basis::Known(a), Basis::Known(b), Basis::Known(original)) = (
-                &other.basis,
-                &selection.basis,
-                selection.acquisition.basis(),
-            ) {
-                let combined = a.checked_add(*b)?;
-                if combined.value() > original.value()
-                    || (quantity == selection.acquisition.quantity() && combined != *original)
-                {
-                    return Err(GainsError::Outcome);
-                }
-            }
-        }
-    }
-    Ok(())
-}
 impl GainsReport {
     #[doc = r" Validated submitted disposition count, including excluded periods."]
     #[must_use]

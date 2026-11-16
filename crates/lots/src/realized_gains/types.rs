@@ -4,7 +4,9 @@ use clams_ledger::{Amount, AmountError, AssetId, DateTime, Utc};
 use thiserror::Error;
 
 use super::{ProceedsValue, SignedAmount};
-use crate::{Basis, DisposalOutcome, EvidenceRef, LotError, LotSelection};
+use crate::{
+    Acquisition, Basis, Disposal, EvidenceRef, LotError, LotSelection, LotTotals, PoolScope,
+};
 
 #[doc = r" Distinct ordered dispositions sharing one inventory event key."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -110,17 +112,59 @@ impl SignedGain {
     }
 }
 
-#[doc = r" One selected acquisition with exact allocated proceeds."]
+#[doc = r" Where a gain row's units and cost come from."]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowSource {
+    #[doc = r" One acquisition lot: identity, times, evidence, custody and original basis."]
+    Lot(Acquisition),
+    #[doc = r" The pooled position of the disposal's location under an average method. It names no"]
+    #[doc = r" acquisition, so the row has no acquisition time and no holding period."]
+    Pool,
+}
+
+impl RowSource {
+    #[doc = r" The acquisition lot, or `None` for a pooled row."]
+    #[must_use]
+    pub const fn acquisition(&self) -> Option<&Acquisition> {
+        match self {
+            Self::Lot(acquisition) => Some(acquisition),
+            Self::Pool => None,
+        }
+    }
+}
+
+#[doc = r" The units one gain row disposes of, where they come from and their cost."]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowSelection {
+    #[doc = r" An acquisition lot, or the pooled position."]
+    pub source: RowSource,
+    #[doc = r" Satoshis disposed of by this row, at precision three."]
+    pub quantity: Amount,
+    #[doc = r" Cost of these satoshis, or the retained unknown-basis reference."]
+    pub basis: Basis,
+}
+
+impl From<LotSelection> for RowSelection {
+    fn from(selection: LotSelection) -> Self {
+        Self {
+            source: RowSource::Lot(selection.acquisition),
+            quantity: selection.quantity,
+            basis: selection.basis,
+        }
+    }
+}
+
+#[doc = r" One selected acquisition or pooled position with exact allocated proceeds."]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GainRow {
-    pub(super) selection: LotSelection,
+    pub(super) selection: RowSelection,
     pub(super) proceeds: ProceedsValue,
     pub(super) gain: Option<SignedGain>,
 }
 impl GainRow {
-    #[doc = r" Original acquisition evidence and selected cost."]
+    #[doc = r" Source, quantity and selected cost."]
     #[must_use]
-    pub const fn selection(&self) -> &LotSelection {
+    pub const fn selection(&self) -> &RowSelection {
         &self.selection
     }
     #[doc = r" Exact allocated proceeds or missing-value reason."]
@@ -138,16 +182,28 @@ impl GainRow {
 #[doc = r" Validated immutable calculation retaining the caller's entire disposal."]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisposalGains {
-    pub(super) outcome: DisposalOutcome,
+    pub(super) scope: PoolScope,
+    pub(super) disposal: Disposal,
+    pub(super) totals: LotTotals,
     pub(super) leg: DisposalLeg,
     pub(super) proceeds: Proceeds,
     pub(super) rows: Vec<GainRow>,
 }
 impl DisposalGains {
-    #[doc = r" Validated inventory outcome; validation does not authenticate its history."]
+    #[doc = r" Owner pool and declared units of the calculation."]
     #[must_use]
-    pub const fn outcome(&self) -> &DisposalOutcome {
-        &self.outcome
+    pub const fn scope(&self) -> &PoolScope {
+        &self.scope
+    }
+    #[doc = r" The disposal; validation does not authenticate its history."]
+    #[must_use]
+    pub const fn disposal(&self) -> &Disposal {
+        &self.disposal
+    }
+    #[doc = r" Quantity and known and unknown basis of every row together."]
+    #[must_use]
+    pub const fn totals(&self) -> &LotTotals {
+        &self.totals
     }
     #[doc = r" Distinct disposition identity within an event."]
     #[must_use]
@@ -159,7 +215,7 @@ impl DisposalGains {
     pub const fn proceeds(&self) -> &Proceeds {
         &self.proceeds
     }
-    #[doc = r" FIFO-ordered acquisition matches."]
+    #[doc = r" Rows in selection order."]
     #[must_use]
     pub fn rows(&self) -> &[GainRow] {
         &self.rows

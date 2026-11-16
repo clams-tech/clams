@@ -1,8 +1,10 @@
-#![doc = "Saved lot selection and proxy choices, using the existing currency and Bitcoin asset owners."]
+#![doc = "Saved lot selection, gains policy and proxy choices, using the existing currency and Bitcoin asset owners."]
+
+mod gains;
 
 use crate::{Engine, EngineRead};
 use clams_ledger::Revision;
-use clams_lots::SelectionPolicy;
+use clams_lots::{PolicySchedule, SelectionPolicy};
 use clams_source::proxy::TorProxy;
 use clams_storage_sqlite::api::{
     MetadataChangeSet, MetadataRecord, PageLimit, StorageError,
@@ -17,6 +19,7 @@ const SETTINGS_RECORD: &str = "settings";
 #[serde(default, deny_unknown_fields)]
 struct StoredSettings {
     method: Option<String>,
+    gains: Vec<gains::StoredGains>,
     tor_proxy: Option<String>,
 }
 
@@ -25,6 +28,9 @@ struct StoredSettings {
 pub struct Settings {
     #[doc = "Explicit lot method, or absent to use FIFO."]
     pub method: Option<SelectionPolicy>,
+    #[doc = "Explicit realized-gains policies by the instant each takes effect, or absent to select"]
+    #[doc = "lots by the lot method."]
+    pub gains: Option<PolicySchedule>,
     #[doc = "Validated SOCKS5 proxy for onion targets, or absent for direct clearnet connections."]
     pub tor_proxy: Option<TorProxy>,
 }
@@ -34,6 +40,15 @@ impl Settings {
     #[must_use]
     pub fn effective_method(&self) -> SelectionPolicy {
         self.method.unwrap_or(SelectionPolicy::Fifo)
+    }
+
+    #[doc = "The realized-gains policies these settings select: the saved ones, or else the lot method"]
+    #[doc = "over the whole pool for the whole history."]
+    #[must_use]
+    pub fn effective_gains(&self) -> PolicySchedule {
+        self.gains
+            .clone()
+            .unwrap_or_else(|| clams_lots::GainsPolicy::from(self.effective_method()).into())
     }
 }
 
@@ -59,6 +74,7 @@ fn load(read: &EngineRead<'_>) -> Result<(Settings, Option<MetadataRecord>), Sto
             .map(str::parse)
             .transpose()
             .map_err(StorageError::corrupt_because("invalid stored lot method"))?,
+        gains: gains::decode(&stored.gains)?,
         tor_proxy: stored
             .tor_proxy
             .as_deref()
@@ -122,6 +138,11 @@ impl Engine {
         } else {
             let stored = StoredSettings {
                 method: settings.method.map(|method| method.as_str().to_owned()),
+                gains: settings
+                    .gains
+                    .as_ref()
+                    .map(gains::encode)
+                    .unwrap_or_default(),
                 tor_proxy: settings.tor_proxy.as_ref().map(ToString::to_string),
             };
             Some(MetadataChangeSet {

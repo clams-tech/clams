@@ -25,7 +25,7 @@ pub(crate) enum PortfolioMetric {
 
 Reads native Bitcoin economic inventory from a fresh accepted journal generation, offline in one committed read. BTC is selected automatically. --fiat defaults to the registered reporting currency selected by setup or settings; it never creates a missing asset. An explicit --method overrides the saved settings choice, with FIFO used when neither is set. This command does not sync, process journals, fetch rates or write the book.
 
---from and --to are required RFC 3339 timestamps with timezones. Both endpoints are sampled inclusively and exactly once; equal bounds produce one point. All supporting inception history before --from contributes, and all source journals tied at a cutoff are included. Calendar interiors use local midnights, Monday weeks and first-of-month boundaries. --tz defaults to UTC and accepts UTC or a signed HH:MM fixed offset such as +10:00 or -04:00; it does not apply daylight-saving changes or accept IANA zone names. Cutoffs are shown in UTC. Market-pricing hours use the existing supported 2009-01-01 through 2100-01-01 UTC range; unsupported hours are rejected.
+--from and --to are required RFC 3339 timestamps with timezones. Both endpoints are sampled inclusively and exactly once; equal bounds produce one point. All supporting inception history before --from contributes, and all source journals tied at a cutoff are included. Calendar interiors use local midnights, Monday weeks and first-of-month boundaries. --tz defaults to UTC and accepts UTC, a signed HH:MM fixed offset such as +10:00 or -04:00, or an IANA zone name such as Australia/Sydney, whose daylight-saving changes move local midnights. Cutoffs are shown in UTC. Market-pricing hours use the existing supported 2009-01-01 through 2100-01-01 UTC range; unsupported hours are rejected.
 
 --metric defaults to value in the registered fiat. Basis also uses fiat; quantity uses satoshis at precision 3. Fiat basis and value use precision 2. Each lot pool is reported separately; --network selects one pool. L-BTC stays in its Liquid network pool. A bound peg uses the Liquid confirmation price for both legs. Each leg keeps its own confirmation time, and the received asset gets a new basis.
 
@@ -56,12 +56,12 @@ pub(crate) struct PortfolioHistoryArgs {
     #[doc = "Local calendar boundaries between the exact endpoints."]
     #[arg(long, value_enum, value_name = "INTERVAL")]
     pub interval: HistoryInterval,
-    #[doc = "Reporting timezone: UTC or signed HH:MM fixed offset."]
+    #[doc = "Reporting time zone: UTC, signed HH:MM fixed offset or IANA zone name."]
     #[arg(
         long,
         default_value = "UTC",
         allow_hyphen_values = true,
-        value_name = "OFFSET"
+        value_name = "ZONE"
     )]
     pub tz: String,
     #[doc = "Select economic value, total known basis or native quantity."]

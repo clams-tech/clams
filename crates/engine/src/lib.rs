@@ -64,10 +64,11 @@ pub use journal_entries::{
 pub use journal_read::{EngineJournalPage, EngineJournalRead, JournalReadError};
 pub use local::{LocalEngine, LocalEngineFactory, LocalFactoryError};
 pub use lots::{
-    ConnectionCustody, DisposalRate, HoldingsBreakdown, HoldingsReceipt, HoldingsRequest,
-    LotsError, PortfolioHistoryReceipt, PortfolioHistoryRequest, RealizedGainsCsvNetwork,
-    RealizedGainsCsvReceipt, RealizedGainsCsvRequest, RealizedGainsError, RealizedGainsReceipt,
-    RealizedGainsRequest, RealizedGainsRow, RealizedGainsSource, RowStatus,
+    ConnectionCustody, DesignationUnused, DisposalRate, HoldingsBreakdown, HoldingsReceipt,
+    HoldingsRequest, LotsError, PortfolioHistoryReceipt, PortfolioHistoryRequest,
+    RealizedGainsAcquisition, RealizedGainsCsvNetwork, RealizedGainsCsvReceipt,
+    RealizedGainsCsvRequest, RealizedGainsError, RealizedGainsReceipt, RealizedGainsRequest,
+    RealizedGainsRow, RealizedGainsSource, RowStatus, UnusedDesignation,
 };
 pub use phoenix::{
     PHOENIX_PAYMENT_HISTORY_SOURCE, PHOENIXD_PAYMENT_HISTORY_SOURCE, PhoenixImportError,

@@ -35,7 +35,7 @@ fn write(
         output,
         "Balance history; interval {}; timezone {}",
         request.interval.as_str(),
-        crate::report::history::timezone_text(request.timezone)
+        request.timezone
     )?;
     writeln!(
         output,

@@ -3,6 +3,7 @@
 pub(crate) mod asset;
 pub(crate) mod chart;
 pub(crate) mod connection;
+pub(crate) mod designation;
 pub(crate) mod event;
 pub(crate) mod journals;
 pub(crate) mod onchain;
@@ -141,6 +142,8 @@ pub(crate) enum BookCommand {
     Event(event::EventArgs),
     #[doc = r" Rename, delete and inspect tags across every source event."]
     Tag(tag::TagArgs),
+    #[doc = r" Save, list and remove the acquisition lots a disposal consumes under specific identification."]
+    Designation(designation::DesignationArgs),
     #[doc = r" Write a consistent copy of the data root database to a new file. The backup holds every stored fact, including archived sources, statement files and published journals. An existing file is never overwritten."]
     Backup(storage::BackupArgs),
     #[doc = r" Create a new data root from a backup file. Backups that are not Clams v1 root databases are rejected, and an existing destination is never replaced. Published journals are retained; fresh journals can be reported immediately."]

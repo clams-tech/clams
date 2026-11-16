@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use clams_ledger::{Amount, JournalId};
-use clams_lots::{Basis, SelectionPolicy};
+use clams_lots::{Basis, CostMethod, MatchedBy, RowTerms, Settlement};
 use clams_reports::realized_gains::{DisposalLeg, GainRow, ProceedsValue, SignedGain};
 use clams_source::EventId;
 use clams_storage_sqlite::api::journal::JournalConnectionMetadata;
@@ -107,7 +107,20 @@ impl RealizedGainsSource {
     }
 }
 
-#[doc = r" One selected acquisition within a disposal, flattened for display and export."]
+#[doc = r" The acquisition lot one row disposes of."]
+#[derive(Clone, Debug)]
+pub struct RealizedGainsAcquisition {
+    #[doc = r" Generated economic acquisition identity, distinct from its retained source event."]
+    pub lot_id: String,
+    #[doc = "Observed acquisition source, absent when earlier funding is unknown."]
+    pub source: Option<RealizedGainsSource>,
+    #[doc = r" Economic recognition time of the acquisition."]
+    pub at: DateTime<Utc>,
+    #[doc = r" Evidence reference of the acquisition."]
+    pub evidence: String,
+}
+
+#[doc = r" One selected acquisition or pooled position within a disposal, flattened for display and export."]
 #[derive(Clone, Debug)]
 pub struct RealizedGainsRow {
     #[doc = r" Generated economic disposal identity, distinct from its retained source event."]
@@ -120,14 +133,9 @@ pub struct RealizedGainsRow {
     pub disposal_evidence: String,
     #[doc = r" Principal or fee leg."]
     pub leg: DisposalLeg,
-    #[doc = r" Generated economic acquisition identity, distinct from its retained source event."]
-    pub acquisition_lot_id: String,
-    #[doc = "Observed acquisition source, absent when earlier funding is unknown."]
-    pub acquisition_source: Option<RealizedGainsSource>,
-    #[doc = r" Economic recognition time of the acquisition."]
-    pub acquisition_at: DateTime<Utc>,
-    #[doc = r" Evidence reference of the acquisition."]
-    pub acquisition_evidence: String,
+    #[doc = r" The acquisition lot the row disposes of, absent for a pooled row of an average method,"]
+    #[doc = r" which has no acquisition and no holding period."]
+    pub acquisition: Option<RealizedGainsAcquisition>,
     #[doc = r" Satoshis taken from the acquisition, at precision three."]
     pub quantity: Amount,
     #[doc = r" Selected cost in the pool's basis units, or the unknown-basis evidence."]
@@ -141,31 +149,51 @@ pub struct RealizedGainsRow {
     pub status: RowStatus,
     #[doc = r" Rate evidence behind the proceeds."]
     pub rate: DisposalRate,
-    #[doc = r" Lot selection method recorded with the inventory."]
-    pub policy: SelectionPolicy,
+    #[doc = r" Cost method of the gains policy in force at the disposal."]
+    pub method: CostMethod,
+    #[doc = r" Final, or provisional while a policy window or period is open at the end of the data."]
+    pub settlement: Settlement,
+    #[doc = r" What matched this row's units to the disposal; `pool` for a pooled row."]
+    pub matched_by: MatchedBy,
+    #[doc = r" Disallowed loss of an earlier disposal carried in this row's cost basis."]
+    pub basis_adjustment: Option<Amount>,
+    #[doc = r" The part of this row's loss disallowed because its units were replaced."]
+    pub disallowed_loss: Option<Amount>,
+    #[doc = r" When the user recorded the designation that matched this row; absent unless"]
+    #[doc = r" `matched_by` is a designation."]
+    pub designated_at: Option<DateTime<Utc>>,
 }
 
 impl ValuedDisposal {
     pub(super) fn row(
         &self,
-        row: &GainRow,
-        policy: SelectionPolicy,
+        (index, row): (usize, &GainRow),
+        method: CostMethod,
         disposal_source: RealizedGainsSource,
         acquisition_source: Option<RealizedGainsSource>,
+        designated_at: Option<DateTime<Utc>>,
     ) -> RealizedGainsRow {
-        let outcome = self.gains.outcome();
+        let disposal = self.gains.disposal();
         let selection = row.selection();
-        let acquisition = &selection.acquisition;
+        let terms = self.terms.get(index).copied().unwrap_or(RowTerms {
+            matched_by: MatchedBy::Method,
+            basis_adjustment: None,
+            disallowed_loss: None,
+        });
         RealizedGainsRow {
             disposal_source,
-            disposal_lot_id: outcome.disposal.key().id().as_str().to_owned(),
-            disposal_at: outcome.disposal.recognized_at(),
-            disposal_evidence: outcome.disposal.evidence().as_str().to_owned(),
+            disposal_lot_id: disposal.key().id().as_str().to_owned(),
+            disposal_at: disposal.recognized_at(),
+            disposal_evidence: disposal.evidence().as_str().to_owned(),
             leg: self.gains.leg(),
-            acquisition_source,
-            acquisition_lot_id: acquisition.key().id().as_str().to_owned(),
-            acquisition_at: acquisition.recognized_at(),
-            acquisition_evidence: acquisition.evidence().as_str().to_owned(),
+            acquisition: selection.source.acquisition().map(|acquisition| {
+                RealizedGainsAcquisition {
+                    lot_id: acquisition.key().id().as_str().to_owned(),
+                    source: acquisition_source,
+                    at: acquisition.recognized_at(),
+                    evidence: acquisition.evidence().as_str().to_owned(),
+                }
+            }),
             quantity: selection.quantity,
             cost_basis: selection.basis.clone(),
             proceeds: row.proceeds().clone(),
@@ -178,13 +206,18 @@ impl ValuedDisposal {
                 RowStatus::classify(&self.rate, matches!(selection.basis, Basis::Unknown { .. }))
             },
             rate: self.rate.clone(),
-            policy,
+            method,
+            settlement: self.settlement,
+            matched_by: terms.matched_by,
+            basis_adjustment: terms.basis_adjustment,
+            disallowed_loss: terms.disallowed_loss,
+            designated_at: designated_at.filter(|_| terms.matched_by == MatchedBy::Designation),
         }
     }
 }
 
 impl RealizedGainsReceipt {
-    #[doc = r" Every selected acquisition of every disposal leg as a flat row, in causal order."]
+    #[doc = r" Every row of every disposal leg, in causal order."]
     #[must_use]
     pub fn rows(&self) -> &[RealizedGainsRow] {
         &self.rows

@@ -52,12 +52,12 @@ pub(super) fn run(args: &RealizedGainsArgs, json_output: bool) -> CliResult<Stri
             }
             Err(error) => return Err(error.into()),
         };
+    let policy =
+        super::gains_policy::effective(&engine.read()?.settings()?, args.method, &args.policy)?;
     let request = RealizedGainsRequest {
         fiat: crate::setup::reporting_fiat(&engine.read()?, args.fiat.as_deref())?,
-        method: engine
-            .read()?
-            .lot_method(args.selection.method.map(Into::into))?,
-        network: args.selection.network.clone(),
+        policy,
+        network: args.network.clone(),
         read_limits: JournalReadLimits::default(),
         range,
         limits: GainsLimits::try_new(

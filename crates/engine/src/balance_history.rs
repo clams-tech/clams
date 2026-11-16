@@ -7,8 +7,8 @@ mod read;
 pub use errors::BalanceHistoryReadError;
 pub use read::PreparedBalanceHistoryRead;
 
-use chrono::{DateTime, FixedOffset, Utc};
-use clams_ledger::Revision;
+use chrono::{DateTime, Utc};
+use clams_ledger::{Revision, Zone};
 use clams_reports::account_balances::PostingSelection;
 use clams_reports::balance_history::{
     BalanceHistoryOptions, BalanceHistorySample, CalendarInterval,
@@ -22,8 +22,8 @@ pub struct BalanceHistoryRequest {
     pub from: DateTime<Utc>,
     #[doc = "Final inclusive sample instant."]
     pub to: DateTime<Utc>,
-    #[doc = "Explicit fixed offset used for calendar boundaries; no environment timezone is read."]
-    pub timezone: FixedOffset,
+    #[doc = "Explicit time zone of calendar boundaries; no environment timezone is read."]
+    pub timezone: Zone,
     #[doc = "Local day, Monday week or first-of-month boundaries between the endpoints."]
     pub interval: CalendarInterval,
     #[doc = "Caller-supplied projection options applied independently to each network."]

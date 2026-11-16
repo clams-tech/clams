@@ -1,15 +1,18 @@
 #![doc = r" Postings fold: owned-account Bitcoin journal postings in time order become lots, transfers and disposals."]
 
 mod apply;
+mod events;
 mod plan;
 mod provenance;
 
+pub use events::FoldEvent;
 pub use provenance::{acquisition_journal_id, journal_evidence_id};
 
 use clams_ledger::{Amount, DateTime, Decimal, EntrySide, Utc};
 
 use crate::{
     DisposalOutcome, EvidenceRef, Inventory, InventoryLimits, LotError, PoolScope, SelectionPolicy,
+    TransferOutcome, TransferPlan,
 };
 
 #[doc = r" One Bitcoin posting of a journal, classified by the caller."]
@@ -104,6 +107,7 @@ pub enum FoldError<E: std::error::Error + 'static> {
 pub struct LotFold {
     inventory: Inventory,
     gaps: Vec<Gap>,
+    events: Option<Vec<FoldEvent>>,
 }
 
 impl LotFold {
@@ -118,6 +122,25 @@ impl LotFold {
         Self {
             inventory: Inventory::new(scope, policy, reference, limits),
             gaps: Vec::new(),
+            events: None,
+        }
+    }
+
+    #[doc = r" Also records every applied lot event, for replay under a gains policy."]
+    #[must_use]
+    pub fn recording(mut self) -> Self {
+        self.events = Some(Vec::new());
+        self
+    }
+
+    #[doc = r" Lot events recorded since the last call, in causal order; empty unless recording."]
+    pub fn take_events(&mut self) -> Vec<FoldEvent> {
+        self.events.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    fn record(&mut self, event: impl FnOnce() -> FoldEvent) {
+        if let Some(events) = &mut self.events {
+            events.push(event());
         }
     }
 
@@ -127,9 +150,35 @@ impl LotFold {
         &self.inventory
     }
 
-    #[doc = "The inventory for applying departure-first transfer endpoints between journals."]
-    pub const fn inventory_mut(&mut self) -> &mut Inventory {
-        &mut self.inventory
+    #[doc = r" Applies a linked transfer's departure between journals."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns the inventory's rejection, such as an insufficient custody balance."]
+    pub fn depart(&mut self, plan: TransferPlan) -> Result<TransferOutcome, LotError> {
+        let outcome = self.inventory.depart(plan)?;
+        let plan = &outcome.plan;
+        self.record(|| FoldEvent::Departed {
+            key: plan.departure().key().clone(),
+            transfer: plan.id().clone(),
+            from: plan.departure().custody_id().clone(),
+            quantity: plan.principal(),
+        });
+        Ok(outcome)
+    }
+
+    #[doc = r" Applies a linked transfer's arrival between journals."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns the inventory's rejection of a missing, changed or out-of-order arrival."]
+    pub fn arrive(&mut self, plan: TransferPlan) -> Result<TransferOutcome, LotError> {
+        let outcome = self.inventory.arrive(plan)?;
+        let plan = &outcome.plan;
+        self.record(|| FoldEvent::Arrived {
+            key: plan.arrival().key().clone(),
+            transfer: plan.id().clone(),
+            to: plan.arrival().custody_id().clone(),
+        });
+        Ok(outcome)
     }
 
     #[doc = r" Spends that exceeded the postings seen so far."]

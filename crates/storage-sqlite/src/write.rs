@@ -10,10 +10,12 @@ use crate::read::connection_state_code;
 use crate::{SqliteReadView, SqliteStorage, read_root};
 
 mod connection;
+mod cutover_allocations;
 mod deletion;
 mod event_tags;
 mod generation;
 mod integrity;
+mod lot_designations;
 mod metadata;
 mod metadata_adjustments;
 mod place_journals;

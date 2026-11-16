@@ -61,6 +61,29 @@ CREATE TABLE transfer_links (
     UNIQUE(to_journal,to_line)
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE lot_designations (
+    disposal_lot_id TEXT NOT NULL CHECK(length(disposal_lot_id) > 0),
+    leg TEXT NOT NULL CHECK(leg IN ('principal','fee')),
+    position INTEGER NOT NULL CHECK(position >= 0),
+    acquisition_lot_id TEXT NOT NULL CHECK(length(acquisition_lot_id) > 0),
+    quantity_msats INTEGER NOT NULL CHECK(quantity_msats > 0),
+    designated_seconds INTEGER NOT NULL,
+    designated_nanos INTEGER NOT NULL CHECK(designated_nanos BETWEEN 0 AND 999999999),
+    PRIMARY KEY(disposal_lot_id,leg,position),
+    UNIQUE(disposal_lot_id,leg,acquisition_lot_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE cutover_allocations (
+    effective_seconds INTEGER NOT NULL,
+    effective_nanos INTEGER NOT NULL CHECK(effective_nanos BETWEEN 0 AND 999999999),
+    custody_id TEXT NOT NULL CHECK(length(custody_id) > 0),
+    position INTEGER NOT NULL CHECK(position >= 0),
+    acquisition_lot_id TEXT NOT NULL CHECK(length(acquisition_lot_id) > 0),
+    quantity_msats INTEGER NOT NULL CHECK(quantity_msats > 0),
+    PRIMARY KEY(effective_seconds,effective_nanos,custody_id,position),
+    UNIQUE(effective_seconds,effective_nanos,custody_id,acquisition_lot_id)
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE generations (
     generation INTEGER PRIMARY KEY CHECK (generation > 0),
     covered_revision INTEGER NOT NULL CHECK (covered_revision >= 0),

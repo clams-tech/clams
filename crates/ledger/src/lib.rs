@@ -10,9 +10,10 @@ mod ids;
 mod instrument;
 mod journal;
 mod time_range;
+mod zone;
 
 pub use amount::{Amount, AmountError, MAX_PRECISION, MSATS_PER_SAT, sats_to_msats};
-pub use chrono::{DateTime, FixedOffset, Utc};
+pub use chrono::{DateTime, Datelike, FixedOffset, Offset, Utc};
 pub use counters::{Generation, MAX_DURABLE_COUNTER, Revision};
 pub use coverage::{
     CoverageError, InputCoverage, MAX_ISSUE_TEXT_BYTES, ReportCoverage, ReportIssue,
@@ -32,3 +33,4 @@ pub use journal::{
 pub use rust_decimal::Decimal;
 pub use time_range::{TimeRange, TimeRangeError};
 pub use uuid::Uuid;
+pub use zone::{Zone, ZoneError, ZoneOffset};

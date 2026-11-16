@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use clams_ledger::Amount;
 
-use super::{Inventory, add_totals, empty_totals, events::selected_basis};
+use super::Inventory;
+use crate::pool::{add_totals, empty_totals, selected_basis};
 use crate::{
     Basis, Disposal, DisposalOutcome, EventKey, LotError, LotSelection, OpenLot, PaymentAllocation,
     PaymentEvent, PaymentOutcome,
@@ -20,7 +21,7 @@ impl Inventory {
         self.validate_event(event.pool(), event.key())?;
         let positions = self.prepare_custody(event.spend())?;
         let total = event.principal().checked_add(event.spend().fee())?;
-        let prepared = self.prepare_consumption(total)?;
+        let prepared = self.pool.prepare(total)?;
         let (principal_allocation, fee_allocation) = self.allocate_payment(
             &prepared.selections,
             event.principal(),
@@ -74,7 +75,7 @@ impl Inventory {
     ) -> Result<(crate::AllocatedOutflow, crate::AllocatedOutflow), LotError> {
         let mut principal = crate::AllocatedOutflow {
             selections: Vec::new(),
-            totals: empty_totals(&self.scope),
+            totals: empty_totals(self.scope.zero_basis()),
         };
         let mut fee = principal.clone();
         let mut through = Amount::from_msats(0);
@@ -102,7 +103,7 @@ impl Inventory {
             let principal_basis = match allocation {
                 PaymentAllocation::PrincipalThenFee => {
                     let lot = self
-                        .lots
+                        .pool
                         .get(selection.acquisition.key())
                         .or_else(|| receipts.get(selection.acquisition.key()))
                         .ok_or(LotError::InsufficientInventory)?;
@@ -149,7 +150,7 @@ impl Inventory {
                 quantity,
             )?,
             selections: Vec::new(),
-            totals: empty_totals(&self.scope),
+            totals: empty_totals(self.scope.zero_basis()),
         })
     }
 }

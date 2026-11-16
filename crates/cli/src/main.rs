@@ -7,6 +7,7 @@ mod asset;
 mod chart;
 mod completions;
 mod connection;
+mod designation;
 mod diagnostics;
 mod event;
 mod failure;
@@ -160,6 +161,7 @@ fn book_command(command: BookCommand) -> storage::CliResult<storage::Output> {
         BookCommand::Chart(options) => chart::run(options.command),
         BookCommand::Event(options) => event::run(options.command),
         BookCommand::Tag(options) => tag::run(options.command),
+        BookCommand::Designation(options) => designation::run(options.command),
         BookCommand::Backup(options) => storage::backup(options),
         BookCommand::Restore(options) => storage::restore(options),
     }

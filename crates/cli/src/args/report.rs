@@ -6,6 +6,8 @@ use clap::ValueEnum;
 use super::{Args, PathBuf, Subcommand};
 
 mod balance_history;
+mod gains;
+pub(crate) use gains::{GainsMethod, GainsPolicyArgs, HeldArg, HoldingArg, PeriodArg, ScopeArg};
 mod lightning_pnl;
 pub(crate) use lightning_pnl::LightningPnlArgs;
 mod portfolio_history;
@@ -90,6 +92,10 @@ pub(crate) enum ReportCommand {
   clams-cli report realized-gains --from 2026-07-01T00:00:00Z --to 2027-07-01T00:00:00Z
   clams-cli report realized-gains --output gains.csv --json
   clams-cli report realized-gains --output -
+  clams-cli report realized-gains --method average-cost --match same-day --match days-after:30
+  clams-cli report realized-gains --method fifo --loss-deferral 30:30 --replacement-held window-end
+  clams-cli report realized-gains --method specific-identification --undesignated hifo --scope custody
+  clams-cli report realized-gains --method periodic-average --period year --tz +09:00
 
 Reads a fresh accepted journal generation in an existing book. Use setup to initialize a missing book, then journals process to build or refresh journals. This command does not sync connections, process journals or fetch exchange rates.
 
@@ -103,11 +109,23 @@ JSON and CSV distinguish acquisition_lot_id/disposal_lot_id from retained source
 
 Without --output, displays a human table or JSON with schema clams.realized-gains.v1. --output FILE writes CSV by atomic replacement, preserving existing output at preserved_previous in its receipt. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.realized-gains-csv.v1 rather than turning CSV into JSON. CSV contains selected lot rows only; keep its receipt for the overall report status, per-network totals and generation. Output and scan limits apply; narrow the disposal period if a limit is reached.
 
-Invalid flags exit 2. Invalid values, missing books or currencies, stale journals and output failures exit 1, with errors on stderr.
+The gains policy decides each disposal's cost. --method fifo, lifo, hifo or lofo selects lots in that order. average-cost costs each disposal at the average cost of one pooled position per location: the pool, or under --scope custody each custody, whose transfers move quantity and cost pro rata. Its rows name no acquisition: each leg has at most one known-basis row and one unknown-basis row, whose unknown-basis evidence is that of the earliest unknown-basis lot still held, and acquisition_lot_id, acquisition_at and the other acquisition fields are null in JSON and empty in CSV and the human table, with no holding period. specific-identification consumes the lots saved with designation set and uses --undesignated (default fifo) for other disposals; a designation that cannot apply stops the report with an error and is never replaced. tax-optimized, which needs --long-term THRESHOLD (more-than: or at-least: followed by a number of days, months or years such as more-than:1y or at-least:12m), takes for each disposal with known proceeds the lots that minimize tax at its price: short-term losses, then long-term losses, long-term gains and short-term gains, each class largest loss or smallest gain per unit first, then unknown-basis lots; a lot is long-term once its holding meets the threshold in --tz calendar dates. A disposal with unknown proceeds takes the highest unit cost first, as hifo. periodic-average costs every disposal of a --period (default year) at the period's total average: opening cost plus the period's acquisitions over opening quantity plus acquisitions. portfolio-proportional (France, form 2086) costs each disposal as the remaining portfolio cost times its gross price before fees over the portfolio's value at the stored rate for its hour; without a usable rate the cost is unknown, never zero. Both cost each leg in one pooled row that names no acquisition. Under portfolio-proportional fees reduce only a disposal's proceeds: a fee leg, attached or alone, is never a cession of its own, so it is one row of zero cost and zero proceeds, and a lone fee's value is still reported as fee_cost. The portfolio's value must include every digital asset held, and Clams values only Bitcoin: from the first disposal at which an owned account holds another digital asset (a registered native or token asset that is not Bitcoin-denominated), that disposal's cost and every later one are unknown and a review issue names its journal. --scope custody consumes only lots held by the spending custody (lot methods, specific-identification and tax-optimized only). Each --match rule matches acquisitions before the method, in the order given: same-day matches the disposal's calendar day, whose acquisitions and disposals each count as one averaged transaction, and days-after:N and days-before:N the N following or preceding days (pool scope and lot methods only); with average-cost, rule rows name their acquisitions and only the rest is pooled. --loss-deferral BEFORE:AFTER disallows a loss on units replaced from BEFORE days before to AFTER days after the disposal, adds it to the replacements' basis, earliest replacements first, and with --holding-period inherited also moves their acquisition time earlier by the time the replaced units were held; --replacement-held window-end also limits replacements to the holdings at the window's end. With average-cost, loss deferral follows Canada's superficial loss on the adjusted cost base: of a disposal's loss L it disallows L x min(S, P, B) / S, where S is the quantity disposed, P the quantity acquired in the window and B the holdings at the window's end (only with --replacement-held window-end), and adds it to the pooled position's cost instead of to any acquisition. Calendar days and periods use --tz (default UTC): UTC, a signed HH:MM fixed offset such as +09:00, or an IANA zone name such as Europe/London, whose daylight-saving changes move each day's boundaries. Matching rules and loss deferral cannot be combined. Without --method or a building-block flag the policies saved by settings set --gains-method apply, each from its --effective-from instant, else the saved lot method or fifo; --method or a building-block flag applies one policy to the whole history, and building-block flags without --method use the saved lot method or fifo. With several saved policies each event is settled under the one in force at it, and each row's cost_method is that policy's method; settings set --help explains how windows close and lots carry over at each change.
+
+A disposal whose window or period has not closed in the data is provisional: its row has settlement provisional, the network counts it in provisional_disposals and the report is incomplete. JSON adds gains_policies (as settings get lists them), provisional_disposals and disallowed_loss to each network and cost_method, settlement, matched_by (method, designation, rule:RULE or pool), basis_adjustment (a disallowed loss carried into the row's basis), disallowed_loss and designated_at (when the matching designation was recorded, null unless matched_by is designation) to each row; CSV adds the same row columns.
+
+A saved designation that the report does not apply, because no disposal with its lot and leg occurs in the reported networks or because the cost method is not specific-identification, is a warning, not an error: a line after the status banner names its disposal lot and leg, and JSON lists it in each network's unused_designations with disposal_lot_id, leg, reason (no_disposal or method) and message.
+
+Invalid flags exit 2. Invalid values or combinations, invalid designations, missing books or currencies, stale journals and output failures exit 1, with errors on stderr.
 "#)]
 pub(crate) struct RealizedGainsArgs {
+    #[doc = r" Select one retained source network; omitted reports each network separately."]
+    #[arg(long, value_name = "NETWORK")]
+    pub network: Option<String>,
+    #[doc = r" Cost method, overriding the saved gains policy; otherwise the saved policy, saved lot method or FIFO."]
+    #[arg(long, value_enum, value_name = "METHOD")]
+    pub method: Option<GainsMethod>,
     #[command(flatten)]
-    pub selection: LotSelectionArgs,
+    pub policy: GainsPolicyArgs,
     #[doc = "Registered reporting currency for costs and proceeds."]
     #[arg(long, value_name = "CODE")]
     pub fiat: Option<String>,

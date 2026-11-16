@@ -8,6 +8,8 @@ use rusqlite::Connection;
 use crate::codec::map_sql_error;
 use crate::{SqliteConfig, open_existing_connection, read_root};
 
+pub(crate) mod cutover_allocations;
+pub(crate) mod lot_designations;
 pub(crate) mod transfer_links;
 
 #[doc = r" A repeatable `SQLite` read transaction. It is intentionally not `Send`."]

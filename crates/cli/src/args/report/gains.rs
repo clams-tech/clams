@@ -1,0 +1,112 @@
+#![doc = r" Arguments that choose the realized-gains policy."]
+
+use clap::{Args, ValueEnum};
+
+use super::LotMethod;
+
+#[doc = r" How realized gains cost each disposal."]
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum GainsMethod {
+    #[doc = r" Consume the earliest acquisition first."]
+    Fifo,
+    #[doc = r" Consume the latest acquisition first."]
+    Lifo,
+    #[doc = r" Consume the highest unit cost first."]
+    Hifo,
+    #[doc = r" Consume the lowest unit cost first."]
+    Lofo,
+    #[doc = r" Cost each disposal at the average cost of its location's pooled position."]
+    #[value(name = "average-cost", alias = "average_cost")]
+    AverageCost,
+    #[doc = r" Consume the lots saved with designation set; other disposals use --undesignated."]
+    SpecificIdentification,
+    #[doc = r" Cost every disposal of a period at that period's total average cost."]
+    PeriodicAverage,
+    #[doc = r" Cost each disposal as remaining portfolio cost times gross price over portfolio value."]
+    PortfolioProportional,
+    #[doc = r" Consume per disposal the lots that minimize tax at its price; needs --long-term."]
+    TaxOptimized,
+}
+
+#[doc = r" Calendar period of a periodic average."]
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum PeriodArg {
+    #[doc = r" Calendar months."]
+    Month,
+    #[doc = r" Calendar years."]
+    Year,
+}
+
+#[doc = r" Which open lots a disposal may consume."]
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum ScopeArg {
+    #[doc = r" Every open lot of the network's pool."]
+    Pool,
+    #[doc = r" Only lots held by the spending custody."]
+    Custody,
+}
+
+#[doc = r" When a replacement must still be held to disallow a loss."]
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum HeldArg {
+    #[doc = r" Every replacement acquired in the window counts."]
+    Acquired,
+    #[doc = r" Also limited to holdings at the end of the window."]
+    WindowEnd,
+}
+
+#[doc = r" Holding period of a replacement that takes a disallowed loss."]
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum HoldingArg {
+    #[doc = r" Its own acquisition time."]
+    Own,
+    #[doc = r" Also the time the replaced unit was held."]
+    Inherited,
+}
+
+#[doc = r" Gains policy building blocks besides the method."]
+#[derive(Args, Default)]
+pub(crate) struct GainsPolicyArgs {
+    #[doc = r" Order for disposals without a designation under specific-identification [default: fifo]."]
+    #[arg(long, value_enum, value_name = "METHOD")]
+    pub undesignated: Option<LotMethod>,
+    #[doc = r" Averaging period of periodic-average [default: year]."]
+    #[arg(long, value_enum, value_name = "PERIOD")]
+    pub period: Option<PeriodArg>,
+    #[doc = r" Holding length from which a lot is long-term under tax-optimized, such as more-than:1y or at-least:12m."]
+    #[arg(long, value_name = "THRESHOLD")]
+    pub long_term: Option<String>,
+    #[doc = r" Lots a disposal may consume [default: pool]."]
+    #[arg(long, value_enum, value_name = "SCOPE")]
+    pub scope: Option<ScopeArg>,
+    #[doc = r" Matching rule applied before the method, in the order given: same-day, days-after:N or days-before:N."]
+    #[arg(long = "match", value_name = "RULE")]
+    pub matching: Vec<String>,
+    #[doc = r" Disallow losses on units replaced within BEFORE days before to AFTER days after the disposal."]
+    #[arg(long, value_name = "BEFORE:AFTER")]
+    pub loss_deferral: Option<String>,
+    #[doc = r" When a replacement must still be held under --loss-deferral [default: acquired]."]
+    #[arg(long, value_enum, value_name = "TEST")]
+    pub replacement_held: Option<HeldArg>,
+    #[doc = r" Holding period of a replacement under --loss-deferral [default: own]."]
+    #[arg(long, value_enum, value_name = "PERIOD")]
+    pub holding_period: Option<HoldingArg>,
+    #[doc = r" Time zone of the policy's calendar days and periods: UTC, signed HH:MM or IANA name [default: UTC]."]
+    #[arg(long, allow_hyphen_values = true, value_name = "ZONE")]
+    pub tz: Option<String>,
+}
+
+impl GainsPolicyArgs {
+    #[doc = r" Whether any building block was given."]
+    pub(crate) fn any(&self) -> bool {
+        self.undesignated.is_some()
+            || self.period.is_some()
+            || self.long_term.is_some()
+            || self.scope.is_some()
+            || !self.matching.is_empty()
+            || self.loss_deferral.is_some()
+            || self.replacement_held.is_some()
+            || self.holding_period.is_some()
+            || self.tz.is_some()
+    }
+}

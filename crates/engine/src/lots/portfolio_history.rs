@@ -2,7 +2,6 @@
 
 mod price;
 
-use chrono::FixedOffset;
 use clams_ledger::{DateTime, Revision, Utc};
 use clams_lots::{EventKey, InventoryOrigin, SelectionPolicy};
 use clams_rates::{CurrencyPair, FiatCode, UtcHour};
@@ -31,7 +30,7 @@ pub struct PortfolioHistoryRequest {
     #[doc = "Final inclusive sample."]
     pub to: DateTime<Utc>,
     #[doc = "Fixed offset for calendar boundaries."]
-    pub timezone: FixedOffset,
+    pub timezone: clams_ledger::Zone,
     #[doc = "Day, Monday week or month boundaries."]
     pub interval: CalendarInterval,
     #[doc = "Whole-journal page size for source reads."]

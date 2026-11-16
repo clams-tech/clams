@@ -3,7 +3,7 @@
 use clams_ledger::Amount;
 
 use super::plan::{Plan, Spend};
-use super::{Disposed, FoldError, Gap, JournalInput, Leg, LotFold, Valuation};
+use super::{Disposed, FoldError, FoldEvent, Gap, JournalInput, Leg, LotFold, Valuation};
 use crate::{
     Acquisition, Basis, CustodyCredit, CustodyEvent, CustodyId, CustodySpend, EventId, EventKey,
     EvidenceRef, LotError, PaymentAllocation, PaymentEvent, fiat_value,
@@ -124,7 +124,9 @@ fn acquire(
         amount(quantity)?,
         basis,
     )?;
-    fold.inventory.acquire(acquisition)
+    fold.inventory.acquire(acquisition.clone())?;
+    fold.record(|| FoldEvent::Acquired(acquisition));
+    Ok(())
 }
 
 fn acquisition_basis(
@@ -218,19 +220,39 @@ fn spend_custody(
                 outcome,
             });
         }
+        record_spend(fold, &legs, outcome.event.key(), outcome.event.spend());
         return Ok(legs);
     }
     let event = CustodyEvent::try_new(key, pool, evidence, custody_spend)?;
     let outcome = fold.inventory.apply_custody(event)?;
-    outcome
+    let legs = outcome
         .fee
-        .map(|outcome| {
-            Ok(Disposed {
+        .map(|fee| {
+            Ok::<_, LotError>(Disposed {
                 leg: Leg::Fee,
-                proceeds: fee_proceeds(fold, sequence.journal, outcome.disposal.quantity())?,
-                outcome,
+                proceeds: fee_proceeds(fold, sequence.journal, fee.disposal.quantity())?,
+                outcome: fee,
             })
         })
         .into_iter()
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    record_spend(fold, &legs, outcome.event.key(), outcome.event.spend());
+    Ok(legs)
+}
+
+#[doc = r" Records a spend's disposal legs, then its credits to other owned custodies."]
+fn record_spend(fold: &mut LotFold, legs: &[Disposed], key: &EventKey, spend: &CustodySpend) {
+    for leg in legs {
+        fold.record(|| FoldEvent::Disposed(leg.clone()));
+    }
+    for credit in spend.credits() {
+        if credit.custody_id() != spend.custody_id() {
+            fold.record(|| FoldEvent::Moved {
+                key: key.clone(),
+                from: spend.custody_id().clone(),
+                to: credit.custody_id().clone(),
+                quantity: credit.quantity(),
+            });
+        }
+    }
 }

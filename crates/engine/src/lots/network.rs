@@ -38,6 +38,13 @@ impl NetworkSelection {
         }
         Ok(included)
     }
+
+    #[doc = r" Whether a lot custody identity belongs to one of this network's connections."]
+    pub(super) fn holds_custody(&self, custody: &str) -> bool {
+        custody.split_once(':').is_some_and(|(connection, _)| {
+            matches!(connection.parse::<ConnectionId>(), Ok(id) if self.connections.contains(&id))
+        })
+    }
 }
 
 pub(super) fn select(

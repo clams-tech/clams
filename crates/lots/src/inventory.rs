@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use clams_ledger::Amount;
 
+use crate::pool::Pool;
 use crate::{
     Acquisition, Basis, CustodyBalance, EventId, EventKey, EvidenceRef, InventoryLimits,
     InventoryOrigin, LotError, LotTotals, OpenLot, OpeningInventory, PoolId, PoolScope,
@@ -15,7 +16,6 @@ mod custody;
 mod events;
 mod opening;
 mod payment;
-mod selection;
 mod transit;
 
 #[doc = r" Pure owner-wide economic inventory with caller-asserted custody balances."]
@@ -28,18 +28,15 @@ mod transit;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inventory {
     scope: PoolScope,
-    policy: SelectionPolicy,
     origin: InventoryOrigin,
     limits: InventoryLimits,
     cursor: Option<EventKey>,
-    lots: BTreeMap<EventKey, OpenLot>,
-    ranked: BTreeSet<selection::CostRank>,
+    pool: Pool,
     ids: BTreeSet<EventId>,
     positions: BTreeMap<CustodyId, Amount>,
     pending: BTreeMap<crate::TransferId, crate::PendingTransfer>,
     active_event_ids: BTreeSet<EventId>,
     arrivals: BTreeSet<EventKey>,
-    totals: LotTotals,
 }
 
 impl Inventory {
@@ -51,21 +48,18 @@ impl Inventory {
         reference: EvidenceRef,
         limits: InventoryLimits,
     ) -> Self {
-        let totals = empty_totals(&scope);
+        let pool = Pool::new(policy, scope.zero_basis(), limits.max_selections());
         Self {
             scope,
-            policy,
             origin: InventoryOrigin::Inception { reference },
             limits,
             cursor: None,
-            lots: BTreeMap::new(),
-            ranked: BTreeSet::new(),
+            pool,
             ids: BTreeSet::new(),
             positions: BTreeMap::new(),
             pending: BTreeMap::new(),
             active_event_ids: BTreeSet::new(),
             arrivals: BTreeSet::new(),
-            totals,
         }
     }
 
@@ -78,7 +72,7 @@ impl Inventory {
     #[doc = r" Returns the explicitly selected economic lot policy."]
     #[must_use]
     pub const fn policy(&self) -> SelectionPolicy {
-        self.policy
+        self.pool.policy()
     }
 
     #[doc = r" Returns the caller's inception or opening completeness assertion."]
@@ -96,13 +90,13 @@ impl Inventory {
     #[doc = r" Returns quantity, known basis subtotal and quantity with unknown basis."]
     #[must_use]
     pub fn totals(&self) -> LotTotals {
-        self.totals.clone()
+        self.pool.totals().clone()
     }
 
     #[doc = r" Streams current economic lots in acquisition-key order across all positions."]
     #[doc = r" Its exact remaining count is available without traversing or copying items."]
     pub fn open_lots(&self) -> impl ExactSizeIterator<Item = &OpenLot> {
-        self.lots.values()
+        self.pool.lots()
     }
 
     #[doc = r" Streams positive custody positions in custody identifier order."]
@@ -123,7 +117,7 @@ impl Inventory {
     pub fn snapshot(&self, reference: EvidenceRef) -> Result<OpeningInventory, LotError> {
         Ok(OpeningInventory {
             scope: self.scope.clone(),
-            policy: self.policy,
+            policy: self.pool.policy(),
             reference,
             through: self.cursor.clone().ok_or(LotError::MissingCursor)?,
             lots: self.open_lots().cloned().collect(),
@@ -178,24 +172,4 @@ impl Inventory {
             self.positions.insert(custody_id, quantity);
         }
     }
-}
-
-fn empty_totals(scope: &PoolScope) -> LotTotals {
-    LotTotals {
-        quantity: Amount::from_msats(0),
-        known_basis: scope.zero_basis(),
-        unknown_basis_quantity: Amount::from_msats(0),
-    }
-}
-
-fn add_totals(totals: &LotTotals, quantity: Amount, basis: &Basis) -> Result<LotTotals, LotError> {
-    let mut next = totals.clone();
-    next.quantity = next.quantity.checked_add(quantity)?;
-    match basis {
-        Basis::Known(amount) => next.known_basis = next.known_basis.checked_add(*amount)?,
-        Basis::Unknown { .. } => {
-            next.unknown_basis_quantity = next.unknown_basis_quantity.checked_add(quantity)?;
-        }
-    }
-    Ok(next)
 }

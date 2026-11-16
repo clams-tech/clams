@@ -121,7 +121,7 @@ impl Inventory {
         &self,
         plan: &TransferPlan,
         phase: TransferPhase,
-    ) -> Result<Option<(Disposal, super::events::PreparedConsumption)>, LotError> {
+    ) -> Result<Option<(Disposal, crate::pool::PreparedConsumption)>, LotError> {
         let endpoint = match phase {
             TransferPhase::Departure => plan.departure(),
             TransferPhase::Arrival => plan.arrival(),
@@ -136,12 +136,12 @@ impl Inventory {
             endpoint.custody_id().clone(),
             endpoint.fee(),
         )?;
-        Ok(Some((disposal, self.prepare_consumption(endpoint.fee())?)))
+        Ok(Some((disposal, self.pool.prepare(endpoint.fee())?)))
     }
 
     pub(super) fn commit_fee(
         &mut self,
-        prepared: Option<(Disposal, super::events::PreparedConsumption)>,
+        prepared: Option<(Disposal, crate::pool::PreparedConsumption)>,
     ) -> Option<DisposalOutcome> {
         prepared.map(|(disposal, mut consumption)| {
             let selections = std::mem::take(&mut consumption.selections);

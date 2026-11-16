@@ -8,6 +8,7 @@ use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::api::journal::{JournalConnectionMetadata, JournalEvent};
 
 use super::{RealizedGainsRow, RealizedGainsSource, ValuedDisposal};
+use crate::lots::designations::DesignatedTimes;
 use crate::lots::{LotsError, LotsRequest};
 use crate::{EngineRead, effective_journal};
 
@@ -19,9 +20,11 @@ struct JournalSources {
 fn journal_ids(disposals: &[ValuedDisposal]) -> Result<BTreeSet<JournalId>, LotsError> {
     let mut ids = BTreeSet::new();
     for disposal in disposals {
-        ids.insert(journal_evidence_id(disposal.gains.outcome().disposal.evidence())?.parse()?);
+        ids.insert(journal_evidence_id(disposal.gains.disposal().evidence())?.parse()?);
         for row in disposal.gains.rows() {
-            if let Some(id) = acquisition_journal_id(&row.selection().acquisition)? {
+            if let Some(acquisition) = row.selection().source.acquisition()
+                && let Some(id) = acquisition_journal_id(acquisition)?
+            {
                 ids.insert(id.parse()?);
             }
         }
@@ -70,8 +73,10 @@ fn source(
 pub(super) fn rows(
     read: &EngineRead<'_>,
     request: &LotsRequest,
+    schedule: &clams_lots::PolicySchedule,
     disposals: &[ValuedDisposal],
     assets: &BTreeSet<AssetId>,
+    designated: &DesignatedTimes,
 ) -> Result<Vec<RealizedGainsRow>, LotsError> {
     let ids = journal_ids(disposals)?.into_iter().collect::<Vec<_>>();
     let reader = read.journals(request.read_limits)?;
@@ -99,7 +104,7 @@ pub(super) fn rows(
             );
         }
     }
-    enrich(disposals, request.method, &sources)
+    enrich(disposals, schedule, &sources, designated)
 }
 
 fn lookup<'sources>(
@@ -113,20 +118,37 @@ fn lookup<'sources>(
 
 fn enrich(
     disposals: &[ValuedDisposal],
-    method: clams_lots::SelectionPolicy,
+    schedule: &clams_lots::PolicySchedule,
     sources: &BTreeMap<JournalId, JournalSources>,
+    designated: &DesignatedTimes,
 ) -> Result<Vec<RealizedGainsRow>, LotsError> {
     let mut rows = Vec::new();
     for disposal in disposals {
         let origin = lookup(
             sources,
-            journal_evidence_id(disposal.gains.outcome().disposal.evidence())?,
+            journal_evidence_id(disposal.gains.disposal().evidence())?,
         )?;
-        for row in disposal.gains.rows() {
-            let acquisition = acquisition_journal_id(&row.selection().acquisition)?
-                .map(|id| lookup(sources, id).map(|source| source.acquisition.clone()))
-                .transpose()?;
-            rows.push(disposal.row(row, method, origin.disposal.clone(), acquisition));
+        let method = schedule.at(disposal.gains.disposal().key().at()).method();
+        let designated_at = designated
+            .get(&(
+                disposal.gains.disposal().key().id().clone(),
+                disposal.gains.leg(),
+            ))
+            .copied();
+        for row in disposal.gains.rows().iter().enumerate() {
+            let acquisition = match row.1.selection().source.acquisition() {
+                Some(acquisition) => acquisition_journal_id(acquisition)?,
+                None => None,
+            }
+            .map(|id| lookup(sources, id).map(|source| source.acquisition.clone()))
+            .transpose()?;
+            rows.push(disposal.row(
+                row,
+                method,
+                origin.disposal.clone(),
+                acquisition,
+                designated_at,
+            ));
         }
     }
     Ok(rows)
