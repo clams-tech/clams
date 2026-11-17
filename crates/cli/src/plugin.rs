@@ -4,13 +4,12 @@ pub(crate) mod account_key;
 mod install;
 mod update;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use clams_engine::plugins::{
     InstalledPlugin, Manifest, PluginKind, PluginSource, PublisherKey, Signer, admit,
     installed_plugins, remove_plugin,
 };
-use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_journal::plugin::PluginId;
 use serde_json::{Value, json};
 
@@ -138,11 +137,10 @@ fn list(directory: &Path) -> CliResult<Output> {
 }
 
 fn connections_using(plugin: &PluginId) -> CliResult<Vec<String>> {
-    let root: PathBuf = crate::args::data_root();
-    if !root.exists() {
+    if !crate::args::data_root().exists() {
         return Ok(Vec::new());
     }
-    let engine = LocalEngine::open(&root, &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let connections = engine.read()?.plugin_connections(plugin)?;
     Ok(connections.iter().map(ToString::to_string).collect())
 }

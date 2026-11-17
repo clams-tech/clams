@@ -2,7 +2,7 @@
 
 use std::{error::Error, path::Path};
 
-use clams_engine::{LocalEngine, LocalEngineFactory, connections::ConnectionDescriptor};
+use clams_engine::{LocalEngine, connections::ConnectionDescriptor};
 use clams_ledger::ConnectionId;
 use clams_ledger::Revision;
 use serde::Serialize;
@@ -146,8 +146,7 @@ fn input_file(args: &ConfigureArgs, kind: ConnectionKind) -> CliResult<&Path> {
 #[doc = r" Returns an error for an unknown connection, an import-only kind, a flag the stored"]
 #[doc = r" kind does not accept, or rejected settings; nothing is written on error."]
 pub(super) fn run(args: &ConfigureArgs) -> CliResult<Output> {
-    let mut engine =
-        LocalEngine::open_or_create(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let connection = resolve_connection(&engine, &args.connection)?;
     let kind = require_connection(&engine, connection)?.connection.kind;
     let engine = &mut engine;

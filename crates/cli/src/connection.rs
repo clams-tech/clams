@@ -29,7 +29,6 @@ mod wallet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clams_engine::connections::RegisterConnectionRequest;
-use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_ledger::{ConnectionId, Uuid};
 use clams_source::Timestamp;
 use clams_storage_sqlite::api::ConnectionKind;
@@ -67,7 +66,7 @@ pub(crate) fn run(
 }
 
 fn update(args: &UpdateArgs) -> CliResult<Output> {
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let id = selector::resolve_connection(&engine, &args.connection)?;
     let changed = engine.rename_connection(id, &args.label)?;
     let message = if changed {
@@ -98,8 +97,7 @@ fn add(args: AddArgs) -> CliResult<Output> {
         (_, None) => None,
     };
     let connection = ConnectionId::try_from(Uuid::new_v4())?;
-    let mut engine =
-        LocalEngine::open_or_create(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let request = RegisterConnectionRequest {
         connection_id: connection,
         kind,

@@ -11,8 +11,7 @@ pub(super) fn backup(args: BackupArgs) -> CliResult<Output> {
         output: destination,
         include_credentials,
     } = args;
-    let factory = LocalEngineFactory::default();
-    let store = LocalEngine::open(&crate::args::data_root(), &factory)?;
+    let store = crate::book::open()?;
     let receipt = store.backup(&BackupRequest {
         destination,
         include_credentials,

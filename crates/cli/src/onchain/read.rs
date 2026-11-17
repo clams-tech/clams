@@ -2,7 +2,6 @@
 
 use std::num::NonZeroU32;
 
-use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_storage_sqlite::api::catalogue::{OnchainSourceRecord, OnchainSourceSettings};
 use serde_json::{Map, Value, json};
 
@@ -13,7 +12,7 @@ use crate::{
 };
 
 pub(super) fn get(args: &GetArgs) -> CliResult<Output> {
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let record = super::selector::lookup(&engine.read()?, &args.source)?;
     let definition = &record.definition;
     let settings = &definition.settings;
@@ -49,7 +48,7 @@ pub(super) fn list(args: &ListArgs) -> CliResult<Output> {
         .as_deref()
         .map(serde_json::from_str)
         .transpose()?;
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let page = read.onchain_sources(
         cursor.as_ref(),

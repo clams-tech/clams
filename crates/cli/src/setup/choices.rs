@@ -97,37 +97,64 @@ pub(super) fn sources(read: Option<&EngineRead<'_>>) -> CliResult<Vec<OnchainSou
     }
 }
 
+#[doc = "The Bitcoin source setup must add: none when the requested or any saved source suffices."]
 pub(super) fn source(
+    args: &SetupArgs,
     saved: &[OnchainSourceDefinition],
     interactive: bool,
 ) -> CliResult<Option<OnchainSourceDefinition>> {
-    if !saved.is_empty() {
+    let requested = args.onchain_kind.is_some()
+        || args.onchain_label.is_some()
+        || args.onchain_url.is_some()
+        || args.onchain_cookie.is_some();
+    if !requested && !saved.is_empty() {
         return Ok(None);
     }
-    if !interactive {
-        return Err("setup needs a Bitcoin onchain source; register one with onchain add --chain bitcoin and rerun setup, or run setup in a terminal without --json or --no-input to be asked; see setup --help".into());
+    if !requested && !interactive {
+        return Err("setup needs a Bitcoin onchain source; pass --onchain-kind, --onchain-label and --onchain-url (and --onchain-cookie for bitcoin-rpc), or run setup in a terminal without --json or --no-input to be asked; see setup --help".into());
     }
-    let kind = super::prompt::required(
+    let definition = requested_source(args, interactive)?;
+    let Some(existing) = saved.iter().find(|source| source.label == definition.label) else {
+        return Ok(Some(definition));
+    };
+    if existing.settings != definition.settings {
+        return Err(format!("Bitcoin source {} is already saved with other settings; change it with onchain update --source {}, or pass another --onchain-label", existing.label, existing.id).into());
+    }
+    Ok(None)
+}
+
+fn requested_source(args: &SetupArgs, interactive: bool) -> CliResult<OnchainSourceDefinition> {
+    let kind = super::prompt::given_or_required(
+        args.onchain_kind.as_deref(),
         "Bitcoin source kind (electrum, bitcoin-rpc or esplora)",
-        "a Bitcoin source kind",
+        "--onchain-kind KIND",
         interactive,
     )?;
-    let label = super::prompt::required(
+    let label = super::prompt::given_or_required(
+        args.onchain_label.as_deref(),
         "Bitcoin source label",
-        "a Bitcoin source label",
+        "--onchain-label LABEL",
         interactive,
     )?;
-    let url = super::prompt::required("Bitcoin source URL", "a Bitcoin source URL", interactive)?;
+    let url = super::prompt::given_or_required(
+        args.onchain_url.as_deref(),
+        "Bitcoin source URL",
+        "--onchain-url URL",
+        interactive,
+    )?;
     let cookie = if onchain::normalize_kind(&kind) == "bitcoinrpc" {
-        Some(super::prompt::required(
+        Some(super::prompt::given_or_required(
+            args.onchain_cookie.as_deref(),
             "Bitcoin Core cookie-file path (not its contents)",
-            "a Bitcoin Core cookie-file path",
+            "--onchain-cookie PATH",
             interactive,
         )?)
+    } else if args.onchain_cookie.is_some() {
+        return Err("--onchain-cookie applies only to bitcoin-rpc sources; remove it or pass --onchain-kind bitcoin-rpc".into());
     } else {
         None
     };
-    let definition = onchain::definition(
+    onchain::definition(
         OnchainSourceId::try_from(Uuid::new_v4())?,
         OnchainChain::Bitcoin,
         &kind,
@@ -135,6 +162,5 @@ pub(super) fn source(
         &url,
         None,
         cookie.as_deref(),
-    )?;
-    Ok(Some(definition))
+    )
 }

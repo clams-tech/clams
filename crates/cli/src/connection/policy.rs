@@ -1,6 +1,5 @@
 #![doc = r" Get and replace a connection's optional accounting choices."]
 
-use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_storage_sqlite::api::connection_policy::ConnectionPolicy;
 use serde_json::json;
 
@@ -23,7 +22,7 @@ pub(super) fn run(args: PolicyArgs) -> CliResult<Output> {
 }
 
 fn get(args: &GetPolicyArgs) -> CliResult<Output> {
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let connection_id = selector::resolve_connection(&engine, &args.connection)?;
     let stored = engine.read()?.connection_policy(connection_id)?;
     let Some(stored) = stored else {
@@ -54,7 +53,7 @@ fn get(args: &GetPolicyArgs) -> CliResult<Output> {
 }
 
 fn set(args: &SetPolicyArgs) -> CliResult<Output> {
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let connection_id = selector::resolve_connection(&engine, &args.connection)?;
     let bytes = config_file::read_bytes(
         &args.policy_file,

@@ -6,10 +6,7 @@ use crate::{
     storage::{CliResult, Output},
 };
 use clams_core::river::{RiverStatementContext, RiverTradeContext};
-use clams_engine::{
-    LocalEngine, LocalEngineFactory, StandardRiverImportRequest,
-    connections::UnregisteredBitcoinAsset,
-};
+use clams_engine::{StandardRiverImportRequest, connections::UnregisteredBitcoinAsset};
 use clams_ledger::AssetId;
 
 pub(super) fn import(args: &RiverImportArgs) -> CliResult<Output> {
@@ -20,8 +17,7 @@ pub(super) fn import(args: &RiverImportArgs) -> CliResult<Output> {
         .collect::<Result<Vec<_>, _>>()?;
     let original = statement::read_bounded(&args.input)?;
     let imported_at_millis = now_millis()?;
-    let mut engine =
-        LocalEngine::open_or_create(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let connection = selector::resolve_connection(&engine, &args.connection)?;
     let bitcoin_asset = engine
         .read()?

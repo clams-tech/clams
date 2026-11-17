@@ -28,9 +28,8 @@ pub(crate) fn reporting_fiat(read: &EngineRead<'_>, explicit: Option<&str>) -> C
 }
 
 pub(crate) fn run(args: &SetupArgs, json_output: bool) -> CliResult<Output> {
-    let path = crate::args::data_root();
-    let existing = if Root::has_manifest(&path)? {
-        Some(LocalEngine::open(&path, &LocalEngineFactory::default())?)
+    let existing = if Root::has_manifest(&crate::args::data_root())? {
+        Some(crate::book::open()?)
     } else {
         None
     };
@@ -42,7 +41,7 @@ pub(crate) fn run(args: &SetupArgs, json_output: bool) -> CliResult<Output> {
     let fiat = choices::fiat(args, read.as_ref(), interactive)?;
     let (asset, add_asset) = choices::asset(read.as_ref(), &fiat)?;
     let mut sources = choices::sources(read.as_ref())?;
-    let new_source = choices::source(&sources, interactive)?;
+    let new_source = choices::source(args, &sources, interactive)?;
     let previous = read
         .as_ref()
         .map(EngineRead::root_info)
@@ -66,7 +65,9 @@ pub(crate) fn run(args: &SetupArgs, json_output: bool) -> CliResult<Output> {
     drop(read);
     let mut engine = match existing {
         Some(engine) => engine,
-        None => LocalEngine::open_or_create(&path, &LocalEngineFactory::default())?,
+        None => {
+            LocalEngine::open_or_create(&crate::args::data_root(), &LocalEngineFactory::default())?
+        }
     };
     if !changes.is_empty() {
         engine.apply_catalogue(&CatalogueChangeSet { changes })?;

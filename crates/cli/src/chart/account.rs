@@ -2,9 +2,7 @@
 
 mod read;
 
-use clams_engine::{
-    AccountLookupError, ChartEdit, ChartEditOutcome, LocalEngine, LocalEngineFactory, NewAccount,
-};
+use clams_engine::{AccountLookupError, ChartEdit, ChartEditOutcome, LocalEngine, NewAccount};
 use clams_ledger::{AccountId, Uuid};
 use clams_storage_sqlite::api::catalogue::{
     AccountChildren, AccountDescriptionEdit, AccountUpdate,
@@ -33,7 +31,7 @@ pub(super) fn run(command: AccountCommand) -> CliResult<Output> {
 }
 
 fn add(args: &AddAccountArgs) -> CliResult<Output> {
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let parent = engine.read()?.account_by_selector(&args.parent)?;
     let id = AccountId::try_from(Uuid::new_v4())?;
     let edit = ChartEdit::Add(NewAccount {
@@ -49,7 +47,7 @@ fn add(args: &AddAccountArgs) -> CliResult<Output> {
 }
 
 fn update(args: &UpdateAccountArgs) -> CliResult<Output> {
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let id = engine
         .read()?
         .account_by_selector(&args.account)?
@@ -73,7 +71,7 @@ fn update(args: &UpdateAccountArgs) -> CliResult<Output> {
 }
 
 fn retire(args: &RetireAccountArgs) -> CliResult<Output> {
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let id = engine
         .read()?
         .account_by_selector(&args.account)?
@@ -91,7 +89,7 @@ fn retire(args: &RetireAccountArgs) -> CliResult<Output> {
 }
 
 fn unretire(args: &UnretireAccountArgs) -> CliResult<Output> {
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let read = engine.read()?;
     let id = match read.account_by_selector(&args.account) {
         Ok(live) => live.definition.id,

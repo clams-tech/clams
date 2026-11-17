@@ -21,7 +21,7 @@ mod postings;
 mod realized_gains;
 
 use clams_chart::{AccountKind, NormalBalance, Provenance};
-use clams_engine::{CancellationToken, LocalEngine, LocalEngineFactory};
+use clams_engine::CancellationToken;
 use clams_ledger::{
     DateTime, EntrySide, Utc,
     balances::{BalanceBasis, BalanceOrigin, BalanceStatus, JournalCoverage, NetBalance},
@@ -70,7 +70,7 @@ fn balance_sheet(args: &BalanceSheetArgs, json_output: bool) -> CliResult<String
             .with_timezone(&Utc),
         None => std::time::SystemTime::now().into(),
     };
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let request = clams_engine::balance_sheet::BalanceSheetRequest {
         as_of,

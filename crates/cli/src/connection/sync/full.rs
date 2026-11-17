@@ -1,9 +1,6 @@
 #![doc = r" The confirmation, dry run and per-connection outcome of `connection sync --full`, which removes archived rows a provider no longer returns."]
 
-use clams_engine::{
-    LocalEngine, LocalEngineFactory,
-    connections::{ConnectionSyncRow, ConnectionSyncSelection, FullPassOutcome},
-};
+use clams_engine::connections::{ConnectionSyncRow, ConnectionSyncSelection, FullPassOutcome};
 use serde_json::json;
 
 use super::flags;
@@ -26,7 +23,7 @@ pub(super) fn preflight(args: &SyncArgs) -> CliResult<Option<Output>> {
     if !args.full {
         return Ok(None);
     }
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let selection = match args.connection.as_deref() {
         Some(selector) => {
             let id = super::super::selector::resolve_connection(&engine, selector)?;

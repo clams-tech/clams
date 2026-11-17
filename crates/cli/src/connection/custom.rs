@@ -1,10 +1,7 @@
 #![doc = r" Import of mapped Custom statements."]
 
 use clams_core::custom::{CustomStatementContext, CustomTradeContext};
-use clams_engine::{
-    LocalEngine, LocalEngineFactory, StandardCustomImportRequest,
-    connections::UnregisteredBitcoinAsset,
-};
+use clams_engine::{StandardCustomImportRequest, connections::UnregisteredBitcoinAsset};
 use clams_ledger::AssetId;
 use clams_source::custom::MAX_CUSTOM_MAPPING_BYTES;
 
@@ -30,8 +27,7 @@ pub(super) fn import(args: &CustomImportArgs) -> CliResult<Output> {
         config_file::read_text(&args.mapping, "Custom mapping", MAX_CUSTOM_MAPPING_BYTES)?;
     let original = statement::read_bounded(&args.input)?;
     let imported_at_millis = now_millis()?;
-    let mut engine =
-        LocalEngine::open_or_create(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let bitcoin_asset = engine
         .read()?
         .native_bitcoin_asset()?

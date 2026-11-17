@@ -1,8 +1,8 @@
 #![doc = "Confirms connection deletion, revokes a plugin connection's saved credential first, and explains how retained user decisions remain available."]
 
+use clams_engine::LocalEngine;
 use clams_engine::connections::Revocation;
 use clams_engine::plugins::InstalledPlugins;
-use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_ledger::ConnectionId;
 use clams_storage_sqlite::api::{ConnectionKind, ConnectionState};
 use serde_json::json;
@@ -46,7 +46,7 @@ impl Revoke {
 }
 
 pub(super) fn run(args: &DeleteArgs) -> CliResult<Output> {
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let id = super::selector::resolve_connection(&engine, &args.connection)?;
     presentation::confirm_removal(
         args.removal,

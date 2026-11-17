@@ -1,6 +1,5 @@
 #![doc = "Presents offline cached pairs, observed rate ranges and domain-computed daily means."]
 
-use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_rates::{CurrencyPair, FiatCode, UtcHour};
 use serde_json::{Value, json};
 
@@ -11,7 +10,7 @@ use crate::{
 };
 
 pub(super) fn pairs() -> CliResult<Output> {
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let items = engine
         .read()?
         .rate_pairs()?
@@ -41,7 +40,7 @@ pub(super) fn range(args: &RateRangeArgs) -> CliResult<Output> {
         .transpose()?;
     let fiat = args.fiat.as_deref().map(FiatCode::parse).transpose()?;
     let limit = page_limit(args.limit)?.rows().try_into()?;
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let pair = CurrencyPair::btc_to(match fiat {
         Some(fiat) => fiat,

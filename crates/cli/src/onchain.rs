@@ -3,7 +3,7 @@
 mod read;
 pub(crate) mod selector;
 
-use clams_engine::{CatalogueCommit, CatalogueWriteError, LocalEngine, LocalEngineFactory};
+use clams_engine::{CatalogueCommit, CatalogueWriteError, LocalEngine};
 use clams_ledger::Revision;
 use clams_ledger::{OnchainSourceId, Uuid};
 use clams_source::bitcoin_rpc::BitcoinRpcEndpoint;
@@ -48,14 +48,13 @@ fn add(args: &AddArgs) -> CliResult<Output> {
         args.timeout_seconds,
         args.cookie.as_deref(),
     )?;
-    let mut engine =
-        LocalEngine::open_or_create(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     put(&mut engine, &definition, CatalogueCommit::Apply, Write::Add)
 }
 
 fn update(args: &UpdateArgs) -> CliResult<Output> {
     let commit = commit_mode(args.dry_run);
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let saved = selector::lookup(&engine.read()?, &args.source)?.definition;
     let settings = &saved.settings;
     let saved_cookie = match settings {
@@ -76,7 +75,7 @@ fn update(args: &UpdateArgs) -> CliResult<Output> {
 
 fn delete(args: &DeleteArgs) -> CliResult<Output> {
     let commit = commit_mode(args.removal.dry_run);
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let source = selector::lookup(&engine.read()?, &args.source)?
         .definition
         .id;

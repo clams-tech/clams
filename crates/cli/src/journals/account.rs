@@ -1,6 +1,6 @@
 #![doc = "Resolves a current journal's source event and submits one posting line's account decision."]
 
-use clams_engine::{EventAnnotationEdit, LocalEngine, LocalEngineFactory};
+use clams_engine::{EventAnnotationEdit, LocalEngine};
 use clams_ledger::{JournalId, LineId};
 use clams_source::EventId;
 use clams_storage_sqlite::api::journal::JournalReadLimits;
@@ -60,7 +60,7 @@ pub(super) fn run(command: JournalAccountCommand) -> CliResult<Output> {
 }
 
 fn selected(id: &JournalId) -> CliResult<(LocalEngine, EventId)> {
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let event_id = engine
         .read()?
         .journals(JournalReadLimits::default())?

@@ -7,7 +7,7 @@ use crate::{
     table,
 };
 use bitcoin::hex::DisplayHex as _;
-use clams_engine::{LocalEngine, LocalEngineFactory, connections::ConnectionSourceRecord};
+use clams_engine::connections::ConnectionSourceRecord;
 use clams_source::RecordEncoding;
 use serde_json::json;
 
@@ -19,7 +19,7 @@ pub(super) fn run(args: &RecordsArgs) -> CliResult<Output> {
         RecordsCommand::List(args) => &args.selection,
         RecordsCommand::Get(args) => &args.selection,
     };
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let connection = selector::resolve_connection(&engine, &selection.connection)?;
     match &args.command {
         RecordsCommand::List(args) => {

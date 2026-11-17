@@ -8,8 +8,8 @@ pub(crate) use read::selection;
 mod transfer;
 
 use clams_engine::{
-    CancellationToken, JournalSource, JournalSourceOutcome, JournalSourceStatus, LocalEngine,
-    LocalEngineFactory, ProcessJournalsRequest, ProcessPublicationStatus,
+    CancellationToken, JournalSource, JournalSourceOutcome, JournalSourceStatus,
+    ProcessJournalsRequest, ProcessPublicationStatus,
 };
 use serde_json::json;
 use std::fmt::Write as _;
@@ -35,8 +35,7 @@ pub(crate) fn run(command: JournalsCommand) -> CliResult<Output> {
 
 fn process(args: &ProcessArgs) -> CliResult<Output> {
     presentation::notice("Processing journals.")?;
-    let mut engine =
-        LocalEngine::open_or_create(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let receipt = engine.process_journals(
         &ProcessJournalsRequest { full: args.full },
         &CancellationToken::default(),

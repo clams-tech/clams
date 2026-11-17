@@ -1,9 +1,7 @@
 #![doc = "Presents exact node operating profit, capital and yield without choosing accounting treatment."]
 
 use crate::{args::report::LightningPnlArgs, storage::CliResult};
-use clams_engine::{
-    CancellationToken, LocalEngine, LocalEngineFactory, lightning_pnl::LightningPnlRequest,
-};
+use clams_engine::{CancellationToken, lightning_pnl::LightningPnlRequest};
 use clams_ledger::ExactRatio;
 use clams_reports::document::{Block, Section};
 use clams_reports::lightning_profitability::OperatingResult;
@@ -21,7 +19,7 @@ pub(super) fn run(
 ) -> CliResult<String> {
     let from = super::journal_entries::parse_bound("--from", args.from.as_deref())?;
     let to = super::journal_entries::parse_bound("--to", args.to.as_deref())?;
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let connection = crate::connection::selector::resolve_connection(&engine, &args.connection)?;
     let read = engine.read()?;
     let report = read.lightning_pnl(

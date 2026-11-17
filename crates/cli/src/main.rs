@@ -4,6 +4,7 @@ mod args;
 extern crate serde_json;
 
 mod asset;
+mod book;
 mod chart;
 mod completions;
 mod connection;

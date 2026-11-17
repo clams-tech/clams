@@ -5,7 +5,7 @@ mod json;
 mod pdf;
 
 use clams_engine::{
-    CancellationToken, LocalEngine, LocalEngineFactory,
+    CancellationToken,
     balance_history::{BalanceHistoryReadError, BalanceHistoryReceipt, BalanceHistoryRequest},
 };
 
@@ -28,7 +28,7 @@ pub(super) fn run(
     cancellation: &CancellationToken,
 ) -> CliResult<String> {
     let mut request = request(args)?;
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     request.postings = super::postings::selection(&args.postings, &engine, &read)?;
     request.options.selection = request

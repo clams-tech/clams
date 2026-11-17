@@ -2,10 +2,7 @@
 
 use std::time::Duration;
 
-use clams_engine::{
-    LocalEngine, LocalEngineFactory,
-    rates::{RateSyncReceipt, RateSyncRequest},
-};
+use clams_engine::rates::{RateSyncReceipt, RateSyncRequest};
 use clams_rates::{Cancel, Endpoints, Limits, Outcome, Request};
 use serde_json::{Value, json};
 
@@ -27,7 +24,7 @@ pub(super) fn run(args: &SyncRatesArgs) -> CliResult<Output> {
         .map(|code| pair_for(code))
         .collect::<CliResult<Vec<_>>>()?;
     if pairs.is_empty() {
-        let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+        let engine = crate::book::open()?;
         pairs.push(clams_rates::CurrencyPair::btc_to(
             crate::setup::reporting_fiat(&engine.read()?, None)?,
         ));
@@ -41,8 +38,7 @@ pub(super) fn run(args: &SyncRatesArgs) -> CliResult<Output> {
     };
     request.validate()?;
     crate::presentation::notice(&format!("Syncing rates from {server}."))?;
-    let mut engine =
-        LocalEngine::open_or_create(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let receipt = engine.sync_rates(&request, &Cancel::new())?;
     render(server, &receipt)
 }

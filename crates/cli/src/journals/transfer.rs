@@ -7,13 +7,12 @@ use crate::{
     storage::{CliResult, Output},
     write_status::WriteStatus,
 };
-use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_journal::decisions::{JournalLine, TransferLinkStatus};
 use clams_ledger::{JournalId, LineId, Uuid};
 use clams_storage_sqlite::api::transfer_links::{TransferLink, TransferLinkOutcome};
 
 pub(super) fn run(args: TransferArgs) -> CliResult<Output> {
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     match args.command {
         TransferCommand::List(args) => {
             let cursor = args

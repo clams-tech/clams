@@ -21,7 +21,8 @@ Verbs:
 removes one nothing uses.
 `asset list` and `asset get` inspect the catalogue. Bitcoin is registered automatically, and
 configuring a Liquid connection registers its network's L-BTC.
-`setup` prepares a book; new books automatically include the standard chart.
+`setup` creates and prepares a book; every other command needs one. New books include the
+standard chart.
 `chart account update` edits labels and descriptions; parent accounts cannot change.
 `chart account retire` keeps the account identity and its postings; `chart account unretire`
 returns a retired custom subaccount.

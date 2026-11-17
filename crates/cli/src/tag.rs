@@ -2,7 +2,6 @@
 
 mod cursor;
 
-use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_source::EventId;
 use clams_storage_sqlite::api::event_metadata::{EventTag, EventTagEdit};
 use serde_json::json;
@@ -41,7 +40,7 @@ pub(crate) fn run(command: TagCommand) -> CliResult<Output> {
 }
 
 fn edit_everywhere(edit: &EventTagEdit, dry_run: bool) -> CliResult<Output> {
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let counts = engine.edit_event_tag(edit, dry_run)?;
     let changed = counts.events > 0;
     let status = if dry_run {
@@ -75,7 +74,7 @@ fn edit_everywhere(edit: &EventTagEdit, dry_run: bool) -> CliResult<Output> {
 
 fn list(args: &TagPageArgs) -> CliResult<Output> {
     let limit = page_limit(args.limit)?;
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let cursor = Cursor::decode(&read, Query::List, args.cursor.as_deref())?;
     let page = read.event_tags(cursor.as_ref().map(Cursor::after), limit)?;
@@ -102,7 +101,7 @@ fn get(args: &GetTagArgs) -> CliResult<Output> {
     let query = Query::Get {
         tag: tag.as_str().to_owned(),
     };
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let cursor = Cursor::decode(&read, query.clone(), args.page.cursor.as_deref())?;
     let after = cursor
@@ -157,7 +156,7 @@ fn get(args: &GetTagArgs) -> CliResult<Output> {
 
 fn orphans(args: &TagPageArgs) -> CliResult<Output> {
     let limit = page_limit(args.limit)?;
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let cursor = Cursor::decode(&read, Query::Orphans, args.cursor.as_deref())?;
     let after = cursor

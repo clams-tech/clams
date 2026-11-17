@@ -5,12 +5,11 @@ use super::Args;
 #[derive(Args)]
 #[command(after_help = r#"Examples:
   clams-cli setup
-  clams-cli onchain add --kind electrum --label "Home Bitcoin" --url tcp://127.0.0.1:50001
-  clams-cli setup --fiat AUD --no-input --json
+  clams-cli setup --fiat AUD --onchain-kind electrum --onchain-label "Home Bitcoin" --onchain-url tcp://127.0.0.1:50001 --no-input --json
 
-Prepares a local book with Bitcoin, the standard chart, a selected reporting fiat and at least one Bitcoin onchain source. New fiat assets use currency units, precision 2 and native-fiat valuation. Reports and rates use the saved fiat when --fiat is omitted; their explicit --fiat overrides it for that invocation.
+Creates the local book on first use and prepares it with Bitcoin, the standard chart, a selected reporting fiat and at least one Bitcoin onchain source. New fiat assets use currency units, precision 2 and native-fiat valuation. Reports and rates use the saved fiat when --fiat is omitted; their explicit --fiat overrides it for that invocation.
 
-In a terminal, asks for a missing fiat and, when no onchain source is saved, for a new Bitcoin source's kind, label, URL and, for Bitcoin Core, cookie-file path. Prompts go to stderr; Ctrl-C or end of input cancels before configuration is saved. --no-input, --json and non-terminal stdin never prompt and take only --fiat: register the Bitcoin source first with onchain add, then run setup. Existing fiat and sources are retained when omitted; a complete repeat writes nothing. Setup never contacts the provider or reads the cookie file.
+Setup is the only command that creates a book; every other command fails on a missing book and names setup. The --onchain-* flags describe a Bitcoin source the book must have, as onchain add would save it with the default timeout. A saved source with the same label and settings is reused; the same label with other settings is rejected. In a terminal, asks for a missing fiat and, when no Bitcoin source is saved or --onchain-* flags are partial, for the missing source kind, label, URL and, for Bitcoin Core, cookie-file path. Prompts go to stderr; Ctrl-C or end of input cancels before configuration is saved. --no-input, --json and non-terminal stdin never prompt and fail naming the missing flag. Existing fiat and sources are retained when omitted; a complete repeat writes nothing. Setup never contacts the provider or reads the cookie file.
 
 Ready means local configuration is saved. Add and configure wallet connections separately, using a saved source's source_id in their configuration, then run connection sync. Setup does not sync wallets, download rates or process journals. Connection networks identify mainnet/testnet/regtest coins; BTC remains one asset.
 
@@ -19,6 +18,18 @@ pub(crate) struct SetupArgs {
     #[doc = "Reporting fiat code, such as AUD, USD or EUR. Omit to keep the saved choice."]
     #[arg(long, value_name = "CODE")]
     pub fiat: Option<String>,
+    #[doc = "Bitcoin source kind: `electrum`, `bitcoin-rpc` or `esplora`."]
+    #[arg(long, value_name = "KIND")]
+    pub onchain_kind: Option<String>,
+    #[doc = "Unique display label of the Bitcoin source."]
+    #[arg(long, value_name = "LABEL")]
+    pub onchain_label: Option<String>,
+    #[doc = "Bitcoin source URL, such as Electrum `tcp://127.0.0.1:50001`."]
+    #[arg(long, value_name = "URL")]
+    pub onchain_url: Option<String>,
+    #[doc = "Bitcoin Core cookie-file path, read when the source is used. Required for `bitcoin-rpc` only."]
+    #[arg(long, value_name = "PATH")]
+    pub onchain_cookie: Option<String>,
     #[doc = "Disable prompts and fail when the fiat or a Bitcoin onchain source is missing."]
     #[arg(long)]
     pub no_input: bool,

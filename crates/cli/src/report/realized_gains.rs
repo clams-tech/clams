@@ -5,9 +5,7 @@ mod render;
 
 use std::io::Write as _;
 
-use clams_engine::{
-    LocalEngine, LocalEngineFactory, RealizedGainsCsvRequest, RealizedGainsRequest,
-};
+use clams_engine::{RealizedGainsCsvRequest, RealizedGainsRequest};
 use clams_reports::realized_gains::{GainsLimits, GainsRange};
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 use serde_json::json;
@@ -22,38 +20,12 @@ const MAX_COVERAGE_ISSUES: usize = 10_000;
 const MAX_DISPOSALS: u64 = 1_000_000;
 const MAX_TOTAL_ROWS: u64 = 4_000_000;
 
-#[derive(Debug)]
-struct MissingBook(clams_engine::EngineError);
-
-impl std::fmt::Display for MissingBook {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "{}; run clams-cli setup with the same --root, then journals process",
-            self.0
-        )
-    }
-}
-
-impl std::error::Error for MissingBook {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.0)
-    }
-}
-
 pub(super) fn run(args: &RealizedGainsArgs, json_output: bool) -> CliResult<String> {
     let range = GainsRange::try_new(
         parse_bound("--from", args.from.as_deref())?,
         parse_bound("--to", args.to.as_deref())?,
     )?;
-    let mut engine =
-        match LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default()) {
-            Ok(engine) => engine,
-            Err(error @ clams_engine::EngineError::Root(clams_engine::RootError::Missing(_))) => {
-                return Err(MissingBook(error).into());
-            }
-            Err(error) => return Err(error.into()),
-        };
+    let mut engine = crate::book::open()?;
     let policy =
         super::gains_policy::effective(&engine.read()?.settings()?, args.method, &args.policy)?;
     let request = RealizedGainsRequest {

@@ -2,7 +2,7 @@
 
 mod present;
 
-use clams_engine::{EngineRead, LocalEngine, LocalEngineFactory};
+use clams_engine::{EngineRead, LocalEngine};
 use clams_ledger::JournalId;
 use clams_storage_sqlite::api::event_metadata::EventTag;
 use clams_storage_sqlite::api::journal::{JournalPageQuery, JournalReadLimits};
@@ -18,7 +18,7 @@ use crate::{
 
 pub(super) fn list(args: &JournalListArgs) -> CliResult<Output> {
     let limit = page_limit(args.limit)?;
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let mut query = selection(&args.filters, &engine, &read)?;
     query.after = args
@@ -62,7 +62,7 @@ pub(super) fn list(args: &JournalListArgs) -> CliResult<Output> {
 
 pub(super) fn get(args: &JournalGetArgs) -> CliResult<Output> {
     let id = JournalId::new(&args.journal)?;
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let journals = read.journals(JournalReadLimits::default())?;
     let event = journals
@@ -72,7 +72,7 @@ pub(super) fn get(args: &JournalGetArgs) -> CliResult<Output> {
 }
 
 pub(super) fn count(args: &JournalFilters) -> CliResult<Output> {
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let query = selection(args, &engine, &read)?;
     let counts = read

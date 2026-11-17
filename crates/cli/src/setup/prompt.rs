@@ -10,6 +10,19 @@ pub(super) fn enabled(no_input: bool, json_output: bool) -> bool {
     !no_input && !json_output && io::stdin().is_terminal()
 }
 
+#[doc = "Returns the explicit answer, else asks for it as [`required`] does."]
+pub(super) fn given_or_required(
+    given: Option<&str>,
+    label: &str,
+    needed: &str,
+    interactive: bool,
+) -> CliResult<String> {
+    match given {
+        Some(value) => Ok(value.to_owned()),
+        None => required(label, needed, interactive),
+    }
+}
+
 pub(super) fn required(label: &str, needed: &str, interactive: bool) -> CliResult<String> {
     if !interactive {
         return Err(format!("setup needs {needed}; pass it explicitly or run setup in a terminal without --json or --no-input; see setup --help").into());

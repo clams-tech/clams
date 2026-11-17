@@ -2,7 +2,6 @@
 
 mod cutover;
 
-use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_ledger::Amount;
 use clams_storage_sqlite::api::lot_designations::{DesignatedLot, DesignationLeg, LotDesignation};
 use serde_json::{Value, json};
@@ -28,8 +27,7 @@ pub(crate) fn run(command: DesignationCommand) -> CliResult<Output> {
                     args.disposal_lot_id
                 ),
             )?;
-            let mut engine =
-                LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+            let mut engine = crate::book::open()?;
             let removed =
                 engine.delete_lot_designation(&args.disposal_lot_id, leg, args.removal.dry_run)?;
             let status = status(args.removal.dry_run, removed.is_some());
@@ -96,7 +94,7 @@ fn set(args: &SetDesignationArgs) -> CliResult<Output> {
             .collect::<CliResult<Vec<_>>>()?,
         designated_at: std::time::SystemTime::now().into(),
     };
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let replaced = engine.set_lot_designation(&designation, args.dry_run)?;
     let status = status(args.dry_run, replaced.as_ref() != Some(&designation));
     let message = format!(
@@ -116,7 +114,7 @@ fn set(args: &SetDesignationArgs) -> CliResult<Output> {
 }
 
 fn list() -> CliResult<Output> {
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let designations = engine.read()?.lot_designations()?;
     let lines = designations
         .iter()

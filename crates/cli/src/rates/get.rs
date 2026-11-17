@@ -1,6 +1,6 @@
 #![doc = r" Reads cached exchange rates and coverage without initializing the book."]
 
-use clams_engine::{LocalEngine, LocalEngineFactory, rates::RateLookup};
+use clams_engine::rates::RateLookup;
 use clams_rates::{Rate, UtcHour};
 use serde_json::{Value, json};
 
@@ -20,7 +20,7 @@ pub(super) fn run(args: &GetRatesArgs) -> CliResult<Output> {
         Some(seconds) => UtcHour::parse_unix_seconds(seconds)?,
         None => UtcHour::floor_unix_seconds(now_unix_seconds()?)?,
     };
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let fiat = match fiat {
         Some(fiat) => fiat,

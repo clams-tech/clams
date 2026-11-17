@@ -2,7 +2,6 @@
 
 use clams_engine::{
     EventAnnotationEdit, EventAnnotationOutcome, EventAnnotationRequest, LocalEngine,
-    LocalEngineFactory,
 };
 use clams_rates::{CurrencyPair, FiatCode, parse_price};
 use clams_source::EventId;
@@ -79,7 +78,7 @@ pub(crate) fn run(command: EventCommand) -> CliResult<Output> {
             )?,
         },
     };
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     apply(
         &mut engine,
         &planned.event_id,

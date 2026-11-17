@@ -1,6 +1,5 @@
 #![doc = "Presents paginated account records and exact-selector account details."]
 
-use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_storage_sqlite::api::catalogue::AccountCursor;
 use serde_json::json;
 
@@ -10,7 +9,7 @@ use crate::{
 };
 
 pub(super) fn list(args: &ListAccountsArgs) -> CliResult<Output> {
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let page = read.accounts(
         args.cursor
@@ -51,7 +50,7 @@ pub(super) fn list(args: &ListAccountsArgs) -> CliResult<Output> {
 }
 
 pub(super) fn get(args: &GetAccountArgs) -> CliResult<Output> {
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let record = read.account_by_selector(&args.account)?;
     let definition = &record.definition;

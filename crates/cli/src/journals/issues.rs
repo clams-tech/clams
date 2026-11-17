@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU32;
 
-use clams_engine::{EngineRead, LocalEngine, LocalEngineFactory, issue_detail};
+use clams_engine::{EngineRead, LocalEngine, issue_detail};
 use clams_storage_sqlite::api::review::ReviewCursor;
 use clams_storage_sqlite::api::{JournalIssue, JournalIssueFilter, PageLimit};
 use serde_json::json;
@@ -21,7 +21,7 @@ mod resolve;
 const LIST_SCHEMA: &str = "clams.journals-issues-list.v1";
 
 pub(crate) fn run(args: &IssuesArgs) -> CliResult<Output> {
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     match &args.command {
         IssuesCommand::List(args) => list(&engine, args),
         IssuesCommand::Get(args) => get(&engine, args),

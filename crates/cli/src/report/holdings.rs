@@ -5,7 +5,7 @@ mod human;
 mod json;
 mod pdf;
 
-use clams_engine::{HoldingsBreakdown, HoldingsRequest, LocalEngine, LocalEngineFactory};
+use clams_engine::{HoldingsBreakdown, HoldingsRequest};
 use clams_reports::holdings::HoldingsLimits;
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 use serde_json::json;
@@ -22,7 +22,7 @@ const MAX_OUTPUT_ROWS: usize = 100_000;
 pub(super) fn run(args: &HoldingsArgs, json_output: bool) -> CliResult<String> {
     let as_of = parse_bound("--as-of", args.as_of.as_deref())?
         .unwrap_or_else(|| std::time::SystemTime::now().into());
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let fiat = crate::setup::reporting_fiat(&read, args.fiat.as_deref())?;
     let networks = report_networks(&read, args.selection.network.as_deref())?;

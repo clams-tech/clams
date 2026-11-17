@@ -2,7 +2,6 @@
 
 use clams_engine::{
     CancellationToken, JournalEntriesCsvRequest, JournalEntriesReadError, JournalEntriesRequest,
-    LocalEngine, LocalEngineFactory,
 };
 use clams_ledger::{DateTime, Utc};
 use clams_reports::journal_entries::{ReportRange, ReportStreamLimits};
@@ -37,7 +36,7 @@ pub(super) fn run(args: &JournalEntriesArgs, json_output: bool) -> CliResult<Str
         limits,
         max_materialized_bytes: DISPLAY_MATERIALIZED_BYTES,
     };
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let selection = crate::journals::selection(&args.filters, &engine, &read)?;
     let cancellation = CancellationToken::default();

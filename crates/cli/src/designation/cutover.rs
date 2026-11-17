@@ -1,6 +1,5 @@
 #![doc = "Saves, lists and removes cutover allocations and presents them."]
 
-use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_ledger::{DateTime, Utc};
 use clams_storage_sqlite::api::cutover_allocations::CutoverAllocation;
 use serde_json::{Value, json};
@@ -35,7 +34,7 @@ fn set(args: &SetCutoverArgs) -> CliResult<Output> {
             .map(|text| super::lot(text))
             .collect::<CliResult<Vec<_>>>()?,
     };
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let replaced = engine.set_cutover_allocation(&allocation, args.dry_run)?;
     let status = super::status(args.dry_run, replaced.as_ref() != Some(&allocation));
     record_output(
@@ -63,7 +62,7 @@ fn remove(args: &RemoveCutoverArgs) -> CliResult<Output> {
             at.to_rfc3339()
         ),
     )?;
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let removed = engine.delete_cutover_allocation(at, &args.custody, args.removal.dry_run)?;
     let status = super::status(args.removal.dry_run, removed.is_some());
     record_output(
@@ -83,7 +82,7 @@ fn remove(args: &RemoveCutoverArgs) -> CliResult<Output> {
 }
 
 fn list() -> CliResult<Output> {
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let allocations = engine.read()?.cutover_allocations()?;
     let message = if allocations.is_empty() {
         "No cutover allocations are saved".to_owned()

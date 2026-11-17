@@ -8,7 +8,6 @@ use clams_engine::plugins::{
     ExportedReport, OptionValue, PluginOption, ReportExportRequest, ReportReceipt, check_options,
     check_policy, fetch_receipt, installed_report, plugin_tax_year,
 };
-use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_journal::plugin::PluginId;
 use clams_lots::PolicySchedule;
 use clams_reports::realized_gains::GainsLimits;
@@ -79,7 +78,7 @@ fn planned(
 
 pub(super) fn run(args: &ExportArgs, json_output: bool) -> CliResult<String> {
     let plugin_id: PluginId = args.plugin.parse()?;
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let directory = read.report_output_directory(&args.output)?;
     let (_, plugin) = installed_report(&crate::args::plugins_dir(), &plugin_id)?;

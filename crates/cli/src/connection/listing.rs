@@ -2,7 +2,6 @@
 
 use std::num::NonZeroU32;
 
-use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_storage_sqlite::api::PageLimit;
 use serde_json::json;
 
@@ -18,7 +17,7 @@ pub(super) fn list(args: ListArgs) -> CliResult<Output> {
         .cursor
         .map(|value| serde_json::from_str(&value))
         .transpose()?;
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let page = read.connection_descriptors_by_label(cursor.as_ref(), PageLimit::new(rows)?)?;
     let mut rows = Vec::with_capacity(page.items.len());

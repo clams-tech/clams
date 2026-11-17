@@ -2,8 +2,7 @@
 
 use clams_core::phoenix::PhoenixStatementContext;
 use clams_engine::{
-    LocalEngine, LocalEngineFactory, PhoenixStatementProducer, StandardPhoenixImportRequest,
-    connections::UnregisteredBitcoinAsset,
+    PhoenixStatementProducer, StandardPhoenixImportRequest, connections::UnregisteredBitcoinAsset,
 };
 
 use super::{now_millis, selector, statement};
@@ -27,8 +26,7 @@ pub(super) fn import(
         .collect::<Result<Vec<_>, _>>()?;
     let original = statement::read_bounded(&args.input)?;
     let imported_at_millis = now_millis()?;
-    let mut engine =
-        LocalEngine::open_or_create(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let context = PhoenixStatementContext {
         owned_connection: selector::resolve_connection(&engine, &args.connection)?,
         bitcoin_asset: engine

@@ -2,7 +2,6 @@
 
 mod summary;
 
-use clams_engine::{LocalEngine, LocalEngineFactory};
 use clams_storage_sqlite::api::ConnectionState;
 use serde_json::{Value, json};
 
@@ -14,7 +13,7 @@ use crate::{
 };
 
 pub(super) fn run(args: &GetArgs) -> CliResult<Output> {
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let id = selector::resolve_connection(&engine, &args.connection)?;
     let read = engine.read()?;
     let descriptor = read

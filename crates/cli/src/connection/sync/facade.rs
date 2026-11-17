@@ -8,7 +8,7 @@ use crate::{
     storage::{CliResult, Output},
 };
 use clams_engine::{
-    CancellationToken, LocalEngine, LocalEngineFactory,
+    CancellationToken, LocalEngine,
     connections::{
         ConnectionMaterialLifecycle, ConnectionSyncError, ConnectionSyncInvocation,
         ConnectionSyncRequest, ConnectionSyncRow, ConnectionSyncSelection, ConnectionSyncSummary,
@@ -54,17 +54,13 @@ pub(super) fn run_one<'a>(
             return render::with_failure(setup(), error);
         }
     };
-    let mut engine =
-        match LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default()) {
-            Ok(engine) => engine,
-            Err(error) => {
-                let opened = render::setup_error("book_open_failed", cancelled());
-                return render::with_failure(
-                    opened,
-                    caused_by(ConnectionSyncError::Storage)(error),
-                );
-            }
-        };
+    let mut engine = match crate::book::open() {
+        Ok(engine) => engine,
+        Err(error) => {
+            let opened = render::setup_error("book_open_failed", cancelled());
+            return render::with_failure(opened, caused_by(ConnectionSyncError::Storage)(error));
+        }
+    };
     let connection = match selected_connection(&engine, selector, cancelled())? {
         Ok(connection) => connection,
         Err(failed) => return Ok(Err(failed)),
@@ -148,9 +144,7 @@ pub(super) fn run_all(args: &SyncArgs, cancellation: &CancellationToken) -> CliR
     let Ok(material_base) = env::current_dir() else {
         return render::setup_error("invocation_setup_failed", cancellation.is_cancelled());
     };
-    let Ok(mut engine) =
-        LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())
-    else {
+    let Ok(mut engine) = crate::book::open() else {
         return render::setup_error("book_open_failed", cancellation.is_cancelled());
     };
     let Ok(invocation) = invocation() else {

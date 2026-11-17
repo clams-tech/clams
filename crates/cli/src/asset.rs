@@ -3,7 +3,7 @@
 mod definition;
 mod valuation;
 
-use clams_engine::{CatalogueCommit, EngineRead, LocalEngine, LocalEngineFactory};
+use clams_engine::{CatalogueCommit, EngineRead};
 use clams_ledger::{AssetId, Revision};
 use clams_storage_sqlite::api::catalogue::{AssetCursor, AssetRecord};
 use clams_storage_sqlite::api::next_revision;
@@ -28,8 +28,7 @@ pub(crate) fn run(args: AssetArgs) -> CliResult<Output> {
 
 fn add(args: &AddAssetArgs) -> CliResult<Output> {
     let definition = definition::new(args)?;
-    let mut engine =
-        LocalEngine::open_or_create(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     if engine.read()?.asset_by_code(&definition.code)?.is_some() {
         return Err(format!(
             "asset code {} already exists; use asset update --asset {} to edit it",
@@ -49,7 +48,7 @@ fn add(args: &AddAssetArgs) -> CliResult<Output> {
 }
 
 fn update(args: &UpdateAssetArgs) -> CliResult<Output> {
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let stored = lookup(&engine.read()?, &args.asset)?;
     let definition = definition::updated(&stored.definition, args)?;
     let clear = &args.clear;
@@ -95,7 +94,7 @@ fn update(args: &UpdateAssetArgs) -> CliResult<Output> {
 }
 
 fn delete(args: &DeleteAssetArgs) -> CliResult<Output> {
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let record = lookup(&engine.read()?, &args.asset)?;
     let definition = &record.definition;
     crate::presentation::confirm_removal(
@@ -126,7 +125,7 @@ fn delete(args: &DeleteAssetArgs) -> CliResult<Output> {
 }
 
 fn get(args: &GetAssetArgs) -> CliResult<Output> {
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let record = lookup(&read, &args.asset)?;
     asset_output(
@@ -144,7 +143,7 @@ fn list(args: &ListAssetsArgs) -> CliResult<Output> {
         .as_deref()
         .map(serde_json::from_str)
         .transpose()?;
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let page = read.assets(cursor.as_ref(), page_limit(args.limit)?)?;
     let rows = page

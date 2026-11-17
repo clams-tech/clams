@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use clams_engine::connections::{PendingAuthorization, PluginAuthorizationError, Revocation};
 use clams_engine::plugins::InstalledPlugins;
-use clams_engine::{LocalEngine, LocalEngineFactory};
 use serde_json::json;
 
 use crate::args::connection::authorize::{AuthorizeArgs, DeauthorizeArgs};
@@ -87,7 +86,7 @@ fn unanswered(connection: &str, error: PluginAuthorizationError) -> CliResult<Ou
 }
 
 pub(super) fn authorize(args: &AuthorizeArgs) -> CliResult<Output> {
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let id = super::selector::resolve_connection(&engine, &args.connection)?;
     let plugin = engine.connection_plugin_id(id).map_err(context(format!(
         "could not start authorizing connection {id}"
@@ -121,7 +120,7 @@ pub(super) fn authorize(args: &AuthorizeArgs) -> CliResult<Output> {
 }
 
 pub(super) fn deauthorize(args: &DeauthorizeArgs) -> CliResult<Output> {
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let id = super::selector::resolve_connection(&engine, &args.connection)?;
     presentation::confirm_removal(
         args.removal,

@@ -6,10 +6,7 @@ mod json;
 mod pdf;
 mod selection;
 
-use clams_engine::{
-    CancellationToken, EngineRead, LocalEngine, LocalEngineFactory, LotsError,
-    PortfolioHistoryRequest,
-};
+use clams_engine::{CancellationToken, EngineRead, LotsError, PortfolioHistoryRequest};
 use clams_reports::balance_history::CalendarError;
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 
@@ -22,7 +19,7 @@ pub(super) fn run(
     json_output: bool,
     cancellation: &CancellationToken,
 ) -> CliResult<String> {
-    let engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let engine = crate::book::open()?;
     let read = engine.read()?;
     let request = request(args, &read)?;
     let networks = report_networks(&read, args.selection.network.as_deref())?;

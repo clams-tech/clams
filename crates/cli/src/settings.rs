@@ -5,7 +5,7 @@ use crate::{
     storage::{CliResult, Output, record_output},
     write_status::WriteStatus,
 };
-use clams_engine::{EngineRead, LocalEngine, LocalEngineFactory, Settings};
+use clams_engine::{EngineRead, Settings};
 use clams_rates::FiatCode;
 use clams_source::proxy::TorProxy;
 use serde_json::json;
@@ -13,8 +13,7 @@ use serde_json::json;
 pub(crate) fn run(command: SettingsCommand) -> CliResult<Output> {
     match command {
         SettingsCommand::Get(SettingsGetArgs {}) => {
-            let engine =
-                LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+            let engine = crate::book::open()?;
             let read = engine.read()?;
             present(&read, &read.settings()?, "clams.settings-get.v1", None)
         }
@@ -25,7 +24,7 @@ pub(crate) fn run(command: SettingsCommand) -> CliResult<Output> {
 
 fn set(args: &SettingsSetArgs) -> CliResult<Output> {
     let proxy = args.tor_proxy.as_deref().map(TorProxy::parse).transpose()?;
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let read = engine.read()?;
     let mut settings = read.settings()?;
     if let Some(method) = args.method {
@@ -71,7 +70,7 @@ fn unset(args: &SettingsUnsetArgs) -> CliResult<Output> {
     if args.currency.fiat || args.currency.basis_asset {
         return Err("the reporting currency has no default, so it cannot be unset; choose another with settings set --fiat CODE or --basis-asset UUID; nothing was changed".into());
     }
-    let mut engine = LocalEngine::open(&crate::args::data_root(), &LocalEngineFactory::default())?;
+    let mut engine = crate::book::open()?;
     let current = engine.read()?.settings()?;
     let mut settings = current.clone();
     if args.preferences.method {
