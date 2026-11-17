@@ -113,22 +113,27 @@ fn provider_label(provider: Option<&str>) -> String {
 #[doc = r" What replaces a secret the plugin echoed in its own text."]
 const REDACTED: &str = "<redacted>";
 
-#[doc = r" `text` with every occurrence of `secret`, the credential or account key the call was given,"]
-#[doc = r" replaced; an empty `secret` leaves it unchanged."]
+#[doc = r" `text` with every occurrence of each of `secrets`, such as the credential or license the call"]
+#[doc = r" was given, replaced, longest first so a shorter secret never splits a longer one; an empty"]
+#[doc = r" secret leaves it unchanged."]
 #[must_use]
-pub fn redacted(text: &str, secret: &[u8]) -> String {
-    let secret = String::from_utf8_lossy(secret);
-    if secret.is_empty() {
-        text.to_owned()
-    } else {
-        text.replace(secret.as_ref(), REDACTED)
+pub fn redacted(text: &str, secrets: &[&[u8]]) -> String {
+    let mut ordered = secrets.to_vec();
+    ordered.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+    let mut text = text.to_owned();
+    for secret in ordered {
+        let secret = String::from_utf8_lossy(secret);
+        if !secret.is_empty() {
+            text = text.replace(secret.as_ref(), REDACTED);
+        }
     }
+    text
 }
 
-#[doc = r" Keeps a plugin's own text free of `secret`, printable ASCII and bounded before it enters an"]
-#[doc = r" error. The secret is replaced before the text is cut, so no prefix of it survives the bound."]
-pub(crate) fn plugin_text(text: &str, secret: &[u8]) -> String {
-    redacted(text, secret)
+#[doc = r" Keeps a plugin's own text free of `secrets`, printable ASCII and bounded before it enters an"]
+#[doc = r" error. The secrets are replaced before the text is cut, so no prefix of one survives the bound."]
+pub(crate) fn plugin_text(text: &str, secrets: &[&[u8]]) -> String {
+    redacted(text, secrets)
         .chars()
         .map(|character| {
             if character.is_ascii_graphic() || character == ' ' {

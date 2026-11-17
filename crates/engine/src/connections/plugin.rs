@@ -5,8 +5,7 @@ mod credential;
 mod session;
 
 pub use authorize::{
-    AUTHORIZATION_POLL_INTERVAL, MAX_ACCOUNT_KEY_BYTES, PendingAuthorization,
-    PluginAuthorizationError, Revocation,
+    AUTHORIZATION_POLL_INTERVAL, PendingAuthorization, PluginAuthorizationError, Revocation,
 };
 pub(crate) use credential::printable;
 pub use credential::{MAX_PLUGIN_SECRET_BYTES, PluginConnectionError};

@@ -131,14 +131,15 @@ limits on every plugin, whoever wrote it:
   later update must be signed by the same key; an unsigned update, or one
   signed by anyone else, is refused. Every plugin in the Clams plugin registry
   is signed by the Clams key built into `clams-cli`.
-- **Your Clams account key stays with Clams plugins.** Only plugins from the
-  Clams plugin registry, signed by the Clams key, receive it;
-  `connection authorize` refuses to pass it to any other plugin. A report
-  plugin never receives the key: for a Clams report plugin that asks for a
-  receipt, `report export` sends the key to the Clams account server alone and
-  hands the plugin the receipt it issues for that tax year.
+- **A license key goes only to its license server.** A paid plugin's manifest
+  names the license server you buy it from. `clams-cli plugin license fetch`
+  sends your key to that server alone, together with the plugin id and, for a
+  per-tax-year license, the tax year, and stores the signed license it returns.
+  The key is never stored, printed or given to the plugin; the plugin receives
+  only the license, and verifies it itself.
 - **You approve every change of access.** Installing and updating show every
-  origin the plugin may contact, mark new ones, and wait for you to type `yes`.
+  origin the plugin may contact and its license server, mark new ones, and wait
+  for you to type `yes`.
 
 What the sandbox cannot protect:
 
@@ -173,7 +174,7 @@ A report plugin starts from [`examples/report-plugin`](examples/report-plugin),
 which writes a tax year's realized gains as one CSV file and keeps its own copy
 of [`crates/plugin-host/wit/report.wit`](crates/plugin-host/wit/report.wit).
 That file states the report contract the same way: the input rows and their
-unknown amounts, holding-period labels, receipts, and the rules for returned
+unknown amounts, holding-period labels, licenses, and the rules for returned
 files and documents. `render` receives the tax year, the cost method of every
 gains policy in force during it (`cost-methods`), the plugin's options and each
 network's rows. A row's `matched-by` says what matched its units: the policy's
@@ -208,7 +209,7 @@ publisher = "RW..."                               # optional: your minisign publ
 A report plugin's manifest names no origins. It lists the lot methods it
 accepts and, optionally, the selection scopes it accepts, whether it accepts
 loss deferral, the holding-period terms Clams labels each disposal with and
-whether it needs a Clams receipt. Clams refuses an export when any gains policy
+whether it needs a license. Clams refuses an export when any gains policy
 in force during the tax year uses a method, scope or loss deferral the manifest
 does not accept, and names that policy:
 
@@ -237,8 +238,22 @@ so a plugin that needs a holding period on every row leaves them out of
 `lot_methods`. A plugin that sets `loss_deferral = true` receives rows whose
 `disallowed-loss` it must report as an adjustment, not as a deductible loss.
 
-`license = "clams-tax-year"` is reserved for Clams' own report plugins. A report
-plugin returns up to 16 text files (`text/csv`, `text/plain`, `application/json`
+A paid plugin of either kind adds a `[license]` table naming the license server
+users buy it from and what one license covers. Clams fetches the license with
+the key the user bought, stores it beside the plugin, and refuses to run the
+plugin without it; it never verifies the license. The plugin receives the
+license's message, its minisign signature and the current time, and verifies
+the signature against a public key compiled into it. The comments in
+`wit/connector.wit` and `wit/report.wit` describe the request and the license
+format:
+
+```toml
+[license]
+server = "https://licenses.example"               # bare https:// origin of your license server
+scope = "tax-year"                                # tax-year (report plugins only) or period
+```
+
+A report plugin returns up to 16 text files (`text/csv`, `text/plain`, `application/json`
 or `application/xml`, 64 MiB in total, named with letters, digits, `.`, `-` and
 `_`) and an optional document of headings, paragraphs, fields and tables;
 Clams renders the document to `ID-YEAR.pdf` in the standard Helvetica fonts, so

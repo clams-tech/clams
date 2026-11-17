@@ -135,7 +135,7 @@ fn plugin_section(message: &mut String, plugins: &[InstalledKind]) {
         message.push(' ');
         message.push_str(&plugin.version);
     }
-    message.push_str("\nThen authorize the connection in your browser with your Clams account key saved to FILE:\n  clams-cli connection authorize --connection UUID --key-file FILE");
+    message.push_str("\nThen authorize the connection in your browser, after fetching the license a paid plugin needs with clams-cli plugin license fetch:\n  clams-cli connection authorize --connection UUID");
 }
 
 fn human(kinds: &[KindDescription], plugins: &[InstalledKind]) -> CliResult<String> {

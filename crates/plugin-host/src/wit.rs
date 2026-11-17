@@ -159,6 +159,24 @@ pub(crate) struct Item {
     pub(crate) outcome: Outcome,
 }
 
+#[doc = r" `connector.license`: a signed license and the current time."]
+#[derive(ComponentType, Lower)]
+#[component(record)]
+pub(crate) struct License {
+    pub(crate) message: Vec<u8>,
+    pub(crate) signature: Vec<u8>,
+    pub(crate) now: i64,
+}
+
+#[doc = r" Lowers `license` with `now`, the current time in Unix seconds."]
+pub(crate) fn license(license: &crate::license::License, now: i64) -> License {
+    License {
+        message: license.message().to_vec(),
+        signature: license.signature().to_vec(),
+        now,
+    }
+}
+
 #[doc = r" `connector.page-input`: everything a plugin call receives, and nothing more."]
 #[derive(ComponentType, Lower)]
 #[component(record)]
@@ -168,6 +186,7 @@ pub(crate) struct PageInput {
     pub(crate) mode: Mode,
     #[component(name = "now-millis")]
     pub(crate) now_millis: i64,
+    pub(crate) license: Option<License>,
 }
 
 #[doc = r" `connector.page-output`."]

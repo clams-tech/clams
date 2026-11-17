@@ -10,15 +10,16 @@
 ///    a letter), `version` (`MAJOR.MINOR.PATCH`), `world`
 ///    (`clams:connector/connector-plugin@1.0.0`) and `origins` (1 to 16
 ///    distinct bare `https://host[:port]` origins with no path, query or
-///    user), and optionally `publisher`, the publisher's minisign public key.
-///    The user approves the origins at install; they are the only places the
-///    plugin can reach. A manifest that names a publisher must come with
+///    user), and optionally `publisher`, the publisher's minisign public key,
+///    and a `[license]` table (see Licenses below). The user approves the
+///    origins and the license server at install; the origins are the only
+///    places the plugin can reach. A manifest that names a publisher must come with
 ///    minisign signatures of the component and the manifest, `NAME.wasm.minisig`
 ///    and `NAME.toml.minisig`, both with the trusted comment
 ///    `clams-plugin <id> <version>`; the host refuses the install otherwise, and
 ///    every later update must be signed by the same publisher.
-/// 2. Authorize. `begin-authorization` returns a page the user opens and
-///    signs in on; the host polls `poll-authorization`
+/// 2. Authorize. `begin-authorization`, given the plugin's license, returns
+///    a page the user opens and signs in on; the host polls `poll-authorization`
 ///    until it answers and saves the issued credential privately.
 /// 3. Sync. Each sync first re-maps, through `remap`, every stored record
 ///    whose mapping version differs from `mapping-version`, then calls
@@ -26,6 +27,61 @@
 ///    a page reports `done`.
 /// 4. Revoke. `revoke` is called when the user deauthorizes or deletes the
 ///    connection.
+///
+/// Licenses. A paid plugin declares a `[license]` table in its manifest,
+/// which the user approves at install with the rest of the manifest:
+///
+///     [license]
+///     server = "https://licenses.example.com"
+///     scope = "period"
+///
+/// `server` is the publisher's license server: a bare `https://host[:port]`
+/// origin with no path, query or user (or `http://` to a literal loopback
+/// address). `scope` is `tax-year`, one license per tax year (report plugins
+/// only), or `period`, one license in force for a time window, which a later
+/// fetch replaces. Without the table the plugin needs no license. The
+/// protocol covers only fetching a license the user bought from the
+/// publisher on the publisher's own page.
+///
+/// Fetch. `clams-cli plugin license fetch --plugin <id> [--tax-year <yyyy>]
+/// --key-file FILE` sends one request, built by the host alone, to the
+/// manifest's server and nowhere else:
+///
+///     POST {server}/v1/licenses
+///     Authorization: Bearer <the key the license server issued the user>
+///     Content-Type: application/json
+///
+///     {"plugin": "<plugin id>", "tax_year": 2025}  (scope tax-year)
+///     {"plugin": "<plugin id>"}                    (scope period: the license in force now)
+///
+/// The server answers 200 with `{"message": "<claim text>", "signature":
+/// "<minisign signature file text>"}`, or another status with `{"error":
+/// "<code>", "message": "<text>"}`, which the host shows the user. The
+/// request follows no redirects, its answer is at most 16 KiB, and it
+/// carries no accounting data. The host never stores or prints the key and
+/// never passes it to a plugin. It stores the license and never verifies it.
+///
+/// Claim text: one line of printable ASCII, at most 1024 bytes, of
+/// space-separated `key=value` fields after the prefix `clams-license v1`:
+///
+///     clams-license v1 license=<id> plugin=<plugin id> account=<id> tax_year=<yyyy>
+///     clams-license v1 license=<id> plugin=<plugin id> account=<id> not_before=<unix s> not_after=<unix s>
+///
+/// It carries `plugin=` and either `tax_year=` or both `not_before=` and
+/// `not_after=`, valid while `not_before <= now < not_after`. The other
+/// fields are the publisher's own; ignore fields you do not know. The
+/// signature, at most 4096 bytes, is minisign over the exact message bytes,
+/// with the trusted comment equal to the message.
+///
+/// Verify. Before relying on a license, the plugin verifies the signature
+/// with the public key built into it, checks that `plugin=` is its own id,
+/// and checks the tax year or that `license.now` is inside the window. The
+/// host enforces no limits; a limit such as a connection count is the
+/// publisher's server's to enforce.
+///
+/// The host passes the stored license exactly when the manifest declares
+/// `[license]`, and refuses to call the plugin when none is stored, telling
+/// the user to fetch one.
 ///
 /// Build the component for `wasm32-unknown-unknown`, for example with
 /// `wit-bindgen` and `wasm-tools component new`. A `wasm32-wasip2` std build
@@ -43,8 +99,9 @@
 /// An `err` string a function returns is shown to the user as the plugin's
 /// failure, with every character that is not printable ASCII replaced by `?`
 /// and cut to 512 characters. Never put secrets in it: the host removes exact
-/// copies of the credential (from `sync-page` and `revoke`) and of the account
-/// key (from `begin-authorization`), and nothing else.
+/// copies of the credential (from `sync-page` and `revoke`) and of the
+/// license's message, signature and each signature line (from
+/// `begin-authorization` and `sync-page`), and nothing else.
 package clams:connector@1.0.0;
 
 /// The plugin's only import: HTTPS requests to the origins its manifest
@@ -297,6 +354,17 @@ interface connector {
     outcome: outcome,
   }
 
+  /// A signed license the host fetched from the manifest's license server.
+  record license {
+    /// The claim text, exactly as the server signed it.
+    message: list<u8>,
+    /// The minisign signature file text over `message`.
+    signature: list<u8>,
+    /// The current time in Unix seconds, for checking a `period` license's
+    /// window; plugins have no clock of their own.
+    now: s64,
+  }
+
   /// Everything one `sync-page` call receives, and nothing else.
   record page-input {
     /// The credential `poll-authorization` issued, as saved: printable ASCII
@@ -314,6 +382,9 @@ interface connector {
     /// The current time in Unix milliseconds; the plugin has no clock of its
     /// own.
     now-millis: s64,
+    /// The stored license, present exactly when the manifest declares
+    /// `[license]`; its `now` is `now-millis` in whole seconds.
+    license: option<license>,
   }
 
   /// One page of sync, committed in one transaction with its cursor.
@@ -392,13 +463,14 @@ interface connector {
 
   /// Starts authorizing a connection.
   ///
-  /// `account-key` is empty unless the plugin was installed from the Clams
-  /// plugin registry. Only those plugins receive the user's Clams account key:
-  /// 1 to 4096 bytes of printable ASCII, surrounding whitespace trimmed. Any
-  /// other plugin must sign the user in on its own authorization page. Only
-  /// this call receives the key, and the host never stores it. An `err` fails
+  /// `license` is the stored license, present exactly when the manifest
+  /// declares `[license]`; the host refuses to authorize before the user has
+  /// fetched one. A plugin may present it, as its JSON
+  /// `{"message": ..., "signature": ...}`, to its own server on an approved
+  /// origin as the credential that starts the authorization. A plugin with no
+  /// license signs the user in on its own authorization page. An `err` fails
   /// the authorization.
-  begin-authorization: func(account-key: list<u8>) -> result<authorization-start, string>;
+  begin-authorization: func(license: option<license>) -> result<authorization-start, string>;
 
   /// Asks whether the authorization `poll-state` belongs to is answered.
   ///

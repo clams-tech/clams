@@ -270,7 +270,6 @@ pub use nwc::{
 
 pub(crate) mod plugin;
 pub use plugin::{
-    AUTHORIZATION_POLL_INTERVAL, MAX_ACCOUNT_KEY_BYTES, MAX_PLUGIN_SECRET_BYTES,
-    PendingAuthorization, PluginAuthorizationError, PluginConnectionError, PluginSyncStats,
-    Revocation,
+    AUTHORIZATION_POLL_INTERVAL, MAX_PLUGIN_SECRET_BYTES, PendingAuthorization,
+    PluginAuthorizationError, PluginConnectionError, PluginSyncStats, Revocation,
 };

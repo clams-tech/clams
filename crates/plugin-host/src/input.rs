@@ -1,7 +1,8 @@
-#![doc = r" What one sync-page call hands a plugin: its credential, its cursor, the sync mode and the current time, and nothing else."]
+#![doc = r" What one sync-page call hands a plugin: its credential, its cursor, the sync mode, the current time and its license, and nothing else."]
 
 use std::fmt;
 
+use crate::license::License;
 use crate::wit;
 
 #[doc = r" The plugin connection's secret, such as an account-server refresh handle. Debug output never shows it."]
@@ -46,7 +47,7 @@ pub enum SyncMode {
     Incremental,
 }
 
-#[doc = r" The complete input of one sync-page call. The plugin sees exactly these four facts."]
+#[doc = r" The complete input of one sync-page call. The plugin sees exactly these five facts."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageRequest {
     #[doc = r" The connection's credential."]
@@ -57,6 +58,8 @@ pub struct PageRequest {
     pub mode: SyncMode,
     #[doc = r" The current time in Unix milliseconds; plugins have no clock of their own."]
     pub now_millis: i64,
+    #[doc = r" The stored license, exactly when the plugin's manifest declares `[license]`."]
+    pub license: Option<License>,
 }
 
 impl PageRequest {
@@ -69,6 +72,17 @@ impl PageRequest {
                 SyncMode::Incremental => wit::Mode::Incremental,
             },
             now_millis: self.now_millis,
+            license: self
+                .license
+                .as_ref()
+                .map(|license| wit::license(license, self.now_millis.div_euclid(1000))),
         }
+    }
+
+    #[doc = r" The credential and license bytes, for redacting them from the plugin's text."]
+    pub(crate) fn secrets(&self) -> Vec<&[u8]> {
+        let mut secrets = vec![self.credential.secret()];
+        secrets.extend(self.license.iter().flat_map(License::secrets));
+        secrets
     }
 }

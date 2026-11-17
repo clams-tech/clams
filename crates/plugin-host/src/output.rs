@@ -36,16 +36,16 @@ pub(crate) struct Validation<'a> {
     pub(crate) connection: ConnectionId,
     pub(crate) mapping_version: u32,
     pub(crate) assets: &'a dyn Fn(&str) -> Option<CatalogueAsset>,
-    #[doc = r" The credential the call was given, redacted from every rejection; empty for none."]
-    pub(crate) secret: &'a [u8],
+    #[doc = r" The credential and license the call was given, redacted from every rejection."]
+    pub(crate) secrets: &'a [&'a [u8]],
 }
 
 impl Validation<'_> {
     fn invalid(&self, provider: Option<&str>, reason: &str) -> PluginError {
         PluginError::InvalidOutput {
             plugin: self.plugin.clone(),
-            provider: provider.map(|provider| plugin_text(provider, self.secret)),
-            reason: redacted(reason, self.secret),
+            provider: provider.map(|provider| plugin_text(provider, self.secrets)),
+            reason: redacted(reason, self.secrets),
         }
     }
 
@@ -112,7 +112,7 @@ impl Validation<'_> {
         let asset = (self.assets)(&activity.asset).ok_or_else(|| {
             format!(
                 "asset {} is not in the book's catalogue",
-                plugin_text(&activity.asset, self.secret)
+                plugin_text(&activity.asset, self.secrets)
             )
         })?;
         let occurred_at = DateTime::<Utc>::from_timestamp(activity.occurred_at, 0)
@@ -120,7 +120,7 @@ impl Validation<'_> {
         let legs = activity
             .legs
             .into_iter()
-            .map(|leg| self::leg(leg, asset.precision, self.secret))
+            .map(|leg| self::leg(leg, asset.precision, self.secrets))
             .collect::<Result<Vec<_>, _>>()?;
         let input = ManagedBalanceActivityInput {
             connection: self.connection,
@@ -134,12 +134,12 @@ impl Validation<'_> {
     }
 }
 
-fn leg(leg: wit::Leg, precision: u8, secret: &[u8]) -> Result<ManagedBalanceLeg, String> {
+fn leg(leg: wit::Leg, precision: u8, secrets: &[&[u8]]) -> Result<ManagedBalanceLeg, String> {
     let amount = Amount::parse(&leg.amount, precision).map_err(|error| {
         format!(
             "leg {} amount {}: {error}",
-            plugin_text(&leg.id, secret),
-            plugin_text(&leg.amount, secret)
+            plugin_text(&leg.id, secrets),
+            plugin_text(&leg.amount, secrets)
         )
     })?;
     Ok(ManagedBalanceLeg {

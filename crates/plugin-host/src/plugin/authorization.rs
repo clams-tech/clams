@@ -1,14 +1,15 @@
-#![doc = r" A plugin's authorization calls: begin with the account key, poll with the opaque state, and revoke a saved credential."]
+#![doc = r" A plugin's authorization calls: begin with the plugin's license, poll with the opaque state, and revoke a saved credential."]
 
 use url::Url;
 
 use super::Plugin;
 use crate::authorization::{
-    AccountKey, AuthorizationStart, AuthorizationStatus, MAX_AUTHORIZATION_URL_BYTES,
-    MAX_POLL_STATE_BYTES, PollState,
+    AuthorizationStart, AuthorizationStatus, MAX_AUTHORIZATION_URL_BYTES, MAX_POLL_STATE_BYTES,
+    PollState,
 };
 use crate::error::{PluginError, plugin_text};
 use crate::input::Credential;
+use crate::license::License;
 use crate::wit;
 
 type BeginResult = (Result<wit::AuthorizationStart, String>,);
@@ -16,7 +17,9 @@ type PollResult = (Result<wit::AuthorizationStatus, String>,);
 type RevokeResult = (Result<(), String>,);
 
 impl Plugin {
-    #[doc = r" Starts authorizing a connection with the user's `account_key`."]
+    #[doc = r" Starts authorizing a connection, handing the plugin `license` with `now`, the current time"]
+    #[doc = r" in Unix seconds. Callers pass the stored license exactly when the manifest declares"]
+    #[doc = r" `[license]`; its bytes are redacted from whatever the plugin reports."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r""]
@@ -25,15 +28,16 @@ impl Plugin {
     #[doc = r" [`Self::sync_page`] does."]
     pub fn begin_authorization(
         &mut self,
-        account_key: &AccountKey,
+        license: Option<&License>,
+        now: i64,
     ) -> Result<AuthorizationStart, PluginError> {
         let (started,): BeginResult = self.run(|store, instance| {
-            let params = (account_key.lower(),);
+            let params = (license.map(|license| wit::license(license, now)),);
             self.call(store, instance, &self.exports.begin_authorization, params)
         })?;
-        let secret = account_key.secret();
-        let started = started.map_err(|message| self.failed(&message, secret))?;
-        self.approved_page(&started.url, secret)?;
+        let secrets: Vec<&[u8]> = license.into_iter().flat_map(License::secrets).collect();
+        let started = started.map_err(|message| self.failed(&message, &secrets))?;
+        self.approved_page(&started.url, &secrets)?;
         if started.poll_state.len() > MAX_POLL_STATE_BYTES {
             return Err(self.invalid(format!(
                 "the authorization poll state is longer than {MAX_POLL_STATE_BYTES} bytes"
@@ -60,13 +64,13 @@ impl Plugin {
             self.call(store, instance, &self.exports.poll_authorization, params)
         })?;
         Ok(
-            match status.map_err(|message| self.failed(&message, &poll_state.0))? {
+            match status.map_err(|message| self.failed(&message, &[&poll_state.0]))? {
                 wit::AuthorizationStatus::Pending => AuthorizationStatus::Pending,
                 wit::AuthorizationStatus::Authorized(bytes) => {
                     AuthorizationStatus::Authorized(Credential::new(bytes))
                 }
                 wit::AuthorizationStatus::Denied(reason) => {
-                    AuthorizationStatus::Denied(plugin_text(&reason, &poll_state.0))
+                    AuthorizationStatus::Denied(plugin_text(&reason, &[&poll_state.0]))
                 }
             },
         )
@@ -83,10 +87,10 @@ impl Plugin {
             let params = (credential.lower(),);
             self.call(store, instance, &self.exports.revoke, params)
         })?;
-        revoked.map_err(|message| self.failed(&message, credential.secret()))
+        revoked.map_err(|message| self.failed(&message, &[credential.secret()]))
     }
 
-    fn approved_page(&self, url: &str, secret: &[u8]) -> Result<(), PluginError> {
+    fn approved_page(&self, url: &str, secrets: &[&[u8]]) -> Result<(), PluginError> {
         if url.len() > MAX_AUTHORIZATION_URL_BYTES {
             return Err(self.invalid(format!(
                 "the authorization page URL is longer than {MAX_AUTHORIZATION_URL_BYTES} bytes"
@@ -108,7 +112,7 @@ impl Plugin {
         }
         Err(self.invalid(format!(
             "the authorization page is on {}, which the manifest does not approve",
-            plugin_text(&parsed.origin().ascii_serialization(), secret)
+            plugin_text(&parsed.origin().ascii_serialization(), secrets)
         )))
     }
 

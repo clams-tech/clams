@@ -35,7 +35,7 @@ mod api;
 mod map;
 
 use crate::bindings::exports::clams::connector::connector::{
-    AuthorizationStart, AuthorizationStatus, Guest, Mode, Outcome, PageInput, PageOutput,
+    AuthorizationStart, AuthorizationStatus, Guest, License, Mode, Outcome, PageInput, PageOutput,
 };
 
 #[doc = r" Bindings generated from `wit/connector.wit`."]
@@ -51,9 +51,9 @@ const MAPPING_VERSION: u32 = 1;
 struct Connector;
 
 impl Guest for Connector {
-    #[doc = r" Plugins outside the Clams plugin registry receive an empty account key and sign the user"]
-    #[doc = r" in on their own page."]
-    fn begin_authorization(_account_key: Vec<u8>) -> Result<AuthorizationStart, String> {
+    #[doc = r" This plugin's manifest declares no `[license]`, so it receives none and signs the user in"]
+    #[doc = r" on the bank's own page."]
+    fn begin_authorization(_license: Option<License>) -> Result<AuthorizationStart, String> {
         let started = api::begin_authorization()?;
         Ok(AuthorizationStart {
             url: started.url,

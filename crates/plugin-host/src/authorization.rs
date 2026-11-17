@@ -1,4 +1,4 @@
-#![doc = r" What a plugin's authorization calls take and return: the user's account key, the page to open, the opaque poll state and the outcome."]
+#![doc = r" What a plugin's authorization calls return: the page to open, the opaque poll state and the outcome."]
 
 use std::fmt;
 
@@ -8,33 +8,6 @@ use crate::input::Credential;
 pub const MAX_AUTHORIZATION_URL_BYTES: usize = 2048;
 #[doc = r" Largest poll state the host accepts from a plugin."]
 pub const MAX_POLL_STATE_BYTES: usize = 64 * 1024;
-
-#[doc = r" The user's Clams account key, handed to a plugin only to start authorization. Debug output never shows it."]
-#[derive(Clone, PartialEq, Eq)]
-pub struct AccountKey(Vec<u8>);
-
-impl AccountKey {
-    #[doc = r" Wraps the key bytes as the user supplied them, surrounding whitespace trimmed."]
-    #[must_use]
-    pub const fn new(bytes: Vec<u8>) -> Self {
-        Self(bytes)
-    }
-
-    pub(crate) fn lower(&self) -> Vec<u8> {
-        self.0.clone()
-    }
-
-    #[doc = r" The key bytes, for redacting them from the plugin's text."]
-    pub(crate) fn secret(&self) -> &[u8] {
-        &self.0
-    }
-}
-
-impl fmt::Debug for AccountKey {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("AccountKey(<redacted>)")
-    }
-}
 
 #[doc = r" The plugin's opaque authorization state, passed back unchanged on every poll; `Debug` is"]
 #[doc = r" redacted because it may be a bearer token."]

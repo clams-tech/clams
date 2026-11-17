@@ -46,7 +46,7 @@ fn input(rows: Vec<GainRow>) -> ReportInput {
             status: ReportStatus::Complete,
             rows,
         }],
-        receipt: None,
+        license: None,
     }
 }
 

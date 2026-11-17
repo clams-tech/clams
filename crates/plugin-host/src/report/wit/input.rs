@@ -2,7 +2,7 @@
 
 use wasmtime::component::{ComponentType, Lower};
 
-use super::{Amount, Leg, Receipt, ReportStatus};
+use super::{Amount, Leg, License, ReportStatus};
 
 #[doc = r" The export interface a `clams:report@1.x` plugin provides."]
 pub(crate) const INTERFACE: &str = "clams:report/report@1.0.0";
@@ -137,5 +137,5 @@ pub(crate) struct ReportInput {
     pub(crate) cost_methods: Vec<String>,
     pub(crate) options: Vec<PluginOption>,
     pub(crate) networks: Vec<NetworkGains>,
-    pub(crate) receipt: Option<Receipt>,
+    pub(crate) license: Option<License>,
 }

@@ -1,34 +1,28 @@
 #![doc = r" Authorizes a plugin connection through its plugin, polling until the user answers and saving the issued credential, and revokes that credential."]
 
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use clams_journal::plugin::PluginId;
-use clams_ledger::ConnectionId;
-use clams_plugin_host::{AccountKey, AuthorizationStatus, Credential, PollState};
+use clams_ledger::{ConnectionId, DateTime, Utc};
+use clams_plugin_host::{AuthorizationStatus, Credential, PollState};
 
-use super::credential::{PluginConnectionError, printable};
+use super::credential::PluginConnectionError;
 use crate::Engine;
 use crate::plugins::{InstalledPlugins, PluginStoreError};
 
-#[doc = r" Most bytes of a Clams account key."]
-pub const MAX_ACCOUNT_KEY_BYTES: usize = 4 * 1024;
 #[doc = r" How long an authorization waits between polls of its plugin."]
 pub const AUTHORIZATION_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
-#[doc = r" Why authorizing or revoking a plugin connection failed. Messages never contain the account key"]
+#[doc = r" Why authorizing or revoking a plugin connection failed. Messages never contain the license"]
 #[doc = r" or the connection's credential."]
 #[derive(Debug, thiserror::Error)]
 pub enum PluginAuthorizationError {
     #[doc = r" The connection is missing, inactive or not a plugin connection, or storage failed."]
     #[error(transparent)]
     Connection(#[from] PluginConnectionError),
-    #[doc = r" The account key is empty, too long or not printable text."]
-    #[error(
-        "the account key must be 1 to {MAX_ACCOUNT_KEY_BYTES} bytes of printable ASCII text; check the key file"
-    )]
-    InvalidAccountKey,
-    #[doc = r" The connection's plugin is not installed or could not be loaded."]
+    #[doc = r" The connection's plugin is not installed, could not be loaded, or needs a license that is"]
+    #[doc = r" not stored."]
     #[error(transparent)]
     Plugin(#[from] PluginStoreError),
     #[doc = r" The plugin failed, broke the sandbox or returned an invalid answer; secrets are redacted."]
@@ -81,44 +75,28 @@ pub enum Revocation {
 }
 
 impl Engine {
-    #[doc = r" The plugin the active plugin connection `connection_id` syncs through."]
+    #[doc = r" Starts authorizing the plugin connection `connection_id`. A plugin whose manifest declares"]
+    #[doc = r" `[license]` receives its stored license; without one stored nothing is called or changed."]
+    #[doc = r" A connection that already has a saved credential is deauthorized first, so its old"]
+    #[doc = r" authorization is revoked at the plugin's server before the new one starts."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r" Returns [`PluginConnectionError`] for a missing, inactive or non-plugin connection."]
-    pub fn connection_plugin_id(
-        &self,
-        connection_id: ConnectionId,
-    ) -> Result<PluginId, PluginConnectionError> {
-        Ok(self.plugin_connection(connection_id)?.plugin)
-    }
-
-    #[doc = r" Starts authorizing the plugin connection `connection_id`. With `Some(account_key)`, the"]
-    #[doc = r" user's Clams account key, trimmed of surrounding whitespace, goes to the plugin and is never"]
-    #[doc = r" stored; with `None` the plugin receives an empty key. Callers pass the key only to plugins"]
-    #[doc = r" installed from the Clams plugin registry. A connection that already has a saved credential"]
-    #[doc = r" is deauthorized first, so its old authorization is revoked at the plugin's server and stops"]
-    #[doc = r" counting toward the account before the new one starts."]
-    #[doc = r""]
-    #[doc = r" # Errors"]
-    #[doc = r" Returns [`PluginAuthorizationError`] for an invalid key, a missing, inactive or non-plugin"]
-    #[doc = r" connection, an uninstalled plugin, a revocation of the saved credential that failed, which"]
-    #[doc = r" keeps it saved, or a plugin failure such as a page off its approved origins."]
+    #[doc = r" Returns [`PluginAuthorizationError`] for a missing, inactive or non-plugin connection, an"]
+    #[doc = r" uninstalled plugin, a license that is not stored, a revocation of the saved credential that"]
+    #[doc = r" failed, which keeps it saved, or a plugin failure such as a page off its approved origins."]
     pub fn begin_plugin_authorization(
         &mut self,
         connection_id: ConnectionId,
-        account_key: Option<&[u8]>,
         plugins: &mut InstalledPlugins,
     ) -> Result<PendingAuthorization, PluginAuthorizationError> {
-        let key = match account_key {
-            Some(key) => printable(key, MAX_ACCOUNT_KEY_BYTES)
-                .ok_or(PluginAuthorizationError::InvalidAccountKey)?,
-            None => Vec::new(),
-        };
+        let plugin = self.plugin_connection(connection_id)?.plugin;
+        let (_, license) = plugins.licensed(&plugin)?;
         self.deauthorize_plugin_connection(connection_id, plugins)?;
         let connection = self.plugin_connection(connection_id)?;
+        let now = DateTime::<Utc>::from(SystemTime::now()).timestamp();
         let started = plugins
             .plugin(&connection.plugin)?
-            .begin_authorization(&AccountKey::new(key))
+            .begin_authorization(license.as_ref(), now)
             .map_err(|error| PluginAuthorizationError::Failed(error.to_string()))?;
         Ok(PendingAuthorization {
             connection_id,

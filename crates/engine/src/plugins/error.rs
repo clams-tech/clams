@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use clams_journal::plugin::PluginId;
-use clams_plugin_host::{LimitsError, ManifestError, PluginError, PluginKind};
+use clams_plugin_host::{LicenseError, LimitsError, ManifestError, PluginError, PluginKind};
 
 #[doc = r" A plugin directory, package or installed plugin that could not be used. Messages name the"]
 #[doc = r" plugin and the path, never a credential."]
@@ -145,12 +145,38 @@ pub enum PluginStoreError {
         #[doc = r" Who signed what was offered."]
         found: String,
     },
+    #[doc = r" The plugin's manifest declares `[license]` and no license is stored for the call."]
+    #[error(
+        "plugin {plugin} needs a license from {server}; buy one from its publisher, then run clams-cli plugin license fetch --plugin {plugin}{} --key-file FILE",
+        tax_year_flag(*tax_year)
+    )]
+    LicenseRequired {
+        #[doc = r" The plugin."]
+        plugin: PluginId,
+        #[doc = r" The license server its manifest names."]
+        server: String,
+        #[doc = r" The tax year the license must cover; `None` for a period license."]
+        tax_year: Option<i32>,
+    },
+    #[doc = r" A stored license file is not a license."]
+    #[error("stored license {} is unusable ({source}); fetch it again with clams-cli plugin license fetch", path.display())]
+    License {
+        #[doc = r" The license's message file."]
+        path: PathBuf,
+        #[doc = r" What is wrong with it."]
+        #[source]
+        source: LicenseError,
+    },
     #[doc = r" The component could not be loaded into the sandbox."]
     #[error(transparent)]
     Plugin(#[from] PluginError),
     #[doc = r" The sandbox's production bounds are inconsistent."]
     #[error(transparent)]
     Limits(#[from] LimitsError),
+}
+
+fn tax_year_flag(tax_year: Option<i32>) -> String {
+    tax_year.map_or_else(String::new, |year| format!(" --tax-year {year}"))
 }
 
 impl PluginStoreError {

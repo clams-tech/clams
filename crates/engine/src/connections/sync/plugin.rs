@@ -106,6 +106,9 @@ const fn sync_code(error: &PluginSyncError) -> ConnectionSyncError {
 const fn load_failure(error: &PluginStoreError) -> PluginSyncFailure {
     match error {
         PluginStoreError::NotInstalled { .. } => PluginSyncFailure::NotInstalled,
+        PluginStoreError::LicenseRequired { .. } | PluginStoreError::License { .. } => {
+            PluginSyncFailure::LicenseRequired
+        }
         PluginStoreError::Plugin(error) => plugin_failure(error),
         PluginStoreError::NotConnector { .. }
         | PluginStoreError::NotReport { .. }
@@ -171,7 +174,7 @@ fn run(
         return Ending::failed(
             ConnectionSyncError::AuthorizationRequired,
             format!(
-                "{} is not authorized; run `clams-cli connection authorize --connection {connection_id} --key-file <FILE>`",
+                "{} is not authorized; run `clams-cli connection authorize --connection {connection_id}`",
                 prepared.label
             ),
         );
@@ -185,8 +188,8 @@ fn run(
             error.to_string(),
         );
     };
-    let plugin = match plugins.plugin(&prepared.plugin) {
-        Ok(plugin) => plugin,
+    let licensed = match plugins.licensed(&prepared.plugin) {
+        Ok(licensed) => licensed,
         Err(error) => {
             return Ending::failed(
                 ConnectionSyncError::PluginFailure(load_failure(&error)),
@@ -194,7 +197,7 @@ fn run(
             );
         }
     };
-    let mut session = match PluginSession::open(engine, connection_id, plugin, secret) {
+    let mut session = match PluginSession::open(engine, connection_id, licensed, secret) {
         Ok(session) => session,
         Err(error) => return Ending::failed(sync_code(&error), error.to_string()),
     };

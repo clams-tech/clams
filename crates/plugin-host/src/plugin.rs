@@ -151,9 +151,9 @@ impl Plugin {
             let output = self.call(store, instance, &self.exports.sync_page, input)?;
             Ok((version, output))
         })?;
-        let secret = request.credential.secret();
-        let output = output.map_err(|message| self.failed(&message, secret))?;
-        self.validation(connection, mapping_version, assets, secret)
+        let secrets = request.secrets();
+        let output = output.map_err(|message| self.failed(&message, &secrets))?;
+        self.validation(connection, mapping_version, assets, &secrets)
             .page(output)
     }
 
@@ -221,9 +221,10 @@ impl Plugin {
         self.runner.call(store, instance, export, params)
     }
 
-    #[doc = r" The plugin's own failure `message`, with `secret`, the credential or key it was given, redacted."]
-    fn failed(&self, message: &str, secret: &[u8]) -> PluginError {
-        self.runner.failed(message, secret)
+    #[doc = r" The plugin's own failure `message`, with `secrets`, the credential or license it was given,"]
+    #[doc = r" redacted."]
+    fn failed(&self, message: &str, secrets: &[&[u8]]) -> PluginError {
+        self.runner.failed(message, secrets)
     }
 
     fn validation<'a>(
@@ -231,14 +232,14 @@ impl Plugin {
         connection: ConnectionId,
         mapping_version: u32,
         assets: &'a dyn Fn(&str) -> Option<CatalogueAsset>,
-        secret: &'a [u8],
+        secrets: &'a [&'a [u8]],
     ) -> Validation<'a> {
         Validation {
             plugin: self.plugin(),
             connection,
             mapping_version,
             assets,
-            secret,
+            secrets,
         }
     }
 

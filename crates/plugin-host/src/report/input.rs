@@ -1,4 +1,4 @@
-#![doc = r" What one render call hands a report plugin: the tax year, currency, cost methods, options, each network's gain rows labelled with the manifest's holding-period terms, and an optional Clams receipt."]
+#![doc = r" What one render call hands a report plugin: the tax year, currency, cost methods, options, each network's gain rows labelled with the manifest's holding-period terms, and the plugin's license when its manifest declares one."]
 
 use clams_ledger::{Amount, DateTime, ReportStatus, Utc};
 use clams_lots::{Basis, CostMethod, MatchedBy, Settlement};
@@ -6,6 +6,7 @@ use clams_reports::realized_gains::{DisposalLeg, ProceedsValue, SignedAmount, Si
 use clams_reports::tax_year::TaxYear;
 
 use super::wit;
+use crate::license::License;
 use crate::manifest::PluginOption;
 
 mod lower;
@@ -74,15 +75,6 @@ pub struct ReportNetwork {
     pub rows: Vec<ReportRow>,
 }
 
-#[doc = r" A Clams receipt for one plugin and tax year: the signed message and its minisign signature."]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReportReceipt {
-    #[doc = r" The signed message text."]
-    pub message: Vec<u8>,
-    #[doc = r" The minisign signature file text."]
-    pub signature: Vec<u8>,
-}
-
 #[doc = r" The complete input of one render call. The plugin sees exactly these facts, with each row's"]
 #[doc = r" holding-period term added from its manifest."]
 #[derive(Clone, Debug)]
@@ -99,8 +91,10 @@ pub struct ReportRequest {
     pub options: Vec<PluginOption>,
     #[doc = r" Each network's gains."]
     pub networks: Vec<ReportNetwork>,
-    #[doc = r" The Clams receipt, when the plugin's manifest asks for one."]
-    pub receipt: Option<ReportReceipt>,
+    #[doc = r" The stored license, exactly when the plugin's manifest declares `[license]`."]
+    pub license: Option<License>,
+    #[doc = r" The current time in Unix seconds, handed to the plugin with its license."]
+    pub now: i64,
 }
 
 fn signed(negative: bool, amount: Amount) -> wit::Amount {

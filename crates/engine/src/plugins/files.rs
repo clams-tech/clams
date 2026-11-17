@@ -1,6 +1,6 @@
-#![doc = r" Bounded file reads and the installed layout: one directory per plugin holding `<version>.wasm` and `<version>.toml`."]
+#![doc = r" Bounded file reads, atomic file writes and the installed layout: one directory per plugin holding `<version>.wasm` and `<version>.toml`."]
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
@@ -100,4 +100,11 @@ pub(super) fn installed_version(
         }
     }
     Ok(best)
+}
+
+#[doc = r" Writes `bytes` beside `path` and renames the file over it, so a reader never sees half a file."]
+pub(super) fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), PluginStoreError> {
+    let partial = path.with_extension("partial");
+    fs::write(&partial, bytes).map_err(PluginStoreError::io("write", &partial))?;
+    fs::rename(&partial, path).map_err(PluginStoreError::io("install", path))
 }

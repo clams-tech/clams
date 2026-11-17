@@ -8,8 +8,9 @@ use clams_plugin_host::{HostLimits, Manifest, Plugin, PluginKind, ReportPlugin};
 
 use super::files::{
     COMPONENT_EXTENSION, MANIFEST_EXTENSION, PUBLISHER_FILE, SOURCE_FILE, plugin_directory,
-    read_bounded, read_component, versioned,
+    read_bounded, read_component, versioned, write_replacing,
 };
+use super::license::LICENSES_DIRECTORY;
 use super::signature::{MAX_SIGNATURE_BYTES, SIGNATURE_EXTENSION, Signatures, verify};
 use super::{InstalledPlugin, PluginSource, PluginStoreError, Signer};
 
@@ -132,7 +133,7 @@ impl PluginPackage {
 
     #[doc = r" Installs the package under `directory` as the plugin's only version: the component, then"]
     #[doc = r" the manifest that completes it, then the URL it was downloaded from (none for a local"]
-    #[doc = r" file), then the removal of every other installed version."]
+    #[doc = r" file), then the removal of every other installed version. Fetched licenses are kept."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns [`PluginStoreError::Io`] when a file cannot be written or an old one removed."]
@@ -156,11 +157,13 @@ impl PluginPackage {
             }
             Signer::Unsigned => None,
         };
+        let licenses = target.join(LICENSES_DIRECTORY);
         let entries = fs::read_dir(&target).map_err(PluginStoreError::io("list", &target))?;
         for entry in entries {
             let path = entry.map_err(PluginStoreError::io("list", &target))?.path();
             let kept = path == component
                 || path == manifest
+                || path == licenses
                 || (path == source && self.source.is_some())
                 || (path == publisher && pinned.is_some());
             if !kept {
@@ -173,11 +176,4 @@ impl PluginPackage {
             publisher: pinned,
         })
     }
-}
-
-#[doc = r" Writes `bytes` beside `path` and renames the file over it, so a reader never sees half a file."]
-fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), PluginStoreError> {
-    let partial = path.with_extension("partial");
-    fs::write(&partial, bytes).map_err(PluginStoreError::io("write", &partial))?;
-    fs::rename(&partial, path).map_err(PluginStoreError::io("install", path))
 }

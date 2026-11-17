@@ -5,13 +5,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use clams_journal::plugin::PluginId;
-use clams_plugin_host::{Manifest, Plugin, PluginKind, ReportPlugin};
+use clams_plugin_host::{License, Manifest, Plugin, PluginKind, ReportPlugin};
 
 use super::files::{
     COMPONENT_EXTENSION, MANIFEST_EXTENSION, PUBLISHER_FILE, SOURCE_FILE, installed_version,
     plugin_directory, read_bounded, read_component, read_manifest, versioned,
 };
-use super::{PluginSource, PluginStoreError, PublisherKey};
+use super::{PluginSource, PluginStoreError, PublisherKey, required_license};
 
 #[doc = r" Longest stored source URL or publisher key, in bytes."]
 const MAX_SOURCE_BYTES: usize = 4096;
@@ -57,7 +57,7 @@ fn read_text(folder: &Path, name: &str) -> Result<Option<String>, PluginStoreErr
 }
 
 #[doc = r" Reads the installed manifest of `plugin`, checked against its path; `None` when not installed."]
-fn installed(
+pub(super) fn installed(
     directory: &Path,
     plugin: &PluginId,
 ) -> Result<Option<(Manifest, PathBuf)>, PluginStoreError> {
@@ -113,7 +113,8 @@ pub fn installed_plugins(directory: &Path) -> Result<Vec<InstalledPlugin>, Plugi
     Ok(plugins)
 }
 
-#[doc = r" Removes every installed version of `plugin`; returns whether one was installed."]
+#[doc = r" Removes every installed version of `plugin` and its stored licenses; returns whether one was"]
+#[doc = r" installed."]
 #[doc = r""]
 #[doc = r" # Errors"]
 #[doc = r" Returns [`PluginStoreError::Io`] when the plugin's directory cannot be removed."]
@@ -149,28 +150,51 @@ impl InstalledPlugins {
     #[doc = r" Returns [`PluginStoreError::NotInstalled`] naming the plugin and how to install it, or the"]
     #[doc = r" error that kept the installed files from loading."]
     pub(crate) fn plugin(&mut self, plugin: &PluginId) -> Result<&mut Plugin, PluginStoreError> {
-        if !self.loaded.contains_key(plugin) {
-            let (manifest, component) = installed(&self.directory, plugin)?.ok_or_else(|| {
-                PluginStoreError::NotInstalled {
-                    plugin: plugin.clone(),
-                }
-            })?;
-            let wasm = read_component(&component)?;
-            if manifest.kind() != PluginKind::Connector {
-                return Err(PluginStoreError::NotConnector {
-                    plugin: plugin.clone(),
-                    kind: manifest.kind(),
-                });
-            }
-            let loaded = super::package::load(manifest, &wasm)?;
-            self.loaded.insert(plugin.clone(), loaded);
-        }
-        self.loaded
-            .get_mut(plugin)
-            .ok_or_else(|| PluginStoreError::NotInstalled {
-                plugin: plugin.clone(),
-            })
+        load(&self.directory, &mut self.loaded, plugin)
     }
+
+    #[doc = r" The installed `plugin`, compiled on first use in this run, with the license its manifest"]
+    #[doc = r" needs: `None` when it declares no `[license]`."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns the errors of [`Self::plugin`], and [`PluginStoreError::LicenseRequired`] when the"]
+    #[doc = r" manifest declares `[license]` and no license is stored."]
+    pub(crate) fn licensed(
+        &mut self,
+        plugin: &PluginId,
+    ) -> Result<(&mut Plugin, Option<License>), PluginStoreError> {
+        let loaded = load(&self.directory, &mut self.loaded, plugin)?;
+        let license = required_license(&self.directory, loaded.manifest(), None)?;
+        Ok((loaded, license))
+    }
+}
+
+#[doc = r" The connector `plugin` installed in `directory`, compiled into `loaded` on first use."]
+fn load<'loaded>(
+    directory: &Path,
+    loaded: &'loaded mut BTreeMap<PluginId, Plugin>,
+    plugin: &PluginId,
+) -> Result<&'loaded mut Plugin, PluginStoreError> {
+    if !loaded.contains_key(plugin) {
+        let (manifest, component) =
+            installed(directory, plugin)?.ok_or_else(|| PluginStoreError::NotInstalled {
+                plugin: plugin.clone(),
+            })?;
+        let wasm = read_component(&component)?;
+        if manifest.kind() != PluginKind::Connector {
+            return Err(PluginStoreError::NotConnector {
+                plugin: plugin.clone(),
+                kind: manifest.kind(),
+            });
+        }
+        let compiled = super::package::load(manifest, &wasm)?;
+        loaded.insert(plugin.clone(), compiled);
+    }
+    loaded
+        .get_mut(plugin)
+        .ok_or_else(|| PluginStoreError::NotInstalled {
+            plugin: plugin.clone(),
+        })
 }
 
 #[doc = r" The installed report plugin `plugin` in `directory`, compiled, with where it came from."]

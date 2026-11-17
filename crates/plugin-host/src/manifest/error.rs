@@ -1,6 +1,6 @@
 #![doc = r" Why a plugin manifest was rejected, each reason naming the key and how to fix it."]
 
-use super::report::{CLAMS_TAX_YEAR_LICENSE, MAX_LOT_METHODS};
+use super::report::MAX_LOT_METHODS;
 use super::{MAX_MANIFEST_BYTES, MAX_ORIGINS, MAX_PUBLISHER_BYTES};
 
 #[doc = r" Why a manifest was rejected."]
@@ -11,7 +11,7 @@ pub enum ManifestError {
     TooLarge,
     #[doc = r" The manifest is not TOML with only the known keys."]
     #[error(
-        "a plugin manifest must be TOML with the keys id, version and world, an optional publisher, origins for a connector plugin, or lot_methods and optionally selection_scopes, loss_deferral, holding_period, tax_year_start, options and license for a report plugin, and no others"
+        "a plugin manifest must be TOML with the keys id, version and world, an optional publisher and [license] table with exactly server and scope, origins for a connector plugin, or lot_methods and optionally selection_scopes, loss_deferral, holding_period, tax_year_start and options for a report plugin, and no others"
     )]
     Syntax(#[source] toml::de::Error),
     #[doc = r" The plugin identifier is invalid."]
@@ -87,11 +87,19 @@ pub enum ManifestError {
     #[doc = r" A selection scope appears twice."]
     #[error("report plugin selection scope {0} appears twice")]
     DuplicateSelectionScope(String),
-    #[doc = r" The license is not one Clams issues."]
+    #[doc = r" The `[license]` server is not a bare https origin or a literal loopback http origin."]
     #[error(
-        "report plugin license {0} is not one Clams issues; the only license is {CLAMS_TAX_YEAR_LICENSE}"
+        "plugin license server {0} must be a bare https://host[:port] (or http:// to a literal loopback address) with no path, query or user"
     )]
-    License(String),
+    LicenseServer(String),
+    #[doc = r" The `[license]` scope is not one the host knows."]
+    #[error("plugin license scope {0} must be tax-year or period")]
+    LicenseScope(String),
+    #[doc = r" A connector's `[license]` covers a tax year, which a connector never has."]
+    #[error(
+        "a connector plugin's license scope must be period; tax-year licenses apply only to report plugins"
+    )]
+    ConnectorLicenseScope,
     #[doc = r" The `tax_year_start` is not a month and day every year has."]
     #[error("the report plugin manifest tax_year_start is invalid")]
     TaxYearStart(#[source] clams_reports::tax_year::TaxYearError),

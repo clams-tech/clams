@@ -5,7 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clams_journal::plugin::PluginId;
 use clams_ledger::ConnectionId;
-use clams_plugin_host::{CatalogueAsset, Credential, PageRequest, Plugin, PluginError, SyncMode};
+use clams_plugin_host::{
+    CatalogueAsset, Credential, License, PageRequest, Plugin, PluginError, SyncMode,
+};
 use clams_storage_sqlite::api::catalogue::AssetCursor;
 use clams_storage_sqlite::api::{PageLimit, StorageError};
 use clams_storage_sqlite::{PLUGIN_STREAM, StoredPluginRecord};
@@ -51,12 +53,13 @@ pub(crate) enum PluginSyncError {
     Clock,
 }
 
-#[doc = r" One plugin connection's sync through its loaded plugin, with the credential and the catalogue"]
-#[doc = r" assets the plugin's output is priced against."]
+#[doc = r" One plugin connection's sync through its loaded plugin, with the credential, the license its"]
+#[doc = r" manifest needs, and the catalogue assets the plugin's output is priced against."]
 pub(crate) struct PluginSession<'p> {
     connection_id: ConnectionId,
     plugin: &'p mut Plugin,
     credential: Credential,
+    license: Option<License>,
     assets: BTreeMap<String, CatalogueAsset>,
 }
 
@@ -88,20 +91,22 @@ fn now_millis() -> Result<i64, PluginSyncError> {
 }
 
 impl<'p> PluginSession<'p> {
-    #[doc = r" Opens the sync of `connection_id` through `plugin` with the stored `secret`."]
+    #[doc = r" Opens the sync of `connection_id` through `plugin` with the stored `secret` and the stored"]
+    #[doc = r" `license`, which every page receives."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Fails when the asset catalogue cannot be read."]
     pub(crate) fn open(
         engine: &Engine,
         connection_id: ConnectionId,
-        plugin: &'p mut Plugin,
+        (plugin, license): (&'p mut Plugin, Option<License>),
         secret: Vec<u8>,
     ) -> Result<Self, PluginSyncError> {
         Ok(Self {
             connection_id,
             plugin,
             credential: Credential::new(secret),
+            license,
             assets: catalogue_assets(engine)?,
         })
     }
@@ -173,6 +178,7 @@ impl<'p> PluginSession<'p> {
                     SyncMode::Incremental
                 },
                 now_millis: now_millis()?,
+                license: self.license.clone(),
             };
             let assets = &self.assets;
             let page = self

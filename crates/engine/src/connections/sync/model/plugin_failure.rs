@@ -18,6 +18,8 @@ pub enum PluginSyncFailure {
     InvalidOutput,
     #[doc = "The plugin asked for a full resync while already resyncing in full.\n"]
     ResyncLoop,
+    #[doc = "The plugin's manifest declares a license and none usable is stored; nothing was called.\n"]
+    LicenseRequired,
 }
 
 impl PluginSyncFailure {
@@ -31,6 +33,7 @@ impl PluginSyncFailure {
             Self::Failed => "plugin_failed",
             Self::InvalidOutput => "plugin_invalid_output",
             Self::ResyncLoop => "plugin_resync_loop",
+            Self::LicenseRequired => "plugin_license_required",
         }
     }
 }
@@ -48,6 +51,9 @@ impl fmt::Display for PluginSyncFailure {
             Self::Failed => "the plugin reported a failure",
             Self::InvalidOutput => "the plugin returned invalid output; nothing of that page was stored",
             Self::ResyncLoop => "the plugin asked for a full resync during a full resync",
+            Self::LicenseRequired => {
+                "the plugin needs a license that is not stored; fetch it with clams-cli plugin license fetch"
+            }
         })
     }
 }

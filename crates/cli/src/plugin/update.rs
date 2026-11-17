@@ -6,7 +6,7 @@ use clams_engine::plugins::{InstalledPlugin, RemotePlugin, installed_plugins};
 use clams_journal::plugin::PluginId;
 use serde_json::{Value, json};
 
-use super::{access, admit_signer, origins};
+use super::{access, admit_signer, license_json, license_text, origins};
 use crate::args::plugin::UpdateArgs;
 use crate::presentation::confirm_removal;
 use crate::storage::{CliResult, Output, record_output};
@@ -30,6 +30,11 @@ impl Checked {
             .collect()
     }
 
+    #[doc = "Whether the served version names another license server or scope than the installed one."]
+    fn license_changed(&self) -> bool {
+        self.remote.manifest().license() != self.installed.manifest().license()
+    }
+
     fn newer(&self) -> bool {
         self.remote.manifest().version() > self.installed.manifest().version()
     }
@@ -44,6 +49,8 @@ impl Checked {
             "interface": self.remote.manifest().interface(),
             "origins": origins(self.remote.manifest()),
             "added_origins": self.added_origins(),
+            "license": license_json(self.remote.manifest()),
+            "license_changed": self.license_changed(),
             "source": self.installed.source().map(ToString::to_string),
             "publisher": match &self.signer {
                 Signer::Publisher(key) => Some(key.as_str()),
@@ -61,8 +68,13 @@ impl Checked {
         } else {
             format!("NEW origins {}", added.join(", "))
         };
+        let license = if self.license_changed() {
+            format!(", NEW license terms: {}", license_text(remote))
+        } else {
+            String::new()
+        };
         format!(
-            "plugin {} {} to {} ({}), {} ({change})",
+            "plugin {} {} to {} ({}), {} ({change}{license})",
             remote.id(),
             self.installed.manifest().version(),
             remote.version(),

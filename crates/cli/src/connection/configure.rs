@@ -172,7 +172,7 @@ pub(super) fn run(args: &ConfigureArgs) -> CliResult<Output> {
         )
         .into()),
         ConnectionKind::Plugin => Err(format!(
-            "plugin connections have no settings to configure; authorize them with `clams-cli connection authorize --connection {connection} --key-file <FILE>`"
+            "plugin connections have no settings to configure; authorize them with `clams-cli connection authorize --connection {connection}`"
         )
         .into()),
     }

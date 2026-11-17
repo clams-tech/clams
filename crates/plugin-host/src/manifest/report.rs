@@ -1,4 +1,4 @@
-#![doc = r" What a report plugin's manifest asks of the host: the cost methods and selection scopes it accepts, whether it accepts loss deferral, the holding-period terms to label rows with, the day its tax year starts, the options it takes, and any Clams license it needs."]
+#![doc = r" What a report plugin's manifest asks of the host: the cost methods and selection scopes it accepts, whether it accepts loss deferral, the holding-period terms to label rows with, the day its tax year starts and the options it takes."]
 
 use clams_lots::{CostMethod, SelectionScope, Threshold};
 use clams_reports::holding_period::{HoldingPeriodError, HoldingPeriods, HoldingTerm};
@@ -10,16 +10,6 @@ use super::options::{self, OptionDeclaration, OptionError, PluginOption, RawOpti
 
 #[doc = r" Most cost methods one report manifest may accept in `lot_methods`."]
 pub const MAX_LOT_METHODS: usize = 16;
-#[doc = r" The only license name: a Clams receipt for the tax year being reported."]
-pub const CLAMS_TAX_YEAR_LICENSE: &str = "clams-tax-year";
-
-#[doc = r" A license a report plugin needs before it renders."]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum License {
-    #[doc = r" A Clams receipt for the reported tax year, issued by the Clams account server."]
-    ClamsTaxYear,
-}
-
 #[doc = r" The `[holding_period]` table as written."]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,7 +56,6 @@ pub(super) struct RawReportKeys {
     pub(super) holding_period: Option<RawHoldingPeriod>,
     pub(super) tax_year_start: Option<String>,
     pub(super) options: Option<Vec<RawOption>>,
-    pub(super) license: Option<String>,
 }
 
 #[doc = r" A report plugin's validated requirements."]
@@ -79,7 +68,6 @@ pub struct ReportRequirements {
     holding_periods: Option<HoldingPeriods>,
     tax_year_start: TaxYearStart,
     options: Vec<OptionDeclaration>,
-    license: Option<License>,
 }
 
 #[doc = r" How a list of names in a report manifest is refused."]
@@ -144,16 +132,6 @@ fn selection_scopes(
 impl ReportRequirements {
     #[doc = r" Validates the report keys of plugin `plugin`'s manifest."]
     pub(super) fn parse(plugin: &str, keys: RawReportKeys) -> Result<Self, ManifestError> {
-        let license = keys
-            .license
-            .map(|name| {
-                if name == CLAMS_TAX_YEAR_LICENSE {
-                    Ok(License::ClamsTaxYear)
-                } else {
-                    Err(ManifestError::License(name))
-                }
-            })
-            .transpose()?;
         Ok(Self {
             plugin: plugin.to_owned(),
             cost_methods: cost_methods(keys.lot_methods)?,
@@ -171,7 +149,6 @@ impl ReportRequirements {
                 .map_err(ManifestError::TaxYearStart)?
                 .unwrap_or_default(),
             options: options::declarations(keys.options).map_err(ManifestError::Options)?,
-            license,
         })
     }
 
@@ -235,11 +212,5 @@ impl ReportRequirements {
     #[doc = r" listing every declared option."]
     pub fn resolve_options(&self, given: &[String]) -> Result<Vec<PluginOption>, OptionError> {
         options::resolve(&self.plugin, &self.options, given)
-    }
-
-    #[doc = r" The license the plugin needs; `None` when it renders for anyone."]
-    #[must_use]
-    pub const fn license(&self) -> Option<License> {
-        self.license
     }
 }

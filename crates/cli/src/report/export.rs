@@ -5,8 +5,8 @@ mod files;
 use std::path::Path;
 
 use clams_engine::plugins::{
-    ExportedReport, OptionValue, PluginOption, ReportExportRequest, ReportReceipt, check_options,
-    check_policy, fetch_receipt, installed_report, plugin_tax_year,
+    ExportedReport, OptionValue, PluginOption, ReportExportRequest, check_options, check_policy,
+    installed_report, plugin_tax_year, required_license,
 };
 use clams_journal::plugin::PluginId;
 use clams_lots::PolicySchedule;
@@ -33,20 +33,8 @@ struct Summary<'summary> {
     fiat: String,
     policy: PolicySchedule,
     options: Vec<PluginOption>,
-    receipt: bool,
+    license: bool,
     output: &'summary Path,
-}
-
-fn receipt(
-    args: &ExportArgs,
-    plugin: &PluginId,
-    licensed: bool,
-) -> CliResult<Option<ReportReceipt>> {
-    let key = crate::plugin::account_key::gated(&args.key, plugin, licensed, "report export")?;
-    let registry = crate::args::plugin::clams_registry();
-    Ok(key
-        .map(|key| fetch_receipt(&registry, &key, plugin, args.tax_year))
-        .transpose()?)
 }
 
 fn planned(
@@ -81,13 +69,14 @@ pub(super) fn run(args: &ExportArgs, json_output: bool) -> CliResult<String> {
     let engine = crate::book::open()?;
     let read = engine.read()?;
     let directory = read.report_output_directory(&args.output)?;
-    let (_, plugin) = installed_report(&crate::args::plugins_dir(), &plugin_id)?;
+    let plugins = crate::args::plugins_dir();
+    let (_, plugin) = installed_report(&plugins, &plugin_id)?;
+    let license = required_license(&plugins, plugin.manifest(), Some(args.tax_year))?;
     let policy = super::gains_policy::effective(&read.settings()?, args.method, &args.policy)?;
     let tax_year = plugin_tax_year(&plugin, args.tax_year, &policy)?;
     check_policy(&plugin, &policy, &tax_year)?;
     let options = check_options(&plugin, &args.options)?;
     let fiat = crate::setup::reporting_fiat(&read, args.fiat.as_deref())?;
-    let receipt = receipt(args, &plugin_id, plugin.requirements().license().is_some())?;
     let summary = Summary {
         plugin: &plugin_id,
         version: plugin.manifest().version().to_string(),
@@ -96,7 +85,7 @@ pub(super) fn run(args: &ExportArgs, json_output: bool) -> CliResult<String> {
         fiat: fiat.as_str().to_owned(),
         policy: policy.clone(),
         options: options.clone(),
-        receipt: receipt.is_some(),
+        license: license.is_some(),
         output: &args.output,
     };
     let exported = read.export_report(
@@ -113,7 +102,7 @@ pub(super) fn run(args: &ExportArgs, json_output: bool) -> CliResult<String> {
                 MAX_DISPOSALS,
                 MAX_TOTAL_ROWS,
             )?,
-            receipt,
+            license,
         },
     )?;
     let planned = planned(&exported, args, &plugin_id)?;
@@ -143,7 +132,7 @@ fn json_value(summary: &Summary<'_>, exported: &ExportedReport, written: &[Writt
             "name": option.name,
             "value": option_json(&option.value),
         })).collect::<Vec<_>>(),
-        "receipt": summary.receipt,
+        "license": summary.license,
         "output": summary.output.display().to_string(),
         "files": written.iter().map(|file| json!({
             "name": file.name,
@@ -204,8 +193,8 @@ fn human(
             network.rows
         )
     }));
-    if summary.receipt {
-        lines.push("The plugin received your Clams receipt for this tax year.".to_owned());
+    if summary.license {
+        lines.push("The plugin received its stored license.".to_owned());
     }
     if matches!(status, WriteStatus::DryRun { .. }) {
         lines.push("Nothing was written.".to_owned());

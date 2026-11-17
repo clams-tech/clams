@@ -65,7 +65,6 @@ fn unanswered(connection: &str, error: PluginAuthorizationError) -> CliResult<Ou
         }
         PluginAuthorizationError::TimedOut => ("authorization_timed_out", None),
         PluginAuthorizationError::Connection(..)
-        | PluginAuthorizationError::InvalidAccountKey
         | PluginAuthorizationError::Plugin(..)
         | PluginAuthorizationError::Failed(..) => return Err(error.into()),
     };
@@ -88,17 +87,12 @@ fn unanswered(connection: &str, error: PluginAuthorizationError) -> CliResult<Ou
 pub(super) fn authorize(args: &AuthorizeArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
     let id = super::selector::resolve_connection(&engine, &args.connection)?;
-    let plugin = engine.connection_plugin_id(id).map_err(context(format!(
-        "could not start authorizing connection {id}"
-    )))?;
-    let key = crate::plugin::account_key::gated(&args.key, &plugin, true, "connection authorize")?;
     let mut plugins = InstalledPlugins::new(crate::args::plugins_dir());
     let pending = engine
-        .begin_plugin_authorization(id, key.as_deref(), &mut plugins)
+        .begin_plugin_authorization(id, &mut plugins)
         .map_err(context(format!(
             "could not start authorizing connection {id}"
         )))?;
-    drop(key);
     present(&pending, args.no_open_browser)?;
     let deadline = Instant::now()
         .checked_add(Duration::from_secs(args.timeout_seconds))

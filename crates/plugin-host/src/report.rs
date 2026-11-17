@@ -12,9 +12,7 @@ use crate::limits::HostLimits;
 use crate::manifest::{Manifest, PluginKind, ReportRequirements, World};
 use crate::runner::{ImportRule, Runner, export_functions};
 
-pub use input::{
-    ReportAcquisition, ReportConnection, ReportNetwork, ReportReceipt, ReportRequest, ReportRow,
-};
+pub use input::{ReportAcquisition, ReportConnection, ReportNetwork, ReportRequest, ReportRow};
 pub use output::{
     MAX_FILE_NAME_BYTES, MAX_REPORT_FILE_BYTES, MAX_REPORT_FILES, REPORT_MEDIA_TYPES, ReportFile,
     ReportOutput,
@@ -98,7 +96,12 @@ impl ReportPlugin {
         let (rendered,): RenderResult = self
             .runner
             .run(|store, instance| self.runner.call(store, instance, &self.render, input))?;
-        let output = rendered.map_err(|message| self.runner.failed(&message, &[]))?;
+        let secrets: Vec<&[u8]> = request
+            .license
+            .iter()
+            .flat_map(crate::license::License::secrets)
+            .collect();
+        let output = rendered.map_err(|message| self.runner.failed(&message, &secrets))?;
         output::validate(output).map_err(|reason| PluginError::InvalidOutput {
             plugin: self.plugin().clone(),
             provider: None,

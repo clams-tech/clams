@@ -147,12 +147,12 @@ impl Runner {
             .classify(&self.plugin, self.limits.wall_time(), error)
     }
 
-    #[doc = r" The plugin's own reported failure, with `secret`, the credential or key it was given,"]
+    #[doc = r" The plugin's own reported failure, with `secrets`, the credential or license it was given,"]
     #[doc = r" redacted before the message is bounded."]
-    pub(crate) fn failed(&self, message: &str, secret: &[u8]) -> PluginError {
+    pub(crate) fn failed(&self, message: &str, secrets: &[&[u8]]) -> PluginError {
         PluginError::Failed {
             plugin: self.plugin.clone(),
-            message: plugin_text(message, secret),
+            message: plugin_text(message, secrets),
         }
     }
 }

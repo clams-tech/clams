@@ -38,12 +38,13 @@ pub(crate) enum Amount {
     Unknown,
 }
 
-#[doc = r" `report.receipt`."]
+#[doc = r" `report.license`: a signed license and the current time."]
 #[derive(ComponentType, Lower)]
 #[component(record)]
-pub(crate) struct Receipt {
+pub(crate) struct License {
     pub(crate) message: Vec<u8>,
     pub(crate) signature: Vec<u8>,
+    pub(crate) now: i64,
 }
 
 #[doc = r" `report.file`."]

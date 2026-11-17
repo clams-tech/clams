@@ -1,11 +1,13 @@
 #![doc = r" Runs an installed report plugin over one tax year of the book's realized gains: refuses a gains policy in force in the year or options the plugin does not accept, reads the tax year from the plugin's start day in the gains policy's time zone, maps each row to the plugin's input and validates what it returns."]
 
+use std::time::SystemTime;
+
 use clams_journal::plugin::PluginId;
 use clams_ledger::{Amount, DateTime, ReportStatus, Utc, Zone};
 use clams_lots::{CostMethod, GainsPolicy, PolicySchedule, SelectionScope};
 use clams_plugin_host::{
-    OptionError, PluginError, PluginOption, ReportAcquisition, ReportConnection, ReportNetwork,
-    ReportOutput, ReportPlugin, ReportReceipt, ReportRequest, ReportRow,
+    License, OptionError, PluginError, PluginOption, ReportAcquisition, ReportConnection,
+    ReportNetwork, ReportOutput, ReportPlugin, ReportRequest, ReportRow,
 };
 use clams_rates::FiatCode;
 use clams_reports::realized_gains::{GainsLimits, GainsRange};
@@ -18,7 +20,7 @@ use crate::lots::{
     RealizedGainsError, RealizedGainsReceipt, RealizedGainsRequest, RealizedGainsRow,
 };
 
-#[doc = r" One report to export: whose gains, for which tax year, and the receipt the plugin receives."]
+#[doc = r" One report to export: whose gains, for which tax year, and the license the plugin receives."]
 #[derive(Clone, Debug)]
 pub struct ReportExportRequest {
     #[doc = r" The registered reporting currency."]
@@ -34,8 +36,9 @@ pub struct ReportExportRequest {
     pub options: Vec<PluginOption>,
     #[doc = r" Bounds on the gains computation."]
     pub limits: GainsLimits,
-    #[doc = r" The Clams receipt, passed only to a plugin whose manifest asks for one."]
-    pub receipt: Option<ReportReceipt>,
+    #[doc = r" The stored license from [`crate::plugins::required_license`], passed exactly when the"]
+    #[doc = r" plugin's manifest declares `[license]`."]
+    pub license: Option<License>,
 }
 
 #[doc = r" Why a report could not be exported."]
@@ -340,7 +343,8 @@ impl EngineRead<'_> {
             cost_methods: cost_methods(&request.policy, &tax_year),
             options: request.options.clone(),
             networks,
-            receipt: request.receipt.clone(),
+            license: request.license.clone(),
+            now: DateTime::<Utc>::from(SystemTime::now()).timestamp(),
         };
         Ok(ExportedReport {
             output: plugin.render(&input)?,

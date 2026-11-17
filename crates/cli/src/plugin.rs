@@ -1,7 +1,7 @@
-#![doc = "Installs, updates, lists and removes the connector and report plugins in `$HOME/.clams/plugins`, shared by every book on this machine."]
+#![doc = "Installs, updates, lists and removes the connector and report plugins in `$HOME/.clams/plugins`, shared by every book on this machine, and fetches the licenses paid plugins need."]
 
-pub(crate) mod account_key;
 mod install;
+mod license;
 mod update;
 
 use std::path::Path;
@@ -13,7 +13,7 @@ use clams_engine::plugins::{
 use clams_journal::plugin::PluginId;
 use serde_json::{Value, json};
 
-use crate::args::plugin::{PluginCommand, RemoveArgs};
+use crate::args::plugin::{LicenseCommand, PluginCommand, RemoveArgs};
 use crate::presentation::confirm_removal;
 use crate::storage::{CliResult, Output, output, record_output};
 use crate::write_status::WriteStatus;
@@ -24,6 +24,9 @@ pub(crate) fn run(command: PluginCommand) -> CliResult<Output> {
         PluginCommand::Install(args) => install::run(&args, &directory),
         PluginCommand::Update(args) => update::run(&args, &directory),
         PluginCommand::List => list(&directory),
+        PluginCommand::License(args) => match args.command {
+            LicenseCommand::Fetch(fetch) => license::fetch(&fetch, &directory),
+        },
         PluginCommand::Remove(args) => remove(&args, &directory),
     }
 }
@@ -32,18 +35,34 @@ fn origins(manifest: &Manifest) -> Vec<String> {
     manifest.origins().iter().map(ToString::to_string).collect()
 }
 
-#[doc = "What a plugin is and may contact, as one clause, such as `a connector plugin for clams:connector@1.0.0, which may contact A, B`."]
+#[doc = "The license a plugin needs, as a phrase such as `tax-year licenses from https://account.clams.tech`, or `no license`."]
+fn license_text(manifest: &Manifest) -> String {
+    manifest.license().map_or_else(
+        || "no license".to_owned(),
+        |license| format!("{} licenses from {}", license.scope(), license.server()),
+    )
+}
+
+#[doc = "What a plugin is, may contact and needs, as one clause, such as `a connector plugin for clams:connector@1.0.0, which may contact A, B, needing no license`."]
 fn access(manifest: &Manifest) -> String {
     let interface = manifest.interface();
+    let license = license_text(manifest);
     match manifest.kind() {
         PluginKind::Connector => format!(
-            "a connector plugin for {interface}, which may contact {}",
+            "a connector plugin for {interface}, which may contact {}, needing {license}",
             origins(manifest).join(", ")
         ),
         PluginKind::Report => {
-            format!("a report plugin for {interface}, which can contact no host")
+            format!("a report plugin for {interface}, which can contact no host, needing {license}")
         }
     }
+}
+
+#[doc = "The `license` JSON of a manifest: `{server, scope}`, or null when the plugin needs none."]
+fn license_json(manifest: &Manifest) -> Value {
+    manifest.license().map_or(Value::Null, |license| {
+        json!({"server": license.server().to_string(), "scope": license.scope().as_str()})
+    })
 }
 
 fn describe(
@@ -59,6 +78,7 @@ fn describe(
         "origins": origins(manifest),
         "source": source.map(ToString::to_string),
         "publisher": publisher.map(PublisherKey::as_str),
+        "license": license_json(manifest),
     })
 }
 
@@ -108,6 +128,10 @@ fn list(directory: &Path) -> CliResult<Output> {
                 plugin
                     .publisher()
                     .map_or_else(|| "unsigned".to_owned(), ToString::to_string),
+                manifest.license().map_or_else(
+                    || "none".to_owned(),
+                    |license| format!("{} ({})", license.server(), license.scope()),
+                ),
             ]
         })
         .collect::<Vec<_>>();
@@ -123,6 +147,7 @@ fn list(directory: &Path) -> CliResult<Output> {
                 "ORIGINS",
                 "SOURCE",
                 "PUBLISHER",
+                "LICENSE",
             ],
             &rows,
         )

@@ -104,9 +104,10 @@ impl ReportRequest {
                     rows: network.rows.iter().map(row).collect(),
                 })
                 .collect(),
-            receipt: self.receipt.as_ref().map(|receipt| wit::Receipt {
-                message: receipt.message.clone(),
-                signature: receipt.signature.clone(),
+            license: self.license.as_ref().map(|license| wit::License {
+                message: license.message().to_vec(),
+                signature: license.signature().to_vec(),
+                now: self.now,
             }),
         }
     }
