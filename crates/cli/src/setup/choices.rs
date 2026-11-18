@@ -2,11 +2,11 @@
 
 use clams_engine::EngineRead;
 use clams_ledger::{AssetId, OnchainSourceId, Uuid};
-use clams_rates::FiatCode;
+use clams_rates::{FiatCode, SUPPORTED_FIAT_CODES};
 use clams_storage_sqlite::api::MAX_PAGE_ROWS;
 use clams_storage_sqlite::api::catalogue::{
     AssetClass, AssetDefinition, AssetReference, OnchainChain, OnchainSourceDefinition,
-    ValuationPolicy,
+    OnchainSourceKind, ValuationPolicy,
 };
 
 use crate::{args::setup::SetupArgs, onchain, storage::CliResult};
@@ -24,8 +24,9 @@ pub(super) fn fiat(
     {
         return crate::setup::reporting_fiat(read, None);
     }
-    let code = super::prompt::required(
-        "Reporting fiat currency (for example AUD, USD or EUR)",
+    let code = super::prompt::chosen(
+        "Reporting fiat currency",
+        &SUPPORTED_FIAT_CODES,
         "--fiat CODE",
         interactive,
     )?;
@@ -124,9 +125,11 @@ pub(super) fn source(
 }
 
 fn requested_source(args: &SetupArgs, interactive: bool) -> CliResult<OnchainSourceDefinition> {
-    let kind = super::prompt::given_or_required(
+    let kinds = OnchainSourceKind::ALL.map(OnchainSourceKind::as_str);
+    let kind = super::prompt::given_or_chosen(
         args.onchain_kind.as_deref(),
-        "Bitcoin source kind (electrum, bitcoin-rpc or esplora)",
+        "Bitcoin source kind",
+        &kinds,
         "--onchain-kind KIND",
         interactive,
     )?;

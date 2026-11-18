@@ -31,6 +31,9 @@ pub enum OnchainSourceKind {
 }
 
 impl OnchainSourceKind {
+    #[doc = r" Every kind, in declaration order."]
+    pub const ALL: [Self; 3] = [Self::Electrum, Self::BitcoinRpc, Self::Esplora];
+
     #[doc = r" Stable kind token used by CLI and listings."]
     #[must_use]
     pub const fn as_str(self) -> &'static str {
