@@ -2,9 +2,9 @@
 #[doc = "Violations of the validated domain types."]
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum ModelError {
-    #[doc = "A fiat code was not three uppercase ASCII letters or was `BTC`."]
-    #[error("invalid fiat currency code")]
-    InvalidFiatCode,
+    #[doc = "A fiat code was not one of [`crate::SUPPORTED_FIAT_CODES`]."]
+    #[error("unsupported fiat currency code; use one of {codes}", codes = crate::SUPPORTED_FIAT_CODES.join(", "))]
+    UnsupportedFiatCode,
     #[doc = "A pair was not `BTC-` followed by a fiat code."]
     #[error("invalid currency pair")]
     InvalidPair,

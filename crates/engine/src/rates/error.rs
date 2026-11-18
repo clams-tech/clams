@@ -15,10 +15,7 @@ pub enum RatesError {
     #[doc = r" The rate server endpoint was rejected."]
     #[error(transparent)]
     Endpoint(#[from] EndpointError),
-    #[doc = r" No pairs, too many pairs, or a duplicate pair was requested."]
-    #[error("tracked pairs must be between one and {max} distinct pairs")]
-    InvalidPairs {
-        #[doc = r" Largest accepted pair count."]
-        max: usize,
-    },
+    #[doc = r" No pairs, or a duplicate pair, was requested."]
+    #[error("tracked pairs must be one or more distinct pairs")]
+    InvalidPairs,
 }

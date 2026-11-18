@@ -28,7 +28,7 @@ const fn spec(quote: &'static str, series_id: &'static str, quoting: Quoting) ->
     }
 }
 
-#[doc = "Every fiat the server crosses through FRED, in serving order."]
+#[doc = "The FRED series for every supported fiat other than USD, in serving order."]
 pub(crate) const FX_SPECS: [FxSpec; 18] = [
     spec("EUR", "DEXUSEU", Quoting::UsdPerForeign),
     spec("JPY", "DEXJPUS", Quoting::ForeignPerUsd),
@@ -53,11 +53,6 @@ pub(crate) const FX_SPECS: [FxSpec; 18] = [
 #[doc = "The FRED series for a quote currency, if the server crosses it."]
 pub(crate) fn fx_spec(quote: &str) -> Option<&'static FxSpec> {
     FX_SPECS.iter().find(|spec| spec.quote == quote)
-}
-
-#[doc = "Whether the server serves BTC against `quote`: US dollars or any crossed fiat."]
-pub(crate) fn is_supported(quote: &str) -> bool {
-    quote == "USD" || fx_spec(quote).is_some()
 }
 
 #[doc = "Convert a BTC-USD price into another fiat with one daily FRED rate."]

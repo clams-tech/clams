@@ -25,7 +25,7 @@ pub use endpoint::{CLAMS_RATES_ROOT, EndpointError, Endpoints};
 pub use error::{ModelError, ParseError, RowError};
 pub use http::{Cancel, Client, FetchError, Limits};
 pub use lookup::{Lookup, lookup};
-pub use pair::{CurrencyPair, FiatCode};
+pub use pair::{CurrencyPair, FiatCode, SUPPORTED_FIAT_CODES};
 pub use plan::{ArchiveRequest, MAX_RECENT_RATES, PairState, Plan, RecentRequest, Request, plan};
 pub use rate::{Granularity, Rate, Source, parse_price};
 pub use sync::{Outcome, SyncError, SyncReport, sync};

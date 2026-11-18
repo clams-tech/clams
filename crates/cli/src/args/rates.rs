@@ -51,7 +51,7 @@ pub(crate) struct RateRangeArgs {
   clams-cli rates sync --fiat USD,EUR --json
   clams-cli rates sync --server http://127.0.0.1:8080 --fiat USD
 
-Uses the public Clams rate server unless --server overrides it. No login is required. --fiat defaults to the reporting currency selected by setup; supply 1 through 32 distinct uppercase three-letter codes other than BTC. Each code selects a BTC-to-fiat pair.
+Uses the public Clams rate server unless --server overrides it. No login is required. --fiat defaults to the reporting currency selected by setup; supply one or more distinct supported fiat codes. Each code selects a BTC-to-fiat pair; an unsupported code is rejected with the list of supported codes.
 
 Downloads bulk archives and recent data beyond locally stored coverage for the selected pairs. Already stored rates remain available offline. Requests depend on currency selection, stored coverage and the current UTC hour, never wallet transactions. Each request has a 60-second timeout and a 64 MiB archive or 1 MiB recent-response limit.
 
@@ -62,7 +62,7 @@ pub(crate) struct SyncRatesArgs {
     #[doc = "Override the public Clams rate-server URL. HTTPS, or HTTP to a literal loopback address; no credentials, query or fragment."]
     #[arg(long, value_name = "URL", default_value = clams_rates::CLAMS_RATES_ROOT)]
     pub server: String,
-    #[doc = "Comma-separated fiat codes, for example USD,EUR. Omit to use the setup reporting currency. Requires 1 through 32 distinct uppercase three-letter codes other than BTC."]
+    #[doc = "Comma-separated fiat codes, for example USD,EUR. Omit to use the setup reporting currency. Requires one or more distinct supported fiat codes."]
     #[arg(long, value_name = "CODES", value_delimiter = ',')]
     pub fiat: Vec<String>,
 }

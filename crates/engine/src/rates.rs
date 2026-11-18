@@ -9,4 +9,4 @@ mod sync;
 
 pub use error::RatesError;
 pub use lookup::{RateCoverage, RateLookup};
-pub use sync::{MAX_TRACKED_PAIRS, RateSyncReceipt, RateSyncRequest};
+pub use sync::{RateSyncReceipt, RateSyncRequest};

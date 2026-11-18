@@ -10,7 +10,6 @@ use hyper::{
 };
 
 use crate::{
-    cross::is_supported,
     pairs::PairError,
     reply::Reply,
     snapshot::{Archive, Snapshot},
@@ -147,9 +146,6 @@ fn is_fresh(headers: &HeaderMap, archive: &Archive) -> Result<bool, RouteError> 
 
 fn recent(snapshot: &Snapshot, name: &str, query: &str) -> Result<Reply, RouteError> {
     let pair: CurrencyPair = name.parse().map_err(RouteError::UnknownPair)?;
-    if !is_supported(pair.quote().as_str()) {
-        return Err(RouteError::NotFound);
-    }
     let (from, to) = window(query)?;
     check_window(snapshot.latest(), from, to)?;
     let rates = snapshot.recent(&pair, from, to).map_err(RouteError::Pair)?;

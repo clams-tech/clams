@@ -3,12 +3,13 @@ use std::{collections::BTreeMap, fmt::Write};
 
 use bytes::Bytes;
 use chrono::DateTime;
-use clams_rates::{CurrencyPair, FiatCode, ModelError, Rate, UtcHour, render_rates};
+use clams_rates::{
+    CurrencyPair, FiatCode, ModelError, Rate, SUPPORTED_FIAT_CODES, UtcHour, render_rates,
+};
 use hyper::header::{HeaderValue, InvalidHeaderValue};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    cross::FX_SPECS,
     pairs::{PairError, rates_between},
     sources::Sources,
 };
@@ -131,8 +132,8 @@ fn latest_hour(sources: &Sources) -> Result<UtcHour, SnapshotError> {
 }
 
 fn served_pairs() -> Result<Vec<CurrencyPair>, ModelError> {
-    std::iter::once("USD")
-        .chain(FX_SPECS.iter().map(|spec| spec.quote))
+    SUPPORTED_FIAT_CODES
+        .into_iter()
         .map(|quote| FiatCode::parse(quote).map(CurrencyPair::btc_to))
         .collect()
 }

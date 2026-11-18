@@ -10,7 +10,6 @@ publish.workspace = true
 
 [dependencies]
 clams-dns = { path = "../dns" }
-clams-ledger = { path = "../ledger" }
 reqwest = { version = "0.12.28", default-features = false, features = ["blocking", "rustls-tls"] }
 rust_decimal.workspace = true
 thiserror.workspace = true

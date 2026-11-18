@@ -3,7 +3,13 @@ use std::{fmt, str::FromStr};
 
 use crate::error::ModelError;
 
-#[doc = "A three-letter uppercase ASCII fiat currency code other than `BTC`."]
+#[doc = "Every fiat currency the Clams rates server serves against BTC, in serving order."]
+pub const SUPPORTED_FIAT_CODES: [&str; 19] = [
+    "USD", "EUR", "JPY", "GBP", "CNY", "AUD", "CAD", "CHF", "HKD", "NZD", "SEK", "KRW", "SGD",
+    "MXN", "INR", "BRL", "NOK", "ZAR", "DKK",
+];
+
+#[doc = "A fiat currency code from [`SUPPORTED_FIAT_CODES`]."]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FiatCode(String);
 
@@ -11,10 +17,10 @@ impl FiatCode {
     #[doc = "Validate a fiat code."]
     #[doc = ""]
     #[doc = "# Errors"]
-    #[doc = "Rejects anything but three uppercase ASCII letters, and `BTC`."]
+    #[doc = "Rejects any code outside [`SUPPORTED_FIAT_CODES`], including lowercase spellings."]
     pub fn parse(value: &str) -> Result<Self, ModelError> {
-        if !clams_ledger::is_fiat_currency_code(value) {
-            return Err(ModelError::InvalidFiatCode);
+        if !SUPPORTED_FIAT_CODES.contains(&value) {
+            return Err(ModelError::UnsupportedFiatCode);
         }
         Ok(Self(value.to_owned()))
     }

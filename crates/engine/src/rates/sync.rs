@@ -6,9 +6,6 @@ use clams_rates::{
     Cancel, Client, CurrencyPair, Endpoints, Limits, SyncError, SyncReport, UtcHour,
 };
 
-#[doc = r" Most distinct pairs one sync may track."]
-pub const MAX_TRACKED_PAIRS: usize = 32;
-
 #[doc = r" Explicit inputs for one rate sync. Nothing here derives from transactions."]
 #[derive(Clone, Debug)]
 pub struct RateSyncRequest {
@@ -16,7 +13,7 @@ pub struct RateSyncRequest {
     pub endpoints: Endpoints,
     #[doc = r" Per-request timeout and body bounds."]
     pub limits: Limits,
-    #[doc = r" Tracked reporting pairs, a user setting. Between one and [`MAX_TRACKED_PAIRS`], distinct."]
+    #[doc = r" Tracked reporting pairs, a user setting. At least one, all distinct."]
     pub pairs: Vec<CurrencyPair>,
     #[doc = r" The caller's clock in Unix seconds. The engine floors it to the UTC hour."]
     pub now_unix_seconds: i64,
@@ -26,18 +23,13 @@ impl RateSyncRequest {
     #[doc = "Validates the requested pairs and clock, returning the planned UTC hour without I/O."]
     #[doc = ""]
     #[doc = "# Errors"]
-    #[doc = "Rejects empty, oversized or duplicate pair sets and out-of-range timestamps."]
+    #[doc = "Rejects empty or duplicate pair sets and out-of-range timestamps."]
     pub fn validate(&self) -> Result<UtcHour, RatesError> {
         let mut distinct = self.pairs.clone();
         distinct.sort();
         distinct.dedup();
-        if self.pairs.is_empty()
-            || self.pairs.len() > MAX_TRACKED_PAIRS
-            || distinct.len() != self.pairs.len()
-        {
-            return Err(RatesError::InvalidPairs {
-                max: MAX_TRACKED_PAIRS,
-            });
+        if self.pairs.is_empty() || distinct.len() != self.pairs.len() {
+            return Err(RatesError::InvalidPairs);
         }
         Ok(UtcHour::floor_unix_seconds(self.now_unix_seconds)?)
     }

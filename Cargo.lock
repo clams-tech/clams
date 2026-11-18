@@ -848,7 +848,6 @@ name = "clams-rates"
 version = "2.0.0"
 dependencies = [
  "clams-dns",
- "clams-ledger",
  "reqwest",
  "rust_decimal",
  "thiserror 2.0.20",
