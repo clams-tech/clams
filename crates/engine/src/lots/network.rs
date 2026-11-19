@@ -47,6 +47,7 @@ impl NetworkSelection {
     }
 }
 
+#[doc = r" Selects the requested network's lot pool; a network without connections selects the empty native BTC pool."]
 pub(super) fn select(
     read: &EngineRead<'_>,
     request: &LotsRequest,
@@ -73,7 +74,11 @@ pub(super) fn select(
             "source network {label} is not present in this journal generation"
         ))
     })?;
-    let assets = native_assets(read, &connections, request.bitcoin_asset)?;
+    let assets = if connections.is_empty() {
+        BTreeSet::from([request.bitcoin_asset])
+    } else {
+        native_assets(read, &connections, request.bitcoin_asset)?
+    };
     let asset = assets.first().copied().ok_or_else(|| {
         StorageError::MissingDependency(format!(
             "native asset for {label}; register the configured Liquid policy asset"
