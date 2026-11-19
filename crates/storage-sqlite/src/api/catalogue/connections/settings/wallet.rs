@@ -1,58 +1,11 @@
-#![doc = r" Ranged Bitcoin wallet settings: provider source, definitions and discovery targets."]
+#![doc = r" Ranged Bitcoin wallet settings: onchain source, definitions and discovery targets."]
 
 use super::{
-    ConfigurationReason, ConfigurationRule, Deserialize, FieldProblem, MAX_WALLET_DEFINITION_BYTES,
+    ConfigurationReason, Deserialize, FieldProblem, MAX_WALLET_DEFINITION_BYTES,
     MAX_WALLET_DEFINITIONS, Serialize, StorageError, bounded_text, entries, within,
 };
+use clams_ledger::OnchainSourceId;
 use std::fmt;
-
-#[doc = r" Credential-free provider settings shared by ranged Bitcoin wallets."]
-#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct WalletProviderConfiguration {
-    #[doc = r" Resolved provider endpoint. Always empty in a supplied configuration; the"]
-    #[doc = r" engine fills it from the referenced onchain source."]
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub endpoint: String,
-    #[doc = r" Catalogue onchain source UUID (Electrum, Bitcoin RPC, or Esplora); required."]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_id: Option<String>,
-}
-
-impl WalletProviderConfiguration {
-    #[doc = r" Checks the source-only provider contract."]
-    #[doc = r""]
-    #[doc = r" # Errors"]
-    #[doc = r" Returns the first broken field or rule."]
-    pub fn check(&self) -> Result<(), ConfigurationReason> {
-        if !self.endpoint.is_empty() {
-            return Err(ConfigurationRule::WalletProviderSourceOnly.into());
-        }
-        let source = self
-            .source_id
-            .as_deref()
-            .filter(|value| !value.is_empty())
-            .ok_or(ConfigurationReason::field(
-                "provider.source_id",
-                FieldProblem::Required,
-            ))?;
-        if source.len() > 36 || source.parse::<clams_ledger::OnchainSourceId>().is_err() {
-            return Err(ConfigurationReason::field(
-                "provider.source_id",
-                FieldProblem::Format {
-                    expected: "an onchain source UUID",
-                },
-            ));
-        }
-        Ok(())
-    }
-}
-
-impl fmt::Debug for WalletProviderConfiguration {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("WalletProviderConfiguration(<redacted>)")
-    }
-}
 
 #[doc = r" Explicit finite or gap-limited policy over a half-open derivation range."]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -191,12 +144,13 @@ pub struct BitcoinXpubConnectionConfiguration {
     pub network: bitcoin::Network,
     #[doc = r" Ordered public extended-key definitions included in the connection."]
     pub definitions: Vec<XpubWalletDefinition>,
-    #[doc = r" The onchain source the wallet syncs through."]
-    pub provider: WalletProviderConfiguration,
+    #[doc = r" Bitcoin-chain source in the onchain catalogue that the wallet syncs through."]
+    #[serde(with = "super::super::super::serialization::onchain_source_id")]
+    pub source_id: OnchainSourceId,
 }
 
 impl BitcoinXpubConnectionConfiguration {
-    #[doc = r" Checks definition count, text bounds, targets and provider."]
+    #[doc = r" Checks definition count, text bounds and targets."]
     #[doc = r""]
     #[doc = r" Key and path semantics remain the application's to parse."]
     #[doc = r""]
@@ -204,7 +158,6 @@ impl BitcoinXpubConnectionConfiguration {
     #[doc = r" Returns the first broken field or rule."]
     pub fn check(&self) -> Result<(), ConfigurationReason> {
         check_definition_count(self.definitions.len())?;
-        self.provider.check()?;
         for definition in &self.definitions {
             bounded_text(
                 "definitions.xpub",
@@ -258,12 +211,13 @@ pub struct BitcoinDescriptorConnectionConfiguration {
     pub network: bitcoin::Network,
     #[doc = r" Ordered public descriptor definitions included in the connection."]
     pub definitions: Vec<DescriptorWalletDefinition>,
-    #[doc = r" The onchain source the wallet syncs through."]
-    pub provider: WalletProviderConfiguration,
+    #[doc = r" Bitcoin-chain source in the onchain catalogue that the wallet syncs through."]
+    #[serde(with = "super::super::super::serialization::onchain_source_id")]
+    pub source_id: OnchainSourceId,
 }
 
 impl BitcoinDescriptorConnectionConfiguration {
-    #[doc = r" Checks definition count, text bounds, targets and provider."]
+    #[doc = r" Checks definition count, text bounds and targets."]
     #[doc = r""]
     #[doc = r" Descriptor semantics remain the application's to parse."]
     #[doc = r""]
@@ -271,7 +225,6 @@ impl BitcoinDescriptorConnectionConfiguration {
     #[doc = r" Returns the first broken field or rule."]
     pub fn check(&self) -> Result<(), ConfigurationReason> {
         check_definition_count(self.definitions.len())?;
-        self.provider.check()?;
         for definition in &self.definitions {
             bounded_text(
                 "definitions.descriptor",

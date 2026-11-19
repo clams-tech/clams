@@ -13,12 +13,12 @@ use clams_bitcoin_wallet::{
     },
     discovery::{DiscoveryTarget, GapLimit},
 };
+use clams_ledger::OnchainSourceId;
 use clams_storage_sqlite::api::catalogue::{
     BitcoinDescriptorConnectionConfiguration, BitcoinXpubConnectionConfiguration,
     ConfigurationReason, ConfigurationRule, ConnectionConfiguration, ConnectionConfigurationRecord,
     ConnectionSettings, FieldProblem, MAX_WALLET_MEMBERS, WalletDiscoveryPolicy,
-    WalletDiscoveryTarget, WalletProviderConfiguration, WalletScriptType, XpubOrigin,
-    XpubWalletDefinition, XpubWildcard,
+    WalletDiscoveryTarget, WalletScriptType, XpubOrigin, XpubWalletDefinition, XpubWildcard,
 };
 use clams_storage_sqlite::api::{ConnectionKind, ConnectionRecord, ConnectionState};
 use std::{collections::BTreeSet, str::FromStr};
@@ -26,7 +26,7 @@ use std::{collections::BTreeSet, str::FromStr};
 pub(super) struct NormalizedWallet {
     pub settings: ConnectionSettings,
     pub network: bitcoin::Network,
-    pub provider: WalletProviderConfiguration,
+    pub source_id: OnchainSourceId,
     pub members: Vec<NormalizedMember>,
 }
 
@@ -169,12 +169,12 @@ pub(super) fn normalize_xpub(
     let configuration = BitcoinXpubConnectionConfiguration {
         network: input.network,
         definitions,
-        provider: input.provider.clone(),
+        source_id: input.source_id,
     };
     Ok(NormalizedWallet {
         settings: ConnectionSettings::BitcoinXpub(configuration),
         network: input.network,
-        provider: input.provider.clone(),
+        source_id: input.source_id,
         members,
     })
 }
@@ -231,12 +231,12 @@ pub(super) fn normalize_descriptors(
     let configuration = BitcoinDescriptorConnectionConfiguration {
         network: input.network,
         definitions,
-        provider: input.provider.clone(),
+        source_id: input.source_id,
     };
     Ok(NormalizedWallet {
         settings: ConnectionSettings::BitcoinDescriptor(configuration),
         network: input.network,
-        provider: input.provider.clone(),
+        source_id: input.source_id,
         members,
     })
 }

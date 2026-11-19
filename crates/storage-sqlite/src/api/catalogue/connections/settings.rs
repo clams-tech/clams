@@ -24,11 +24,16 @@ pub use liquid::{
     LiquidDerivedScript, LiquidDescriptorConnectionConfiguration, LiquidDescriptorMember,
     MAX_LIQUID_DERIVED_SCRIPTS, MAX_LIQUID_DESCRIPTOR_MEMBERS,
 };
+mod supplied;
+pub use supplied::{
+    SuppliedAddressConfiguration, SuppliedDescriptorConfiguration,
+    SuppliedLiquidDescriptorConfiguration, SuppliedXpubConfiguration,
+};
 mod wallet;
 pub use wallet::{
     BitcoinDescriptorConnectionConfiguration, BitcoinXpubConnectionConfiguration,
-    DescriptorWalletDefinition, WalletDiscoveryPolicy, WalletDiscoveryTarget,
-    WalletProviderConfiguration, WalletScriptType, XpubOrigin, XpubWalletDefinition, XpubWildcard,
+    DescriptorWalletDefinition, WalletDiscoveryPolicy, WalletDiscoveryTarget, WalletScriptType,
+    XpubOrigin, XpubWalletDefinition, XpubWildcard,
 };
 
 #[doc = r" Maximum ranged-wallet members one connection configuration may expand to."]

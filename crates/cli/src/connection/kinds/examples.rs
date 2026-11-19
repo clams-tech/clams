@@ -34,8 +34,7 @@ pub(super) fn phoenixd() -> Value {
 pub(super) fn address() -> Value {
     json!({
         "network": "bitcoin",
-        "addresses": ["<bitcoin-address>"],
-        "source_id": "<onchain-source-uuid>"
+        "addresses": ["<bitcoin-address>"]
     })
 }
 
@@ -60,8 +59,7 @@ pub(super) fn descriptor() -> Value {
 fn wallet(definition: &Value) -> Value {
     json!({
         "network": "bitcoin",
-        "definitions": [definition],
-        "provider": {"source_id": "<onchain-source-uuid>"}
+        "definitions": [definition]
     })
 }
 
@@ -71,7 +69,6 @@ pub(super) fn liquid_descriptor() -> Value {
             "descriptor": "<watch-only-ct(slip77(...),elwpkh(...))-descriptor-with-checksum>",
             "start": 0,
             "end_exclusive": 100
-        }],
-        "source_id": "<liquid-onchain-source-uuid>"
+        }]
     })
 }

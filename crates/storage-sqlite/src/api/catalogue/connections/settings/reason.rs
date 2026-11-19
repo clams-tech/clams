@@ -18,7 +18,7 @@ use std::fmt;
 pub enum ConfigurationReason {
     #[doc = r" One named field breaks its own bound."]
     Field {
-        #[doc = r" Static settings field path, such as `provider.source_id`."]
+        #[doc = r" Static settings field path, such as `definitions.target.end`."]
         field: &'static str,
         #[doc = r" The bound the field breaks."]
         problem: FieldProblem,

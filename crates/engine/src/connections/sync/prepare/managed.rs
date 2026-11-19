@@ -164,7 +164,7 @@ fn source_binding(
             .onchain_source_id
             .filter(|_| settings.profile.includes_native())
     } else {
-        super::selection::configured_source_id(settings)?
+        super::selection::configured_source_id(settings)
     };
     let Some(source_id) = source_id else {
         return Ok(None);

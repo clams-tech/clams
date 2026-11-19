@@ -121,7 +121,7 @@ fn preflight_source(
             &mut materials.values,
         );
     }
-    if let Some(source_id) = selection::configured_source_id(configured)? {
+    if let Some(source_id) = selection::configured_source_id(configured) {
         let source = crate::connections::onchain_source::resolve_onchain_source(read, source_id)
             .or(Err(ConnectionSyncError::InvalidConfiguration))?;
         selection::add_cookie_occurrence(

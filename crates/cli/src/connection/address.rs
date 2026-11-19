@@ -2,7 +2,6 @@
 
 mod configure;
 pub(super) use configure::configure;
-mod config;
 
 use super::configure::{ConfiguredStatus, configured_status_json, read_configured_status};
 use crate::storage::CliResult;

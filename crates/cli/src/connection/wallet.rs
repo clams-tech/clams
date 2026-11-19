@@ -6,6 +6,9 @@ use clams_engine::{
 };
 use clams_ledger::ConnectionId;
 use clams_storage_sqlite::api::ConnectionKind;
+use clams_storage_sqlite::api::catalogue::{
+    OnchainChain, SuppliedDescriptorConfiguration, SuppliedXpubConfiguration,
+};
 use serde_json::Value;
 
 use super::configure::{
@@ -44,17 +47,33 @@ pub(super) fn configure(
         (),
         |engine, connection, ()| -> CliResult<Value> {
             let receipt = match kind {
-                WalletKind::Xpub => serde_json::to_value(engine.configure_xpub_connection(
-                    &ConfigureXpubConnectionRequest {
-                        connection_id: connection,
-                        configuration: super::config_file::read(config, kind.label())?,
-                    },
-                )?)?,
+                WalletKind::Xpub => {
+                    let supplied: SuppliedXpubConfiguration =
+                        super::config_file::read(config, kind.label())?;
+                    let source_id = super::config_file::settings_source_id(
+                        engine,
+                        supplied.source_id.as_deref(),
+                        OnchainChain::Bitcoin,
+                    )?;
+                    serde_json::to_value(engine.configure_xpub_connection(
+                        &ConfigureXpubConnectionRequest {
+                            connection_id: connection,
+                            configuration: supplied.with_source(source_id),
+                        },
+                    )?)?
+                }
                 WalletKind::Descriptor => {
+                    let supplied: SuppliedDescriptorConfiguration =
+                        super::config_file::read(config, kind.label())?;
+                    let source_id = super::config_file::settings_source_id(
+                        engine,
+                        supplied.source_id.as_deref(),
+                        OnchainChain::Bitcoin,
+                    )?;
                     serde_json::to_value(engine.configure_descriptor_connection(
                         &ConfigureDescriptorConnectionRequest {
                             connection_id: connection,
-                            configuration: super::config_file::read(config, kind.label())?,
+                            configuration: supplied.with_source(source_id),
                         },
                     )?)?
                 }

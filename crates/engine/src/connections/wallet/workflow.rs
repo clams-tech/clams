@@ -66,7 +66,11 @@ impl Engine {
             &read,
             WalletConnectionError::from,
         )?;
-        super::provider::require_source(&read, &normalized)?;
+        crate::connections::onchain_source::configured_source(
+            &read,
+            normalized.source_id,
+            clams_storage_sqlite::api::catalogue::OnchainChain::Bitcoin,
+        )?;
         let watched = crate::connections::watched_sources(
             normalized.members.iter().map(|member| &member.member),
         )?;

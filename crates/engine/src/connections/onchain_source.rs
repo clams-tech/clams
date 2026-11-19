@@ -1,6 +1,8 @@
 #![doc = "On-chain source clients: opening an Electrum, Esplora or Bitcoin Core client and why it can fail."]
 
 mod access;
+mod default_source;
+pub use default_source::{DefaultOnchainSourceError, OnchainSourceCandidate};
 
 use crate::EngineRead;
 use clams_ledger::OnchainSourceId;

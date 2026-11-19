@@ -43,6 +43,7 @@ mod last_sync;
 mod native_progress;
 pub use native_progress::NativeSyncProgress;
 pub(crate) mod onchain_source;
+pub use onchain_source::{DefaultOnchainSourceError, OnchainSourceCandidate};
 
 pub(crate) mod lnd;
 pub use lnd::{

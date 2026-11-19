@@ -6,8 +6,6 @@ use std::fmt;
 #[doc = r" A broken settings rule that spans fields or definitions."]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfigurationRule {
-    #[doc = r" A ranged-wallet provider names an endpoint instead of only a catalogue source."]
-    WalletProviderSourceOnly,
     #[doc = r" Two definitions describe the same wallet member and target range."]
     DuplicateWalletMember,
     #[doc = r" Two definitions give one wallet member overlapping target ranges."]
@@ -47,7 +45,6 @@ pub enum ConfigurationRule {
 impl ConfigurationRule {
     pub(super) const fn code(self) -> &'static str {
         match self {
-            Self::WalletProviderSourceOnly => "wallet_provider_endpoint_not_accepted",
             Self::DuplicateWalletMember => "duplicate_wallet_member",
             Self::OverlappingTargetRanges => "overlapping_target_ranges",
             Self::DuplicateDescriptor => "duplicate_descriptor",
@@ -64,9 +61,6 @@ impl ConfigurationRule {
 
     pub(super) fn describe(self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::WalletProviderSourceOnly => {
-                formatter.write_str("wallet provider requires source_id; endpoint is not accepted")
-            }
             Self::DuplicateWalletMember => {
                 formatter.write_str("definitions repeat a wallet member with the same target range")
             }
