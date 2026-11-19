@@ -8,10 +8,11 @@ use super::{
 };
 use crate::Engine;
 use crate::connections::ConnectionStorageFailure;
-use clams_ledger::ConnectionId;
+use crate::connections::configuring::{ConfigurePlan, Configuring};
 use clams_ledger::Revision;
 use clams_storage_sqlite::api::ConnectionKind;
 use clams_storage_sqlite::api::catalogue::{
+    BitcoinDescriptorConnectionConfiguration, BitcoinXpubConnectionConfiguration,
     CatalogueChangeSet, CatalogueMutation, ConnectionConfiguration,
 };
 
@@ -25,11 +26,9 @@ impl Engine {
         &mut self,
         request: &ConfigureXpubConnectionRequest,
     ) -> Result<Revision, WalletConnectionError> {
-        self.configure_wallet(
-            request.connection_id,
-            ConnectionKind::XPub,
-            normalize_xpub(&request.configuration)?,
-        )
+        let target = Configuring::Saved(request.connection_id);
+        let plan = self.plan_xpub(target, &request.configuration)?;
+        self.store_wallet(target, &plan)
     }
 
     #[doc = r" Stores validated public descriptor settings without provider I/O."]
@@ -41,22 +40,59 @@ impl Engine {
         &mut self,
         request: &ConfigureDescriptorConnectionRequest,
     ) -> Result<Revision, WalletConnectionError> {
-        self.configure_wallet(
-            request.connection_id,
+        let target = Configuring::Saved(request.connection_id);
+        let plan = self.plan_descriptor(target, &request.configuration)?;
+        self.store_wallet(target, &plan)
+    }
+
+    #[doc = r" Validates `XPub` settings for `target` without writing them."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns the rejections of [`Self::configure_xpub_connection`], before any write."]
+    pub(crate) fn plan_xpub(
+        &self,
+        target: Configuring<'_>,
+        configuration: &BitcoinXpubConnectionConfiguration,
+    ) -> Result<ConfigurePlan, WalletConnectionError> {
+        self.plan_wallet(target, ConnectionKind::XPub, normalize_xpub(configuration)?)
+    }
+
+    #[doc = r" Validates descriptor settings for `target` without writing them."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns the rejections of [`Self::configure_descriptor_connection`], before any write."]
+    pub(crate) fn plan_descriptor(
+        &self,
+        target: Configuring<'_>,
+        configuration: &BitcoinDescriptorConnectionConfiguration,
+    ) -> Result<ConfigurePlan, WalletConnectionError> {
+        self.plan_wallet(
+            target,
             ConnectionKind::Descriptor,
-            normalize_descriptors(&request.configuration)?,
+            normalize_descriptors(configuration)?,
         )
     }
 
-    fn configure_wallet(
+    fn store_wallet(
         &mut self,
-        connection_id: ConnectionId,
+        target: Configuring<'_>,
+        plan: &ConfigurePlan,
+    ) -> Result<Revision, WalletConnectionError> {
+        Ok(self
+            .store_configuration(target, plan)
+            .map_err(ConnectionStorageFailure::Failed)?)
+    }
+
+    fn plan_wallet(
+        &self,
+        target: Configuring<'_>,
         kind: ConnectionKind,
         normalized: NormalizedWallet,
-    ) -> Result<Revision, WalletConnectionError> {
+    ) -> Result<ConfigurePlan, WalletConnectionError> {
+        let connection_id = target.id();
         let read = self.read()?;
-        let descriptor = read
-            .connection_descriptor(connection_id)?
+        let descriptor = target
+            .descriptor(&read)?
             .ok_or(WalletConnectionError::MissingConnection)?;
         if descriptor.connection.kind != kind {
             return Err(WalletConnectionError::WrongConnectionKind);
@@ -87,14 +123,14 @@ impl Engine {
             source_override: current.configuration.source_override,
             settings: Some(normalized.settings),
         };
-        drop(read);
-        Ok(self
-            .apply_catalogue(&CatalogueChangeSet {
+        Ok(ConfigurePlan {
+            changes: CatalogueChangeSet {
                 changes: vec![CatalogueMutation::PutWatchedConnectionConfiguration {
                     configuration,
                     watched,
                 }],
-            })
-            .map_err(ConnectionStorageFailure::Failed)?)
+            },
+            material: None,
+        })
     }
 }

@@ -9,7 +9,7 @@ use crate::codec::{connection_blob, map_sql_error};
 use crate::read::connection_state_code;
 use crate::{SqliteReadView, SqliteStorage, read_root};
 
-mod connection;
+pub(crate) mod connection;
 mod cutover_allocations;
 mod deletion;
 mod event_tags;

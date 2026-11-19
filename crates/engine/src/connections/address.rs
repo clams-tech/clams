@@ -9,6 +9,7 @@ pub(in crate::connections) use archive_plan::archive_address;
 pub use types::{AddressConnectionError, ConfigureAddressConnectionRequest};
 
 use crate::connections::ConnectionStorageFailure;
+use crate::connections::configuring::{ConfigurePlan, Configuring};
 use crate::{Engine, connections::onchain_source::configured_source};
 use clams_ledger::Revision;
 use clams_storage_sqlite::api::catalogue::{
@@ -27,31 +28,47 @@ impl Engine {
         &mut self,
         request: &ConfigureAddressConnectionRequest,
     ) -> Result<Revision, AddressConnectionError> {
+        let target = Configuring::Saved(request.connection_id);
+        let plan = self.plan_address(target, &request.configuration)?;
+        Ok(self
+            .store_configuration(target, &plan)
+            .map_err(ConnectionStorageFailure::Failed)?)
+    }
+
+    #[doc = r" Validates fixed-address settings for `target` without writing them."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns the rejections of [`Self::configure_address_connection`], before any write."]
+    pub(crate) fn plan_address(
+        &self,
+        target: Configuring<'_>,
+        configuration: &clams_storage_sqlite::api::catalogue::AddressConnectionConfiguration,
+    ) -> Result<ConfigurePlan, AddressConnectionError> {
+        let connection_id = target.id();
         let read = self.read()?;
-        let descriptor = read
-            .connection_descriptor(request.connection_id)?
+        let descriptor = target
+            .descriptor(&read)?
             .ok_or(AddressConnectionError::MissingConnection)?;
         let (_, current) = require_address(descriptor)?;
         configured_source(
             &read,
-            request.configuration.source_id,
+            configuration.source_id,
             clams_storage_sqlite::api::catalogue::OnchainChain::Bitcoin,
         )?;
-        let (configuration, _, watched) = normalize(&request.configuration)?;
+        let (configuration, _, watched) = normalize(configuration)?;
         super::bitcoin_asset::registered_native_bitcoin_asset(&read, AddressConnectionError::from)?;
         let settings = ConnectionSettings::BitcoinAddress(configuration);
         super::require_unclaimed::<AddressConnectionError>(
             &read,
-            request.connection_id,
+            connection_id,
             &settings,
             &watched,
         )?;
-        drop(read);
-        Ok(self
-            .apply_catalogue(&CatalogueChangeSet {
+        Ok(ConfigurePlan {
+            changes: CatalogueChangeSet {
                 changes: vec![CatalogueMutation::PutWatchedConnectionConfiguration {
                     configuration: ConnectionConfiguration {
-                        connection_id: request.connection_id,
+                        connection_id,
                         label: current.configuration.label,
                         config_reference: current.configuration.config_reference,
                         source_override: current.configuration.source_override,
@@ -59,7 +76,8 @@ impl Engine {
                     },
                     watched,
                 }],
-            })
-            .map_err(ConnectionStorageFailure::Failed)?)
+            },
+            material: None,
+        })
     }
 }

@@ -1,4 +1,4 @@
-#![doc = "Bounded single-read capture of explicit and application-managed connection credentials."]
+#![doc = "Bounded single-read capture of Bitcoin Core RPC cookies and saved connection credentials."]
 
 use std::{
     collections::BTreeMap,
@@ -148,25 +148,18 @@ impl CapturedRuntimeMaterials {
     }
 }
 
-#[doc = " Captures each normalized path once using the strictest selected role bound."]
-pub(crate) fn capture(
+#[doc = " Captures each normalized path once using the strictest selected role bound. A missing"]
+#[doc = " file named only as an RPC cookie is skipped so the saved cookie can stand in for it."]
+pub(in crate::connections::sync) fn capture(
     occurrences: &[MaterialOccurrence],
     base: &Path,
 ) -> Result<CapturedRuntimeMaterials, MaterialCaptureError> {
-    capture_with_reader(occurrences, base, false, read_bounded)
-}
-
-pub(in crate::connections::sync) fn capture_managed(
-    occurrences: &[MaterialOccurrence],
-    base: &Path,
-) -> Result<CapturedRuntimeMaterials, MaterialCaptureError> {
-    capture_with_reader(occurrences, base, true, read_bounded)
+    capture_with_reader(occurrences, base, read_bounded)
 }
 
 fn capture_with_reader(
     occurrences: &[MaterialOccurrence],
     base: &Path,
-    allow_missing_rpc: bool,
     mut read: impl FnMut(&Path, usize) -> Result<Vec<u8>, MaterialCaptureError>,
 ) -> Result<CapturedRuntimeMaterials, MaterialCaptureError> {
     if !base.is_absolute() {
@@ -193,9 +186,7 @@ fn capture_with_reader(
     for (path, maximum) in strictest_caps {
         let bytes = match read(&path, maximum) {
             Ok(bytes) => bytes,
-            Err(MaterialCaptureError::FileMissing)
-                if allow_missing_rpc && cookie_only(&roles, &path) =>
-            {
+            Err(MaterialCaptureError::FileMissing) if cookie_only(&roles, &path) => {
                 continue;
             }
             Err(error) => return Err(error),

@@ -9,7 +9,7 @@ use clams_storage_sqlite::api::{ConnectionCursor, ConnectionKind, ConnectionStat
 use std::collections::BTreeSet;
 
 mod material;
-pub(super) use material::{ca_role, validate_material_reference};
+pub(super) use material::ca_role;
 
 pub(super) fn select(
     read: &EngineRead<'_>,

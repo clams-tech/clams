@@ -13,13 +13,15 @@ pub use errors::NwcConnectionError;
 pub use types::{ConfigureNwcConnectionRequest, NwcHistoryCoverage, NwcSyncSession, NwcSyncStatus};
 
 use crate::connections::ConnectionStorageFailure;
+use crate::connections::configuring::{ConfigurePlan, Configuring};
 use crate::connections::node_connection::state::require_connection_kind;
 use crate::{Engine, EngineRead};
 use clams_ledger::ConnectionId;
 use clams_ledger::Revision;
 use clams_storage_sqlite::api::ConnectionKind;
 use clams_storage_sqlite::api::catalogue::{
-    ConnectionConfiguration, ConnectionSettings, NwcConnectionConfiguration, NwcSourceNamespace,
+    CatalogueChangeSet, CatalogueMutation, ConnectionConfiguration, ConnectionSettings,
+    NwcConnectionConfiguration, NwcSourceNamespace,
 };
 use clams_storage_sqlite::{ConnectionMaterial, ConnectionMaterialBinding};
 
@@ -34,6 +36,19 @@ pub fn derive_nwc_client_pubkey(client_secret_hex: &str) -> Result<[u8; 32], Nwc
     Ok(clams_nwc::NwcCredential::parse_hex(client_secret_hex)
         .map_err(NwcConnectionError::Credential)?
         .client_pubkey())
+}
+
+#[doc = r" Checks an NWC client secret and optional relay root against `settings` locally, without"]
+#[doc = r" contacting a relay."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Rejects a secret for another client key or an invalid root bundle."]
+pub(crate) fn check_credentials(
+    settings: &NwcConnectionConfiguration,
+    client_secret_hex: &str,
+    additional_root_pem: Option<&[u8]>,
+) -> Result<(), NwcConnectionError> {
+    access::checked_access(settings, client_secret_hex, additional_root_pem).map(drop)
 }
 
 fn open_nwc_sync_session(
@@ -75,8 +90,24 @@ impl Engine {
         &mut self,
         request: &ConfigureNwcConnectionRequest,
     ) -> Result<Revision, NwcConnectionError> {
-        let pairing =
-            clams_nwc::NwcPairing::parse(&request.pairing).map_err(NwcConnectionError::Pairing)?;
+        let target = Configuring::Saved(request.connection_id);
+        let plan = self.plan_nwc(target, &request.pairing)?;
+        Ok(self
+            .store_configuration(target, &plan)
+            .map_err(ConnectionStorageFailure::Failed)?)
+    }
+
+    #[doc = r" Validates an NWC pairing string for `target` without writing it."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns the rejections of [`Self::configure_nwc_connection`], before any write."]
+    pub(crate) fn plan_nwc(
+        &self,
+        target: Configuring<'_>,
+        pairing: &str,
+    ) -> Result<ConfigurePlan, NwcConnectionError> {
+        let connection_id = target.id();
+        let pairing = clams_nwc::NwcPairing::parse(pairing).map_err(NwcConnectionError::Pairing)?;
         let configuration = NwcConnectionConfiguration {
             namespace: NwcSourceNamespace::try_new(
                 pairing.service_pubkey(),
@@ -89,21 +120,20 @@ impl Engine {
         };
         config::validate_settings(&configuration)?;
         let read = self.read()?;
-        let descriptor = read
-            .connection_descriptor(request.connection_id)?
+        let descriptor = target
+            .descriptor(&read)?
             .ok_or(NwcConnectionError::MissingConnection)?;
         let (connection, current) =
             require_connection_kind::<NwcConnectionError>(descriptor, ConnectionKind::Nwc)?;
         super::bitcoin_asset::registered_native_bitcoin_asset(&read, NwcConnectionError::from)?;
-        if config::source_owner(&read, &configuration)?
-            .is_some_and(|owner| owner != request.connection_id)
+        if config::source_owner(&read, &configuration)?.is_some_and(|owner| owner != connection_id)
         {
             return Err(NwcConnectionError::SourceScopeOwnershipConflict);
         }
         drop(read);
         let material = ConnectionMaterial {
             binding: ConnectionMaterialBinding {
-                connection_id: request.connection_id,
+                connection_id,
                 generation: connection.generation,
                 configuration_revision: current.revision,
                 source: None,
@@ -118,19 +148,20 @@ impl Engine {
             liquid_viewing: None,
             plugin_secret: None,
         };
-        Ok(self
-            .store
-            .configure_connection_with_material(
-                &ConnectionConfiguration {
-                    connection_id: request.connection_id,
-                    label: current.configuration.label,
-                    config_reference: current.configuration.config_reference,
-                    source_override: current.configuration.source_override,
-                    settings: Some(ConnectionSettings::Nwc(Box::new(configuration))),
-                },
-                &material,
-            )
-            .map_err(ConnectionStorageFailure::Failed)?)
+        Ok(ConfigurePlan {
+            changes: CatalogueChangeSet {
+                changes: vec![CatalogueMutation::PutConnectionConfiguration {
+                    configuration: ConnectionConfiguration {
+                        connection_id,
+                        label: current.configuration.label,
+                        config_reference: current.configuration.config_reference,
+                        source_override: current.configuration.source_override,
+                        settings: Some(ConnectionSettings::Nwc(Box::new(configuration))),
+                    },
+                }],
+            },
+            material: Some(material),
+        })
     }
 
     #[doc = r" Opens a session pinned to one explicitly owned NWC connection."]

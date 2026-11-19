@@ -140,7 +140,7 @@ pub enum SyncCredentialAuthorityError {
 pub enum ConnectionSyncError {
     #[doc = "The selection, action, expected kind, or invocation bounds are invalid.\n"]
     InvalidRequest(SyncRequestReason),
-    #[doc = "Supplied runtime material is duplicated, incompatible, or not authorized.\n"]
+    #[doc = "A saved credential or Bitcoin Core RPC cookie cannot be read, decoded or used.\n"]
     InvalidMaterial,
     #[doc = "A Lightning credential is not read-only or lacks methods required by its profile.\n"]
     CredentialAuthority(SyncCredentialAuthorityError),
@@ -269,7 +269,7 @@ impl ConnectionSyncError {
             Self::InvalidConfiguration => Some("connection sync configuration is invalid"),
             Self::StaleSource => Some("connection sync source changed"),
             Self::RuntimeAccessRequired => Some(
-                "connection sync has no usable credentials; supply the connection's credential files for its first sync, or configure an NWC connection again with --pairing-file",
+                "connection sync has no saved credentials; save the connection's credential files with connection configure",
             ),
             Self::AuthorizationRequired => Some(
                 "plugin connection is not authorized; run clams-cli connection authorize for it",

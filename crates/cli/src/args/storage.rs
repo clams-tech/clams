@@ -24,7 +24,7 @@ pub(crate) struct BackupArgs {
 
 Creates a new book containing the backup's configuration, archived facts, annotations, cached rates and published journals. Fresh journals can be reported immediately. Restore does not sync connections, fetch exchange rates or process journals. If journals are missing or stale, run clams-cli journals process --root ./restored-book using your restored destination.
 
-Default backups exclude saved sync credentials and Liquid viewing descriptors; provide any required sync material again before authenticated sync. A backup created with backup --include-credentials restores its saved authentication and trust material automatically. There is no separate credentials flag on restore. Providers must still be reachable and accept those credentials; the book retains its saved connection endpoints.
+Default backups exclude saved sync credentials and Liquid viewing descriptors; save any required credentials again with connection configure before authenticated sync. A backup created with backup --include-credentials restores its saved authentication and trust material automatically. There is no separate credentials flag on restore. Providers must still be reachable and accept those credentials; the book retains its saved connection endpoints.
 
 --input must be a supported Clams v1 backup file. --destination must be a new path; existing data is never replaced, and unsupported formats are not migrated. --root is rejected: select the restored book with --destination. CLAMS_ROOT does not select a restore destination.
 

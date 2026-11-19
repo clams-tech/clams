@@ -1,10 +1,12 @@
 #![doc = "Connection commands for identity, labels, settings, sync, imports, source records and policy."]
 
+mod add;
 mod address;
 mod authorize;
 pub(crate) mod config_file;
 mod configure;
 mod core_ln;
+mod credential_files;
 mod custom;
 mod delete;
 mod display;
@@ -28,15 +30,13 @@ mod wallet;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use clams_engine::connections::RegisterConnectionRequest;
-use clams_ledger::{ConnectionId, Uuid};
 use clams_source::Timestamp;
 use clams_storage_sqlite::api::ConnectionKind;
 
 use serde_json::json;
 
 use crate::{
-    args::connection::{AddArgs, ConnectionCommand, UpdateArgs},
+    args::connection::{ConnectionCommand, UpdateArgs},
     storage::{CliResult, Output, record_output},
     write_status::WriteStatus,
 };
@@ -50,7 +50,7 @@ pub(crate) fn run(
         ConnectionCommand::Update(args) => update(&args),
         ConnectionCommand::Delete(args) => delete::run(&args),
         ConnectionCommand::Kinds => kinds::run(),
-        ConnectionCommand::Add(args) => add(args),
+        ConnectionCommand::Add(args) => add::run(args),
         ConnectionCommand::List(args) => listing::list(args),
         ConnectionCommand::Configure(args) => configure::run(&args),
         ConnectionCommand::Authorize(args) => authorize::authorize(&args),
@@ -78,44 +78,6 @@ fn update(args: &UpdateArgs) -> CliResult<Output> {
         message,
         WriteStatus::committed(changed)
             .with(json!({"schema": "clams.connection-update.v1", "connection_id": id.to_string(), "label": args.label})),
-    )
-}
-
-fn add(args: AddArgs) -> CliResult<Output> {
-    let kind: ConnectionKind = args.kind.parse()?;
-    let plugin = match (kind, args.plugin.as_deref()) {
-        (ConnectionKind::Plugin, Some(plugin)) => {
-            Some(plugin.parse::<clams_journal::plugin::PluginId>()?)
-        }
-        (ConnectionKind::Plugin, None) => {
-            return Err(
-                "a plugin connection must name its plugin; add --plugin ID (see plugin list)"
-                    .into(),
-            );
-        }
-        (_, Some(_)) => return Err(not_accepted("--plugin", &[ConnectionKind::Plugin], kind)),
-        (_, None) => None,
-    };
-    let connection = ConnectionId::try_from(Uuid::new_v4())?;
-    let mut engine = crate::book::open()?;
-    let request = RegisterConnectionRequest {
-        connection_id: connection,
-        kind,
-        label: args.label,
-    };
-    let root_revision = match &plugin {
-        Some(plugin) => engine.register_plugin_connection(&request, plugin)?,
-        None => engine.register_connection(&request)?,
-    };
-    record_output(
-        format!("Registered {} connection {}", kind.as_str(), connection),
-        WriteStatus::Applied.with(json!({
-            "schema": "clams.connection-add.v1",
-            "connection_id": connection.to_string(),
-            "kind": kind,
-            "plugin": plugin.as_ref().map(clams_journal::plugin::PluginId::as_str),
-            "root_revision": root_revision,
-        })),
     )
 }
 

@@ -16,31 +16,11 @@ impl PreparedPhoenixdRuntimeAccess {
         password: &str,
         additional_ca_pem: Option<&[u8]>,
     ) -> Result<Self, PhoenixdConnectionError> {
-        let transport_trust = match additional_ca_pem {
-            Some(bytes)
-                if !bytes.is_empty() && bytes.len() <= clams_phoenixd::MAX_TLS_PEM_BYTES =>
-            {
-                clams_phoenixd::Trust::AdditionalPem(bytes)
-            }
-            Some(_) => return Err(PhoenixdConnectionError::InvalidTransportConfiguration),
-            None => clams_phoenixd::Trust::WebPki,
-        };
-        let credential = clams_phoenixd::AssertedLimitedAccessCredential::new(password)
-            .map_err(because(PhoenixdConnectionError::InvalidCredential))?;
-        let endpoint = clams_phoenixd::Endpoint::parse(&session.state.settings.endpoint)
-            .map_err(because(PhoenixdConnectionError::InvalidConfiguration))?;
-        let limits = clams_phoenixd::Limits::new(super::REQUEST_TIMEOUT, super::MAX_RESPONSE_BYTES)
-            .map_err(because(PhoenixdConnectionError::InvalidConfiguration))?;
-        let access =
-            clams_phoenixd::ClientAccess::new(endpoint, credential, limits, transport_trust)
-                .map_err(because(
-                    PhoenixdConnectionError::InvalidTransportConfiguration,
-                ))?;
         Ok(Self {
             connection_id: session.state.connection.id,
             connection_generation: session.state.connection.generation,
             configuration_revision: session.state.configuration.revision,
-            access,
+            access: client_access(&session.state.settings, password, additional_ca_pem)?,
         })
     }
 
@@ -95,4 +75,29 @@ pub(super) fn validate_access(
         return Err(PhoenixdConnectionError::StaleSession);
     }
     Ok(())
+}
+
+#[doc = r" Builds Phoenixd client access from `settings`, a limited-access password and optional CA,"]
+#[doc = r" without network I/O."]
+pub(super) fn client_access(
+    settings: &clams_storage_sqlite::api::catalogue::PhoenixdConnectionConfiguration,
+    password: &str,
+    additional_ca_pem: Option<&[u8]>,
+) -> Result<clams_phoenixd::ClientAccess, PhoenixdConnectionError> {
+    let transport_trust = match additional_ca_pem {
+        Some(bytes) if !bytes.is_empty() && bytes.len() <= clams_phoenixd::MAX_TLS_PEM_BYTES => {
+            clams_phoenixd::Trust::AdditionalPem(bytes)
+        }
+        Some(_) => return Err(PhoenixdConnectionError::InvalidTransportConfiguration),
+        None => clams_phoenixd::Trust::WebPki,
+    };
+    let credential = clams_phoenixd::AssertedLimitedAccessCredential::new(password)
+        .map_err(because(PhoenixdConnectionError::InvalidCredential))?;
+    let endpoint = clams_phoenixd::Endpoint::parse(&settings.endpoint)
+        .map_err(because(PhoenixdConnectionError::InvalidConfiguration))?;
+    let limits = clams_phoenixd::Limits::new(super::REQUEST_TIMEOUT, super::MAX_RESPONSE_BYTES)
+        .map_err(because(PhoenixdConnectionError::InvalidConfiguration))?;
+    clams_phoenixd::ClientAccess::new(endpoint, credential, limits, transport_trust).map_err(
+        because(PhoenixdConnectionError::InvalidTransportConfiguration),
+    )
 }

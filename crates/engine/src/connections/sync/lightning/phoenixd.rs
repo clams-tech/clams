@@ -67,19 +67,8 @@ fn runtime_access(
     connection_id: ConnectionId,
     materials: &mut CapturedRuntimeMaterials,
 ) -> Result<Option<PhoenixdRuntimeAccess>, ConnectionSyncError> {
-    let reference = super::prepare::material_reference(request, connection_id);
-    let password_bytes = super::prepare::optional_material(
-        materials,
-        connection_id,
-        RuntimeMaterialRole::PhoenixdPassword,
-        reference.is_some_and(|reference| reference.password_file.is_some()),
-    )?;
-    let ca_pem = super::prepare::optional_material(
-        materials,
-        connection_id,
-        RuntimeMaterialRole::PhoenixdCa,
-        reference.is_some_and(|reference| reference.ca_file.is_some()),
-    )?;
+    let password_bytes = materials.bytes(connection_id, RuntimeMaterialRole::PhoenixdPassword);
+    let ca_pem = materials.bytes(connection_id, RuntimeMaterialRole::PhoenixdCa);
     if password_bytes.is_none() && ca_pem.is_some() {
         return Err(ConnectionSyncError::InvalidMaterial);
     }

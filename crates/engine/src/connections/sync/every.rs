@@ -19,21 +19,13 @@ use crate::{
 #[doc = ""]
 #[doc = "# Errors"]
 #[doc = ""]
-#[doc = "Returns the selection's error, or rejects material for a connection that is not"]
-#[doc = "active, before any connection is prepared."]
+#[doc = "Returns the selection's error before any connection is prepared."]
 pub(super) fn sync_every(
     engine: &mut Engine,
     request: &ConnectionSyncRequest,
     execution: &mut SyncExecution<'_>,
 ) -> Result<ConnectionSyncSummary, ConnectionSyncError> {
     let descriptors = prepare::select(engine, request.selection)?;
-    if request.materials.iter().any(|reference| {
-        !descriptors
-            .iter()
-            .any(|descriptor| descriptor.connection.id == reference.connection_id)
-    }) {
-        return Err(ConnectionSyncError::InvalidMaterial);
-    }
     let mut rows = Vec::with_capacity(descriptors.len());
     let mut stop_all = None;
     for descriptor in &descriptors {
@@ -67,17 +59,10 @@ fn sync_connection(
     }
     let one = ConnectionSyncRequest {
         tor_proxy: request.tor_proxy.clone(),
-        material_lifecycle: request.material_lifecycle,
         selection: ConnectionSyncSelection::One(id),
         action: request.action,
         invocation: request.invocation,
         material_base: request.material_base.clone(),
-        materials: request
-            .materials
-            .iter()
-            .filter(|reference| reference.connection_id == id)
-            .cloned()
-            .collect(),
     };
     match super::sync_one(engine, &one, execution) {
         Ok(mut summary) => summary.rows.pop().unwrap_or_else(|| {

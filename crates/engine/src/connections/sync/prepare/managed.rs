@@ -1,16 +1,13 @@
 #![doc = "Application-managed credential reuse and replacement against one captured connection view."]
 
-use clams_ledger::{ConnectionId, OnchainSourceId, Revision};
+use clams_ledger::{OnchainSourceId, Revision};
 use clams_storage_sqlite::api::catalogue::{ConnectionSettings, OnchainSourceSettings};
 use clams_storage_sqlite::{ConnectionMaterial, ConnectionMaterialBinding};
 
 use super::super::material::{
     self, CapturedRuntimeMaterials, MaterialOccurrence, RuntimeMaterialRole,
 };
-use super::super::model::{
-    ConnectionMaterialLifecycle, ConnectionSyncError, ConnectionSyncMaterialReference,
-    ConnectionSyncRequest,
-};
+use super::super::model::{ConnectionSyncError, ConnectionSyncRequest};
 use super::{PreparedSource, preflight::SelectedSource};
 use crate::{EngineRead, connections::ConnectionDescriptor};
 
@@ -20,32 +17,18 @@ pub(super) fn capture(
     selected: &[SelectedSource],
     occurrences: &[MaterialOccurrence],
 ) -> Result<CapturedRuntimeMaterials, ConnectionSyncError> {
-    let captured = if request.material_lifecycle == ConnectionMaterialLifecycle::RuntimeOnly {
-        material::capture(occurrences, &request.material_base)
-    } else {
-        material::capture_managed(occurrences, &request.material_base)
-    };
-    let mut captured = captured.map_err(|error| material::map_error(&error))?;
-    if request.material_lifecycle == ConnectionMaterialLifecycle::Managed {
-        for source in selected {
-            let id = source.descriptor.connection.id;
-            let saved = read
-                .view()
-                .connection_material(id)
-                .or(Err(ConnectionSyncError::Storage))?;
-            if let Some(saved) = saved {
-                let reference = reference(request, id);
-                let replacement = reference.is_some_and(authentication_supplied);
-                let current = binding(read, &source.descriptor)?;
-                remember(
-                    &mut captured,
-                    &saved,
-                    &source.descriptor,
-                    current.as_ref(),
-                    replacement,
-                )
+    let mut captured = material::capture(occurrences, &request.material_base)
+        .map_err(|error| material::map_error(&error))?;
+    for source in selected {
+        let id = source.descriptor.connection.id;
+        let saved = read
+            .view()
+            .connection_material(id)
+            .or(Err(ConnectionSyncError::Storage))?;
+        if let Some(saved) = saved {
+            let current = binding(read, &source.descriptor)?;
+            remember(&mut captured, &saved, &source.descriptor, current.as_ref())
                 .map_err(|error| material::map_error(&error))?;
-            }
         }
     }
     Ok(captured)
@@ -53,13 +36,9 @@ pub(super) fn capture(
 
 pub(super) fn records(
     read: &EngineRead<'_>,
-    request: &ConnectionSyncRequest,
     sources: &[PreparedSource],
     captured: &CapturedRuntimeMaterials,
 ) -> Result<Vec<ConnectionMaterial>, ConnectionSyncError> {
-    if request.material_lifecycle == ConnectionMaterialLifecycle::RuntimeOnly {
-        return Ok(Vec::new());
-    }
     let mut records = Vec::new();
     for source in sources {
         if source.descriptor.connection.kind
@@ -96,38 +75,35 @@ fn remember(
     saved: &ConnectionMaterial,
     descriptor: &ConnectionDescriptor,
     current: Option<&ConnectionMaterialBinding>,
-    replacement: bool,
 ) -> Result<(), material::MaterialCaptureError> {
     let id = descriptor.connection.id;
-    if !replacement {
-        if let Some(bytes) = saved.liquid_viewing.as_deref() {
-            captured.remember(id, RuntimeMaterialRole::LiquidViewing, bytes)?;
-        }
-        for (role, bytes) in [
-            (RuntimeMaterialRole::CoreLnRune, saved.rune.as_deref()),
-            (RuntimeMaterialRole::LndMacaroon, saved.macaroon.as_deref()),
-            (
-                RuntimeMaterialRole::LncPairing,
-                saved.lnc_pairing.as_deref(),
-            ),
-            (
-                RuntimeMaterialRole::NwcClientSecret,
-                saved.client_secret.as_deref(),
-            ),
-            (
-                RuntimeMaterialRole::PhoenixdPassword,
-                saved.password.as_deref(),
-            ),
-        ] {
-            if let Some(bytes) = bytes {
-                captured.remember(id, role, bytes)?;
-            }
-        }
-        if let Some(role) = super::selection::ca_role(descriptor)
-            && let Some(bytes) = saved.ca.as_deref()
-        {
+    if let Some(bytes) = saved.liquid_viewing.as_deref() {
+        captured.remember(id, RuntimeMaterialRole::LiquidViewing, bytes)?;
+    }
+    for (role, bytes) in [
+        (RuntimeMaterialRole::CoreLnRune, saved.rune.as_deref()),
+        (RuntimeMaterialRole::LndMacaroon, saved.macaroon.as_deref()),
+        (
+            RuntimeMaterialRole::LncPairing,
+            saved.lnc_pairing.as_deref(),
+        ),
+        (
+            RuntimeMaterialRole::NwcClientSecret,
+            saved.client_secret.as_deref(),
+        ),
+        (
+            RuntimeMaterialRole::PhoenixdPassword,
+            saved.password.as_deref(),
+        ),
+    ] {
+        if let Some(bytes) = bytes {
             captured.remember(id, role, bytes)?;
         }
+    }
+    if let Some(role) = super::selection::ca_role(descriptor)
+        && let Some(bytes) = saved.ca.as_deref()
+    {
+        captured.remember(id, role, bytes)?;
     }
     if current.is_some_and(|binding| binding.source == saved.binding.source)
         && let Some(bytes) = saved.rpc_cookie.as_deref()
@@ -179,27 +155,6 @@ fn source_binding(
         )
         .then_some((source_id, record.revision))
     }))
-}
-
-fn reference(
-    request: &ConnectionSyncRequest,
-    id: ConnectionId,
-) -> Option<&ConnectionSyncMaterialReference> {
-    request
-        .materials
-        .iter()
-        .find(|reference| reference.connection_id == id)
-}
-
-fn authentication_supplied(reference: &ConnectionSyncMaterialReference) -> bool {
-    [
-        reference.rune_file.as_ref(),
-        reference.macaroon_file.as_ref(),
-        reference.lnc_pairing_file.as_ref(),
-        reference.password_file.as_ref(),
-    ]
-    .iter()
-    .any(Option::is_some)
 }
 
 fn has_material(record: &ConnectionMaterial) -> bool {

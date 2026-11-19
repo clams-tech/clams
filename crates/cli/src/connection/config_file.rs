@@ -57,7 +57,8 @@ pub(super) fn read_text(path: &Path, kind: &str, maximum: usize) -> CliResult<St
 }
 
 pub(crate) fn read_bytes(path: &Path, kind: &str, maximum: usize) -> CliResult<Vec<u8>> {
-    let bytes = crate::presentation::read_up_to(path, u64::try_from(maximum)?.saturating_add(1))?;
+    let bytes = crate::presentation::read_up_to(path, u64::try_from(maximum)?.saturating_add(1))
+        .map_err(context(format!("cannot read the {kind}")))?;
     if bytes.len() > maximum {
         return Err(format!("{kind} exceeds the {maximum}-byte input limit").into());
     }

@@ -1,7 +1,7 @@
 #![doc = r" Core Lightning connection configure and status."]
 
 mod configure;
-pub(super) use configure::configure;
+pub(super) use configure::{configured, setup};
 mod config;
 
 use clams_engine::{LocalEngine, connections::CoreLnSyncStatus};

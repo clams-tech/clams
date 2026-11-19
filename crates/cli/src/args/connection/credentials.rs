@@ -1,0 +1,26 @@
+#![doc = r" Credential file arguments shared by connection add and connection configure."]
+
+use super::{Args, PathBuf};
+
+#[derive(Args)]
+pub(crate) struct CredentialArgs {
+    #[doc = r" core-ln: file containing one read-only Core Lightning rune."]
+    #[arg(long = "rune-file", value_name = "FILE")]
+    pub rune: Option<PathBuf>,
+    #[doc = r" lnd: REST/gRPC macaroon authorizing the selected profile's exact read-only methods."]
+    #[arg(
+        long = "macaroon-file",
+        value_name = "FILE",
+        conflicts_with = "lnc_pairing"
+    )]
+    pub macaroon: Option<PathBuf>,
+    #[doc = r" lnd: LNC pairing JSON, used instead of a macaroon file."]
+    #[arg(long = "lnc-pairing-file", value_name = "FILE")]
+    pub lnc_pairing: Option<PathBuf>,
+    #[doc = r" phoenixd: limited-access password file. Surrounding whitespace is trimmed."]
+    #[arg(long = "password-file", value_name = "FILE")]
+    pub password: Option<PathBuf>,
+    #[doc = r" core-ln, lnd, nwc, phoenixd: optional PEM CA for the provider's TLS endpoint."]
+    #[arg(long = "ca-file", value_name = "FILE")]
+    pub ca: Option<PathBuf>,
+}

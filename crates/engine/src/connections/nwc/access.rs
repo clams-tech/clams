@@ -1,6 +1,7 @@
 #![doc = "Runtime access retained after local NWC credentials and trust input validate."]
 
 use clams_nwc::{NwcCredential, relay::RelaySettings};
+use clams_storage_sqlite::api::catalogue::NwcConnectionConfiguration;
 use std::fmt;
 
 use super::{NwcConnectionError, config, config::ValidatedNwcState};
@@ -40,15 +41,27 @@ pub(super) fn prepare_access(
     client_secret_hex: &str,
     additional_root_pem: Option<&[u8]>,
 ) -> Result<PreparedNwcSyncAccess, NwcConnectionError> {
-    let credential =
-        NwcCredential::parse_hex(client_secret_hex).map_err(NwcConnectionError::Credential)?;
-    if credential.client_pubkey() != state.settings.namespace.client_pubkey() {
-        return Err(NwcConnectionError::InvalidCredential);
-    }
-    let relay_settings = config::relay_settings(&state.settings, additional_root_pem)?;
+    let (credential, relay_settings) =
+        checked_access(&state.settings, client_secret_hex, additional_root_pem)?;
     Ok(PreparedNwcSyncAccess {
         state,
         credential,
         relay_settings,
     })
+}
+
+#[doc = r" Parses the client secret, checks it derives the configured client key, and builds the"]
+#[doc = r" relay settings with the optional additional root, without relay I/O."]
+pub(super) fn checked_access(
+    settings: &NwcConnectionConfiguration,
+    client_secret_hex: &str,
+    additional_root_pem: Option<&[u8]>,
+) -> Result<(NwcCredential, RelaySettings), NwcConnectionError> {
+    let credential =
+        NwcCredential::parse_hex(client_secret_hex).map_err(NwcConnectionError::Credential)?;
+    if credential.client_pubkey() != settings.namespace.client_pubkey() {
+        return Err(NwcConnectionError::InvalidCredential);
+    }
+    let relay_settings = config::relay_settings(settings, additional_root_pem)?;
+    Ok((credential, relay_settings))
 }

@@ -10,9 +10,8 @@ use crate::{
 use clams_engine::{
     CancellationToken, LocalEngine,
     connections::{
-        ConnectionMaterialLifecycle, ConnectionSyncError, ConnectionSyncInvocation,
-        ConnectionSyncRequest, ConnectionSyncRow, ConnectionSyncSelection, ConnectionSyncSummary,
-        SyncExecution, SyncRequestReason,
+        ConnectionSyncError, ConnectionSyncInvocation, ConnectionSyncRequest, ConnectionSyncRow,
+        ConnectionSyncSelection, ConnectionSyncSummary, SyncExecution, SyncRequestReason,
     },
 };
 use clams_ledger::ConnectionId;
@@ -24,6 +23,8 @@ pub(in crate::connection) struct FamilySyncResult<'a> {
     pub execution: SyncExecution<'a>,
     #[doc = r" The label of the onchain source the row's failure names, when it names one."]
     pub source_label: Option<String>,
+    #[doc = r" The configure flag that saves this connection's credentials, when it has any."]
+    pub configure_flag: Option<&'static str>,
 }
 
 #[doc = r" A family sync that ran and returned its row, or the failed output of an"]
@@ -65,15 +66,11 @@ pub(super) fn run_one<'a>(
         Ok(connection) => connection,
         Err(failed) => return Ok(Err(failed)),
     };
-    let kind = engine
-        .read()?
-        .connection_descriptor(connection)?
-        .ok_or(ConnectionSyncError::InvalidRequest(
-            SyncRequestReason::ConnectionNotFound,
-        ))?
-        .connection
-        .kind;
-    flags::check(args, kind)?;
+    let descriptor = engine.read()?.connection_descriptor(connection)?.ok_or(
+        ConnectionSyncError::InvalidRequest(SyncRequestReason::ConnectionNotFound),
+    )?;
+    flags::check(descriptor.connection.kind)?;
+    let configure_flag = super::configure_flag(&descriptor);
     let invocation = match invocation() {
         Ok(invocation) => invocation,
         Err(error) => {
@@ -89,13 +86,15 @@ pub(super) fn run_one<'a>(
             action: sync_action(args.full),
             invocation,
             material_base,
-            material_lifecycle: ConnectionMaterialLifecycle::Managed,
-            materials: flags::material(args, connection).into_iter().collect(),
         },
         &mut execution,
     ) {
         Ok(summary) => summary,
-        Err(error) => return render::family_engine_error(error, cancelled()),
+        Err(error) => {
+            let failure =
+                super::name_configure(Box::new(error), connection, configure_flag, Some(error));
+            return render::with_failure(render::engine_error(error, cancelled()), failure);
+        }
     };
     let row = one_row(summary)?;
     let source_label = super::source_label::of_error(&engine.read()?, row.error_code)?;
@@ -103,6 +102,7 @@ pub(super) fn run_one<'a>(
         row,
         execution,
         source_label,
+        configure_flag,
     }))
 }
 
@@ -158,8 +158,6 @@ pub(super) fn run_all(args: &SyncArgs, cancellation: &CancellationToken) -> CliR
             action: sync_action(args.full),
             invocation,
             material_base,
-            material_lifecycle: ConnectionMaterialLifecycle::Managed,
-            materials: Vec::new(),
         },
         &mut execution,
     ) {

@@ -3,8 +3,8 @@
 use super::super::{
     material::{CapturedRuntimeMaterials, RuntimeMaterialRole},
     model::{
-        ConnectionSyncAction, ConnectionSyncError, ConnectionSyncMaterialReference,
-        ConnectionSyncRequest, SyncCredentialAuthorityError, SyncEvidenceReason,
+        ConnectionSyncAction, ConnectionSyncError, ConnectionSyncRequest,
+        SyncCredentialAuthorityError, SyncEvidenceReason,
     },
 };
 use super::PreparedLightning;
@@ -30,20 +30,10 @@ pub(super) fn prepare(
         .map_err(|error| map_error(&error))?
         .ok_or(ConnectionSyncError::StaleSource)?;
     let settings = lnd_settings(descriptor)?;
-    let reference = super::prepare::material_reference(request, connection_id);
-    let incompatible_material = match settings.transport {
-        LndTransport::Lnc => reference.is_some_and(|reference| reference.macaroon_file.is_some()),
-        LndTransport::Rest | LndTransport::Grpc => {
-            reference.is_some_and(|reference| reference.lnc_pairing_file.is_some())
-        }
-    };
-    if incompatible_material {
-        return Err(ConnectionSyncError::InvalidMaterial);
-    }
     let mut session = match settings.transport {
-        LndTransport::Lnc => prepare_lnc_session(&read, connection_id, reference, materials)?,
+        LndTransport::Lnc => prepare_lnc_session(&read, connection_id, materials)?,
         LndTransport::Rest | LndTransport::Grpc => {
-            prepare_direct_session(&read, connection_id, reference, materials)?
+            prepare_direct_session(&read, connection_id, materials)?
         }
     };
     if request.action == ConnectionSyncAction::Full {
@@ -82,24 +72,17 @@ fn lnd_settings(
 fn prepare_lnc_session(
     read: &EngineRead<'_>,
     connection_id: ConnectionId,
-    reference: Option<&ConnectionSyncMaterialReference>,
     materials: &mut CapturedRuntimeMaterials,
 ) -> Result<LndSyncSession, ConnectionSyncError> {
-    let pairing_bytes = super::prepare::required_material(
+    let pairing = super::prepare::decoded_material(
         materials,
         connection_id,
         RuntimeMaterialRole::LncPairing,
-        reference.is_some_and(|reference| reference.lnc_pairing_file.is_some()),
+        runtime_material::decode_lnc_pairing_file,
     )?;
-    let pairing = runtime_material::decode_lnc_pairing_file(pairing_bytes)
-        .or(Err(ConnectionSyncError::InvalidMaterial))?;
-    let ca_pem = super::prepare::optional_material(
-        materials,
-        connection_id,
-        RuntimeMaterialRole::LncCa,
-        reference.is_some_and(|reference| reference.ca_file.is_some()),
-    )?
-    .map(<[u8]>::to_vec);
+    let ca_pem = materials
+        .bytes(connection_id, RuntimeMaterialRole::LncCa)
+        .map(<[u8]>::to_vec);
     let prepared = crate::connections::lnd::prepare_lnd_lnc_sync_session_from_read(
         read,
         connection_id,
@@ -113,22 +96,16 @@ fn prepare_lnc_session(
 fn prepare_direct_session(
     read: &EngineRead<'_>,
     connection_id: ConnectionId,
-    reference: Option<&ConnectionSyncMaterialReference>,
     materials: &mut CapturedRuntimeMaterials,
 ) -> Result<LndSyncSession, ConnectionSyncError> {
     let macaroon = super::prepare::required_material(
         materials,
         connection_id,
         RuntimeMaterialRole::LndMacaroon,
-        reference.is_some_and(|reference| reference.macaroon_file.is_some()),
     )?;
-    let ca_pem = super::prepare::optional_material(
-        materials,
-        connection_id,
-        RuntimeMaterialRole::LndCa,
-        reference.is_some_and(|reference| reference.ca_file.is_some()),
-    )?
-    .map(<[u8]>::to_vec);
+    let ca_pem = materials
+        .bytes(connection_id, RuntimeMaterialRole::LndCa)
+        .map(<[u8]>::to_vec);
     let prepared = crate::connections::lnd::prepare_lnd_sync_session_from_read(
         read,
         connection_id,

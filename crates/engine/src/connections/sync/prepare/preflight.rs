@@ -1,10 +1,10 @@
 #![doc = "Preflight plan of a sync invocation and its selected sources."]
 
 use super::selection;
-use crate::{Engine, EngineRead, connections::ConnectionSyncMaterialReference};
+use crate::{Engine, EngineRead};
 use clams_ledger::ConnectionId;
 use clams_storage_sqlite::api::ConnectionKind;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::super::{
     material::{MaterialOccurrence, RuntimeMaterialRole},
@@ -34,18 +34,11 @@ pub(super) fn plan(
     request: &ConnectionSyncRequest,
     descriptors: Vec<crate::connections::ConnectionDescriptor>,
 ) -> Result<Plan, ConnectionSyncError> {
-    let references = validate_material_references(request, &descriptors)?;
+    validate_request(request)?;
     let mut materials = MaterialOccurrences::default();
     let mut selected = Vec::with_capacity(descriptors.len());
     for descriptor in descriptors {
-        let reference = references.get(&descriptor.connection.id).copied();
-        selected.push(preflight_source(
-            engine,
-            read,
-            descriptor,
-            reference,
-            &mut materials,
-        )?);
+        selected.push(preflight_source(engine, read, descriptor, &mut materials)?);
     }
     Ok(Plan {
         selected,
@@ -53,13 +46,7 @@ pub(super) fn plan(
     })
 }
 
-fn validate_material_references<'a>(
-    request: &'a ConnectionSyncRequest,
-    descriptors: &[crate::connections::ConnectionDescriptor],
-) -> Result<BTreeMap<ConnectionId, &'a ConnectionSyncMaterialReference>, ConnectionSyncError> {
-    if request.materials.len() > descriptors.len() {
-        return Err(ConnectionSyncError::InvalidMaterial);
-    }
+fn validate_request(request: &ConnectionSyncRequest) -> Result<(), ConnectionSyncError> {
     if u64::try_from(request.invocation.observed_at.seconds()).is_err() {
         return Err(ConnectionSyncError::InvalidRequest(
             crate::connections::SyncRequestReason::InvocationTime,
@@ -68,45 +55,19 @@ fn validate_material_references<'a>(
     if !request.material_base.is_absolute() {
         return Err(ConnectionSyncError::InvalidMaterial);
     }
-    let mut references = BTreeMap::new();
-    for reference in &request.materials {
-        if references
-            .insert(reference.connection_id, reference)
-            .is_some()
-        {
-            return Err(ConnectionSyncError::InvalidMaterial);
-        }
-    }
-    let selected_ids = descriptors
-        .iter()
-        .map(|descriptor| descriptor.connection.id)
-        .collect::<BTreeSet<_>>();
-    if references
-        .keys()
-        .any(|connection_id| !selected_ids.contains(connection_id))
-    {
-        return Err(ConnectionSyncError::InvalidMaterial);
-    }
-    Ok(references)
+    Ok(())
 }
 
 fn preflight_source(
     engine: &Engine,
     read: &EngineRead<'_>,
     descriptor: crate::connections::ConnectionDescriptor,
-    reference: Option<&ConnectionSyncMaterialReference>,
     materials: &mut MaterialOccurrences,
 ) -> Result<SelectedSource, ConnectionSyncError> {
     let configured = descriptor
         .configuration
         .as_ref()
         .and_then(|record| record.configuration.settings.as_ref());
-    for occurrence in selection::validate_material_reference(&descriptor, reference)? {
-        materials
-            .roles
-            .insert((occurrence.connection_id, occurrence.role));
-        materials.values.push(occurrence);
-    }
     let archive = if configured.is_some() {
         preflight_family(read, &descriptor)?
     } else {

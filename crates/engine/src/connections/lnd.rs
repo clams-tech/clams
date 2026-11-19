@@ -22,6 +22,8 @@ pub use types::{
     LndSyncStatus,
 };
 
+use crate::connections::ConnectionStorageFailure;
+use crate::connections::configuring::{ConfigurePlan, Configuring};
 use crate::connections::node_connection::configure::NativeConfigure;
 use crate::{Engine, EngineRead};
 use clams_ledger::ConnectionId;
@@ -57,6 +59,32 @@ pub(crate) fn is_wallet_source(source: &str) -> bool {
     source.starts_with(WALLET_SOURCE_PREFIX)
 }
 
+#[doc = r" Checks a macaroon's read-only profile authority and an optional CA against `settings`"]
+#[doc = r" locally, without contacting the node."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Rejects a macaroon outside the configured profile, an LNC transport, or an invalid CA."]
+pub(crate) fn check_macaroon(
+    settings: &clams_storage_sqlite::api::catalogue::LndConnectionConfiguration,
+    macaroon: &[u8],
+    ca_pem: Option<&[u8]>,
+) -> Result<(), LndConnectionError> {
+    config::client(settings, macaroon, ca_pem).map(drop)
+}
+
+#[doc = r" Checks an LNC pairing and optional CA against `settings` locally: the pairing's"]
+#[doc = r" `server_host` must match the configured mailbox. The handshake happens at sync."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Rejects another transport, a pairing for another mailbox, or an invalid CA."]
+pub(crate) fn check_lnc_pairing(
+    settings: &clams_storage_sqlite::api::catalogue::LndConnectionConfiguration,
+    pairing: clams_lnd::grpc::LncPairingCredentials,
+    ca_pem: Option<&[u8]>,
+) -> Result<(), LndConnectionError> {
+    config::lnc_client(settings, pairing, ca_pem).map(drop)
+}
+
 impl Engine {
     #[doc = r" Saves validated, credential-free settings for a registered LND connection."]
     #[doc = r""]
@@ -74,13 +102,26 @@ impl Engine {
         &mut self,
         request: &ConfigureLndConnectionRequest,
     ) -> Result<Revision, LndConnectionError> {
-        self.configure_native(&NativeConfigure {
+        let target = Configuring::Saved(request.connection_id);
+        let plan = self.plan_lnd(target, &request.configuration)?;
+        self.store_configuration(target, &plan)
+            .map_err(|error| LndConnectionError::Storage(ConnectionStorageFailure::Failed(error)))
+    }
+
+    #[doc = r" Validates lnd settings for `target` without writing them."]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns the rejections of the matching configure call, before any storage write."]
+    pub(crate) fn plan_lnd(
+        &self,
+        target: Configuring<'_>,
+        configuration: &clams_storage_sqlite::api::catalogue::LndConnectionConfiguration,
+    ) -> Result<ConfigurePlan, LndConnectionError> {
+        self.plan_native(&NativeConfigure {
             native: &config::NATIVE,
             wrap: ConnectionSettings::Lnd,
-            storage_failure: LndConnectionError::Storage,
-            connection_id: request.connection_id,
-            configuration: &request.configuration,
-            bitcoin_source: request.configuration.onchain_source_id,
+            target,
+            configuration,
+            bitcoin_source: configuration.onchain_source_id,
             invalid_configuration: |rejection| {
                 crate::cause::because(LndConnectionError::InvalidConfiguration)(rejection)
             },

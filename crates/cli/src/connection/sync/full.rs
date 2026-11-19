@@ -31,7 +31,7 @@ pub(super) fn preflight(args: &SyncArgs) -> CliResult<Option<Output>> {
                 .read()?
                 .connection_descriptor(id)?
                 .ok_or_else(|| format!("connection {id} does not exist"))?;
-            flags::check(args, descriptor.connection.kind)?;
+            flags::check(descriptor.connection.kind)?;
             ConnectionSyncSelection::One(id)
         }
         None => ConnectionSyncSelection::AllActive,

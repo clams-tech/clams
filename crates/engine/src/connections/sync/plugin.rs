@@ -8,8 +8,8 @@ use clams_plugin_host::PluginError;
 
 use super::lightning::base_outcome;
 use super::model::{
-    ConnectionMaterialLifecycle, ConnectionSyncAction, ConnectionSyncError,
-    ConnectionSyncFamilyDetail, ConnectionSyncRequest, ConnectionSyncStatus, PluginSyncFailure,
+    ConnectionSyncAction, ConnectionSyncError, ConnectionSyncFamilyDetail, ConnectionSyncRequest,
+    ConnectionSyncStatus, PluginSyncFailure,
 };
 use super::prepare::SourceDrive;
 use super::run::FamilyDriveOutcome;
@@ -33,9 +33,6 @@ pub(super) fn prepare(
     request: &ConnectionSyncRequest,
 ) -> Result<PreparedPlugin, ConnectionSyncError> {
     let connection_id = descriptor.connection.id;
-    if request.material_lifecycle == ConnectionMaterialLifecycle::RuntimeOnly {
-        return Err(ConnectionSyncError::RuntimeAccessRequired);
-    }
     let read = engine.read().or(Err(ConnectionSyncError::Storage))?;
     let plugin = read
         .view()

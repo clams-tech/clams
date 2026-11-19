@@ -4,39 +4,28 @@ mod config;
 
 use clams_engine::{
     LocalEngine,
-    connections::{ConfigurePhoenixdConnectionRequest, PhoenixdSyncStatus},
+    connections::{ConnectionSetup, PhoenixdSyncStatus},
 };
 use clams_ledger::ConnectionId;
 use serde_json::{Value, json};
 
-use super::configure::{Configured, configure_family};
-use crate::storage::{CliResult, Output};
+use super::configure::Configured;
+use crate::storage::CliResult;
 
-pub(super) fn configure(
-    engine: &mut LocalEngine,
-    connection: ConnectionId,
-    config: &std::path::Path,
-) -> CliResult<Output> {
-    configure_family(
-        engine,
-        connection,
-        config::read(config)?,
-        |engine, connection, configuration| {
-            engine.configure_phoenixd_connection(&ConfigurePhoenixdConnectionRequest {
-                connection_id: connection,
-                configuration,
-            })
-        },
-        read_status,
-        |status, connection| Configured {
-            message: format!(
-                "Configured Phoenixd connection {} at revision {}; native payments sync from per-direction cursors and publish whole-satoshi journals",
-                connection, status.configuration_revision.0,
-            ),
-            status: status_json(status),
-            extras: Vec::new(),
-        },
-    )
+pub(super) fn setup(config: &std::path::Path) -> CliResult<ConnectionSetup> {
+    Ok(ConnectionSetup::Phoenixd(config::read(config)?))
+}
+
+pub(super) fn configured(engine: &LocalEngine, connection: ConnectionId) -> CliResult<Configured> {
+    let status = read_status(engine, connection)?;
+    Ok(Configured {
+        message: format!(
+            "Configured Phoenixd connection {} at revision {}; native payments sync from per-direction cursors and publish whole-satoshi journals",
+            connection, status.configuration_revision.0,
+        ),
+        status: status_json(&status),
+        extras: Vec::new(),
+    })
 }
 
 fn read_status(engine: &LocalEngine, connection: ConnectionId) -> CliResult<PhoenixdSyncStatus> {

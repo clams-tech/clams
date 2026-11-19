@@ -67,7 +67,7 @@ pub(super) fn prepare(
     for source in plan.selected {
         sources.push(prepare_source(engine, request, source, &mut captured)?);
     }
-    let materials = managed::records(&read, request, &sources, &captured)?;
+    let materials = managed::records(&read, &sources, &captured)?;
     Ok(Prepared { sources, materials })
 }
 
@@ -193,7 +193,6 @@ impl Engine {
             let id = descriptor.connection.id;
             let request = ConnectionSyncRequest {
                 tor_proxy: None,
-                material_lifecycle: super::model::ConnectionMaterialLifecycle::Managed,
                 selection: ConnectionSyncSelection::One(id),
                 action: ConnectionSyncAction::Resume,
                 invocation: super::model::ConnectionSyncInvocation {
@@ -201,12 +200,11 @@ impl Engine {
                         .map_err(crate::EngineError::adapter)?,
                 },
                 material_base: self.root_path().to_path_buf(),
-                materials: Vec::new(),
             };
             let recovery = if descriptor.connection.kind == ConnectionKind::LiquidDescriptor {
                 "run connection configure with the confidential viewing descriptors"
             } else {
-                "supply its credential files to connection sync"
+                "save its credential files with connection configure"
             };
             let prepared = prepare(self, &request).map_err(|error| {
                 clams_storage_sqlite::api::StorageError::InvalidInput(format!(

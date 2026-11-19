@@ -28,22 +28,14 @@ pub(super) fn prepare(
         .nwc_sync_status(connection_id)
         .map_err(|error| map_error(&error))?
         .ok_or(ConnectionSyncError::StaleSource)?;
-    let reference = super::prepare::material_reference(request, connection_id);
-    let secret_bytes = super::prepare::required_material(
+    let secret = super::prepare::decoded_material(
         materials,
         connection_id,
         RuntimeMaterialRole::NwcClientSecret,
-        false,
-    )?;
-    let secret = runtime_material::decode_nwc_client_secret(secret_bytes)
-        .or(Err(ConnectionSyncError::InvalidMaterial))?
-        .into_string();
-    let additional_root = super::prepare::optional_material(
-        materials,
-        connection_id,
-        RuntimeMaterialRole::NwcAdditionalRoot,
-        reference.is_some_and(|reference| reference.ca_file.is_some()),
-    )?;
+        runtime_material::decode_nwc_client_secret,
+    )?
+    .into_string();
+    let additional_root = materials.bytes(connection_id, RuntimeMaterialRole::NwcAdditionalRoot);
     let prepared = read
         .prepare_nwc_sync_access(connection_id, &secret, additional_root)
         .map_err(|error| map_error(&error))?;

@@ -28,23 +28,14 @@ pub(super) fn prepare(
         .core_ln_sync_status(connection_id)
         .map_err(|error| map_error(&error))?
         .ok_or(ConnectionSyncError::StaleSource)?;
-    let rune_bytes = super::prepare::required_material(
+    let rune = super::prepare::decoded_material(
         materials,
         connection_id,
         RuntimeMaterialRole::CoreLnRune,
-        super::prepare::material_reference(request, connection_id)
-            .is_some_and(|reference| reference.rune_file.is_some()),
-    )?;
-    let rune = runtime_material::decode_core_ln_rune(rune_bytes)
-        .or(Err(ConnectionSyncError::InvalidMaterial))?
-        .into_string();
-    let reference = super::prepare::material_reference(request, connection_id);
-    let ca_pem = super::prepare::optional_material(
-        materials,
-        connection_id,
-        RuntimeMaterialRole::CoreLnCa,
-        reference.is_some_and(|reference| reference.ca_file.is_some()),
-    )?;
+        runtime_material::decode_core_ln_rune,
+    )?
+    .into_string();
+    let ca_pem = materials.bytes(connection_id, RuntimeMaterialRole::CoreLnCa);
     let prepared = crate::connections::core_ln::prepare_core_ln_sync_session_from_read(
         &read,
         connection_id,

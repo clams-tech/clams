@@ -47,6 +47,7 @@ impl std::fmt::Debug for ConnectionMaterial {
     }
 }
 
+mod configure;
 mod read;
 mod write;
 pub(crate) use write::{clear_connection_rpc, configuration_changed, source_changed};

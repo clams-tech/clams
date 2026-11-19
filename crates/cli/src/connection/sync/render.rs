@@ -209,7 +209,7 @@ fn started_failure(error: Option<ConnectionSyncError>) -> Option<ConnectionSyncE
 pub(super) fn engine_error(error: ConnectionSyncError, cancelled: bool) -> CliResult<Output> {
     let value = failed_value(error);
     let message = if error == ConnectionSyncError::RuntimeAccessRequired {
-        "No saved sync credentials are available. Supply the connection's credential files on its first sync, or configure an NWC connection again with --pairing-file; see `clams-cli connection sync --help`.".to_owned()
+        "No saved sync credentials are available. Save the connection's credential files with connection configure; see `clams-cli connection configure --help`.".to_owned()
     } else {
         error.credential_authority().map_or_else(
             || "Connection sync failed; inspect error_code in the JSON result".to_owned(),

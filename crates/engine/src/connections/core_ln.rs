@@ -16,6 +16,8 @@ pub use types::{
     CoreLnSyncStatus,
 };
 
+use crate::connections::ConnectionStorageFailure;
+use crate::connections::configuring::{ConfigurePlan, Configuring};
 use crate::connections::node_connection::configure::NativeConfigure;
 use crate::{Engine, EngineRead};
 use clams_ledger::ConnectionId;
@@ -48,6 +50,19 @@ pub use clams_cln::MAX_CLN_TLS_PEM_BYTES as MAX_CORE_LN_CA_BYTES;
 #[doc = r" Maximum encoded runtime rune, excluding a caller-stripped line ending."]
 pub const MAX_CORE_LN_RUNE_BYTES: usize = clams_cln::MAX_CLN_RUNE_BASE64_BYTES;
 
+#[doc = r" Checks a rune's read-only profile authority and an optional CA against `settings` locally,"]
+#[doc = r" without contacting the node."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Rejects a rune outside the configured profile, or a CA the transport does not accept."]
+pub(crate) fn check_credentials(
+    settings: &clams_storage_sqlite::api::catalogue::CoreLnConnectionConfiguration,
+    rune: &str,
+    ca_pem: Option<&[u8]>,
+) -> Result<(), CoreLnConnectionError> {
+    access::CoreLnClientAccess::prepare(settings, rune, ca_pem).map(drop)
+}
+
 impl Engine {
     #[doc = r" Saves validated, credential-free settings for a registered Core Lightning connection."]
     #[doc = r""]
@@ -62,13 +77,27 @@ impl Engine {
         &mut self,
         request: &ConfigureCoreLnConnectionRequest,
     ) -> Result<Revision, CoreLnConnectionError> {
-        self.configure_native(&NativeConfigure {
+        let target = Configuring::Saved(request.connection_id);
+        let plan = self.plan_core_ln(target, &request.configuration)?;
+        self.store_configuration(target, &plan).map_err(|error| {
+            CoreLnConnectionError::Storage(ConnectionStorageFailure::Failed(error))
+        })
+    }
+
+    #[doc = r" Validates core-ln settings for `target` without writing them."]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns the rejections of the matching configure call, before any storage write."]
+    pub(crate) fn plan_core_ln(
+        &self,
+        target: Configuring<'_>,
+        configuration: &clams_storage_sqlite::api::catalogue::CoreLnConnectionConfiguration,
+    ) -> Result<ConfigurePlan, CoreLnConnectionError> {
+        self.plan_native(&NativeConfigure {
             native: &config::NATIVE,
             wrap: ConnectionSettings::CoreLn,
-            storage_failure: CoreLnConnectionError::Storage,
-            connection_id: request.connection_id,
-            configuration: &request.configuration,
-            bitcoin_source: request.configuration.onchain_source_id,
+            target,
+            configuration,
+            bitcoin_source: configuration.onchain_source_id,
             invalid_configuration: |rejection| {
                 crate::cause::because(CoreLnConnectionError::InvalidConfiguration)(rejection)
             },

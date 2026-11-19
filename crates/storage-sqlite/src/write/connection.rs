@@ -39,58 +39,72 @@ impl SqliteStorage {
         prepared: &PreparedConnection,
         plugin: Option<&PluginId>,
     ) -> Result<Revision, StorageError> {
-        prepared.validate()?;
-        match (prepared.connection.kind == ConnectionKind::Plugin, plugin) {
-            (true, None) => {
-                return Err(StorageError::InvalidInput(
-                    "a plugin connection must name its plugin; add it with connection add --kind plugin --plugin ID"
-                        .to_owned(),
-                ));
-            }
-            (false, Some(_)) => {
-                return Err(StorageError::InvalidInput(
-                    "only a plugin connection names a plugin".to_owned(),
-                ));
-            }
-            (true, Some(_)) | (false, None) => {}
-        }
         let transaction = begin_write(&mut self.connection, "creating connection")?;
-        let exists =
-            crate::catalogue::retained_connection_exists(&transaction, prepared.connection.id)
-                .map_err(|error| map_sql_error("checking connection identity", error))?;
-        if exists {
-            return Err(StorageError::InvalidInput(format!(
-                "connection {} already exists or was deleted; register a fresh connection identity",
-                prepared.connection.id
-            )));
-        }
-        transaction
-            .execute(
-                "INSERT INTO connections(id, kind, config_reference, generation, state, plugin_id) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    connection_blob(prepared.connection.id),
-                    prepared.connection.kind.as_str(),
-                    prepared.connection.config_reference,
-                    to_sql_u64(prepared.connection.generation.0, "connection generation")?,
-                    connection_state_code(prepared.connection.state),
-                    plugin.map(PluginId::as_str)
-                ],
-            )
-            .map_err(|error| map_sql_error("inserting connection", error))?;
-        if let Some(configuration) = &prepared.configuration {
-            crate::catalogue::claim_node_sources(&transaction, configuration)?;
-            crate::catalogue::write_configuration(
-                &transaction,
-                &ConnectionConfigurationRecord {
-                    configuration: configuration.clone(),
-                    revision: Revision(1),
-                },
-            )?;
-        }
+        insert(&transaction, prepared, plugin)?;
         let revision = bump_revision(&transaction)?;
         transaction
             .commit()
             .map_err(|error| map_sql_error("committing connection creation", error))?;
         Ok(revision)
     }
+}
+
+#[doc = r" Validates `prepared` and inserts it with its initial configuration inside `transaction`,"]
+#[doc = r" without advancing the root revision."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Returns validation or conflict errors for an invalid or reused identity, or a plugin kind"]
+#[doc = r" without its plugin, and adapter errors if persistence fails."]
+pub(crate) fn insert(
+    transaction: &rusqlite::Transaction<'_>,
+    prepared: &PreparedConnection,
+    plugin: Option<&PluginId>,
+) -> Result<(), StorageError> {
+    prepared.validate()?;
+    match (prepared.connection.kind == ConnectionKind::Plugin, plugin) {
+        (true, None) => {
+            return Err(StorageError::InvalidInput(
+                "a plugin connection must name its plugin; add it with connection add --kind plugin --plugin ID"
+                    .to_owned(),
+            ));
+        }
+        (false, Some(_)) => {
+            return Err(StorageError::InvalidInput(
+                "only a plugin connection names a plugin".to_owned(),
+            ));
+        }
+        (true, Some(_)) | (false, None) => {}
+    }
+    let exists = crate::catalogue::retained_connection_exists(transaction, prepared.connection.id)
+        .map_err(|error| map_sql_error("checking connection identity", error))?;
+    if exists {
+        return Err(StorageError::InvalidInput(format!(
+            "connection {} already exists or was deleted; register a fresh connection identity",
+            prepared.connection.id
+        )));
+    }
+    transaction
+        .execute(
+            "INSERT INTO connections(id, kind, config_reference, generation, state, plugin_id) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                connection_blob(prepared.connection.id),
+                prepared.connection.kind.as_str(),
+                prepared.connection.config_reference,
+                to_sql_u64(prepared.connection.generation.0, "connection generation")?,
+                connection_state_code(prepared.connection.state),
+                plugin.map(PluginId::as_str)
+            ],
+        )
+        .map_err(|error| map_sql_error("inserting connection", error))?;
+    if let Some(configuration) = &prepared.configuration {
+        crate::catalogue::claim_node_sources(transaction, configuration)?;
+        crate::catalogue::write_configuration(
+            transaction,
+            &ConnectionConfigurationRecord {
+                configuration: configuration.clone(),
+                revision: Revision(1),
+            },
+        )?;
+    }
+    Ok(())
 }

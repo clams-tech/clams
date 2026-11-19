@@ -1,18 +1,21 @@
-#![doc = r" Shared configure flow for connection families."]
+#![doc = r" Shared configure flow for connection families: settings, credentials and output."]
 
-use std::{error::Error, path::Path};
+use std::path::Path;
 
-use clams_engine::{LocalEngine, connections::ConnectionDescriptor};
+use clams_engine::{
+    LocalEngine,
+    connections::{ConnectionDescriptor, ConnectionSetup},
+};
 use clams_ledger::ConnectionId;
 use clams_ledger::Revision;
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    address, core_ln, liquid_descriptor, lnd, nwc, phoenixd, selector::resolve_connection, wallet,
+    address, core_ln, credential_files, liquid_descriptor, lnd, nwc, phoenixd,
+    selector::resolve_connection, wallet,
 };
 use crate::{
-    args::connection::configure::ConfigureArgs,
+    args::connection::{configure::ConfigureArgs, credentials::CredentialArgs},
     storage::{CliResult, Output, record_output},
 };
 use clams_storage_sqlite::api::ConnectionKind;
@@ -24,31 +27,18 @@ pub(super) struct Configured {
     pub extras: Vec<(&'static str, Value)>,
 }
 
-#[doc = r" Apply one family's configuration to the accounting root and render the result."]
-#[doc = r""]
-#[doc = r" `apply` submits the configuration and returns the new root revision; `read_status`"]
-#[doc = r" reads the connection afterwards; `describe` renders that status."]
+#[doc = r" Renders the configured connection's status under `schema`."]
 #[doc = r""]
 #[doc = r" # Errors"]
-#[doc = r" Returns an error when the engine rejects the configuration, the status cannot be"]
-#[doc = r" read, or the output cannot be rendered."]
-pub(super) fn configure_family<C, R, S, E>(
-    engine: &mut LocalEngine,
+#[doc = r" Returns an error when the output cannot be rendered."]
+pub(super) fn render(
+    schema: &str,
     connection: ConnectionId,
-    configuration: C,
-    apply: impl FnOnce(&mut LocalEngine, ConnectionId, C) -> Result<R, E>,
-    read_status: impl FnOnce(&LocalEngine, ConnectionId) -> CliResult<S>,
-    describe: impl FnOnce(&S, ConnectionId) -> Configured,
-) -> CliResult<Output>
-where
-    R: Serialize,
-    E: Into<Box<dyn Error>>,
-{
-    let root_revision = apply(engine, connection, configuration).map_err(Into::into)?;
-    let status = read_status(engine, connection)?;
-    let configured = describe(&status, connection);
+    root_revision: Revision,
+    configured: Configured,
+) -> CliResult<Output> {
     let mut value = json!({
-        "schema": "clams.connection-configure.v1",
+        "schema": schema,
         "connection_id": connection.to_string(),
         "root_revision": serde_json::to_value(root_revision)?,
         "status": configured.status,
@@ -92,7 +82,7 @@ pub(super) struct ConfiguredStatus {
 pub(super) fn read_configured_status(
     engine: &LocalEngine,
     connection: ConnectionId,
-    kind: clams_storage_sqlite::api::ConnectionKind,
+    kind: ConnectionKind,
 ) -> CliResult<ConfiguredStatus> {
     let descriptor = require_connection(engine, connection)?;
     if descriptor.connection.kind != kind {
@@ -120,60 +110,154 @@ pub(super) fn configured_status_json(status: &ConfiguredStatus) -> Value {
     })
 }
 
-#[doc = r" The file the stored kind is configured from: the NWC pairing string, else the settings JSON."]
-fn input_file(args: &ConfigureArgs, kind: ConnectionKind) -> CliResult<&Path> {
-    if kind == ConnectionKind::Nwc {
-        return Ok(args.pairing_file.as_deref().ok_or(
-            "nwc connections are configured from the wallet's pairing string; use --pairing-file FILE instead of --config",
-        )?);
+#[doc = r" Rejects settings or credential flags for a kind that has none, before anything is read."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Returns the import-only or plugin rejection, or a credential flag the kind does not accept."]
+pub(super) fn check_flags(
+    kind: ConnectionKind,
+    pairing_file: bool,
+    credentials: &CredentialArgs,
+    connection: Option<ConnectionId>,
+) -> CliResult<()> {
+    match kind {
+        ConnectionKind::Phoenix | ConnectionKind::Custom | ConnectionKind::River => {
+            return Err(format!(
+                "{0} connections are import-only and have no settings; use connection import {0}",
+                kind.as_str()
+            )
+            .into());
+        }
+        ConnectionKind::Plugin => {
+            let authorize = connection.map_or_else(
+                || "clams-cli connection authorize".to_owned(),
+                |id| format!("clams-cli connection authorize --connection {id}"),
+            );
+            return Err(format!(
+                "plugin connections have no settings to configure; authorize them with `{authorize}`"
+            )
+            .into());
+        }
+        ConnectionKind::CoreLn
+        | ConnectionKind::Lnd
+        | ConnectionKind::Nwc
+        | ConnectionKind::Phoenixd
+        | ConnectionKind::Address
+        | ConnectionKind::XPub
+        | ConnectionKind::Descriptor
+        | ConnectionKind::LiquidDescriptor => {}
     }
-    if args.pairing_file.is_some() {
+    if pairing_file && kind != ConnectionKind::Nwc {
         return Err(super::not_accepted(
             "--pairing-file",
             &[ConnectionKind::Nwc],
             kind,
         ));
     }
-    Ok(args
-        .config
-        .as_deref()
-        .ok_or("connection configure requires --config FILE")?)
+    credential_files::check(credentials, kind)
 }
 
-#[doc = r" Saves the settings of the connection `args` names, read for its stored kind."]
+#[doc = r" The settings file of the stored kind: the NWC pairing string, else the settings JSON."]
 #[doc = r""]
 #[doc = r" # Errors"]
-#[doc = r" Returns an error for an unknown connection, an import-only kind, a flag the stored"]
-#[doc = r" kind does not accept, or rejected settings; nothing is written on error."]
+#[doc = r" Rejects --config for nwc, which is configured from its pairing string."]
+pub(super) fn input_file<'a>(
+    kind: ConnectionKind,
+    config: Option<&'a Path>,
+    pairing_file: Option<&'a Path>,
+) -> CliResult<Option<&'a Path>> {
+    if kind == ConnectionKind::Nwc && config.is_some() {
+        return Err("nwc connections are configured from the wallet's pairing string; use --pairing-file FILE instead of --config".into());
+    }
+    Ok(config.or(pairing_file))
+}
+
+#[doc = r" Reads the settings of a `kind` connection from `input`."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Returns the family's read or validation error."]
+pub(super) fn setup(
+    engine: &LocalEngine,
+    kind: ConnectionKind,
+    input: &Path,
+) -> CliResult<ConnectionSetup> {
+    match kind {
+        ConnectionKind::CoreLn => core_ln::setup(input),
+        ConnectionKind::Lnd => lnd::setup(input),
+        ConnectionKind::Nwc => nwc::setup(input),
+        ConnectionKind::Phoenixd => phoenixd::setup(input),
+        ConnectionKind::Address => address::setup(engine, input),
+        ConnectionKind::LiquidDescriptor => liquid_descriptor::setup(engine, input),
+        ConnectionKind::XPub => wallet::setup(wallet::WalletKind::Xpub, engine, input),
+        ConnectionKind::Descriptor => wallet::setup(wallet::WalletKind::Descriptor, engine, input),
+        ConnectionKind::Phoenix
+        | ConnectionKind::Custom
+        | ConnectionKind::River
+        | ConnectionKind::Plugin => {
+            Err(format!("{} connections have no settings", kind.as_str()).into())
+        }
+    }
+}
+
+#[doc = r" Describes the configured `kind` connection."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Returns an error when its status cannot be read."]
+pub(super) fn configured(
+    engine: &LocalEngine,
+    kind: ConnectionKind,
+    connection: ConnectionId,
+) -> CliResult<Configured> {
+    match kind {
+        ConnectionKind::CoreLn => core_ln::configured(engine, connection),
+        ConnectionKind::Lnd => lnd::configured(engine, connection),
+        ConnectionKind::Nwc => nwc::configured(engine, connection),
+        ConnectionKind::Phoenixd => phoenixd::configured(engine, connection),
+        ConnectionKind::Address => address::configured(engine, connection),
+        ConnectionKind::LiquidDescriptor => liquid_descriptor::configured(engine, connection),
+        ConnectionKind::XPub => wallet::configured(wallet::WalletKind::Xpub, engine, connection),
+        ConnectionKind::Descriptor => {
+            wallet::configured(wallet::WalletKind::Descriptor, engine, connection)
+        }
+        ConnectionKind::Phoenix
+        | ConnectionKind::Custom
+        | ConnectionKind::River
+        | ConnectionKind::Plugin => {
+            Err(format!("{} connections have no settings", kind.as_str()).into())
+        }
+    }
+}
+
+#[doc = r" Saves the settings, the credentials, or both of the connection `args` names."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Returns an error for an unknown connection, an import-only or plugin kind, a flag the stored"]
+#[doc = r" kind does not accept, or rejected settings or credentials; nothing is written on error."]
 pub(super) fn run(args: &ConfigureArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
     let connection = resolve_connection(&engine, &args.connection)?;
     let kind = require_connection(&engine, connection)?.connection.kind;
-    let engine = &mut engine;
-    let config = || input_file(args, kind);
-    match kind {
-        ConnectionKind::CoreLn => core_ln::configure(engine, connection, config()?),
-        ConnectionKind::Lnd => lnd::configure(engine, connection, config()?),
-        ConnectionKind::Nwc => nwc::configure(engine, connection, config()?),
-        ConnectionKind::Phoenixd => phoenixd::configure(engine, connection, config()?),
-        ConnectionKind::Address => address::configure(engine, connection, config()?),
-        ConnectionKind::LiquidDescriptor => {
-            liquid_descriptor::configure(engine, connection, config()?)
-        }
-        ConnectionKind::XPub => {
-            wallet::configure(wallet::WalletKind::Xpub, engine, connection, config()?)
-        }
-        ConnectionKind::Descriptor => {
-            wallet::configure(wallet::WalletKind::Descriptor, engine, connection, config()?)
-        }
-        ConnectionKind::Phoenix | ConnectionKind::Custom | ConnectionKind::River => Err(format!(
-            "{0} connections are import-only and have no settings; use connection import {0}",
+    check_flags(
+        kind,
+        args.pairing_file.is_some(),
+        &args.credentials,
+        Some(connection),
+    )?;
+    let input = input_file(kind, args.config.as_deref(), args.pairing_file.as_deref())?;
+    let settings = input.map(|input| setup(&engine, kind, input)).transpose()?;
+    let credentials = credential_files::read(&args.credentials, kind)?;
+    let root_revision = engine.configure_connection(connection, settings.as_ref(), &credentials)?;
+    let mut described = configured(&engine, kind, connection)?;
+    if settings.is_none() {
+        described.message = format!(
+            "Saved new credentials for {} connection {connection}; its settings are unchanged",
             kind.as_str()
-        )
-        .into()),
-        ConnectionKind::Plugin => Err(format!(
-            "plugin connections have no settings to configure; authorize them with `clams-cli connection authorize --connection {connection}`"
-        )
-        .into()),
+        );
     }
+    render(
+        "clams.connection-configure.v1",
+        connection,
+        root_revision,
+        described,
+    )
 }

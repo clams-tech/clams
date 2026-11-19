@@ -15,6 +15,7 @@ pub use types::{
 };
 
 use crate::connections::ConnectionStorageFailure;
+use crate::connections::configuring::{ConfigurePlan, Configuring};
 use crate::connections::node_connection::state::require_connection_kind;
 use crate::{Engine, EngineRead};
 use clams_ledger::ConnectionId;
@@ -32,6 +33,19 @@ const MAX_RESPONSE_BYTES: usize = clams_source::phoenixd_native::MAX_RESPONSE_BY
 #[doc = r" Per-request Phoenixd transport timeout."]
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+#[doc = r" Checks a limited-access password and optional CA against `settings` locally, without"]
+#[doc = r" contacting the node."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Rejects an invalid password, endpoint or CA bundle."]
+pub(crate) fn check_credentials(
+    settings: &clams_storage_sqlite::api::catalogue::PhoenixdConnectionConfiguration,
+    password: &str,
+    additional_ca_pem: Option<&[u8]>,
+) -> Result<(), PhoenixdConnectionError> {
+    runtime::client_access(settings, password, additional_ca_pem).map(drop)
+}
+
 impl Engine {
     #[doc = r" Saves validated credential-free Phoenixd settings for a registered connection."]
     #[doc = r""]
@@ -44,10 +58,27 @@ impl Engine {
         &mut self,
         request: &ConfigurePhoenixdConnectionRequest,
     ) -> Result<Revision, PhoenixdConnectionError> {
-        config::validate_settings(&request.configuration)?;
+        let target = Configuring::Saved(request.connection_id);
+        let plan = self.plan_phoenixd(target, &request.configuration)?;
+        self.store_configuration(target, &plan).map_err(|error| {
+            PhoenixdConnectionError::Storage(ConnectionStorageFailure::Failed(error))
+        })
+    }
+
+    #[doc = r" Validates Phoenixd settings for `target` without writing them."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns the rejections of [`Self::configure_phoenixd_connection`], before any write."]
+    pub(crate) fn plan_phoenixd(
+        &self,
+        target: Configuring<'_>,
+        configuration: &clams_storage_sqlite::api::catalogue::PhoenixdConnectionConfiguration,
+    ) -> Result<ConfigurePlan, PhoenixdConnectionError> {
+        config::validate_settings(configuration)?;
+        let connection_id = target.id();
         let read = self.read()?;
-        let descriptor = read
-            .connection_descriptor(request.connection_id)?
+        let descriptor = target
+            .descriptor(&read)?
             .ok_or(PhoenixdConnectionError::MissingConnection)?;
         let (_, current) = require_connection_kind::<PhoenixdConnectionError>(
             descriptor,
@@ -56,7 +87,7 @@ impl Engine {
         if read
             .engine()
             .store
-            .statement_history_exists(request.connection_id)?
+            .statement_history_exists(connection_id)?
         {
             return Err(PhoenixdConnectionError::ConnectionUsesCsvImport);
         }
@@ -64,26 +95,25 @@ impl Engine {
             &read,
             PhoenixdConnectionError::from,
         )?;
-        if config::source_owner(&read, &request.configuration)?
-            .is_some_and(|owner| owner != request.connection_id)
-        {
+        if config::source_owner(&read, configuration)?.is_some_and(|owner| owner != connection_id) {
             return Err(PhoenixdConnectionError::SourceScopeOwnershipConflict);
         }
-        drop(read);
-        self.apply_catalogue(&CatalogueChangeSet {
-            changes: vec![CatalogueMutation::PutConnectionConfiguration {
-                configuration: ConnectionConfiguration {
-                    connection_id: request.connection_id,
-                    label: current.configuration.label,
-                    config_reference: current.configuration.config_reference,
-                    source_override: current.configuration.source_override,
-                    settings: Some(ConnectionSettings::Phoenixd(Box::new(
-                        request.configuration.clone(),
-                    ))),
-                },
-            }],
+        Ok(ConfigurePlan {
+            changes: CatalogueChangeSet {
+                changes: vec![CatalogueMutation::PutConnectionConfiguration {
+                    configuration: ConnectionConfiguration {
+                        connection_id,
+                        label: current.configuration.label,
+                        config_reference: current.configuration.config_reference,
+                        source_override: current.configuration.source_override,
+                        settings: Some(ConnectionSettings::Phoenixd(Box::new(
+                            configuration.clone(),
+                        ))),
+                    },
+                }],
+            },
+            material: None,
         })
-        .map_err(|error| PhoenixdConnectionError::Storage(ConnectionStorageFailure::Failed(error)))
     }
 
     #[doc = r" Opens an offline Phoenixd session pinned to current credential-free state."]

@@ -1,7 +1,7 @@
 #![doc = r" Address connection configure and status."]
 
 mod configure;
-pub(super) use configure::configure;
+pub(super) use configure::{configured, setup};
 
 use super::configure::{ConfiguredStatus, configured_status_json, read_configured_status};
 use crate::storage::CliResult;

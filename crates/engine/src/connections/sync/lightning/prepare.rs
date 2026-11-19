@@ -1,8 +1,8 @@
-#![doc = "Shared preparation for Lightning-family sync: checked reads and material references."]
+#![doc = "Shared preparation for Lightning-family sync: checked reads and saved credentials."]
 
 use super::super::{
     material::{CapturedRuntimeMaterials, RuntimeMaterialRole},
-    model::{ConnectionSyncError, ConnectionSyncMaterialReference, ConnectionSyncRequest},
+    model::{ConnectionSyncError, ConnectionSyncRequest},
 };
 use super::{PreparedLightning, core_ln, lnd, nwc, phoenixd};
 use crate::{Engine, EngineRead, connections::ConnectionDescriptor};
@@ -46,42 +46,27 @@ pub(super) fn checked_read<'a>(
     Ok(read)
 }
 
-pub(super) fn material_reference(
-    request: &ConnectionSyncRequest,
-    connection_id: clams_ledger::ConnectionId,
-) -> Option<&ConnectionSyncMaterialReference> {
-    request
-        .materials
-        .iter()
-        .find(|reference| reference.connection_id == connection_id)
-}
-
+#[doc = "The saved credential `role` of `connection_id`, or `RuntimeAccessRequired` when none is saved."]
 pub(super) fn required_material(
     materials: &CapturedRuntimeMaterials,
     connection_id: clams_ledger::ConnectionId,
     role: RuntimeMaterialRole,
-    was_referenced: bool,
 ) -> Result<&[u8], ConnectionSyncError> {
     materials
         .bytes(connection_id, role)
-        .ok_or(if was_referenced {
-            ConnectionSyncError::InvalidMaterial
-        } else {
-            ConnectionSyncError::RuntimeAccessRequired
-        })
+        .ok_or(ConnectionSyncError::RuntimeAccessRequired)
 }
 
-pub(super) fn optional_material(
+#[doc = "The saved credential `role` of `connection_id` decoded by `decode`: `RuntimeAccessRequired`"]
+#[doc = "when none is saved, `InvalidMaterial` when it does not decode."]
+pub(super) fn decoded_material<T, E>(
     materials: &CapturedRuntimeMaterials,
     connection_id: clams_ledger::ConnectionId,
     role: RuntimeMaterialRole,
-    was_referenced: bool,
-) -> Result<Option<&[u8]>, ConnectionSyncError> {
-    match materials.bytes(connection_id, role) {
-        Some(bytes) => Ok(Some(bytes)),
-        None if was_referenced => Err(ConnectionSyncError::InvalidMaterial),
-        None => Ok(None),
-    }
+    decode: impl FnOnce(&[u8]) -> Result<T, E>,
+) -> Result<T, ConnectionSyncError> {
+    decode(required_material(materials, connection_id, role)?)
+        .or(Err(ConnectionSyncError::InvalidMaterial))
 }
 
 pub(super) fn recheck(

@@ -1,7 +1,7 @@
 #![doc = r" LND connection configure and status."]
 
 mod configure;
-pub(super) use configure::configure;
+pub(super) use configure::{configured, setup};
 mod config;
 
 use clams_engine::{LocalEngine, connections::LndSyncStatus};

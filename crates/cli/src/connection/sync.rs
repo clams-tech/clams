@@ -14,7 +14,10 @@ mod source_label;
 pub(super) use facade::FamilySyncResult;
 
 use clams_engine::CancellationToken;
-use clams_storage_sqlite::api::ConnectionKind;
+use clams_storage_sqlite::api::{
+    ConnectionKind,
+    catalogue::{ConnectionSettings, LndTransport},
+};
 
 use crate::{
     args::connection::sync::SyncArgs,
@@ -49,11 +52,63 @@ pub(super) fn run(args: &SyncArgs, cancellation: &CancellationToken) -> CliResul
         ConnectionKind::Plugin => plugin::render(&result),
     };
     let rendered = rendered.map_err(|failure| {
-        source_label::name_source(
+        let failure = source_label::name_source(
             failure,
             result.row.error_code,
             result.source_label.as_deref(),
+        );
+        name_configure(
+            failure,
+            result.row.connection_id,
+            result.configure_flag,
+            result.row.error_code,
         )
     });
     full::annotate(args.full, &result.row, rendered)
+}
+
+#[doc = r" The configure flag that saves the credentials `descriptor`'s saved settings need, or"]
+#[doc = r" `None` when the connection is unconfigured or has no credentials."]
+fn configure_flag(
+    descriptor: &clams_engine::connections::ConnectionDescriptor,
+) -> Option<&'static str> {
+    let settings = descriptor
+        .configuration
+        .as_ref()?
+        .configuration
+        .settings
+        .as_ref()?;
+    match settings {
+        ConnectionSettings::CoreLn(_) => Some("--rune-file FILE"),
+        ConnectionSettings::Lnd(settings) => Some(match settings.transport {
+            LndTransport::Lnc => "--lnc-pairing-file FILE",
+            LndTransport::Rest | LndTransport::Grpc => "--macaroon-file FILE",
+        }),
+        ConnectionSettings::Phoenixd(_) => Some("--password-file FILE"),
+        ConnectionSettings::Nwc(_) => Some("--pairing-file FILE"),
+        ConnectionSettings::LiquidDescriptor(_) => Some("--config FILE"),
+        ConnectionSettings::BitcoinAddress(_)
+        | ConnectionSettings::BitcoinXpub(_)
+        | ConnectionSettings::BitcoinDescriptor(_)
+        | ConnectionSettings::Plugin => None,
+    }
+}
+
+#[doc = r" `failure` naming the `needed` configure flag that saves credentials, when the sync of"]
+#[doc = r" `connection` failed for want of saved ones."]
+fn name_configure(
+    failure: Box<dyn std::error::Error>,
+    connection: clams_ledger::ConnectionId,
+    needed: Option<&str>,
+    error: Option<clams_engine::connections::ConnectionSyncError>,
+) -> Box<dyn std::error::Error> {
+    let Some(needed) = needed else {
+        return failure;
+    };
+    if error != Some(clams_engine::connections::ConnectionSyncError::RuntimeAccessRequired) {
+        return failure;
+    }
+    crate::failure::context(format!(
+        "connection {connection} has no saved credentials; save them with `clams-cli connection configure --connection {connection} {needed}`"
+    ))(failure)
 }

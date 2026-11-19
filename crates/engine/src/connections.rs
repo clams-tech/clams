@@ -4,6 +4,11 @@ pub mod runtime_material;
 
 pub(crate) mod bitcoin_policy;
 mod cause;
+pub(crate) mod configuring;
+mod setup;
+pub use setup::{ConnectionSetup, ConnectionSetupError};
+mod credentials;
+pub use credentials::{ConnectionCredentials, CredentialFile};
 mod failure_class;
 pub(crate) mod full_resync;
 pub(crate) mod node_connection;

@@ -9,10 +9,14 @@ pub use types::{
     LiquidDescriptorSyncStatus,
 };
 
+use crate::connections::configuring::{ConfigurePlan, Configuring};
 use crate::{Engine, EngineRead};
 use clams_ledger::ConnectionId;
 use clams_ledger::Revision;
-use clams_storage_sqlite::api::catalogue::{ConnectionConfiguration, ConnectionSettings};
+use clams_storage_sqlite::api::catalogue::{
+    CatalogueChangeSet, CatalogueMutation, ConnectionConfiguration, ConnectionSettings,
+    LiquidDescriptorConnectionConfiguration,
+};
 use config::{archive_status, require_liquid};
 
 impl Engine {
@@ -27,17 +31,33 @@ impl Engine {
         &mut self,
         request: &ConfigureLiquidDescriptorConnectionRequest,
     ) -> Result<Revision, LiquidDescriptorConnectionError> {
-        let descriptor = self
-            .read()?
-            .connection_descriptor(request.connection_id)?
+        let target = Configuring::Saved(request.connection_id);
+        let plan = self.plan_liquid_descriptor(target, &request.configuration)?;
+        self.store_configuration(target, &plan)
+            .map_err(LiquidDescriptorConnectionError::from)
+    }
+
+    #[doc = r" Validates Liquid descriptor settings for `target` without writing them."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns the rejections of [`Self::configure_liquid_descriptor_connection`], before any"]
+    #[doc = r" write."]
+    pub(crate) fn plan_liquid_descriptor(
+        &self,
+        target: Configuring<'_>,
+        supplied: &LiquidDescriptorConnectionConfiguration,
+    ) -> Result<ConfigurePlan, LiquidDescriptorConnectionError> {
+        let connection_id = target.id();
+        let descriptor = target
+            .descriptor(&self.read()?)?
             .ok_or(LiquidDescriptorConnectionError::MissingConnection)?;
         let (connection, current) = require_liquid(descriptor)?;
-        let input = serde_json::to_vec(&request.configuration)
-            .map_err(LiquidDescriptorConnectionError::rejected)?;
+        let input =
+            serde_json::to_vec(supplied).map_err(LiquidDescriptorConnectionError::rejected)?;
         if input.len() > clams_storage_sqlite::api::catalogue::MAX_CONNECTION_SETTINGS_BYTES {
             return Err(LiquidDescriptorConnectionError::InvalidConfiguration);
         }
-        let configuration = config::public_configuration(&request.configuration)?;
+        let configuration = config::public_configuration(supplied)?;
         let read = self.read()?;
         crate::connections::onchain_source::configured_source(
             &read,
@@ -46,8 +66,7 @@ impl Engine {
         )?;
         drop(read);
         let viewing = serde_json::to_vec(
-            &request
-                .configuration
+            &supplied
                 .members
                 .iter()
                 .map(|member| member.descriptor.as_str())
@@ -56,7 +75,7 @@ impl Engine {
         .map_err(LiquidDescriptorConnectionError::rejected)?;
         let material = clams_storage_sqlite::ConnectionMaterial {
             binding: clams_storage_sqlite::ConnectionMaterialBinding {
-                connection_id: request.connection_id,
+                connection_id,
                 generation: connection.generation,
                 configuration_revision: current.revision,
                 source: None,
@@ -71,20 +90,22 @@ impl Engine {
             liquid_viewing: Some(viewing),
             plugin_secret: None,
         };
-        self.store
-            .configure_connection_with_material(
-                &ConnectionConfiguration {
-                    connection_id: request.connection_id,
-                    label: current.configuration.label,
-                    config_reference: current.configuration.config_reference,
-                    source_override: current.configuration.source_override,
-                    settings: Some(ConnectionSettings::LiquidDescriptor(Box::new(
-                        configuration,
-                    ))),
-                },
-                &material,
-            )
-            .map_err(LiquidDescriptorConnectionError::from)
+        Ok(ConfigurePlan {
+            changes: CatalogueChangeSet {
+                changes: vec![CatalogueMutation::PutConnectionConfiguration {
+                    configuration: ConnectionConfiguration {
+                        connection_id,
+                        label: current.configuration.label,
+                        config_reference: current.configuration.config_reference,
+                        source_override: current.configuration.source_override,
+                        settings: Some(ConnectionSettings::LiquidDescriptor(Box::new(
+                            configuration,
+                        ))),
+                    },
+                }],
+            },
+            material: Some(material),
+        })
     }
 }
 
