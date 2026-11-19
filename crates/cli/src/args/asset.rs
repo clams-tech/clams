@@ -24,7 +24,7 @@ pub(crate) enum AssetCommand {
 
 #[derive(Args)]
 #[command(
-    after_help = "Example:\n  clams-cli asset add --code GOLD-G --label \"Gold (grams)\" --class commodity --unit gram --precision 3 --json\n\nCreates the book when it is absent. JSON uses schema clams.asset-add.v1 with asset, root_revision and status=applied. --plain prints the asset as key/value lines. Results go to stdout; errors go to stderr. Exit 0 means added, 1 means a taken code or reference, invalid values or storage failure, and 2 means invalid arguments."
+    after_help = "Example:\n  clams-cli asset add --code GOLD-G --label \"Gold (grams)\" --class commodity --unit gram --precision 3 --json\n\nRequires an existing book; a missing book fails with exit 1 and is not created. JSON uses schema clams.asset-add.v1 with asset, root_revision and status=applied. --plain prints the asset as key/value lines. Results go to stdout; errors go to stderr. Exit 0 means added, 1 means a taken code or reference, invalid values or storage failure, and 2 means invalid arguments."
 )]
 pub(crate) struct AddAssetArgs {
     #[doc = r" Unique catalogue code, such as USD, ACME or GOLD-G."]

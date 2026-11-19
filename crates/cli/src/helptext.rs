@@ -20,9 +20,9 @@ Verbs:
 `asset add` generates an asset UUID; `asset update` edits an existing asset; `asset delete`
 removes one nothing uses.
 `asset list` and `asset get` inspect the catalogue. Bitcoin is registered automatically, and
-configuring a Liquid connection registers its network's L-BTC.
-`setup` creates and prepares a book; every other command needs one. New books include the
-standard chart.
+a Liquid connection's first sync registers its network's L-BTC.
+`setup` creates and prepares a book; `restore` creates one from a backup. Every command that
+reads or writes a book needs one. New books include the standard chart.
 `chart account update` edits labels and descriptions; parent accounts cannot change.
 `chart account retire` keeps the account identity and its postings; `chart account unretire`
 returns a retired custom subaccount.

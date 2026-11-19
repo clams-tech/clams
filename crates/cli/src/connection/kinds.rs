@@ -146,7 +146,7 @@ fn human(kinds: &[KindDescription], plugins: &[InstalledKind]) -> CliResult<Stri
         .map(|kind| vec![kind.kind.as_str().to_owned(), kind.summary.to_owned()])
         .collect::<Vec<_>>();
     let mut message = crate::table::render(&["KIND", "SUMMARY"], &rows);
-    message.push_str("\n\nConfiguration examples\nReplace angle-bracket placeholders and example endpoints with your own values.\nSave an example object to FILE, then run:\n  clams-cli connection configure --connection UUID --config FILE\nCredentials are supplied separately when syncing; the NWC pairing string carries its own secret.\n");
+    message.push_str("\n\nConfiguration examples\nReplace angle-bracket placeholders and example endpoints with your own values.\nSave an example object to FILE, then run:\n  clams-cli connection configure --connection UUID --config FILE\nCredentials are not part of the configuration; pass them to\n  clams-cli connection sync --connection UUID\nwhich remembers them: --rune-file (core-ln), --macaroon-file or --lnc-pairing-file (lnd),\n--password-file (phoenixd) and optionally --ca-file. The NWC pairing string carries its own secret.\n");
     for kind in kinds {
         writeln!(&mut message, "\n{}:", kind.kind.as_str())?;
         match &kind.example_configuration {

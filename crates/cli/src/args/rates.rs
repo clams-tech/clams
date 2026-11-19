@@ -55,7 +55,7 @@ Uses the public Clams rate server unless --server overrides it. No login is requ
 
 Downloads bulk archives and recent data beyond locally stored coverage for the selected pairs. Already stored rates remain available offline. Requests depend on currency selection, stored coverage and the current UTC hour, never wallet transactions. Each request has a 60-second timeout and a 64 MiB archive or 1 MiB recent-response limit.
 
-Endpoint and currency inputs are validated before progress output or root creation. A valid sync creates an absent root. Results go to stdout; validation and storage errors go to stderr. Network failures remain in the JSON receipt on stdout with has_failures=true, and successful downloads remain stored.
+Endpoint and currency inputs are validated before progress output or opening the book. Requires an existing book; a missing book fails with exit 1 and is not created. Results go to stdout; validation and storage errors go to stderr. Network failures remain in the JSON receipt on stdout with has_failures=true, and successful downloads remain stored.
 
 Exit 0 means no fetch failed, including when no new data was needed. Exit 1 means any fetch failed or input/storage validation failed. Exit 2 means invalid command arguments. JSON includes schema, server, planned_hour, has_failures, requests and coverage."#)]
 pub(crate) struct SyncRatesArgs {
