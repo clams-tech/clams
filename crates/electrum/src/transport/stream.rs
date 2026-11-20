@@ -33,6 +33,22 @@ impl Stream {
         }
     }
 
+    pub(super) fn presented_leaf(&mut self) -> Result<Vec<u8>, Error> {
+        let Self::Tls(stream) = self else {
+            return Err(Error::InvalidEndpoint);
+        };
+        stream
+            .conn
+            .complete_io(&mut stream.sock)
+            .map_err(|error| map_io(&error))?;
+        stream
+            .conn
+            .peer_certificates()
+            .and_then(|certificates| certificates.first())
+            .map(|certificate| certificate.to_vec())
+            .ok_or(Error::CertificateRejected)
+    }
+
     pub(super) fn apply_timeouts(&self, deadline: Instant) -> Result<(), Error> {
         match self {
             Self::Plain(stream) => apply_timeouts(stream.get_ref(), deadline),

@@ -6,15 +6,15 @@ use rusqlite::{Row, Transaction, params};
 use super::{RecordTable, column, parsed, unknown_token};
 use crate::api::StorageError;
 use crate::api::catalogue::{
-    BitcoinRpcSourceSettings, ElectrumSourceSettings, EsploraSourceSettings, OnchainChain,
-    OnchainSourceDefinition, OnchainSourceKind, OnchainSourceRecord, OnchainSourceSettings,
+    BitcoinRpcSourceSettings, OnchainChain, OnchainServerSettings, OnchainSourceDefinition,
+    OnchainSourceKind, OnchainSourceRecord, OnchainSourceSettings, OnchainTls,
 };
 use crate::codec::map_sql_error;
 
 #[doc = r" The on-chain source columns and their decoder."]
 pub(crate) const ONCHAIN_SOURCES: RecordTable<OnchainSourceRecord> = RecordTable {
     table: "catalogue_onchain_sources",
-    columns: "id,label,chain,kind,target,timeout_seconds,cookie_path,revision",
+    columns: "id,label,chain,kind,target,timeout_seconds,cookie_path,revision,tls_mode,tls_certificate",
     decode,
     attach: None,
 };
@@ -24,29 +24,45 @@ fn settings(row: &Row<'_>) -> Result<OnchainSourceSettings, StorageError> {
     let timeout_seconds: u64 = column(row, "timeout_seconds")?;
     let kind: String = column(row, "kind")?;
     let cookie_path: Option<String> = column(row, "cookie_path")?;
-    Ok(match (kind.as_str(), cookie_path) {
-        ("electrum", None) => OnchainSourceSettings::Electrum(ElectrumSourceSettings {
+    let tls = tls(row)?;
+    Ok(match (kind.as_str(), cookie_path, tls) {
+        ("electrum", None, tls) => OnchainSourceSettings::Electrum(OnchainServerSettings {
             url,
             timeout_seconds,
+            tls,
         }),
-        ("esplora", None) => OnchainSourceSettings::Esplora(EsploraSourceSettings {
+        ("esplora", None, tls) => OnchainSourceSettings::Esplora(OnchainServerSettings {
             url,
             timeout_seconds,
+            tls,
         }),
-        ("bitcoin-rpc", Some(cookie_path)) => {
+        ("bitcoin-rpc", Some(cookie_path), None) => {
             OnchainSourceSettings::BitcoinRpc(BitcoinRpcSourceSettings {
                 url,
                 timeout_seconds,
                 cookie_path,
             })
         }
-        ("electrum" | "esplora", Some(_)) | ("bitcoin-rpc", None) => {
+        ("electrum" | "esplora", Some(_), _) | ("bitcoin-rpc", _, _) => {
             return Err(StorageError::Corruption(format!(
-                "onchain source of kind {kind} has a cookie path only Bitcoin Core RPC sources keep"
+                "onchain source of kind {kind} has unsupported cookie or TLS settings"
             )));
         }
-        (other, _) => return Err(unknown_token("onchain source kind", other)),
+        (other, _, _) => return Err(unknown_token("onchain source kind", other)),
     })
+}
+
+fn tls(row: &Row<'_>) -> Result<Option<OnchainTls>, StorageError> {
+    let mode: Option<String> = column(row, "tls_mode")?;
+    let bytes: Option<Vec<u8>> = column(row, "tls_certificate")?;
+    match (mode.as_deref(), bytes) {
+        (None, None) => Ok(None),
+        (Some("custom-ca"), Some(bytes)) => Ok(Some(OnchainTls::Ca(bytes))),
+        (Some("pinned-certificate"), Some(bytes)) => Ok(Some(OnchainTls::Leaf(bytes))),
+        _ => Err(StorageError::Corruption(
+            "invalid onchain TLS material".to_owned(),
+        )),
+    }
 }
 
 fn chain(row: &Row<'_>) -> Result<OnchainChain, StorageError> {
@@ -89,11 +105,16 @@ pub(crate) fn write_onchain_source(
 ) -> Result<(), StorageError> {
     let settings = &record.definition.settings;
     let kind: OnchainSourceKind = settings.kind();
+    let tls = settings.tls();
+    let certificate = tls.map(|tls| match tls {
+        OnchainTls::Ca(bytes) | OnchainTls::Leaf(bytes) => bytes,
+    });
     tx.execute(
-        "INSERT INTO catalogue_onchain_sources(id,label,chain,kind,target,timeout_seconds,cookie_path,revision) \
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(id) DO UPDATE SET \
+        "INSERT INTO catalogue_onchain_sources(id,label,chain,kind,target,timeout_seconds,cookie_path,revision,tls_mode,tls_certificate) \
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET \
          label=excluded.label,chain=excluded.chain,kind=excluded.kind,target=excluded.target,\
-         timeout_seconds=excluded.timeout_seconds,cookie_path=excluded.cookie_path,revision=excluded.revision",
+         timeout_seconds=excluded.timeout_seconds,cookie_path=excluded.cookie_path,revision=excluded.revision,\
+         tls_mode=excluded.tls_mode,tls_certificate=excluded.tls_certificate",
         params![
             record.definition.id.to_string(),
             record.definition.label,
@@ -102,7 +123,9 @@ pub(crate) fn write_onchain_source(
             settings.target(),
             settings.timeout_seconds(),
             cookie_path(settings),
-            record.revision.0
+            record.revision.0,
+            tls.map(OnchainTls::mode),
+            certificate
         ],
     )
     .map_err(|e| map_sql_error("writing onchain source", e))?;

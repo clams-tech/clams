@@ -2,6 +2,7 @@
 
 mod read;
 pub(crate) mod selector;
+mod tls;
 
 use clams_engine::{CatalogueCommit, CatalogueWriteError, LocalEngine};
 use clams_ledger::Revision;
@@ -12,8 +13,8 @@ use clams_source::esplora::EsploraEndpoint;
 use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::api::catalogue::{
     BitcoinRpcSourceSettings, CatalogueChangeSet, CatalogueMutation,
-    DEFAULT_ONCHAIN_SOURCE_TIMEOUT_SECONDS, ElectrumSourceSettings, EsploraSourceSettings,
-    OnchainChain, OnchainSourceDefinition, OnchainSourceSettings,
+    DEFAULT_ONCHAIN_SOURCE_TIMEOUT_SECONDS, OnchainChain, OnchainServerSettings,
+    OnchainSourceDefinition, OnchainSourceSettings,
 };
 use serde_json::json;
 
@@ -39,7 +40,7 @@ fn add(args: &AddArgs) -> CliResult<Output> {
         Chain::Bitcoin => OnchainChain::Bitcoin,
         Chain::Liquid => OnchainChain::Liquid,
     };
-    let definition = definition(
+    let mut definition = definition(
         source,
         chain,
         &args.kind,
@@ -49,6 +50,13 @@ fn add(args: &AddArgs) -> CliResult<Output> {
         args.cookie.as_deref(),
     )?;
     let mut engine = crate::book::open()?;
+    tls::configure(
+        &engine,
+        &mut definition,
+        args.trust,
+        args.ca_file.as_deref(),
+        None,
+    )?;
     put(&mut engine, &definition, CatalogueCommit::Apply, Write::Add)
 }
 
@@ -61,7 +69,7 @@ fn update(args: &UpdateArgs) -> CliResult<Output> {
         OnchainSourceSettings::BitcoinRpc(settings) => Some(settings.cookie_path.as_str()),
         OnchainSourceSettings::Electrum(_) | OnchainSourceSettings::Esplora(_) => None,
     };
-    let definition = definition(
+    let mut definition = definition(
         saved.id,
         saved.chain,
         settings.kind().as_str(),
@@ -69,6 +77,13 @@ fn update(args: &UpdateArgs) -> CliResult<Output> {
         args.url.as_deref().unwrap_or(settings.target()),
         Some(args.timeout_seconds.unwrap_or(settings.timeout_seconds())),
         args.cookie.as_deref().or(saved_cookie),
+    )?;
+    tls::configure(
+        &engine,
+        &mut definition,
+        args.trust,
+        args.ca_file.as_deref(),
+        Some(settings),
     )?;
     put(&mut engine, &definition, commit, Write::Update)
 }
@@ -227,9 +242,10 @@ pub(crate) fn definition(
                 return Err("Electrum sources do not accept --cookie".into());
             }
             let endpoint = ElectrumEndpoint::parse(url).map_err(|error| error.to_string())?;
-            OnchainSourceSettings::Electrum(ElectrumSourceSettings {
+            OnchainSourceSettings::Electrum(OnchainServerSettings {
                 url: endpoint.as_str().to_owned(),
                 timeout_seconds,
+                tls: None,
             })
         }
         "bitcoinrpc" => {
@@ -246,9 +262,10 @@ pub(crate) fn definition(
                 return Err("Esplora sources do not accept --cookie".into());
             }
             let endpoint = EsploraEndpoint::parse(url).map_err(|error| error.to_string())?;
-            OnchainSourceSettings::Esplora(EsploraSourceSettings {
+            OnchainSourceSettings::Esplora(OnchainServerSettings {
                 url: endpoint.as_str().to_owned(),
                 timeout_seconds,
+                tls: None,
             })
         }
         _ => return Err(format!("unsupported onchain kind: {kind}").into()),

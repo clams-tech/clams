@@ -121,9 +121,9 @@ fn validate_layout(connection: &Connection) -> Result<(), StorageError> {
         .prepare(
             "SELECT l.id,l.from_journal,l.from_line,l.to_journal,l.to_line,l.asserted_seconds,l.asserted_nanos,c.connection_id,c.generation,c.configuration_revision,c.source_id,c.source_revision,\
              c.rune,c.macaroon,c.lnc_pairing,c.client_secret,c.password,c.ca,c.rpc_cookie,c.liquid_viewing,c.plugin_secret,n.instrument_key,n.label,\
-             k.plugin_id,p.mapping_version,v.precision,g.account_key,g.increases_on,d.quantity_msats,d.designated_seconds,d.designated_nanos,x.effective_seconds,x.effective_nanos,x.custody_id,x.position,x.acquisition_lot_id,x.quantity_msats \
+             k.plugin_id,p.mapping_version,v.precision,g.account_key,g.increases_on,d.quantity_msats,d.designated_seconds,d.designated_nanos,x.effective_seconds,x.effective_nanos,x.custody_id,x.position,x.acquisition_lot_id,x.quantity_msats,o.tls_mode,o.tls_certificate \
              FROM transfer_links l CROSS JOIN connection_material c CROSS JOIN event_metadata m CROSS JOIN event_metadata_tags t CROSS JOIN journal_account_adjustments a CROSS JOIN issues i CROSS JOIN root_state r CROSS JOIN instruments n \
-             CROSS JOIN connections k CROSS JOIN plugin_records p CROSS JOIN managed_activities v CROSS JOIN managed_activity_legs g CROSS JOIN lot_designations d CROSS JOIN cutover_allocations x WHERE m.event_id=t.event_id AND a.event_id=m.event_id AND a.journal_id IS NOT NULL AND i.event_id IS NOT NULL AND r.reporting_currency IS NOT NULL LIMIT 0",
+             CROSS JOIN connections k CROSS JOIN plugin_records p CROSS JOIN managed_activities v CROSS JOIN managed_activity_legs g CROSS JOIN lot_designations d CROSS JOIN cutover_allocations x CROSS JOIN catalogue_onchain_sources o WHERE m.event_id=t.event_id AND a.event_id=m.event_id AND a.journal_id IS NOT NULL AND i.event_id IS NOT NULL AND r.reporting_currency IS NOT NULL LIMIT 0",
         )
         .map(drop)
         .map_err(|source| {

@@ -55,10 +55,10 @@ pub use connections::{
 pub use cursors::{AccountCursor, AssetCursor};
 pub use mutations::{AccountChildren, CatalogueChangeSet, CatalogueMutation};
 pub use onchain::{
-    BitcoinRpcSourceSettings, DEFAULT_ONCHAIN_SOURCE_TIMEOUT_SECONDS, ElectrumSourceSettings,
-    EsploraSourceSettings, MAX_ONCHAIN_SOURCE_LABEL_BYTES, MAX_ONCHAIN_SOURCE_TIMEOUT_SECONDS,
-    OnchainChain, OnchainSourceCursor, OnchainSourceDefinition, OnchainSourceKind,
-    OnchainSourceRecord, OnchainSourceSettings,
+    BitcoinRpcSourceSettings, DEFAULT_ONCHAIN_SOURCE_TIMEOUT_SECONDS,
+    MAX_ONCHAIN_SOURCE_LABEL_BYTES, MAX_ONCHAIN_SOURCE_TIMEOUT_SECONDS, MAX_ONCHAIN_TLS_BYTES,
+    OnchainChain, OnchainServerSettings, OnchainSourceCursor, OnchainSourceDefinition,
+    OnchainSourceKind, OnchainSourceRecord, OnchainSourceSettings, OnchainTls,
 };
 pub use ownership::{MetadataOwnership, MetadataTarget};
 pub(crate) use validation::text;

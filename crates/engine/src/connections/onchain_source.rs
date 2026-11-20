@@ -4,13 +4,41 @@ mod access;
 mod default_source;
 pub use default_source::{DefaultOnchainSourceError, OnchainSourceCandidate};
 
-use crate::EngineRead;
+use crate::{EngineRead, LocalEngine};
 use clams_ledger::OnchainSourceId;
 use clams_ledger::Revision;
 use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::api::catalogue::{
-    ConfigurationRule, OnchainChain, OnchainSourceSettings,
+    ConfigurationRule, OnchainChain, OnchainSourceSettings, OnchainTls,
 };
+
+impl LocalEngine {
+    #[doc = "Captures the certificate presented by an encrypted onchain endpoint before sending application data."]
+    #[doc = "# Errors"]
+    #[doc = "Returns settings, endpoint, network or handshake failures. Onion endpoints require a saved Tor proxy."]
+    pub fn enroll_onchain_tls(
+        &self,
+        settings: &OnchainSourceSettings,
+    ) -> Result<OnchainTls, Box<dyn std::error::Error + Send + Sync>> {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now()
+            .checked_add(Duration::from_secs(settings.timeout_seconds()))
+            .ok_or(clams_electrum::Error::InvalidLimits)?;
+        let proxy = self.read()?.settings()?.tor_proxy;
+        Ok(OnchainTls::Leaf(clams_electrum::tls::presented_leaf(
+            settings.target(),
+            proxy.as_ref(),
+            deadline,
+        )?))
+    }
+}
+
+#[doc = "Reads the additional CA certificate from an onchain PEM file."]
+#[doc = "# Errors"]
+#[doc = "Returns a certificate configuration error for an unusable CA certificate."]
+pub fn onchain_tls_ca(pem: &[u8]) -> Result<OnchainTls, clams_electrum::Error> {
+    clams_electrum::tls::read_ca(pem).map(OnchainTls::Ca)
+}
 
 #[doc = " Why a client for an on-chain source could not be opened."]
 #[derive(Debug, thiserror::Error)]

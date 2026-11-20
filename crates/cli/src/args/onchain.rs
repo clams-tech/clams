@@ -10,7 +10,7 @@ pub(crate) struct OnchainArgs {
 
 #[derive(Subcommand)]
 pub(crate) enum OnchainCommand {
-    #[doc = r" Register a local Bitcoin or Liquid Electrum, Bitcoin Core RPC, or Esplora source without contacting it."]
+    #[doc = r" Register a Bitcoin or Liquid Electrum, Bitcoin Core RPC, or Esplora source."]
     Add(AddArgs),
     #[doc = r" List registered onchain sources from one committed root view."]
     List(ListArgs),
@@ -25,11 +25,12 @@ pub(crate) enum OnchainCommand {
 #[derive(Args)]
 #[command(after_help = r#"Examples:
   clams-cli onchain add --kind electrum --label "Local Electrum" --url tcp://127.0.0.1:50301
+  clams-cli onchain add --kind electrum --label "Home node" --url ssl://node.local:50002 --trust
   clams-cli onchain add --kind bitcoin-rpc --label "Local Core" --url http://127.0.0.1:18743 --cookie ./bitcoin.cookie
   clams-cli onchain add --kind esplora --label "Local Esplora" --url http://127.0.0.1:3000 --timeout-seconds 20
   clams-cli onchain add --chain liquid --kind electrum --label "Liquid Electrum" --url tcp://127.0.0.1:60401
 
-Saves a reusable backend configuration without contacting it. Configure a wallet connection separately to use the returned source_id; connection configure --help lists the connection kinds.
+Saves a reusable backend configuration. For ssl:// Electrum and https:// Esplora, use --trust to pin the first certificate presented by the endpoint without a prompt. Use it only when you trust the endpoint and network during setup. This makes a TLS connection without sending any wallet data. For a private CA, use --ca-file FILE to add a PEM root without contacting the backend. Public certificate authorities are the default. Only --trust contacts the backend. Configure a wallet connection separately to use the returned source_id; connection configure --help lists the connection kinds.
 
 --chain defaults to bitcoin. Address, xpub, descriptor and Lightning node connections accept only bitcoin sources; liquid-descriptor connections accept only liquid sources. A liquid source must be electrum or esplora. The chain stays fixed after registration.
 
@@ -58,6 +59,12 @@ pub(crate) struct AddArgs {
     #[doc = r" Per-request timeout in seconds. Defaults to 10; accepts 1 through 60."]
     #[arg(long)]
     pub timeout_seconds: Option<u64>,
+    #[doc = "Pin the first TLS server certificate for this source without a prompt."]
+    #[arg(long, conflicts_with = "ca_file")]
+    pub trust: bool,
+    #[doc = "PEM root CA file for this TLS source."]
+    #[arg(long, value_name = "FILE")]
+    pub ca_file: Option<std::path::PathBuf>,
 }
 
 #[doc = r" Chain choices of `onchain add --chain`."]
@@ -99,7 +106,7 @@ pub(crate) struct ListArgs {
 
 Reads one saved source without changing the root or contacting the backend. SOURCE is a UUID or case-sensitive exact label; ambiguous UUID/label matches are rejected. Quote labels containing spaces. Use onchain list to find available sources. An absent root, unknown source or deleted source fails.
 
-JSON uses schema clams.onchain-get.v1 with id, label, chain, kind, url, timeout_seconds, revision and cookie_path. cookie_path is the saved Bitcoin Core cookie-file path, or null for other kinds. Cookie contents are never read or printed.
+JSON uses schema clams.onchain-get.v1 with id, label, chain, kind, url, timeout_seconds, revision and cookie_path. cookie_path is the saved Bitcoin Core cookie-file path, or null for other kinds. Cookie contents are never read or printed. With explicit TLS trust, tls_trust is custom-ca or pinned-certificate.
 
 Results go to stdout; errors go to stderr. Exit 0 means the source was read, exit 1 means lookup or storage failed, and exit 2 means invalid command arguments."#)]
 pub(crate) struct GetArgs {
@@ -110,7 +117,7 @@ pub(crate) struct GetArgs {
 
 #[derive(Args)]
 #[command(group(clap::ArgGroup::new("onchain_edits").required(true).multiple(true).args([
-    "label", "url", "cookie", "timeout_seconds"
+    "label", "url", "cookie", "timeout_seconds", "trust", "ca_file"
 ])))]
 #[command(after_help = r#"Examples:
   clams-cli onchain update --source "Local Electrum" --label "Home Electrum"
@@ -120,9 +127,9 @@ pub(crate) struct GetArgs {
 
 SOURCE is a UUID or case-sensitive exact label. Ambiguous UUID/label matches are rejected. Quote labels containing spaces; use the current label when renaming a source. Use onchain list to find sources and onchain get --source SOURCE to inspect saved settings.
 
-Supply at least one of --label, --url, --cookie or --timeout-seconds. Omitted settings keep their saved values, including custom timeouts and Bitcoin Core cookie paths. The chain and backend kind stay fixed. To reset the timeout to its default, explicitly pass --timeout-seconds 10. An update that repeats every saved value writes nothing and keeps the source and root revisions.
+Supply at least one of --label, --url, --cookie, --timeout-seconds, --trust or --ca-file. Omitted settings keep their saved values, including custom timeouts and Bitcoin Core cookie paths. The chain and backend kind stay fixed. To reset the timeout to its default, explicitly pass --timeout-seconds 10. An update that repeats every saved value writes nothing and keeps the source and root revisions.
 
-Requires an existing root and a live source. No backend is contacted and no cookie file is read. --dry-run validates the proposed settings and predicts source/root revisions without writing; another writer can change the root before a later apply.
+Requires an existing root and a live source. Use --trust to explicitly accept a replacement server certificate, or --ca-file FILE to replace the selected TLS trust with a PEM root. Changing the URL clears saved TLS trust unless new trust is supplied. Only --trust contacts the backend. --dry-run validates the proposed settings and predicts source/root revisions without writing. It accepts --ca-file and rejects --trust. Another writer can change the root before a later apply.
 
 JSON uses schema clams.onchain-update.v1 with source_id, kind, timeout_seconds, revision, root_revision and status=applied, or status=unchanged for a repeat; --dry-run returns status=dry_run, dry_run=true and would_change, false for a repeat. Results go to stdout; errors go to stderr. Exit 0 means the update or preview succeeded, exit 1 means lookup, validation or storage failed, and exit 2 means invalid command arguments."#)]
 pub(crate) struct UpdateArgs {
@@ -144,6 +151,12 @@ pub(crate) struct UpdateArgs {
     #[doc = r" Check the change against the current root and print the result without writing."]
     #[arg(long)]
     pub dry_run: bool,
+    #[doc = "Pin the first TLS server certificate for this source without a prompt."]
+    #[arg(long, conflicts_with = "ca_file", conflicts_with = "dry_run")]
+    pub trust: bool,
+    #[doc = "PEM root CA file for this TLS source."]
+    #[arg(long, value_name = "FILE")]
+    pub ca_file: Option<std::path::PathBuf>,
 }
 
 #[derive(Args)]

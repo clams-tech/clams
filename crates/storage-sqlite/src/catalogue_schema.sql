@@ -27,7 +27,10 @@ CREATE INDEX catalogue_asset_reference_owner ON catalogue_asset_references(asset
 CREATE TABLE catalogue_onchain_sources (
  id TEXT PRIMARY KEY, label TEXT NOT NULL, chain TEXT NOT NULL CHECK(chain IN ('bitcoin','liquid')), kind TEXT NOT NULL, target TEXT NOT NULL,
  timeout_seconds INTEGER NOT NULL CHECK(timeout_seconds > 0), cookie_path TEXT, revision INTEGER NOT NULL CHECK(revision > 0),
- deleted_at INTEGER CHECK(deleted_at IS NULL OR deleted_at > 0)
+ deleted_at INTEGER CHECK(deleted_at IS NULL OR deleted_at > 0),
+ tls_mode TEXT, tls_certificate BLOB,
+ CHECK((tls_mode IS NULL AND tls_certificate IS NULL) OR
+       (tls_mode IS NOT NULL AND tls_mode IN ('custom-ca','pinned-certificate') AND tls_certificate IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
 CREATE UNIQUE INDEX catalogue_onchain_sources_live_label ON catalogue_onchain_sources(label) WHERE deleted_at IS NULL;
 CREATE UNIQUE INDEX catalogue_onchain_sources_live_target ON catalogue_onchain_sources(kind, target) WHERE deleted_at IS NULL;

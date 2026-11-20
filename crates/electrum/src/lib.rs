@@ -10,11 +10,13 @@ use std::{
 };
 
 use clams_source::electrum::{ElectrumEndpoint, Request, response_id};
-use rustls::{ClientConfig, RootCertStore};
+use rustls::ClientConfig;
 
 mod error;
 #[cfg(feature = "liquid")]
 mod liquid;
+#[doc = "TLS trust and enrollment for onchain endpoints."]
+pub mod tls;
 mod transport;
 pub use error::Error;
 
@@ -92,7 +94,10 @@ impl Client {
     #[doc = r" Initialize transport for one explicitly configured endpoint."]
     #[must_use]
     pub fn new(endpoint: ElectrumEndpoint, limits: Limits) -> Self {
-        let tls = endpoint.as_str().starts_with("ssl://").then(tls_config);
+        let tls = endpoint
+            .as_str()
+            .starts_with("ssl://")
+            .then(tls::public_roots);
         Self {
             endpoint,
             limits,
@@ -100,6 +105,13 @@ impl Client {
             connection: Mutex::new(None),
             proxy: None,
         }
+    }
+
+    #[doc = "Uses the selected TLS configuration for this encrypted endpoint."]
+    #[must_use]
+    pub fn with_tls(mut self, config: ClientConfig) -> Self {
+        self.tls = Some(Arc::new(config));
+        self
     }
 
     #[doc = "Routes onion TCP and DNS through SOCKS5 before TLS; clearnet targets connect directly."]
@@ -352,15 +364,5 @@ fn one_body(mut bodies: Vec<Vec<u8>>) -> Result<Vec<u8>, Error> {
         return Err(Error::Transport);
     }
     Ok(bodies.remove(0))
-}
-
-fn tls_config() -> Arc<ClientConfig> {
-    drop(rustls::crypto::ring::default_provider().install_default());
-    let mut roots = RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Arc::new(config)
 }
 

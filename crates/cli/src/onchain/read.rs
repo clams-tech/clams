@@ -34,10 +34,17 @@ pub(super) fn get(args: &GetArgs) -> CliResult<Output> {
         message.push_str("\nCookie file: ");
         message.push_str(path);
     }
+    if let Some(tls) = settings.tls() {
+        message.push_str("\nTLS trust: ");
+        message.push_str(tls.mode());
+    }
     let mut value = Map::from_iter([("schema".to_owned(), json!("clams.onchain-get.v1"))]);
     value.extend(public_record(&record));
     value.insert("url".to_owned(), json!(settings.target()));
     value.insert("cookie_path".to_owned(), json!(cookie_path));
+    if let Some(tls) = settings.tls() {
+        value.insert("tls_trust".to_owned(), json!(tls.mode()));
+    }
     record_output(message, json!(value))
 }
 

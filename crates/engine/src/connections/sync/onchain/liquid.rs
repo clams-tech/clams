@@ -155,7 +155,13 @@ pub(in crate::connections::sync) fn recheck(
 
 fn failure_code(source_id: OnchainSourceId, error: &LiquidSyncError) -> ConnectionSyncError {
     match error {
+        LiquidSyncError::Transport(clams_electrum::Error::CertificateRejected) => {
+            failure::certificate(LIQUID_ELECTRUM)
+        }
         LiquidSyncError::Transport(_) => failure::unreachable(LIQUID_ELECTRUM),
+        LiquidSyncError::EsploraTransport(clams_esplora::Error::CertificateRejected) => {
+            failure::certificate(LIQUID_ESPLORA)
+        }
         LiquidSyncError::EsploraTransport(_) => failure::unreachable(LIQUID_ESPLORA),
         LiquidSyncError::Status { status } => failure::http_status(LIQUID_ESPLORA, *status),
         LiquidSyncError::Rejected => failure::rejected(LIQUID_ELECTRUM),

@@ -21,6 +21,11 @@ pub enum SyncProviderReason {
         #[doc = "Stable source name, such as `Electrum server`.\n"]
         provider: &'static str,
     },
+    #[doc = "The named TLS source presented a certificate that failed authentication."]
+    TlsCertificate {
+        #[doc = "Stable source name, such as `Electrum server`."]
+        provider: &'static str,
+    },
     #[doc = "The named source answered a request with a non-success HTTP status.\n"]
     HttpStatus {
         #[doc = "Stable source name, such as `Esplora server`.\n"]
@@ -51,6 +56,10 @@ impl fmt::Display for SyncProviderReason {
             Self::Unreachable { provider } => write!(
                 formatter,
                 "the {provider} could not be reached or dropped the connection; check its endpoint and the network, then sync again"
+            ),
+            Self::TlsCertificate { provider } => write!(
+                formatter,
+                "the {provider} TLS certificate was rejected; check the endpoint name and its CA, or accept a known replacement with onchain update --trust"
             ),
             Self::HttpStatus { provider, status } => write!(
                 formatter,

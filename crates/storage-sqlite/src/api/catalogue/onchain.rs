@@ -11,6 +11,9 @@ use clams_source::electrum::{ElectrumEndpoint, MAX_ELECTRUM_ENDPOINT_BYTES};
 use clams_source::esplora::{EsploraEndpoint, MAX_ESPLORA_ENDPOINT_BYTES};
 use std::fmt;
 
+mod tls;
+pub use tls::{MAX_ONCHAIN_TLS_BYTES, OnchainTls};
+
 #[doc = r" Maximum UTF-8 length of an onchain source label."]
 pub const MAX_ONCHAIN_SOURCE_LABEL_BYTES: usize = 512;
 #[doc = r" Maximum per-request timeout in seconds accepted by catalogue settings."]
@@ -116,39 +119,22 @@ fn validate_endpoint<E: fmt::Display>(
     Ok(())
 }
 
-#[doc = r" Credential-bearing Electrum settings stored in the private local root."]
+#[doc = "Endpoint, request timeout and optional TLS trust for an Electrum or Esplora server."]
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct ElectrumSourceSettings {
-    #[doc = r" Canonical TCP or TLS endpoint for the Electrum server."]
+pub struct OnchainServerSettings {
+    #[doc = r" Canonical endpoint matching the enclosing backend kind."]
     pub url: String,
     #[doc = r" Per-request timeout in seconds, bounded by the catalogue contract."]
     pub timeout_seconds: u64,
+    #[doc = "Optional endpoint-specific TLS certificate material."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<OnchainTls>,
 }
 
-impl ElectrumSourceSettings {
-    fn validate(&self) -> Result<(), StorageError> {
-        validate_endpoint(
-            &self.url,
-            self.timeout_seconds,
-            &EndpointRules {
-                max_bytes: MAX_ELECTRUM_ENDPOINT_BYTES,
-                family: "Electrum",
-            },
-            |url| ElectrumEndpoint::parse(url).map(|endpoint| endpoint.as_str().to_owned()),
-        )
-    }
-
-    #[doc = r" Backend kind for this settings payload."]
-    #[must_use]
-    pub const fn kind(&self) -> OnchainSourceKind {
-        OnchainSourceKind::Electrum
-    }
-}
-
-impl fmt::Debug for ElectrumSourceSettings {
+impl fmt::Debug for OnchainServerSettings {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        debug_without_credentials(formatter, "ElectrumSourceSettings", self.timeout_seconds)
+        debug_without_credentials(formatter, "OnchainServerSettings", self.timeout_seconds)
     }
 }
 
@@ -201,70 +187,54 @@ impl fmt::Debug for BitcoinRpcSourceSettings {
     }
 }
 
-#[doc = r" Credential-free Esplora settings stored in the private local root."]
-#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct EsploraSourceSettings {
-    #[doc = r" Canonical HTTP(S) REST endpoint for the Esplora service."]
-    pub url: String,
-    #[doc = r" Per-request timeout in seconds, bounded by the catalogue contract."]
-    pub timeout_seconds: u64,
-}
-
-impl EsploraSourceSettings {
-    fn validate(&self) -> Result<(), StorageError> {
-        validate_endpoint(
-            &self.url,
-            self.timeout_seconds,
-            &EndpointRules {
-                max_bytes: MAX_ESPLORA_ENDPOINT_BYTES,
-                family: "Esplora",
-            },
-            |url| EsploraEndpoint::parse(url).map(|endpoint| endpoint.as_str().to_owned()),
-        )
-    }
-
-    #[doc = r" Backend kind for this settings payload."]
-    #[must_use]
-    pub const fn kind(&self) -> OnchainSourceKind {
-        OnchainSourceKind::Esplora
-    }
-}
-
-impl fmt::Debug for EsploraSourceSettings {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        debug_without_credentials(formatter, "EsploraSourceSettings", self.timeout_seconds)
-    }
-}
-
 #[doc = r" Typed onchain source settings. Variants are append-only."]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub enum OnchainSourceSettings {
     #[doc = r" Bitcoin Electrum backend."]
-    Electrum(ElectrumSourceSettings),
+    Electrum(OnchainServerSettings),
     #[doc = r" Bitcoin Core JSON-RPC backend."]
     BitcoinRpc(BitcoinRpcSourceSettings),
     #[doc = r" Bitcoin Esplora REST backend."]
-    Esplora(EsploraSourceSettings),
+    Esplora(OnchainServerSettings),
 }
 
 impl OnchainSourceSettings {
     fn validate(&self) -> Result<(), StorageError> {
         match self {
-            Self::Electrum(settings) => settings.validate(),
-            Self::BitcoinRpc(settings) => settings.validate(),
-            Self::Esplora(settings) => settings.validate(),
+            Self::Electrum(settings) => validate_endpoint(
+                &settings.url,
+                settings.timeout_seconds,
+                &EndpointRules {
+                    max_bytes: MAX_ELECTRUM_ENDPOINT_BYTES,
+                    family: "Electrum",
+                },
+                |url| ElectrumEndpoint::parse(url).map(|endpoint| endpoint.as_str().to_owned()),
+            )?,
+            Self::Esplora(settings) => validate_endpoint(
+                &settings.url,
+                settings.timeout_seconds,
+                &EndpointRules {
+                    max_bytes: MAX_ESPLORA_ENDPOINT_BYTES,
+                    family: "Esplora",
+                },
+                |url| EsploraEndpoint::parse(url).map(|endpoint| endpoint.as_str().to_owned()),
+            )?,
+            Self::BitcoinRpc(settings) => return settings.validate(),
         }
+        if let Some(tls) = self.tls() {
+            tls.validate(self.target())?;
+        }
+        Ok(())
     }
 
     #[doc = r" Backend kind selected by these settings."]
     #[must_use]
     pub const fn kind(&self) -> OnchainSourceKind {
         match self {
-            Self::Electrum(settings) => settings.kind(),
+            Self::Electrum(_) => OnchainSourceKind::Electrum,
             Self::BitcoinRpc(settings) => settings.kind(),
-            Self::Esplora(settings) => settings.kind(),
+            Self::Esplora(_) => OnchainSourceKind::Esplora,
         }
     }
 
@@ -272,9 +242,17 @@ impl OnchainSourceSettings {
     #[must_use]
     pub const fn target(&self) -> &str {
         match self {
-            Self::Electrum(settings) => settings.url.as_str(),
+            Self::Electrum(settings) | Self::Esplora(settings) => settings.url.as_str(),
             Self::BitcoinRpc(settings) => settings.url.as_str(),
-            Self::Esplora(settings) => settings.url.as_str(),
+        }
+    }
+
+    #[doc = "Returns the selected endpoint-specific TLS material, if set."]
+    #[must_use]
+    pub const fn tls(&self) -> Option<&OnchainTls> {
+        match self {
+            Self::Electrum(settings) | Self::Esplora(settings) => settings.tls.as_ref(),
+            Self::BitcoinRpc(_) => None,
         }
     }
 
@@ -282,9 +260,8 @@ impl OnchainSourceSettings {
     #[must_use]
     pub const fn timeout_seconds(&self) -> u64 {
         match self {
-            Self::Electrum(settings) => settings.timeout_seconds,
+            Self::Electrum(settings) | Self::Esplora(settings) => settings.timeout_seconds,
             Self::BitcoinRpc(settings) => settings.timeout_seconds,
-            Self::Esplora(settings) => settings.timeout_seconds,
         }
     }
 }

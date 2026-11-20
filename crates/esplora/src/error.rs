@@ -19,6 +19,11 @@ pub enum Error {
     #[doc = r" The bounded DNS resolver is busy."]
     #[error("Esplora HTTP client is busy")]
     Busy,
+    #[doc = "The server certificate did not authenticate the endpoint."]
+    #[error(
+        "TLS server certificate rejected; check the endpoint name, --ca-file or saved certificate"
+    )]
+    CertificateRejected,
     #[doc = r" Request or body transfer failed."]
     #[error("Esplora HTTP transport failed")]
     Transport,
@@ -33,6 +38,9 @@ pub enum Error {
 impl From<clams_http::Error> for Error {
     #[doc = r" Reduce a transport failure to its content-free category; sources can hold endpoint text."]
     fn from(error: clams_http::Error) -> Self {
+        if error.is_certificate_rejection() {
+            return Self::CertificateRejected;
+        }
         match error.kind() {
             Kind::InvalidEndpoint => Self::InvalidEndpoint,
             Kind::InvalidLimits => Self::InvalidLimits,

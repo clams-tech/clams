@@ -86,9 +86,15 @@ impl Client {
     #[doc = r" # Errors"]
     #[doc = r" The result is retained for API compatibility; construction currently cannot fail."]
     pub fn new(endpoint: Endpoint, limits: Limits) -> Result<Self, Error> {
-        Ok(Self {
-            fetcher: Box::new(Fetcher::new(endpoint.0, limits.0, Tls::WebPki)),
-        })
+        Ok(Self::new_with_tls(endpoint, limits, Tls::WebPki))
+    }
+
+    #[doc = "Builds a client with supplied trust material for this endpoint, without network I/O."]
+    #[must_use]
+    pub fn new_with_tls(endpoint: Endpoint, limits: Limits, tls: Tls) -> Self {
+        Self {
+            fetcher: Box::new(Fetcher::new(endpoint.0, limits.0, tls)),
+        }
     }
 
     #[doc = r" Fetch one read-only request without interpreting its status or payload."]

@@ -2,7 +2,7 @@
 
 use super::OnchainSourceError;
 use super::{OnchainClient, ResolvedOnchainSource};
-use clams_storage_sqlite::api::catalogue::OnchainSourceSettings;
+use clams_storage_sqlite::api::catalogue::{OnchainSourceSettings, OnchainTls};
 use std::{path::Path, time::Duration};
 
 enum RpcCookieSource {
@@ -14,10 +14,12 @@ pub(super) enum PreparedOnchainAccess {
     Esplora {
         endpoint: clams_esplora::Endpoint,
         limits: clams_esplora::Limits,
+        tls: Option<OnchainTls>,
     },
     Electrum {
         endpoint: clams_electrum::Endpoint,
         limits: clams_electrum::Limits,
+        tls: Option<OnchainTls>,
     },
     BitcoinRpc {
         endpoint: clams_bitcoind::Endpoint,
@@ -57,13 +59,21 @@ impl PreparedOnchainAccess {
                 let endpoint = clams_esplora::Endpoint::parse(&settings.url)
                     .or(Err(OnchainSourceError::InvalidConfig))?;
                 let limits = clams_esplora::Limits::new(timeout, max_response_bytes)?;
-                Ok(Self::Esplora { endpoint, limits })
+                Ok(Self::Esplora {
+                    endpoint,
+                    limits,
+                    tls: settings.tls.clone(),
+                })
             }
             (OnchainSourceSettings::Electrum(settings), RpcCookieSource::Runtime) => {
                 let endpoint = clams_electrum::Endpoint::parse(&settings.url)
                     .or(Err(OnchainSourceError::InvalidConfig))?;
                 let limits = clams_electrum::Limits::new(timeout, max_response_bytes)?;
-                Ok(Self::Electrum { endpoint, limits })
+                Ok(Self::Electrum {
+                    endpoint,
+                    limits,
+                    tls: settings.tls.clone(),
+                })
             }
             (OnchainSourceSettings::BitcoinRpc(settings), cookie_source) => {
                 let endpoint = clams_bitcoind::Endpoint::parse(&settings.url)
@@ -82,12 +92,41 @@ impl PreparedOnchainAccess {
 
     pub(super) fn into_client(self) -> Result<OnchainClient, OnchainSourceError> {
         match self {
-            Self::Esplora { endpoint, limits } => Ok(OnchainClient::Esplora(
-                clams_esplora::Client::new(endpoint, limits)?,
-            )),
-            Self::Electrum { endpoint, limits } => Ok(OnchainClient::Electrum(
-                clams_electrum::Client::new(endpoint, limits),
-            )),
+            Self::Esplora {
+                endpoint,
+                limits,
+                tls,
+            } => {
+                let tls = match tls {
+                    Some(OnchainTls::Ca(bytes)) => clams_http::Tls::Preconfigured(Box::new(
+                        clams_electrum::tls::with_ca(&bytes)?,
+                    )),
+                    Some(OnchainTls::Leaf(bytes)) => clams_http::Tls::Preconfigured(Box::new(
+                        clams_electrum::tls::with_leaf(&bytes),
+                    )),
+                    None => clams_http::Tls::WebPki,
+                };
+                Ok(OnchainClient::Esplora(clams_esplora::Client::new_with_tls(
+                    endpoint, limits, tls,
+                )))
+            }
+            Self::Electrum {
+                endpoint,
+                limits,
+                tls,
+            } => {
+                let client = clams_electrum::Client::new(endpoint, limits);
+                let client = match tls {
+                    Some(OnchainTls::Ca(bytes)) => {
+                        client.with_tls(clams_electrum::tls::with_ca(&bytes)?)
+                    }
+                    Some(OnchainTls::Leaf(bytes)) => {
+                        client.with_tls(clams_electrum::tls::with_leaf(&bytes))
+                    }
+                    None => client,
+                };
+                Ok(OnchainClient::Electrum(client))
+            }
             Self::BitcoinRpc {
                 endpoint,
                 limits,

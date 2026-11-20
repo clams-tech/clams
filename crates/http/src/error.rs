@@ -1,5 +1,5 @@
 #![doc = r" HTTP client error kinds and their classification."]
-use std::time::Instant;
+use std::{error::Error as StdError, io, time::Instant};
 
 #[doc = r" Closed classification of a transport failure that retains no endpoint, credential, request, or body content."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +129,29 @@ impl Error {
         } else {
             Self::BodyRead(source)
         }
+    }
+
+    #[doc = "Reports whether the TLS stack rejected the server certificate while sending a request."]
+    #[must_use]
+    pub fn is_certificate_rejection(&self) -> bool {
+        let Self::Send(source) = self else {
+            return false;
+        };
+        let source: &dyn StdError = source;
+        std::iter::successors(Some(source), |&error| {
+            let inner = error
+                .downcast_ref::<io::Error>()
+                .and_then(io::Error::get_ref);
+            inner
+                .map(|inner| -> &dyn StdError { inner })
+                .or_else(|| error.source())
+        })
+        .any(|error| {
+            matches!(
+                error.downcast_ref::<rustls::Error>(),
+                Some(rustls::Error::InvalidCertificate(_))
+            )
+        })
     }
 
     #[doc = r" Reduce this failure to its closed, content-free classification."]

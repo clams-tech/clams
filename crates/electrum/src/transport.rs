@@ -109,6 +109,25 @@ impl Connection {
         })
     }
 
+    pub(super) fn presented_leaf(
+        endpoint: &str,
+        config: &Arc<ClientConfig>,
+        proxy: Option<&clams_source::proxy::TorProxy>,
+        deadline: Instant,
+    ) -> Result<Vec<u8>, Error> {
+        let (host, _, ssl) = split_endpoint(endpoint)?;
+        if !ssl {
+            return Err(Error::InvalidEndpoint);
+        }
+        if proxy.is_none() && clams_source::proxy::is_onion(&host) {
+            return Err(Error::TorProxyRequired);
+        }
+        let mut connection = Self::open(endpoint, Some(config), proxy, deadline)?;
+        let leaf = connection.stream.presented_leaf()?;
+        ensure_unexpired(deadline)?;
+        Ok(leaf)
+    }
+
     pub(super) fn round_trip_many(
         &mut self,
         payloads: &[Vec<u8>],
@@ -240,9 +259,13 @@ fn take_line(
 
 fn split_endpoint(value: &str) -> Result<(String, u16, bool), Error> {
     let url = Url::parse(value).map_err(Error::InvalidEndpoint.redacting())?;
-    let host = url.host_str().ok_or(Error::InvalidEndpoint)?.to_owned();
-    let port = url.port().ok_or(Error::InvalidEndpoint)?;
-    Ok((host, port, url.scheme() == "ssl"))
+    let host = match url.host().ok_or(Error::InvalidEndpoint)? {
+        url::Host::Domain(domain) => domain.to_owned(),
+        url::Host::Ipv4(address) => address.to_string(),
+        url::Host::Ipv6(address) => address.to_string(),
+    };
+    let port = url.port_or_known_default().ok_or(Error::InvalidEndpoint)?;
+    Ok((host, port, matches!(url.scheme(), "ssl" | "https")))
 }
 
 const fn map_dns_error(error: clams_dns::Error) -> Error {
@@ -284,6 +307,13 @@ fn map_io(error: &std::io::Error) -> Error {
         || error.kind() == std::io::ErrorKind::WouldBlock
     {
         Error::Timeout
+    } else if matches!(
+        error
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<rustls::Error>()),
+        Some(rustls::Error::InvalidCertificate(_))
+    ) {
+        Error::CertificateRejected
     } else {
         Error::Transport
     }

@@ -16,6 +16,12 @@ pub(in crate::connections::sync::onchain) const fn unreachable(
     ConnectionSyncError::ProviderFailure(Some(SyncProviderReason::Unreachable { provider }))
 }
 
+pub(in crate::connections::sync::onchain) const fn certificate(
+    provider: &'static str,
+) -> ConnectionSyncError {
+    ConnectionSyncError::ProviderFailure(Some(SyncProviderReason::TlsCertificate { provider }))
+}
+
 pub(in crate::connections::sync::onchain) const fn http_status(
     provider: &'static str,
     status: u16,
@@ -47,6 +53,9 @@ pub(in crate::connections::sync::onchain) fn limit(
 
 pub(super) fn electrum(error: &ElectrumSyncError) -> ConnectionSyncError {
     match error {
+        ElectrumSyncError::Transport(clams_electrum::Error::CertificateRejected) => {
+            certificate(ELECTRUM)
+        }
         ElectrumSyncError::Transport(_) => unreachable(ELECTRUM),
         ElectrumSyncError::Rejected => rejected(ELECTRUM),
         ElectrumSyncError::Decode(_)
@@ -64,6 +73,9 @@ pub(super) fn electrum(error: &ElectrumSyncError) -> ConnectionSyncError {
 
 pub(super) fn esplora(error: &EsploraSyncError) -> ConnectionSyncError {
     match error {
+        EsploraSyncError::Transport(clams_esplora::Error::CertificateRejected) => {
+            certificate(ESPLORA)
+        }
         EsploraSyncError::Transport(_) => unreachable(ESPLORA),
         EsploraSyncError::Status { status } => http_status(ESPLORA, *status),
         EsploraSyncError::Decode(_)

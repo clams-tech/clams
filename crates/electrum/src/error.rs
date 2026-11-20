@@ -6,12 +6,23 @@ pub enum Error {
     #[doc = r" Invalid Electrum endpoint."]
     #[error("invalid Electrum endpoint")]
     InvalidEndpoint,
+    #[doc = "Onion TLS enrollment requires a configured SOCKS5 proxy."]
+    #[error("Tor proxy required for this onion endpoint; run settings set --tor-proxy HOST:PORT")]
+    TorProxyRequired,
     #[doc = r" Invalid resource bounds."]
     #[error("invalid Electrum request limits")]
     InvalidLimits,
     #[doc = r" TLS client could not be initialized."]
     #[error("Electrum TLS client initialization failed")]
     ClientSetup,
+    #[doc = "The configured CA bundle cannot be used."]
+    #[error("invalid --ca-file: supply a PEM-encoded root CA certificate")]
+    InvalidCa,
+    #[doc = "The server certificate did not authenticate the endpoint."]
+    #[error(
+        "TLS server certificate rejected; check the endpoint name, --ca-file or saved certificate"
+    )]
+    CertificateRejected,
     #[doc = r" Request or body transfer failed."]
     #[error("Electrum transport failed")]
     Transport,
