@@ -14,7 +14,7 @@ pub(in crate::connection) fn setup(
     config: &Path,
 ) -> CliResult<ConnectionSetup> {
     let supplied: SuppliedLiquidDescriptorConfiguration =
-        crate::connection::config_file::read(config, "Liquid descriptor")?;
+        crate::connection::config_file::read(config, "liquid-descriptor", "Liquid descriptor")?;
     let source_id = crate::connection::config_file::settings_source_id(
         engine,
         supplied.source_id.as_deref(),

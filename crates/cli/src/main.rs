@@ -7,6 +7,7 @@ mod asset;
 mod book;
 mod chart;
 mod completions;
+mod config;
 mod connection;
 mod designation;
 mod diagnostics;
@@ -141,6 +142,7 @@ fn dispatch_command(
     cancellation: &clams_engine::CancellationToken,
 ) -> storage::CliResult<CommandOutput> {
     match command {
+        Command::Config(args) => run_output(config::run(&args), json),
         Command::Spec => run_output(spec::run(), json),
         Command::Completions { shell } => rendered(completions::run(shell)),
         Command::Setup(args) => run_output(setup::run(&args, json), json),

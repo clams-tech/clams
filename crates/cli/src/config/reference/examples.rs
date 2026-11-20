@@ -14,7 +14,6 @@ pub(super) fn core_ln() -> Value {
 
 pub(super) fn lnd() -> Value {
     json!({
-        "profile": {"kind": "settlement_history"},
         "transport": "grpc",
         "endpoint": "https://lnd.example:10009",
         "node_id": "<node-public-key>",
@@ -41,7 +40,6 @@ pub(super) fn address() -> Value {
 pub(super) fn xpub() -> Value {
     wallet(&json!({
         "xpub": "<public-extended-key>",
-        "origin": null,
         "suffix": "m/0",
         "script_type": "wpkh",
         "wildcard": "unhardened",

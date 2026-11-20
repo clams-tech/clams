@@ -46,7 +46,10 @@ fn requested_descriptors(
                     .is_none()
             {
                 return Err(ConnectionSyncError::InvalidRequest(
-                    SyncRequestReason::ConnectionNotConfigured { kind },
+                    SyncRequestReason::ConnectionNotConfigured {
+                        kind,
+                        connection_id,
+                    },
                 ));
             }
             vec![descriptor]

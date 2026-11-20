@@ -22,7 +22,7 @@ struct SettingsFile {
 }
 
 pub(super) fn read(path: &Path) -> CliResult<CoreLnConnectionConfiguration> {
-    let value: SettingsFile = super::super::config_file::read(path, "Core Lightning")?;
+    let value: SettingsFile = super::super::config_file::read(path, "core-ln", "Core Lightning")?;
     Ok(CoreLnConnectionConfiguration {
         sync_profile: value.sync_profile,
         transport: value.transport,

@@ -8,14 +8,14 @@ use std::fmt;
 #[doc = r" offending value or an unknown key, which may be a credential, so only this"]
 #[doc = r" projection is kept: a closed class plus, for missing or duplicate fields, the"]
 #[doc = r" schema field name the target type declares."]
-#[derive(Debug)]
-pub(super) struct JsonFault {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JsonFault {
     class: Class,
     line: usize,
     column: usize,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Class {
     Read,
     Syntax,
@@ -23,7 +23,7 @@ enum Class {
     Data(DataClass),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum DataClass {
     UnknownField,
     UnknownVariant,
@@ -37,6 +37,20 @@ enum DataClass {
 
 const MISSING_FIELD: &str = "missing field `";
 const DUPLICATE_FIELD: &str = "duplicate field `";
+
+impl JsonFault {
+    #[doc = "The declared schema field named by a missing or duplicate-field error."]
+    #[must_use]
+    pub fn declared_field(&self) -> Option<&str> {
+        if let Class::Data(DataClass::MissingField(name) | DataClass::DuplicateField(name)) =
+            &self.class
+        {
+            Some(name)
+        } else {
+            None
+        }
+    }
+}
 
 impl DataClass {
     fn classify(message: &str) -> Self {

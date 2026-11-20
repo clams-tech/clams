@@ -14,7 +14,7 @@ impl Engine {
             .active_generation()
             .map_err(ProjectionError::SourceStorage)?
             .ok_or(ProjectionError::InvalidRequest(
-                "there is no active journal generation",
+                "there is no active journal generation; run clams-cli journals process to publish one",
             ))?;
         let root = read.root_info().map_err(ProjectionError::SourceStorage)?;
         if super::dirty::generation_is_stale(read, &active, &root)

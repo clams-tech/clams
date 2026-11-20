@@ -7,21 +7,21 @@ use clams_ledger::OnchainSourceId;
 use clams_storage_sqlite::api::catalogue::{ConfigurationReason, FieldProblem, OnchainChain};
 use serde::de::DeserializeOwned;
 
-use crate::{
-    failure::{context, json_context},
-    storage::CliResult,
-};
+use crate::{failure::context, storage::CliResult};
 
 pub(crate) const MAX_POLICY_FILE_BYTES: usize = 2 * 1024 * 1024;
 
 const MAX_CONFIG_BYTES: usize = 65_536;
 
-pub(super) fn read<T: DeserializeOwned>(path: &Path, kind: &str) -> CliResult<T> {
+pub(super) fn read<T: DeserializeOwned>(path: &Path, kind: &str, title: &str) -> CliResult<T> {
     let bytes = read_bounded(path, kind, MAX_CONFIG_BYTES)?;
 
-    serde_json::from_slice(&bytes).map_err(json_context(format!(
-        "invalid {kind} configuration JSON; see connection configure --help",
-    )))
+    crate::config::decode(
+        &bytes,
+        &format!("{title} configuration"),
+        &["connection", "add", kind],
+        None,
+    )
 }
 
 pub(super) fn onchain_source_id(text: &str, field: &'static str) -> CliResult<OnchainSourceId> {

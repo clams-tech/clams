@@ -4,7 +4,7 @@ use crate::{
     args::Cli,
     storage::{CliResult, Output, output},
 };
-use clap::{Arg, ArgAction, Command, CommandFactory as _};
+use clap::{Arg, ArgAction, ArgGroup, Command, CommandFactory as _};
 use serde_json::{Value, json};
 
 pub(crate) fn run() -> CliResult<Output> {
@@ -18,25 +18,78 @@ pub(crate) fn run() -> CliResult<Output> {
 }
 
 fn command(command: &Command) -> Value {
+    let args = command.get_arguments().filter(|arg| {
+        !arg.is_hide_set()
+            && !matches!(
+                arg.get_action(),
+                ArgAction::Help | ArgAction::HelpShort | ArgAction::HelpLong | ArgAction::Version
+            )
+    });
+    let groups = command.get_groups().filter_map(group);
+    let children = command
+        .get_subcommands()
+        .filter(|child| !child.is_hide_set() && child.get_name() != "help");
+    let path: Vec<_> = command
+        .get_bin_name()
+        .unwrap_or(command.get_name())
+        .split_whitespace()
+        .skip(1)
+        .collect();
     json!({
         "name": command.get_name(),
         "about": command.get_about().map(ToString::to_string),
-        "args": command.get_arguments().filter(|arg| !arg.is_hide_set() && !matches!(arg.get_action(), ArgAction::Help | ArgAction::HelpShort | ArgAction::HelpLong | ArgAction::Version)).map(argument).collect::<Vec<_>>(),
-        "subcommands": command.get_subcommands().filter(|child| !child.is_hide_set() && child.get_name() != "help").map(self::command).collect::<Vec<_>>(),
+        "usage": command.clone().render_usage().to_string(),
+        "config_reference": crate::config::supports(&path).then(|| format!("clams-cli config {}", path.join(" "))),
+        "args": args.map(|arg| argument(command, arg)).collect::<Vec<_>>(),
+        "groups": groups.collect::<Vec<_>>(),
+        "subcommands": children.map(self::command).collect::<Vec<_>>(),
     })
 }
 
-fn argument(argument: &Arg) -> Value {
+fn group(group: &ArgGroup) -> Option<Value> {
+    let multiple = group.clone().is_multiple();
+    let required = group.is_required_set();
+    (required || !multiple).then(|| {
+        json!({
+            "name": group.get_id().as_str(),
+            "members": group.get_args().map(clap::Id::as_str).collect::<Vec<_>>(),
+            "required": required,
+            "multiple": multiple,
+        })
+    })
+}
+
+fn argument(command: &Command, argument: &Arg) -> Value {
     let choices = argument
         .get_possible_values()
         .into_iter()
         .filter(|value| !value.is_hide_set())
         .map(|value| value.get_name().to_owned())
         .collect::<Vec<_>>();
+    let defaults = argument
+        .get_default_values()
+        .iter()
+        .map(|value| value.to_string_lossy())
+        .collect::<Vec<_>>();
+    let conflicts = command
+        .get_arg_conflicts_with(argument)
+        .into_iter()
+        .map(|arg| arg.get_id().as_str())
+        .collect::<Vec<_>>();
+    let range = argument.get_num_args().unwrap_or_default();
     json!({
         "name": argument.get_id().as_str(),
+        "long": argument.get_long().map(|name| format!("--{name}")),
+        "short": argument.get_short().map(|name| format!("-{name}")),
+        "position": argument.get_index(),
         "about": argument.get_help().map(ToString::to_string),
         "required": argument.is_required_set(),
+        "value_names": argument.get_value_names().unwrap_or_default().iter().map(clap::builder::Str::as_str).collect::<Vec<_>>(),
+        "min_values": range.min_values(),
+        "max_values": (range.max_values() != usize::MAX).then_some(range.max_values()),
+        "repeatable": matches!(argument.get_action(), ArgAction::Append | ArgAction::Count),
+        "defaults": defaults,
         "possible_values": choices,
+        "conflicts": conflicts,
     })
 }

@@ -41,7 +41,8 @@ impl OptionKind {
 }
 
 #[doc = r" A validated option value."]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(untagged)]
 pub enum OptionValue {
     #[doc = r" A `string` value."]
     Text(String),
@@ -206,7 +207,24 @@ impl OptionDeclaration {
         self.kind
     }
 
-    fn summary(&self) -> String {
+    #[doc = "Whether the user must give this option for every export."]
+    #[must_use]
+    pub const fn required(&self) -> bool {
+        matches!(self.presence, Presence::Required)
+    }
+
+    #[doc = "The value the plugin receives when this option is omitted, if it declares a default."]
+    #[must_use]
+    pub const fn default_value(&self) -> Option<&OptionValue> {
+        match &self.presence {
+            Presence::Default(value) => Some(value),
+            Presence::Required | Presence::Optional => None,
+        }
+    }
+
+    #[doc = "The option name, value kind, omission behavior and purpose shown to the user."]
+    #[must_use]
+    pub fn summary(&self) -> String {
         let presence = match &self.presence {
             Presence::Required => "required".to_owned(),
             Presence::Optional => "optional".to_owned(),

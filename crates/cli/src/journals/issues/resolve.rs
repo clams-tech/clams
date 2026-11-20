@@ -7,7 +7,6 @@ use std::path::Path;
 use crate::{
     args::journals::ResolveIssueArgs,
     connection::config_file,
-    failure::json_context,
     storage::{CliResult, Output, record_output},
     write_status::WriteStatus,
 };
@@ -43,18 +42,21 @@ fn choice(args: &ResolveIssueArgs) -> CliResult<PolicyChoice> {
     } else if let Some(complete) = args.complete {
         PolicyChoice::ChannelCoverage(complete)
     } else if let Some(file) = &args.spend_set {
-        PolicyChoice::SpendSet(read(file)?)
+        PolicyChoice::SpendSet(read(file, "spend-set")?)
     } else if let Some(file) = &args.allocation {
-        PolicyChoice::Allocation(read(file)?)
+        PolicyChoice::Allocation(read(file, "allocation")?)
     } else {
         return Err("supply one remedy flag; see journals issues resolve --help".into());
     })
 }
 
-fn read<T: serde::de::DeserializeOwned>(file: &Path) -> CliResult<T> {
+fn read<T: serde::de::DeserializeOwned>(file: &Path, input: &str) -> CliResult<T> {
     let bytes =
         config_file::read_bytes(file, "policy assertion", config_file::MAX_POLICY_FILE_BYTES)?;
-    serde_json::from_slice(&bytes).map_err(json_context(
-        "invalid policy assertion JSON; see journals issues resolve --help",
-    ))
+    crate::config::decode(
+        &bytes,
+        "policy assertion",
+        &["journals", "issues", "resolve"],
+        Some(input),
+    )
 }

@@ -64,7 +64,7 @@ pub(crate) fn insert(
     match (prepared.connection.kind == ConnectionKind::Plugin, plugin) {
         (true, None) => {
             return Err(StorageError::InvalidInput(
-                "a plugin connection must name its plugin; add it with connection add --kind plugin --plugin ID"
+                "a plugin connection must name its plugin; add it with connection add plugin --plugin ID"
                     .to_owned(),
             ));
         }

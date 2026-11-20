@@ -12,7 +12,6 @@ mod delete;
 mod display;
 mod get;
 mod import;
-mod kinds;
 mod liquid_descriptor;
 mod listing;
 mod lnd;
@@ -49,7 +48,6 @@ pub(crate) fn run(
         ConnectionCommand::Records(args) => records::run(&args),
         ConnectionCommand::Update(args) => update(&args),
         ConnectionCommand::Delete(args) => delete::run(&args),
-        ConnectionCommand::Kinds => kinds::run(),
         ConnectionCommand::Add(args) => add::run(args),
         ConnectionCommand::List(args) => listing::list(args),
         ConnectionCommand::Configure(args) => configure::run(&args),

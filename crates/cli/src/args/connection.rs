@@ -2,6 +2,7 @@
 
 use super::{Args, PathBuf, Subcommand};
 
+pub(crate) mod add;
 pub(crate) mod authorize;
 pub(crate) mod configure;
 pub(crate) mod credentials;
@@ -22,13 +23,12 @@ pub(crate) enum ConnectionCommand {
     Update(UpdateArgs),
     #[doc = "Delete a connection and its archive rows, retaining orphaned user decisions."]
     Delete(delete::DeleteArgs),
-    #[doc = "List connection kinds with short descriptions and example configuration JSON."]
-    #[command(
-        after_help = "Reads local metadata without opening a book or contacting a provider. Output goes to stdout. Installed connector plugins are read from $HOME/.clams/plugins. --json returns {schema: clams.connection-kinds.v1, kinds: [{kind, summary, example_configuration}], plugins: [{plugin, version, origins}]}; example_configuration is null for import-only, nwc and plugin kinds. --plain prints one tab-separated row per kind with compact JSON in the third column. Replace placeholders and example endpoints before using a configuration with connection add --config FILE or connection configure --connection UUID --config FILE. The address, xpub, descriptor and liquid-descriptor examples omit the optional source_id, so configure uses the only onchain source on the connection's chain. Credential files (--rune-file for core-ln, --macaroon-file or --lnc-pairing-file for lnd, --password-file for phoenixd, and optionally --ca-file) are given to connection add or connection configure, and sync uses the saved credentials."
-    )]
-    Kinds,
     #[doc = r" Register a connection, optionally with its settings and credentials, without network access."]
-    Add(AddArgs),
+    #[command(
+        subcommand,
+        after_help = "Examples:\n  clams-cli connection add river --label 'River account'\n  clams-cli connection add xpub --label Savings --config wallet.json\n\nChoose a kind above, then run clams-cli connection add KIND --help for its flags. Run clams-cli config connection add KIND for configuration fields, examples and alternatives. Use plugin list to discover installed connectors. A fresh book needs setup first.\n\nRegistration and any supplied settings and credentials commit together without contacting the provider. Without settings a syncable connection can be configured later with connection configure. The label must be unique. JSON returns schema clams.connection-add.v1 with connection_id, kind, plugin, configured, root_revision, status and next_command. A configured xpub also reports its network, source and discovery members. Exit 0 means registered, 1 means a settings, credential or book error, and 2 means invalid arguments."
+    )]
+    Add(add::AddKind),
     #[doc = r" List registered connections by label, including their last stored sync time."]
     #[command(
         long_about = "List connections in case-sensitive label order. Connections without a label come first. The table includes the last stored sync time in UTC, exact Unix seconds outside the calendar range, or Unknown when unavailable. JSON uses schema clams.connection-list.v1 with items and next; pass next to --cursor for another page. Requires an existing book; a missing book fails with exit 1 and is not created."
@@ -51,30 +51,6 @@ pub(crate) enum ConnectionCommand {
         long_about = "Choose how Clams turns a connection's stored activity into journal entries. A policy supplies optional accounting instructions, such as which income account receives money from an unknown counterparty or how a missing receipt fee is allocated. Most connections can use the defaults. Provider settings are saved with connection configure."
     )]
     Policy(policy::PolicyArgs),
-}
-
-#[derive(Args)]
-#[command(
-    after_help = "Examples:\n  clams-cli connection add --kind river --label 'River account' --json\n  clams-cli connection add --kind core-ln --label 'My node' --config cln.json --rune-file rune.txt\n  clams-cli connection add --kind nwc --label Alby --pairing-file alby-nwc.txt\n  clams-cli connection add --kind plugin --plugin acme --label 'Acme bank'\n\nRequires an existing book; a missing book fails with exit 1 and is not created. Without --config or --pairing-file the connection is registered unconfigured; configure it with connection configure before it syncs. With --config FILE (--pairing-file FILE for nwc) and the credential files its kind needs, add registers the connection, saves its settings and saves its credentials in one write. Settings are read exactly as connection configure reads them, credentials get the same local checks (see connection configure --help), and no provider is contacted. A rejected setting or credential writes nothing: no connection is created and the label stays free. A flag the kind does not accept is rejected before anything is written; import-only and plugin kinds reject --config, --pairing-file and the credential files, and credential files require --config or --pairing-file. Credentials are excluded from backups unless --include-credentials is selected. A plugin connection names the installed connector plugin it syncs through with --plugin, then is authorized with connection authorize; other kinds reject --plugin. Each connection receives a generated UUID, printed as connection_id. Labels are unique among live connections; a label another connection holds is rejected, naming that connection, and deleting a connection frees its label. JSON uses schema clams.connection-add.v1 with connection_id, kind, plugin (the plugin id, or null for other kinds), configured (whether settings were saved), root_revision and status=applied. Results go to stdout; errors go to stderr. Exit 0 means registered, 1 means an unknown kind, an invalid or taken label, rejected settings or credentials, or storage failure, and 2 means invalid arguments."
-)]
-pub(crate) struct AddArgs {
-    #[doc = r" Stable adapter kind. Run `connection kinds` for accepted values."]
-    #[arg(long)]
-    pub kind: String,
-    #[doc = r" Local display label, unique among live connections."]
-    #[arg(long)]
-    pub label: String,
-    #[doc = r" plugin only: id of the connector plugin the connection syncs through; see plugin list."]
-    #[arg(long, value_name = "ID")]
-    pub plugin: Option<String>,
-    #[doc = r" JSON settings file for the kind, at most 64 KiB, read as connection configure reads it. Not used by nwc."]
-    #[arg(long, value_name = "FILE", conflicts_with = "pairing_file")]
-    pub config: Option<PathBuf>,
-    #[doc = r" nwc only: file holding the wallet's nostr+walletconnect:// pairing string."]
-    #[arg(long, value_name = "FILE")]
-    pub pairing_file: Option<PathBuf>,
-    #[command(flatten)]
-    pub credentials: credentials::CredentialArgs,
 }
 
 #[derive(Args)]

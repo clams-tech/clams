@@ -60,7 +60,7 @@ pub(crate) struct SetPolicyArgs {
     #[doc = "Registered active connection UUID or case-sensitive exact label."]
     #[arg(long, value_name = "UUID_OR_LABEL")]
     pub connection: String,
-    #[doc = "JSON file replacing the accounting choices, at most 2 MiB; {} clears them."]
+    #[doc = "See clams-cli config connection policy set for fields. JSON file replacing the accounting choices, at most 2 MiB; {} clears them."]
     #[arg(long, value_name = "FILE")]
     pub policy_file: PathBuf,
 }

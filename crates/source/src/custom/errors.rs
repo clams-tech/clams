@@ -10,9 +10,9 @@ pub enum CustomMappingError {
     #[doc = r" A raw or aggregate mapping bound was exceeded."]
     #[error("Custom mapping exceeds {0} limit: {1}")]
     Limit(&'static str, Cause),
-    #[doc = r" Mapping bytes are not strict supported JSON."]
+    #[doc = "The JSON syntax or fields failed to decode. Only schema names and the position are retained."]
     #[error("Custom mapping JSON is invalid: {0}")]
-    Syntax(Cause),
+    Syntax(#[source] crate::JsonFault),
     #[doc = r" Mapping fields contradict the v1 contract."]
     #[error("Custom mapping structure is invalid: {0}")]
     Invalid(&'static str),

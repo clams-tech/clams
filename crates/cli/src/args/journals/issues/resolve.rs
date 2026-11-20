@@ -44,10 +44,10 @@ pub(crate) struct ResolveIssueArgs {
     #[doc = "Whether the connection's historical channel index is complete."]
     #[arg(long, value_name = "BOOL", action = clap::ArgAction::Set)]
     pub complete: Option<bool>,
-    #[doc = "Spend-set assertion JSON file for one input the issue names."]
+    #[doc = "See clams-cli config journals issues resolve --input spend-set. Spend-set assertion JSON file for one input the issue names."]
     #[arg(long, value_name = "FILE")]
     pub spend_set: Option<PathBuf>,
-    #[doc = "Collaborative value shares and missing external amounts JSON file for the transaction."]
+    #[doc = "See clams-cli config journals issues resolve --input allocation. Collaborative value shares and missing external amounts JSON file for the transaction."]
     #[arg(long, value_name = "FILE")]
     pub allocation: Option<PathBuf>,
 }

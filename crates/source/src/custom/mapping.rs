@@ -21,7 +21,7 @@ pub fn decode_custom_mapping(bytes: &[u8]) -> Result<CustomCsvMapping, CustomMap
         return Err(CustomMappingError::Limit("bytes", Cause::Rejected));
     }
     let mapping = serde_json::from_slice::<CustomCsvMapping>(bytes)
-        .map_err(|error| CustomMappingError::Syntax(Cause::from(error)))?;
+        .map_err(|error| CustomMappingError::Syntax(crate::JsonFault::from(&error)))?;
     mapping.validate()?;
     Ok(mapping)
 }

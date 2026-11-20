@@ -6,7 +6,6 @@ use serde_json::json;
 use super::{config_file, selector};
 use crate::{
     args::connection::policy::{GetPolicyArgs, PolicyArgs, PolicyCommand, SetPolicyArgs},
-    failure::json_context,
     storage::{CliResult, Output, record_output},
     write_status::WriteStatus,
 };
@@ -60,9 +59,12 @@ fn set(args: &SetPolicyArgs) -> CliResult<Output> {
         "connection policy",
         config_file::MAX_POLICY_FILE_BYTES,
     )?;
-    let policy: ConnectionPolicy = serde_json::from_slice(&bytes).map_err(json_context(
-        "invalid connection policy JSON; run `connection policy set --help` for the accepted sections",
-    ))?;
+    let policy: ConnectionPolicy = crate::config::decode(
+        &bytes,
+        "connection policy",
+        &["connection", "policy", "set"],
+        None,
+    )?;
     let (revision, changed) = engine.set_connection_policy(connection_id, &policy)?;
     let message = if changed {
         format!(

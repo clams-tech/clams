@@ -39,7 +39,7 @@ pub(super) fn setup(
     Ok(match kind {
         WalletKind::Xpub => {
             let supplied: SuppliedXpubConfiguration =
-                super::config_file::read(config, kind.label())?;
+                super::config_file::read(config, kind.label(), kind.label())?;
             let source_id = super::config_file::settings_source_id(
                 engine,
                 supplied.source_id.as_deref(),
@@ -49,7 +49,7 @@ pub(super) fn setup(
         }
         WalletKind::Descriptor => {
             let supplied: SuppliedDescriptorConfiguration =
-                super::config_file::read(config, kind.label())?;
+                super::config_file::read(config, kind.label(), kind.label())?;
             let source_id = super::config_file::settings_source_id(
                 engine,
                 supplied.source_id.as_deref(),

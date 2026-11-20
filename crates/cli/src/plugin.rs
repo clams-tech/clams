@@ -1,5 +1,6 @@
 #![doc = "Installs, updates, lists and removes the connector and report plugins in `$HOME/.clams/plugins`, shared by every book on this machine, and fetches the licenses paid plugins need."]
 
+mod get;
 mod install;
 mod license;
 mod update;
@@ -24,6 +25,7 @@ pub(crate) fn run(command: PluginCommand) -> CliResult<Output> {
         PluginCommand::Install(args) => install::run(&args, &directory),
         PluginCommand::Update(args) => update::run(&args, &directory),
         PluginCommand::List => list(&directory),
+        PluginCommand::Get { plugin } => get::run(&directory, &plugin),
         PluginCommand::License(args) => match args.command {
             LicenseCommand::Fetch(fetch) => license::fetch(&fetch, &directory),
         },

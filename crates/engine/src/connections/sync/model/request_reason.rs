@@ -1,6 +1,6 @@
 #![doc = "`SyncRequestReason`: closed secret-free reasons a sync request was rejected before any effect."]
 
-use clams_ledger::OnchainSourceId;
+use clams_ledger::{ConnectionId, OnchainSourceId};
 use clams_storage_sqlite::api::ConnectionKind;
 use std::fmt;
 
@@ -17,6 +17,8 @@ pub enum SyncRequestReason {
     ConnectionNotConfigured {
         #[doc = "Kind whose configure command saves the configuration.\n"]
         kind: ConnectionKind,
+        #[doc = "The registered connection to configure."]
+        connection_id: ConnectionId,
     },
     #[doc = "The configured Liquid wallet has no managed viewing material."]
     LiquidViewingMissing,
@@ -74,10 +76,18 @@ impl SyncRequestReason {
         source_label: Option<&str>,
     ) -> fmt::Result {
         let message = match self {
-            Self::ConnectionNotConfigured { kind } => {
+            Self::ConnectionNotConfigured {
+                kind,
+                connection_id,
+            } => {
+                let input = if kind == ConnectionKind::Nwc {
+                    "--pairing-file FILE"
+                } else {
+                    "--config FILE"
+                };
                 return write!(
                     formatter,
-                    "the {} connection is not configured; run connection configure --connection CONNECTION first",
+                    "the {0} connection is not configured; run clams-cli config connection add {0} for inputs, then clams-cli connection configure --connection {connection_id} {input}",
                     kind.as_str()
                 );
             }

@@ -16,7 +16,8 @@ pub use clams_plugin_host::{
 };
 pub use error::PluginStoreError;
 pub use installed::{
-    InstalledPlugin, InstalledPlugins, installed_plugins, installed_report, remove_plugin,
+    InstalledPlugin, InstalledPlugins, installed_plugin, installed_plugins, installed_report,
+    remove_plugin,
 };
 pub use license::{
     FetchedLicense, LICENSE_PATH, LICENSES_DIRECTORY, LicenseFetchError, LicenseTerm,

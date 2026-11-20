@@ -96,6 +96,8 @@ pub(crate) struct StyleFlags {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    #[doc = "Explain structured command inputs, their fields and editable examples without opening a book."]
+    Config(crate::config::ConfigArgs),
     #[doc = "Write a completion script for the selected shell without opening a book."]
     #[command(
         after_help = "Examples:\n  clams-cli completions --shell bash > clams-cli.bash\n  clams-cli completions --shell zsh > _clams-cli\n\nWrites the selected shell's script to stdout without opening a book or contacting a provider. Output is never paged. --plain is accepted; --json conflicts with this script-only command. Errors go to stderr. Exit 0 means generated, 1 means output failed, and 2 means invalid arguments."
@@ -107,7 +109,7 @@ pub(crate) enum Command {
     },
     #[doc = "Print the command tree and declared argument choices as JSON, without opening a book."]
     #[command(
-        after_help = "Examples:\n  clams-cli spec > clams-spec.json\n  clams-cli spec --json\n\nAlways writes JSON with schema clams.spec.v1 to stdout and never opens a book or contacts a provider. Each command has name, about, args and subcommands. Arguments have name, about, required and possible_values. Names are parser identifiers. possible_values lists the parser's declared choices and is empty when no choices are declared. required records the argument's declaration; it does not expand alternative argument groups. Missing descriptions are null. --json is optional; --plain conflicts with this JSON-only command. Errors go to stderr. Exit 0 means the spec was written, 1 means output failed, and 2 means invalid arguments."
+        after_help = "Examples:\n  clams-cli spec > clams-spec.json\n  clams-cli spec --json\n\nAlways writes JSON with schema clams.spec.v1 to stdout and never opens a book or contacts a provider. Each command gives its usage, arguments, constrained argument groups, subcommands and config_reference (the command for its input fields, or null). Use long or short for the exact flag spelling, or position for a one-based positional argument. min_values and max_values count values per occurrence; null max_values means unbounded. repeatable allows multiple occurrences. defaults and possible_values are parser declarations. Group members and conflicts refer to argument names. A required group needs at least one member; multiple=false permits at most one. Runtime defaults, conditional requirements and book-dependent choices are explained by the command's --help and config_reference. --json is optional; --plain conflicts with this JSON-only command. Errors go to stderr. Exit 0 means the spec was written, 1 means output failed, and 2 means invalid arguments."
     )]
     Spec,
     #[doc = "Set up Bitcoin, the standard chart, a reporting fiat and a Bitcoin data source; guides terminal users through missing choices."]

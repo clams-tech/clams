@@ -23,7 +23,7 @@ struct SettingsFile {
 }
 
 pub(super) fn read(path: &Path) -> CliResult<LndConnectionConfiguration> {
-    let value: SettingsFile = super::super::config_file::read(path, "LND")?;
+    let value: SettingsFile = super::super::config_file::read(path, "lnd", "LND")?;
     Ok(LndConnectionConfiguration {
         profile: value.profile,
         transport: value.transport,

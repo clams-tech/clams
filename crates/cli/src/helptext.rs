@@ -31,7 +31,7 @@ copy its event_id from `journals list` or `journals get`.
 `tag rename/delete` edits a tag on every event; `tag list/get/orphans` inspects them.
 `connection policy set` replaces a connection's whole policy; an empty `{}` file clears it.
 
-`clams-cli help` explains a command. Add `--help` to a command for its options and examples.
+`clams-cli help` explains a command. Use `clams-cli config COMMAND` for input fields and editable examples. Add `--help` to a command for its options and examples.
 Issues: https://github.com/clams-tech/clams/issues
 ";
 

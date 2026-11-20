@@ -165,7 +165,7 @@ pub(crate) struct AssetDetailsArgs {
     #[doc = r" Issuer name; provide issuer-code together with it."]
     #[arg(long, requires = "issuer_code")]
     pub issuer_name: Option<String>,
-    #[doc = r#" Optional external source reference JSON, such as {"Token":{"network":"NETWORK","identity":"ID"}}. A reference is not required for stocks, bonds or physical assets."#]
+    #[doc = r#" See clams-cli config asset add for all shapes. Optional external source reference JSON, such as {"Token":{"network":"NETWORK","identity":"ID"}}. A reference is not required for stocks, bonds or physical assets."#]
     #[arg(long)]
     pub reference: Option<String>,
     #[doc = r" Alternate external source reference JSON; repeat to replace the complete alias list."]

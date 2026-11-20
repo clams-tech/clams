@@ -145,18 +145,26 @@ fn pager_from_env() -> Option<Command> {
 
 fn error_json(error: &dyn Error) -> String {
     let mut caused_by = Vec::new();
+    let mut fault = None;
     let mut cause = error.source();
     for _ in 0..16 {
         let Some(current) = cause else {
             break;
         };
+        fault = fault.or_else(|| current.downcast_ref::<crate::config::InputFault>());
         caused_by.push(current.to_string());
         cause = current.source();
     }
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "error": error.to_string(),
         "caused_by": caused_by,
     });
+    if let (Some(fault), Some(body)) = (fault, body.as_object_mut()) {
+        body.insert("hint".into(), fault.hint.clone().into());
+        if !fault.field.is_empty() {
+            body.insert("field".into(), fault.field.clone().into());
+        }
+    }
     match serde_json::to_string(&body) {
         Ok(encoded) => encoded,
         Err(error) => {

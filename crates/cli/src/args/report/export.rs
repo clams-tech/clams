@@ -35,7 +35,7 @@ pub(crate) struct ExportArgs {
     pub method: Option<super::GainsMethod>,
     #[command(flatten)]
     pub policy: super::GainsPolicyArgs,
-    #[doc = r" A plugin option as NAME=VALUE, as the plugin's manifest declares it; repeat for each."]
+    #[doc = r" A plugin option as NAME=VALUE. Run plugin get --plugin ID for names, kinds and defaults. Repeat for each option."]
     #[arg(long = "option", value_name = "NAME=VALUE")]
     pub options: Vec<String>,
     #[doc = "Registered reporting currency for costs and proceeds."]

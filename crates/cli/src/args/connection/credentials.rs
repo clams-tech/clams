@@ -2,7 +2,7 @@
 
 use super::{Args, PathBuf};
 
-#[derive(Args)]
+#[derive(Args, Default)]
 pub(crate) struct CredentialArgs {
     #[doc = r" core-ln: file containing one read-only Core Lightning rune."]
     #[arg(long = "rune-file", value_name = "FILE")]

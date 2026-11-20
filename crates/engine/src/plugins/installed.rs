@@ -94,23 +94,36 @@ pub fn installed_plugins(directory: &Path) -> Result<Vec<InstalledPlugin>, Plugi
         let Some(Ok(plugin)) = name.to_str().map(str::parse::<PluginId>) else {
             continue;
         };
-        if let Some((manifest, _)) = installed(directory, &plugin)? {
-            let folder = plugin_directory(directory, &plugin);
-            let source = read_text(&folder, SOURCE_FILE)?
-                .map(|text| PluginSource::parse(&text))
-                .transpose()?;
-            let publisher = read_text(&folder, PUBLISHER_FILE)?
-                .map(|text| PublisherKey::parse(&text))
-                .transpose()?;
-            plugins.push(InstalledPlugin {
-                manifest,
-                source,
-                publisher,
-            });
+        if let Some(installation) = installed_plugin(directory, &plugin)? {
+            plugins.push(installation);
         }
     }
     plugins.sort_by(|left, right| left.manifest.id().cmp(right.manifest.id()));
     Ok(plugins)
+}
+
+#[doc = "Reads one installed plugin's local manifest and provenance without loading its component. Returns None when the plugin is absent."]
+#[doc = "# Errors"]
+#[doc = "Returns a storage error when a manifest or provenance file cannot be read or parsed."]
+pub fn installed_plugin(
+    directory: &Path,
+    plugin: &PluginId,
+) -> Result<Option<InstalledPlugin>, PluginStoreError> {
+    let Some((manifest, _)) = installed(directory, plugin)? else {
+        return Ok(None);
+    };
+    let folder = plugin_directory(directory, plugin);
+    let source = read_text(&folder, SOURCE_FILE)?
+        .map(|text| PluginSource::parse(&text))
+        .transpose()?;
+    let publisher = read_text(&folder, PUBLISHER_FILE)?
+        .map(|text| PublisherKey::parse(&text))
+        .transpose()?;
+    Ok(Some(InstalledPlugin {
+        manifest,
+        source,
+        publisher,
+    }))
 }
 
 #[doc = r" Removes every installed version of `plugin` and its stored licenses; returns whether one was"]
@@ -206,10 +219,8 @@ pub fn installed_report(
     directory: &Path,
     plugin: &PluginId,
 ) -> Result<(InstalledPlugin, ReportPlugin), PluginStoreError> {
-    let found = installed_plugins(directory)?
-        .into_iter()
-        .find(|installed| installed.manifest.id() == plugin)
-        .ok_or_else(|| PluginStoreError::NotInstalled {
+    let found =
+        installed_plugin(directory, plugin)?.ok_or_else(|| PluginStoreError::NotInstalled {
             plugin: plugin.clone(),
         })?;
     if found.manifest.kind() != PluginKind::Report {
@@ -218,10 +229,11 @@ pub fn installed_report(
             kind: found.manifest.kind(),
         });
     }
-    let (manifest, component) =
-        installed(directory, plugin)?.ok_or_else(|| PluginStoreError::NotInstalled {
-            plugin: plugin.clone(),
-        })?;
-    let loaded = super::package::load_report(manifest, &read_component(&component)?)?;
+    let component = versioned(
+        &plugin_directory(directory, plugin),
+        found.manifest.version(),
+        COMPONENT_EXTENSION,
+    );
+    let loaded = super::package::load_report(found.manifest.clone(), &read_component(&component)?)?;
     Ok((found, loaded))
 }

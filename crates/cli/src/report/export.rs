@@ -5,7 +5,7 @@ mod files;
 use std::path::Path;
 
 use clams_engine::plugins::{
-    ExportedReport, OptionValue, PluginOption, ReportExportRequest, check_options, check_policy,
+    ExportedReport, PluginOption, ReportExportRequest, check_options, check_policy,
     installed_report, plugin_tax_year, required_license,
 };
 use clams_journal::plugin::PluginId;
@@ -130,7 +130,7 @@ fn json_value(summary: &Summary<'_>, exported: &ExportedReport, written: &[Writt
         "gains_policies": super::gains_policy::schedule_json(&summary.policy),
         "options": summary.options.iter().map(|option| json!({
             "name": option.name,
-            "value": option_json(&option.value),
+            "value": option.value,
         })).collect::<Vec<_>>(),
         "license": summary.license,
         "output": summary.output.display().to_string(),
@@ -146,14 +146,6 @@ fn json_value(summary: &Summary<'_>, exported: &ExportedReport, written: &[Writt
             "rows": network.rows,
         })).collect::<Vec<_>>(),
     })
-}
-
-fn option_json(value: &OptionValue) -> Value {
-    match value {
-        OptionValue::Text(text) => json!(text),
-        OptionValue::TextList(items) => json!(items),
-        OptionValue::Flag(flag) => json!(flag),
-    }
 }
 
 fn human(

@@ -23,9 +23,18 @@ pub(crate) enum PluginCommand {
     Update(UpdateArgs),
     #[doc = "List the installed plugins, their kind and interface version, the origins each may contact and where each came from."]
     #[command(
-        after_help = "Reads $HOME/.clams/plugins without opening a book or contacting a provider. JSON uses schema clams.plugin-list.v1 with plugins: [{plugin, version, kind, interface, origins, source, publisher, license}] in plugin id order, where kind is connector or report and interface is the interface version the plugin targets, such as clams:connector@1.0.0, where source is the URL the plugin was installed from or null for a local file, publisher is the key the plugin is pinned to or null when unsigned, and license is {server, scope} for a plugin that needs a license or null. --plain prints one tab-separated row per plugin with its kind, its interface, its origins joined by spaces (none for a report plugin), its source, or local file, its publisher, or unsigned, and its license as SERVER (SCOPE), or none. Exit 0 means listed and 1 means the plugin directory or a manifest could not be read."
+        after_help = "Use plugin get --plugin ID for its export settings and options. Reads $HOME/.clams/plugins without opening a book or contacting a provider. JSON uses schema clams.plugin-list.v1 with plugins: [{plugin, version, kind, interface, origins, source, publisher, license}] in plugin id order, where kind is connector or report and interface is the interface version the plugin targets, such as clams:connector@1.0.0, where source is the URL the plugin was installed from or null for a local file, publisher is the key the plugin is pinned to or null when unsigned, and license is {server, scope} for a plugin that needs a license or null. --plain prints one tab-separated row per plugin with its kind, its interface, its origins joined by spaces (none for a report plugin), its source, or local file, its publisher, or unsigned, and its license as SERVER (SCOPE), or none. Exit 0 means listed and 1 means the plugin directory or a manifest could not be read."
     )]
     List,
+    #[doc = "Inspect one installed plugin and the choices its manifest permits for report export."]
+    #[command(
+        after_help = "Example:\n  clams-cli plugin get --plugin acme-tax --json\n\nReads the installed manifest offline without opening a book, running the plugin or requiring a license. JSON returns clams.plugin-get.v1 with plugin metadata and report (null for connectors). Report options include each name, kind, description, required flag and default. A null default means omission supplies no value. Null selection_scopes accepts every supported scope. Exit 0 means described, 1 means unavailable and 2 means invalid arguments."
+    )]
+    Get {
+        #[doc = "Installed plugin id from plugin list."]
+        #[arg(long, value_name = "ID")]
+        plugin: clams_journal::plugin::PluginId,
+    },
     #[doc = "Fetch the license you bought for a paid plugin from the license server its manifest names."]
     License(LicenseArgs),
     #[doc = "Remove an installed plugin that no connection of this book uses."]

@@ -3,8 +3,7 @@
 use std::error::Error;
 use std::fmt;
 
-mod json_fault;
-use json_fault::JsonFault;
+use clams_source::JsonFault;
 
 #[doc = r" A user-facing error that keeps the error it was raised from as its source."]
 #[derive(Debug)]

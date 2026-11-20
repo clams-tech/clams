@@ -14,7 +14,7 @@ pub(in crate::connection) fn setup(
     config: &Path,
 ) -> CliResult<ConnectionSetup> {
     let supplied: SuppliedAddressConfiguration =
-        crate::connection::config_file::read(config, "Address")?;
+        crate::connection::config_file::read(config, "address", "Address")?;
     let source_id = crate::connection::config_file::settings_source_id(
         engine,
         supplied.source_id.as_deref(),

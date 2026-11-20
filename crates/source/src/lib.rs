@@ -15,6 +15,7 @@ pub mod funding;
 pub mod hex_json;
 mod host_endpoint;
 mod identity;
+mod json_fault;
 #[cfg(feature = "liquid")]
 mod liquid_consensus;
 #[cfg(feature = "liquid")]
@@ -53,6 +54,7 @@ pub use identity::{
     CanonicalEntityId, CanonicalEntityIdTag, EventId, EventIdTag, IdentityError, ObservationKey,
     ParticipantId, ParticipantIdTag, SourceRecordId, SourceRecordIdTag, TextId, TextIdTag,
 };
+pub use json_fault::JsonFault;
 pub use model::{
     AttributionRole, BitcoinNetwork, DatasetKind, EntityKind, EntityStatus, ExactAmount,
     NormalizationContext, NormalizationVersion, OriginalPayload, RecordEncoding, SourceOrdering,

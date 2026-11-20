@@ -27,14 +27,6 @@ const fn supplied(args: &CredentialArgs, file: CredentialFile) -> Option<&PathBu
     }
 }
 
-#[doc = r" The first supplied credential flag, if any."]
-pub(super) fn first(args: &CredentialArgs) -> Option<&'static str> {
-    CredentialFile::ALL
-        .into_iter()
-        .find(|file| supplied(args, *file).is_some())
-        .map(flag_name)
-}
-
 #[doc = r" Rejects the first credential flag a `kind` connection does not accept, naming the kinds"]
 #[doc = r" that do."]
 #[doc = r""]

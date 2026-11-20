@@ -89,18 +89,18 @@ fn issuer(args: &AssetDetailsArgs) -> CliResult<Option<AssetIssuer>> {
 }
 
 fn reference(args: &AssetDetailsArgs) -> CliResult<Option<AssetReference>> {
-    Ok(args
-        .reference
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?)
+    args.reference.as_deref().map(parse_reference).transpose()
+}
+
+fn parse_reference(value: &str) -> CliResult<AssetReference> {
+    crate::config::decode(value.as_bytes(), "asset reference", &["asset", "add"], None)
 }
 
 fn aliases(args: &AssetDetailsArgs) -> CliResult<Vec<AssetReference>> {
     let mut aliases = args
         .alias
         .iter()
-        .map(|value| serde_json::from_str(value))
+        .map(|value| parse_reference(value))
         .collect::<Result<Vec<AssetReference>, _>>()?;
     aliases.sort();
     Ok(aliases)

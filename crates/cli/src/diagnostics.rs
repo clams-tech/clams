@@ -108,7 +108,7 @@ fn selected_data_roots(matches: &clap::ArgMatches) -> Vec<PathBuf> {
 
 fn collect_selected_roots(matches: &clap::ArgMatches, roots: &mut Vec<PathBuf>) {
     if let Some((name, subcommand)) = matches.subcommand() {
-        if name == "kinds" || name == "help" {
+        if name == "config" || name == "help" {
             return;
         }
         collect_selected_roots(subcommand, roots);
