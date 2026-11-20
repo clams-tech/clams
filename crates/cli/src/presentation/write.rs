@@ -88,15 +88,17 @@ pub(crate) fn write_json_error(error: &dyn Error) -> io::Result<()> {
 }
 
 pub(super) fn error_text(error: &dyn Error) -> String {
-    let mut diagnostic = format!("error: {error}");
-    let mut cause = error.source();
-    for _ in 0..16 {
-        let Some(current) = cause else {
-            break;
-        };
+    let failure = diagnostic(error);
+    let mut diagnostic = format!("error: {}", failure.error);
+    for reason in failure.caused_by {
         diagnostic.push_str("\n  caused by: ");
-        diagnostic.push_str(&current.to_string());
-        cause = current.source();
+        diagnostic.push_str(&reason);
+    }
+    if let Some(command) = failure.hint
+        && !diagnostic.contains(&command)
+    {
+        diagnostic.push_str("\nHelp: ");
+        diagnostic.push_str(&command);
     }
     diagnostic
 }
@@ -143,29 +145,55 @@ fn pager_from_env() -> Option<Command> {
     Some(command)
 }
 
-fn error_json(error: &dyn Error) -> String {
+#[derive(Serialize)]
+struct Diagnostic {
+    error: String,
+    caused_by: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    field: Option<String>,
+}
+
+fn diagnostic(error: &dyn Error) -> Diagnostic {
+    let headline = error.to_string();
     let mut caused_by = Vec::new();
-    let mut fault = None;
+    let mut hint = super::session::help_command();
+    let mut field = None;
     let mut cause = error.source();
     for _ in 0..16 {
         let Some(current) = cause else {
             break;
         };
-        fault = fault.or_else(|| current.downcast_ref::<crate::config::InputFault>());
-        caused_by.push(current.to_string());
+        if let Some(fault) = current.downcast_ref::<crate::config::InputFault>() {
+            hint = Some(fault.hint.clone());
+            field = (!fault.field.is_empty()).then(|| fault.field.clone());
+        } else if current.is::<clams_engine::JournalGenerationError>() {
+            hint = Some("clams-cli journals process".into());
+        } else if matches!(
+            current.downcast_ref::<clams_engine::EngineError>(),
+            Some(clams_engine::EngineError::Root(
+                clams_engine::RootError::Missing(_)
+            ))
+        ) {
+            hint = Some("clams-cli setup --help".into());
+        }
+        let detail = current.to_string();
+        if !current.is::<clams_engine::JournalGenerationError>() || detail != headline {
+            caused_by.push(detail);
+        }
         cause = current.source();
     }
-    let mut body = serde_json::json!({
-        "error": error.to_string(),
-        "caused_by": caused_by,
-    });
-    if let (Some(fault), Some(body)) = (fault, body.as_object_mut()) {
-        body.insert("hint".into(), fault.hint.clone().into());
-        if !fault.field.is_empty() {
-            body.insert("field".into(), fault.field.clone().into());
-        }
+    Diagnostic {
+        error: headline,
+        caused_by,
+        hint,
+        field,
     }
-    match serde_json::to_string(&body) {
+}
+
+fn error_json(error: &dyn Error) -> String {
+    match serde_json::to_string(&diagnostic(error)) {
         Ok(encoded) => encoded,
         Err(error) => {
             let detail = error.to_string().replace(['"', '\\', '\n', '\r'], " ");

@@ -14,10 +14,7 @@ mod source_label;
 pub(super) use facade::FamilySyncResult;
 
 use clams_engine::CancellationToken;
-use clams_storage_sqlite::api::{
-    ConnectionKind,
-    catalogue::{ConnectionSettings, LndTransport},
-};
+use clams_storage_sqlite::api::{ConnectionKind, catalogue::ConnectionSettings};
 
 use crate::{
     args::connection::sync::SyncArgs,
@@ -72,6 +69,8 @@ pub(super) fn run(args: &SyncArgs, cancellation: &CancellationToken) -> CliResul
 fn configure_flag(
     descriptor: &clams_engine::connections::ConnectionDescriptor,
 ) -> Option<&'static str> {
+    use super::credential_files::{flag_name, lnd_auth};
+    use clams_engine::connections::CredentialFile;
     let settings = descriptor
         .configuration
         .as_ref()?
@@ -79,14 +78,11 @@ fn configure_flag(
         .settings
         .as_ref()?;
     match settings {
-        ConnectionSettings::CoreLn(_) => Some("--rune-file FILE"),
-        ConnectionSettings::Lnd(settings) => Some(match settings.transport {
-            LndTransport::Lnc => "--lnc-pairing-file FILE",
-            LndTransport::Rest | LndTransport::Grpc => "--macaroon-file FILE",
-        }),
-        ConnectionSettings::Phoenixd(_) => Some("--password-file FILE"),
-        ConnectionSettings::Nwc(_) => Some("--pairing-file FILE"),
-        ConnectionSettings::LiquidDescriptor(_) => Some("--config FILE"),
+        ConnectionSettings::CoreLn(_) => Some(flag_name(CredentialFile::Rune)),
+        ConnectionSettings::Lnd(settings) => Some(flag_name(lnd_auth(settings.transport))),
+        ConnectionSettings::Phoenixd(_) => Some(flag_name(CredentialFile::Password)),
+        ConnectionSettings::Nwc(_) => Some("--pairing-file"),
+        ConnectionSettings::LiquidDescriptor(_) => Some("--config"),
         ConnectionSettings::BitcoinAddress(_)
         | ConnectionSettings::BitcoinXpub(_)
         | ConnectionSettings::BitcoinDescriptor(_)
@@ -109,6 +105,6 @@ fn name_configure(
         return failure;
     }
     crate::failure::context(format!(
-        "connection {connection} has no saved credentials; save them with `clams-cli connection configure --connection {connection} {needed}`"
+        "connection {connection} has no saved credentials; save them with `clams-cli connection configure --connection {connection} {needed} FILE`"
     ))(failure)
 }

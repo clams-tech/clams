@@ -4,9 +4,23 @@ use super::{
     ArtifactError, CsvError, Error, OfflineDecodeError, PathBuf, ReportError, StorageError, io,
 };
 
+#[doc = "Why a report needs a newly processed journal generation."]
+#[derive(Debug, Error)]
+pub enum JournalGenerationError {
+    #[doc = "The book has never published journals."]
+    #[error("there is no active journal generation; run clams-cli journals process to publish one")]
+    Missing,
+    #[doc = "Changes since the last publication affect accounting."]
+    #[error("active journal generation is stale; run clams-cli journals process to refresh it")]
+    Stale,
+}
+
 #[doc = r" Archive, artifact, storage, report, or durable CSV failure."]
 #[derive(Debug, Error)]
 pub enum ProjectionError {
+    #[doc = "The book needs journal processing before it can serve reports."]
+    #[error("{0}")]
+    Generation(#[source] JournalGenerationError),
     #[doc = r" Journal staging or finalization failed."]
     #[error(transparent)]
     Artifact(#[from] ArtifactError),
@@ -79,7 +93,8 @@ impl crate::cause::Caused for ProjectionError {
     fn wrapped(&self) -> Option<&Self> {
         match self {
             Self::Caused { error, .. } => Some(error),
-            Self::Artifact(_)
+            Self::Generation(_)
+            | Self::Artifact(_)
             | Self::InvalidRequest(_)
             | Self::InvalidRequestCause { .. }
             | Self::Cancelled { .. }

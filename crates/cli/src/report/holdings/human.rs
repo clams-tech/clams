@@ -105,7 +105,10 @@ pub(super) fn total_fields(receipt: &HoldingsReceipt) -> Vec<(&'static str, Stri
             "Quantity with unknown cost basis",
             format!("{} sat", totals.unknown_basis_quantity()),
         ),
-        ("Market price", price_text(&receipt.market_rate, fiat)),
+        (
+            "Market price",
+            price_text(&receipt.market_rate, &receipt.fiat),
+        ),
         ("Market value", value_text(totals.total_value(), fiat)),
         (
             "Value with unknown cost basis",
@@ -128,20 +131,25 @@ pub(super) fn total_fields(receipt: &HoldingsReceipt) -> Vec<(&'static str, Stri
     fields
 }
 
-fn price_text(lookup: &RateLookup, fiat: &str) -> String {
+fn price_text(lookup: &RateLookup, fiat: &clams_rates::FiatCode) -> String {
     match lookup {
         RateLookup::Found(rate) => format!(
-            "{} {fiat}/BTC (UTC hour {}; source {}; granularity {})",
+            "{} {}/BTC (UTC hour {}; source {}; granularity {})",
             rate.price(),
+            fiat.as_str(),
             rate.at().unix_seconds(),
             rate.source().as_str(),
             rate.granularity().as_str()
         ),
         RateLookup::Stale { age_hours, .. } => format!(
-            "unpriced (cached rate is stale by {age_hours} hours); run rates sync --fiat {fiat}"
+            "unpriced (cached rate is stale by {age_hours} hours); run {}",
+            crate::rates::sync_command(fiat)
         ),
         RateLookup::Missing => {
-            format!("unpriced (no cached rate); run rates sync --fiat {fiat}")
+            format!(
+                "unpriced (no cached rate); run {}",
+                crate::rates::sync_command(fiat)
+            )
         }
     }
 }

@@ -77,9 +77,9 @@ pub use phoenix::{
 };
 pub use projection::issue_detail;
 pub use projection::{
-    BitcoinArchiveOptions, JournalCsvReceipt, JournalSource, JournalSourceCoverage,
-    JournalSourceOutcome, JournalSourcePending, JournalSourceStatus, ProcessJournalsReceipt,
-    ProcessJournalsRequest, ProcessPublicationStatus, ProjectionError,
+    BitcoinArchiveOptions, JournalCsvReceipt, JournalGenerationError, JournalSource,
+    JournalSourceCoverage, JournalSourceOutcome, JournalSourcePending, JournalSourceStatus,
+    ProcessJournalsReceipt, ProcessJournalsRequest, ProcessPublicationStatus, ProjectionError,
 };
 pub use river::{
     RiverImportError, RiverImportRequest, RiverStatementPolicy, StandardRiverImportRequest,

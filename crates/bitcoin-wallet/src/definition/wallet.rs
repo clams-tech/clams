@@ -47,7 +47,8 @@ impl WalletDefinition {
         let secp = Secp256k1::new();
         let mut members = Vec::new();
         for (position, encoded) in descriptors.iter().enumerate() {
-            let descriptor = parse_public_descriptor(&secp, network, position, encoded, limits)?;
+            let descriptor = parse_public_descriptor(&secp, position, encoded, limits)?;
+            validate_descriptor_network_and_derivation(network, position, &descriptor)?;
             let expanded =
                 expand_descriptor_members(network, position, descriptor, members.len(), limits)?;
             members.extend(expanded);
@@ -170,9 +171,8 @@ impl WalletDefinition {
     }
 }
 
-fn parse_public_descriptor(
+pub(super) fn parse_public_descriptor(
     secp: &Secp256k1<All>,
-    network: Network,
     position: usize,
     encoded: &str,
     limits: DefinitionLimits,
@@ -183,7 +183,6 @@ fn parse_public_descriptor(
     if !secrets.is_empty() {
         return Err(DefinitionError::SecretKey { position });
     }
-    validate_descriptor_network_and_derivation(network, position, &descriptor)?;
     Ok(descriptor)
 }
 

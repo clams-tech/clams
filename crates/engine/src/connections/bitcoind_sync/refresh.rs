@@ -58,7 +58,7 @@ impl Session<'_> {
     fn watch(&self, plan: &ChainPlan) -> Result<Watch, BitcoindSyncError> {
         let mut lookup = Lookup::new();
         let mut unused = BTreeMap::new();
-        let mut counts: BTreeMap<u32, u32> = BTreeMap::new();
+        let mut ranges: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
         let mut raw: BTreeMap<u32, Vec<ScriptEntry>> = BTreeMap::new();
         let mut after = None;
         loop {
@@ -74,8 +74,9 @@ impl Session<'_> {
                 if script.status.is_none() {
                     unused.insert((script.member, script.index), script.script.clone());
                 }
-                let count = counts.entry(script.member).or_insert(0);
-                *count = (*count).max(script.index.saturating_add(1));
+                let end = script.index.saturating_add(1);
+                let range = ranges.entry(script.member).or_insert((script.index, end));
+                range.1 = end;
                 if !is_ranged(plan, usize::try_from(script.member)?) {
                     raw.entry(script.member).or_default().push(ScriptEntry {
                         index: script.index,
@@ -85,9 +86,9 @@ impl Session<'_> {
             }
         }
         let mut objects = Vec::new();
-        for (member, count) in counts {
+        for (member, (start, end)) in ranges {
             let entries = raw.remove(&member).unwrap_or_default();
-            objects.extend(scan_objects(plan, member, 0, count, &entries)?);
+            objects.extend(scan_objects(plan, member, start, end, &entries)?);
         }
         Ok(Watch {
             objects,

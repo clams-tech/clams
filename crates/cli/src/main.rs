@@ -82,8 +82,8 @@ fn main() -> ExitCode {
     }
     let (cli, matches) = args::parse();
     match diagnostics::start(&matches) {
-        Ok(Some(session)) => session.dispatch(|| execute(cli)),
-        Ok(None) => execute(cli).into_exit_code(),
+        Ok(Some(session)) => session.dispatch(|| execute(cli, &matches)),
+        Ok(None) => execute(cli, &matches).into_exit_code(),
         Err(error) => setting_error_exit(&error, cli.output.json),
     }
 }
@@ -101,9 +101,9 @@ fn setting_error_exit(error: &dyn std::error::Error, json: bool) -> ExitCode {
     ExitCode::from(EXIT_INVALID_SETTING)
 }
 
-fn execute(cli: Cli) -> ExecutionResult {
+fn execute(cli: Cli, matches: &clap::ArgMatches) -> ExecutionResult {
     let connection_sync = is_connection_sync(&cli.command);
-    let _session = presentation::install(&cli);
+    let _session = presentation::install(&cli, matches);
     let json = cli.output.json;
     let cancellation = clams_engine::CancellationToken::default();
     let notice_lost = Arc::new(AtomicBool::new(false));
@@ -143,7 +143,7 @@ fn dispatch_command(
 ) -> storage::CliResult<CommandOutput> {
     match command {
         Command::Config(args) => run_output(config::run(&args), json),
-        Command::Spec => run_output(spec::run(), json),
+        Command::Spec { path } => run_output(spec::run(&path), json),
         Command::Completions { shell } => rendered(completions::run(shell)),
         Command::Setup(args) => run_output(setup::run(&args, json), json),
         Command::Settings(args) => run_output(settings::run(args.command), json),

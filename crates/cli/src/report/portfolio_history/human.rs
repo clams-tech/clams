@@ -55,6 +55,9 @@ fn write(
             receipt.method.as_str(),
             receipt.generation.coverage.as_str()
         )?;
+        if let Some(command) = selection::rate_hint(receipt) {
+            writeln!(output, "Some samples lack a usable price. Run {command}")?;
+        }
         let rows = receipt
             .report
             .samples

@@ -6,6 +6,9 @@ use clap::{Args, Subcommand};
 
 #[doc = "Inspect or edit saved choices without contacting providers."]
 #[derive(Args)]
+#[command(
+    after_help = "Run clams-cli settings get to see the effective lot method and whether it was saved. Use settings set --method for a book-wide lot order, or --gains-method for the realized-gains policy. To try a policy once, pass --method to report realized-gains."
+)]
 pub(crate) struct SettingsArgs {
     #[command(subcommand)]
     pub command: SettingsCommand,
@@ -24,7 +27,7 @@ pub(crate) enum SettingsCommand {
 
 #[derive(Args)]
 #[command(
-    after_help = "Reads an existing book offline. Fiat and basis use the selected reporting currency; BTC uses its registered native identity. An unset lot method uses FIFO. An unset proxy leaves supported onion targets unavailable; clearnet hosts connect directly. JSON uses schema clams.settings-get.v1 with fiat, basis_asset, asset, method, gains_policies and tor_proxy; unavailable selections are null. gains_policies lists the saved realized-gains policies in time order, each with effective_from (null for the first, which applies from the beginning; otherwise the RFC 3339 instant it takes effect) and its building blocks; the human gains_method line names each cost method and when it starts. --plain uses key/value tab-separated lines. Results go to stdout; errors go to stderr. Exit 0 means shown, 1 means an unavailable book or stored settings, and 2 means invalid arguments."
+    after_help = "Reads an existing book offline. Fiat and basis use the selected reporting currency; BTC uses its registered native identity. An unset lot method uses FIFO. An unset proxy leaves supported onion targets unavailable; clearnet hosts connect directly. JSON uses schema clams.settings-get.v1 with fiat, basis_asset, asset, method, gains_policies and tor_proxy; unavailable selections are null. saved_method is null when the effective method comes from the FIFO default. gains_policies lists the saved realized-gains policies in time order, each with effective_from (null for the first, which applies from the beginning; otherwise the RFC 3339 instant it takes effect) and its building blocks; the human gains_method line names each cost method and when it starts. --plain uses key/value tab-separated lines. Results go to stdout; errors go to stderr. Exit 0 means shown, 1 means an unavailable book or stored settings, and 2 means invalid arguments."
 )]
 pub(crate) struct SettingsGetArgs {}
 

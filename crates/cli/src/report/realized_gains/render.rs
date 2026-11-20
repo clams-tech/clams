@@ -30,8 +30,9 @@ pub(super) fn banner(receipt: &RealizedGainsReceipt) -> String {
     }
     if receipt.rate_gap_disposals > 0 {
         reasons.push(format!(
-            "{} disposals lack a usable rate",
-            receipt.rate_gap_disposals
+            "{} disposals lack a usable rate; run {}",
+            receipt.rate_gap_disposals,
+            crate::rates::sync_command(&receipt.fiat)
         ));
     }
     if receipt.provisional_disposals > 0 {
@@ -216,6 +217,7 @@ pub(super) fn receipt_json(receipt: &RealizedGainsReceipt) -> CliResult<Value> {
             "to": range.end().map(|time| time.to_rfc3339()),
         },
         "rate_gap_disposals": receipt.rate_gap_disposals,
+        "next_command": (receipt.rate_gap_disposals > 0).then(|| crate::rates::sync_command(&receipt.fiat)),
         "history_gaps": receipt.history_gaps,
         "totals": totals_json(receipt.report.totals(), receipt.fee_cost)?,
         "unused_designations": receipt.unused_designations.iter().map(|unused| json!({

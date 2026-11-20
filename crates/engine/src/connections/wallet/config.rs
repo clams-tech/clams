@@ -36,6 +36,20 @@ pub(super) struct NormalizedMember {
     pub discovery_target: DiscoveryTarget,
 }
 
+#[doc = "Reads the network and discovery properties of a bounded public Bitcoin descriptor."]
+#[doc = "# Errors"]
+#[doc = "Rejects malformed descriptors and private keys without disclosing their contents."]
+pub fn inspect_bitcoin_descriptor(
+    encoded: &str,
+) -> Result<clams_bitcoin_wallet::definition::DescriptorShape, WalletConnectionError> {
+    clams_bitcoin_wallet::definition::DescriptorShape::parse(encoded, definition_limits()?)
+        .map_err(ConfigurationRejection::caused(format(
+            "definitions.descriptor",
+            "a public Bitcoin output descriptor",
+        )))
+        .map_err(Into::into)
+}
+
 pub(super) fn require_wallet(
     descriptor: ConnectionDescriptor,
 ) -> Result<(ConnectionRecord, ConnectionConfigurationRecord), WalletConnectionError> {

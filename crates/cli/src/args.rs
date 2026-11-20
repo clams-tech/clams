@@ -53,7 +53,7 @@ impl Cli {
     #[doc = "# Errors"]
     #[doc = "Returns a conflict for combined output modes or restore with an explicit --root."]
     pub(crate) fn validate(mut self) -> Result<Self, clap::Error> {
-        self.output.json |= matches!(self.command, Command::Spec);
+        self.output.json |= matches!(self.command, Command::Spec { .. });
         self.output.quiet |= matches!(self.command, Command::Completions { .. });
         let conflict = if self.output.json && self.output.plain {
             Some("the argument '--json' cannot be used with '--plain'; choose one output format")
@@ -109,9 +109,13 @@ pub(crate) enum Command {
     },
     #[doc = "Print the command tree and declared argument choices as JSON, without opening a book."]
     #[command(
-        after_help = "Examples:\n  clams-cli spec > clams-spec.json\n  clams-cli spec --json\n\nAlways writes JSON with schema clams.spec.v1 to stdout and never opens a book or contacts a provider. Each command gives its usage, arguments, constrained argument groups, subcommands and config_reference (the command for its input fields, or null). Use long or short for the exact flag spelling, or position for a one-based positional argument. min_values and max_values count values per occurrence; null max_values means unbounded. repeatable allows multiple occurrences. defaults and possible_values are parser declarations. Group members and conflicts refer to argument names. A required group needs at least one member; multiple=false permits at most one. Runtime defaults, conditional requirements and book-dependent choices are explained by the command's --help and config_reference. --json is optional; --plain conflicts with this JSON-only command. Errors go to stderr. Exit 0 means the spec was written, 1 means output failed, and 2 means invalid arguments."
+        after_help = "Examples:\n  clams-cli spec > clams-spec.json\n  clams-cli spec report realized-gains\n\nSupply a command path to inspect just that command, including its detailed help and examples. Omit the path for the full tree. Always writes JSON with schema clams.spec.v1 to stdout and never opens a book or contacts a provider. Each command gives its usage, arguments, constrained argument groups, subcommands and config_reference (the command for its input fields, or null). Use long or short for the exact flag spelling, or position for a one-based positional argument. min_values and max_values count values per occurrence; null max_values means unbounded. repeatable allows multiple occurrences. defaults and possible_values are parser declarations. value_descriptions explains choices with declared help. Group members and conflicts refer to argument names. A required group needs at least one member; multiple=false permits at most one. Runtime defaults, conditional requirements and book-dependent choices are explained by the command's --help and config_reference. --json is optional; --plain conflicts with this JSON-only command. Errors go to stderr. Exit 0 means the spec was written, 1 means output failed, and 2 means invalid arguments."
     )]
-    Spec,
+    Spec {
+        #[doc = "Optional command path, such as settings set or connection add address."]
+        #[arg(value_name = "COMMAND")]
+        path: Vec<String>,
+    },
     #[doc = "Set up Bitcoin, the standard chart, a reporting fiat and a Bitcoin data source; guides terminal users through missing choices."]
     Setup(setup::SetupArgs),
     #[doc = "Show, set and unset per-book reporting defaults and proxy choices."]
@@ -171,6 +175,9 @@ pub(crate) struct JournalsArgs {
 }
 
 #[derive(Args)]
+#[command(
+    after_help = "Start with clams-cli report balance-sheet. If journals are missing or stale, run clams-cli journals process and repeat the report. For lot and gains reports, inspect the reporting currency and saved methods with clams-cli settings get. Use clams-cli rates sync to fetch missing historical BTC rates."
+)]
 pub(crate) struct ReportArgs {
     #[command(subcommand)]
     pub command: report::ReportCommand,

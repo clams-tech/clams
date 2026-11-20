@@ -31,7 +31,7 @@ copy its event_id from `journals list` or `journals get`.
 `tag rename/delete` edits a tag on every event; `tag list/get/orphans` inspects them.
 `connection policy set` replaces a connection's whole policy; an empty `{}` file clears it.
 
-`clams-cli help` explains a command. Use `clams-cli config COMMAND` for input fields and editable examples. Add `--help` to a command for its options and examples.
+`clams-cli help` explains a command. Use `clams-cli config COMMAND` for input fields and editable examples or `clams-cli spec COMMAND` for machine-readable flags and help. Add `--help` to a command for its options and examples.
 Issues: https://github.com/clams-tech/clams/issues
 ";
 
@@ -61,7 +61,7 @@ Output:
   --plain prints tables as tab-separated columns, and records, receipts and prose reports as
   key<TAB>value lines of their JSON fields: nested keys are dotted, array elements use their
   index (networks.0.status), empty arrays and objects print [] and {}, and null is unset.
-  JSON results go to stdout; errors go to stderr as an object with error and caused_by fields.
+  JSON results go to stdout; errors go to stderr as an object with error and caused_by fields. A hint on configuration, report or settings errors gives the recovery or help command.
   Each JSON result names its versioned format in schema, such as clams.asset-add.v1.
   Paged JSON has next (null on the last page); pass it unchanged as --cursor. Human pages end
   with the exact --cursor argument. Writes report status applied or unchanged; --dry-run

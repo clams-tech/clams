@@ -1,8 +1,15 @@
 #![doc = "Registers one connection from its kind-specific arguments in a single write."]
 
+mod bitcoin;
+mod lightning;
+mod liquid;
 mod xpub;
 
-use clams_engine::connections::RegisterConnectionRequest;
+use clams_engine::{
+    LocalEngine,
+    connections::{ConnectionSetup, RegisterConnectionRequest},
+};
+use clams_journal::plugin::PluginId;
 use clams_ledger::{ConnectionId, Uuid};
 use clams_storage_sqlite::api::ConnectionKind;
 use serde_json::json;
@@ -19,6 +26,10 @@ use crate::{
 };
 
 enum Input {
+    Settings(ConnectionSetup),
+    Addresses(crate::args::connection::add::bitcoin::AddressArgs),
+    Descriptors(crate::args::connection::add::bitcoin::DescriptorArgs),
+    Liquid(crate::args::connection::add::liquid::MemberArgs),
     File(Option<PathBuf>),
     Account(XpubArgs),
     Plugin(String),
@@ -32,9 +43,20 @@ fn file(kind: ConnectionKind, args: FileArgs) -> (ConnectionKind, Named, Input) 
 pub(super) fn run(args: AddKind) -> CliResult<Output> {
     let mut credentials = CredentialArgs::default();
     let (kind, name, input) = match args {
-        AddKind::Address(args) => file(ConnectionKind::Address, args),
-        AddKind::Descriptor(args) => file(ConnectionKind::Descriptor, args),
-        AddKind::LiquidDescriptor(args) => file(ConnectionKind::LiquidDescriptor, args),
+        AddKind::Address { file, wallet } => bitcoin::address_input(file, wallet),
+        AddKind::Descriptor { file, wallet } => bitcoin::descriptor_input(file, wallet),
+        AddKind::LiquidDescriptor {
+            file: args,
+            members,
+        } => (
+            ConnectionKind::LiquidDescriptor,
+            args.name,
+            if members.descriptor_file.is_empty() {
+                Input::File(args.config)
+            } else {
+                Input::Liquid(members)
+            },
+        ),
         AddKind::Xpub {
             file: args,
             account,
@@ -53,16 +75,19 @@ pub(super) fn run(args: AddKind) -> CliResult<Output> {
             (ConnectionKind::Nwc, name, Input::File(pairing_file))
         }
         AddKind::CoreLn {
-            file: args,
+            node,
+            endpoint,
             rune_file,
             ca_file,
         } => {
             credentials.rune = rune_file;
             credentials.ca = ca_file;
-            file(ConnectionKind::CoreLn, args)
+            lightning::registration(node, endpoint, lightning::Service::CoreLn)?
         }
         AddKind::Lnd {
-            file: args,
+            node,
+            endpoint,
+            transport,
             macaroon_file,
             lnc_pairing_file,
             ca_file,
@@ -70,19 +95,47 @@ pub(super) fn run(args: AddKind) -> CliResult<Output> {
             credentials.macaroon = macaroon_file;
             credentials.lnc_pairing = lnc_pairing_file;
             credentials.ca = ca_file;
-            file(ConnectionKind::Lnd, args)
+            lightning::registration(node, endpoint, lightning::Service::Lnd(transport))?
         }
         AddKind::Phoenixd {
-            file: args,
+            node,
+            endpoint,
+            history_from_millis,
             password_file,
             ca_file,
         } => {
             credentials.password = password_file;
             credentials.ca = ca_file;
-            file(ConnectionKind::Phoenixd, args)
+            lightning::registration(
+                node,
+                endpoint,
+                lightning::Service::Phoenixd(history_from_millis),
+            )?
         }
     };
     register(kind, name, input, &credentials)
+}
+
+enum Registration {
+    Configured(ConnectionSetup),
+    Plugin(PluginId),
+    Unconfigured,
+}
+
+impl Input {
+    fn resolve(self, engine: &LocalEngine, kind: ConnectionKind) -> CliResult<Registration> {
+        let setup = match self {
+            Self::Settings(settings) => settings,
+            Self::Addresses(args) => bitcoin::addresses(engine, args)?,
+            Self::Descriptors(args) => bitcoin::descriptors(engine, args)?,
+            Self::Liquid(members) => liquid::setup(engine, members)?,
+            Self::File(Some(path)) => configure::setup(engine, kind, &path)?,
+            Self::Account(args) => xpub::setup(engine, args)?,
+            Self::Plugin(id) => return Ok(Registration::Plugin(id.parse()?)),
+            Self::File(None) => return Ok(Registration::Unconfigured),
+        };
+        Ok(Registration::Configured(setup))
+    }
 }
 
 fn register(
@@ -98,56 +151,54 @@ fn register(
         label: name.label,
     };
     let mut engine = crate::book::open()?;
-    let mut plugin = None;
-    let setup = match input {
-        Input::File(path) => path
-            .as_deref()
-            .map(|p| configure::setup(&engine, kind, p))
-            .transpose()?,
-        Input::Account(args) => Some(xpub::setup(&engine, args)?),
-        Input::Plugin(id) => {
-            plugin = Some(id.parse::<clams_journal::plugin::PluginId>()?);
-            None
-        }
-    };
+    let registration = input.resolve(&engine, kind)?;
+    let configured = matches!(registration, Registration::Configured(_));
     let mut message = format!("Registered {} connection {connection}", kind.as_str());
-    let root_revision = if let Some(settings) = &setup {
-        let credentials = credential_files::read(files, kind)?;
-        let revision = engine.add_connection(&request, settings, &credentials)?;
-        let configured = configure::configured(&engine, kind, connection)?;
-        message.push_str(". ");
-        message.push_str(&configured.message);
-        revision
-    } else if let Some(id) = &plugin {
-        engine.register_plugin_connection(&request, id)?
-    } else {
-        engine.register_connection(&request)?
-    };
-    let next = if setup.is_some() {
-        format!("clams-cli connection sync --connection {connection}")
-    } else if kind == ConnectionKind::Plugin {
-        format!("clams-cli connection authorize --connection {connection}")
-    } else if kind.has_configure_command() {
-        format!("clams-cli config connection add {}", kind.as_str())
-    } else {
-        format!("clams-cli connection import {} --help", kind.as_str())
+    let mut discovery = None;
+    let mut plugin = None;
+    let (root_revision, next) = match registration {
+        Registration::Configured(settings) => {
+            discovery = bitcoin::describe(&settings, &mut message)?;
+            let credentials = credential_files::read(files, kind)?;
+            let revision = engine.add_connection(&request, &settings, &credentials)?;
+            let next = if let Some(flag) = lightning::missing_auth(&settings, files) {
+                message.push_str("\nSettings saved. Supply the node credential before syncing.");
+                format!("clams-cli connection configure --connection {connection} {flag} FILE")
+            } else {
+                let status = configure::configured(&engine, kind, connection)?;
+                write!(message, "\n{}", status.message)?;
+                format!("clams-cli connection sync --connection {connection}")
+            };
+            (revision, next)
+        }
+        Registration::Plugin(id) => {
+            let revision = engine.register_plugin_connection(&request, &id)?;
+            plugin = Some(id);
+            (
+                revision,
+                format!("clams-cli connection authorize --connection {connection}"),
+            )
+        }
+        Registration::Unconfigured => {
+            let next = if kind.has_configure_command() {
+                format!("clams-cli config connection add {}", kind.as_str())
+            } else {
+                format!("clams-cli connection import {} --help", kind.as_str())
+            };
+            (engine.register_connection(&request)?, next)
+        }
     };
     let mut receipt = json!({
         "schema": "clams.connection-add.v1",
         "connection_id": connection.to_string(),
         "kind": kind,
-        "plugin": plugin.map(|id| id.as_str().to_owned()),
-        "configured": setup.is_some(),
+        "plugin": plugin.as_ref().map(PluginId::as_str),
+        "configured": configured,
         "root_revision": root_revision,
         "next_command": next,
     });
-    if let Some(clams_engine::connections::ConnectionSetup::XPub(settings)) = setup
-        && let Some(fields) = receipt.as_object_mut()
-    {
-        fields.insert(
-            "discovery".to_owned(),
-            xpub::describe(&settings, &mut message)?,
-        );
+    if let (Some(discovery), Some(fields)) = (discovery, receipt.as_object_mut()) {
+        fields.insert("discovery".to_owned(), discovery);
     }
     write!(message, "\nNext: {next}")?;
     record_output(message, WriteStatus::Applied.with(receipt))

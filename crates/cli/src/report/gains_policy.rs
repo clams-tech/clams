@@ -12,8 +12,12 @@ use crate::args::report::{GainsMethod, GainsPolicyArgs, HeldArg, HoldingArg, Per
 use crate::storage::CliResult;
 
 #[doc = "Validates one policy from `method` and the building-block flags; omitted blocks use their defaults."]
-pub(crate) fn build(method: GainsMethod, args: &GainsPolicyArgs) -> CliResult<GainsPolicy> {
-    let method = cost_method(method, args)?;
+pub(crate) fn build(
+    method: GainsMethod,
+    args: &GainsPolicyArgs,
+    method_flag: &str,
+) -> CliResult<GainsPolicy> {
+    let method = cost_method(method, args, method_flag)?;
     let deferral = deferral(args)?;
     let matching = args
         .matching
@@ -46,7 +50,7 @@ pub(crate) fn effective(
         return Ok(settings.effective_gains());
     }
     let method = method.unwrap_or_else(|| lot_method(settings.effective_method()));
-    Ok(build(method, args)?.into())
+    Ok(build(method, args, "--method")?.into())
 }
 
 #[doc = "The saved policies with `policy` taking effect at the RFC 3339 instant `effective_from`,"]
@@ -82,16 +86,23 @@ const fn lot_method(policy: SelectionPolicy) -> GainsMethod {
     }
 }
 
-fn cost_method(method: GainsMethod, args: &GainsPolicyArgs) -> CliResult<CostMethod> {
+fn cost_method(
+    method: GainsMethod,
+    args: &GainsPolicyArgs,
+    method_flag: &str,
+) -> CliResult<CostMethod> {
     let specific = matches!(method, GainsMethod::SpecificIdentification);
     let periodic = matches!(method, GainsMethod::PeriodicAverage);
     if args.undesignated.is_some() && !specific {
-        return Err("--undesignated applies only to --method specific-identification".into());
+        return Err(format!(
+            "--undesignated applies only to {method_flag} specific-identification"
+        )
+        .into());
     }
     if args.period.is_some() && !periodic {
-        return Err("--period applies only to --method periodic-average".into());
+        return Err(format!("--period applies only to {method_flag} periodic-average").into());
     }
-    let long_term = long_term(method, args)?;
+    let long_term = long_term(method, args, method_flag)?;
     Ok(match method {
         GainsMethod::Fifo => CostMethod::Select(SelectionPolicy::Fifo),
         GainsMethod::Lifo => CostMethod::Select(SelectionPolicy::Lifo),
@@ -107,21 +118,25 @@ fn cost_method(method: GainsMethod, args: &GainsPolicyArgs) -> CliResult<CostMet
         }),
         GainsMethod::PortfolioProportional => CostMethod::PortfolioProportional,
         GainsMethod::TaxOptimized => CostMethod::TaxOptimized {
-            long_term: long_term.ok_or(
-                "--method tax-optimized needs --long-term, such as --long-term more-than:1y",
-            )?,
+            long_term: long_term.ok_or_else(|| format!("{method_flag} tax-optimized needs --long-term, such as --long-term more-than:1y"))?,
         },
     })
 }
 
 #[doc = "The validated --long-term threshold, which only tax-optimized takes."]
-fn long_term(method: GainsMethod, args: &GainsPolicyArgs) -> CliResult<Option<Threshold>> {
+fn long_term(
+    method: GainsMethod,
+    args: &GainsPolicyArgs,
+    method_flag: &str,
+) -> CliResult<Option<Threshold>> {
     Ok(match (&args.long_term, method) {
         (Some(text), GainsMethod::TaxOptimized) => Some(
             text.parse::<Threshold>()
                 .map_err(|error| format!("--long-term {text} is invalid: {error}"))?,
         ),
-        (Some(_), _) => return Err("--long-term applies only to --method tax-optimized".into()),
+        (Some(_), _) => {
+            return Err(format!("--long-term applies only to {method_flag} tax-optimized").into());
+        }
         (None, _) => None,
     })
 }

@@ -7,7 +7,7 @@ use clams_storage_sqlite::api::ConnectionKind;
 
 use crate::{args::connection::credentials::CredentialArgs, storage::CliResult};
 
-const fn flag_name(file: CredentialFile) -> &'static str {
+pub(super) const fn flag_name(file: CredentialFile) -> &'static str {
     match file {
         CredentialFile::Rune => "--rune-file",
         CredentialFile::Macaroon => "--macaroon-file",
@@ -17,13 +17,23 @@ const fn flag_name(file: CredentialFile) -> &'static str {
     }
 }
 
-const fn supplied(args: &CredentialArgs, file: CredentialFile) -> Option<&PathBuf> {
+pub(super) const fn supplied(args: &CredentialArgs, file: CredentialFile) -> Option<&PathBuf> {
     match file {
         CredentialFile::Rune => args.rune.as_ref(),
         CredentialFile::Macaroon => args.macaroon.as_ref(),
         CredentialFile::LncPairing => args.lnc_pairing.as_ref(),
         CredentialFile::Password => args.password.as_ref(),
         CredentialFile::Ca => args.ca.as_ref(),
+    }
+}
+
+pub(super) const fn lnd_auth(
+    transport: clams_storage_sqlite::api::catalogue::LndTransport,
+) -> CredentialFile {
+    use clams_storage_sqlite::api::catalogue::LndTransport;
+    match transport {
+        LndTransport::Lnc => CredentialFile::LncPairing,
+        LndTransport::Grpc | LndTransport::Rest => CredentialFile::Macaroon,
     }
 }
 

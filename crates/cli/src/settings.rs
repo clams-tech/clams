@@ -32,7 +32,7 @@ fn set(args: &SettingsSetArgs) -> CliResult<Output> {
     }
     match args.gains_method {
         Some(method) => {
-            let policy = crate::report::gains_policy::build(method, &args.gains)?;
+            let policy = crate::report::gains_policy::build(method, &args.gains, "--gains-method")?;
             settings.gains = Some(match args.effective_from.as_deref() {
                 Some(at) => crate::report::gains_policy::dated(settings.gains.take(), at, policy)?,
                 None => policy.into(),
@@ -51,7 +51,7 @@ fn set(args: &SettingsSetArgs) -> CliResult<Output> {
     let currency = if let Some(code) = &args.fiat {
         Some(crate::setup::reporting_asset(Some(&read), &FiatCode::parse(code)?)?.0)
     } else if let Some(id) = args.basis_asset {
-        Some(read.asset(id)?.ok_or_else(|| format!("basis asset {id} is not registered; inspect the currency with asset get --asset CODE"))?.definition)
+        Some(read.asset(id)?.ok_or_else(|| format!("basis asset {id} is not registered; list registered assets with clams-cli asset list or select a currency with clams-cli settings set --fiat CODE"))?.definition)
     } else {
         None
     };
@@ -109,11 +109,13 @@ fn present(
     let asset = read.native_bitcoin_asset()?;
     let proxy = settings.tor_proxy.as_ref().map(ToString::to_string);
     let method = settings.effective_method().as_str();
+    let saved_method = settings.method.map(clams_lots::SelectionPolicy::as_str);
     let fields = [
         ("fiat", fiat.clone()),
         ("basis_asset", basis.map(|id| id.to_string())),
         ("asset", asset.map(|id| id.to_string())),
         ("method", Some(method.to_owned())),
+        ("saved_method", saved_method.map(str::to_owned)),
         (
             "gains_method",
             settings
@@ -136,7 +138,7 @@ fn present(
             .iter()
             .map(|(key, value)| format!("{key}: {}", value.as_deref().unwrap_or("unset"))),
     );
-    let value = json!({"schema":schema,"fiat":fiat,"basis_asset":basis.map(|id|id.to_string()),"asset":asset.map(|id|id.to_string()),"method":method,"gains_policies":settings.gains.as_ref().map(crate::report::gains_policy::schedule_json),"tor_proxy":proxy});
+    let value = json!({"schema":schema,"fiat":fiat,"basis_asset":basis.map(|id|id.to_string()),"asset":asset.map(|id|id.to_string()),"method":method,"saved_method":saved_method,"gains_policies":settings.gains.as_ref().map(crate::report::gains_policy::schedule_json),"tor_proxy":proxy});
     record_output(
         lines.join("\n"),
         match status {

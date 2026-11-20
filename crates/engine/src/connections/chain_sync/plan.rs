@@ -9,6 +9,8 @@ pub struct MemberSpec {
     pub member: u32,
     #[doc = "Trailing unused scripts that end the member; `None` scans the whole range."]
     pub gap_limit: Option<u32>,
+    #[doc = "First included derivation index."]
+    pub start: u32,
     #[doc = "Exclusive end of the derivation range."]
     pub end: u32,
 }
@@ -33,7 +35,7 @@ impl MemberProgress {
     pub(crate) const fn start(spec: MemberSpec) -> Self {
         Self {
             spec,
-            next_index: 0,
+            next_index: spec.start,
             unused_gap: 0,
         }
     }

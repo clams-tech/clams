@@ -24,6 +24,11 @@ pub(crate) fn run(command: RatesCommand) -> CliResult<Output> {
     }
 }
 
+#[doc = "The command to fetch available rates in the chosen reporting currency."]
+pub(crate) fn sync_command(fiat: &FiatCode) -> String {
+    format!("clams-cli rates sync --fiat {}", fiat.as_str())
+}
+
 fn pair_for(code: &str) -> CliResult<CurrencyPair> {
     Ok(CurrencyPair::btc_to(FiatCode::parse(code)?))
 }

@@ -76,13 +76,13 @@ pub(crate) struct GainsPolicyArgs {
     #[doc = r" Holding length from which a lot is long-term under tax-optimized, such as more-than:1y or at-least:12m."]
     #[arg(long, value_name = "THRESHOLD")]
     pub long_term: Option<String>,
-    #[doc = r" Lots a disposal may consume [default: pool]."]
+    #[doc = r" Lots a disposal may consume [default: pool]. Choose custody to keep lots by spending location. Periodic-average, portfolio-proportional and --match require pool."]
     #[arg(long, value_enum, value_name = "SCOPE")]
     pub scope: Option<ScopeArg>,
-    #[doc = r" Matching rule applied before the method, in the order given: same-day, days-after:N or days-before:N."]
+    #[doc = r" Match acquisitions before ordinary lot selection (fifo, lifo, hifo, lofo or average-cost). Repeat in priority order using same-day, days-after:N or days-before:N. Requires pool scope and conflicts with --loss-deferral."]
     #[arg(long = "match", value_name = "RULE")]
     pub matching: Vec<String>,
-    #[doc = r" Disallow losses on units replaced within BEFORE days before to AFTER days after the disposal."]
+    #[doc = r" Disallow losses on units replaced within BEFORE days before to AFTER days after the disposal. Use with lot methods, specific-identification or tax-optimized. Conflicts with --match."]
     #[arg(long, value_name = "BEFORE:AFTER")]
     pub loss_deferral: Option<String>,
     #[doc = r" When a replacement must still be held under --loss-deferral [default: acquired]."]

@@ -30,7 +30,7 @@ Reads native Bitcoin economic inventory from a fresh accepted journal generation
 
 --metric defaults to value in the registered fiat. Basis also uses fiat; quantity uses satoshis at precision 3. Fiat basis and value use precision 2. Each lot pool is reported separately; --network selects one pool. L-BTC stays in its Liquid network pool. A bound peg uses the Liquid confirmation price for both legs. Each leg keeps its own confirmation time, and the received asset gets a new basis.
 
-Source completeness, unknown acquisition basis and missing market prices are separate facts. Known basis is an explicit subtotal when unknown_basis_quantity is nonzero; total basis is then unavailable. A Found market quote can value reached inventory with unknown acquisition basis. Stale and Missing never provide fiat value, even for zero inventory. Quotes retain their original precision and evidence, and future quotes are never substituted. Run rates sync separately to populate local prices.
+Source completeness, unknown acquisition basis and missing market prices are separate facts. Known basis is an explicit subtotal when unknown_basis_quantity is nonzero; total basis is then unavailable. A Found market quote can value reached inventory with unknown acquisition basis. Stale and Missing never provide fiat value, even for zero inventory. Quotes retain their original precision and evidence, and future quotes are never substituted. If any sample lacks a usable price, the network’s next_command names the rate sync for the selected fiat.
 
 Unpaired Lightning legs and inactive user links fold as separate unknowns with partial coverage. Later activity still contributes to every sample.
 

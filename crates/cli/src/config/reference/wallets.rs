@@ -102,7 +102,7 @@ pub(super) fn bitcoin(xpub: bool) -> Reference {
 
 pub(super) fn liquid() -> Reference {
     reference(
-        "Supply each watch-only confidential receive and change member. The example covers 100 scripts of one member. Sync determines the Liquid network.",
+        "The JSON example covers indices 0 through 99 of one Liquid member. For wallet-exported text, repeat --descriptor-file FILE for every receive and change branch and set --end-exclusive. Use JSON when branches need different ranges. Sync determines the Liquid network.",
         vec![
             source(),
             conditional(
@@ -121,7 +121,7 @@ pub(super) fn liquid() -> Reference {
                 "members[].descriptor",
                 "string",
                 true,
-                "Use a watch-only ct(slip77(...),elwpkh(...)) descriptor with checksum. The viewing material lets Clams read confidential amounts.",
+                "Copy the wallet's ct(slip77(...),elwpkh(...)) export, including its checksum if present. Each member uses a compressed public key or single-path public extended key. The private viewing material lets Clams read confidential amounts.",
             ),
             field(
                 "members[].start",

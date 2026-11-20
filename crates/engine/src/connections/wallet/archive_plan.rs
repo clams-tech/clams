@@ -30,6 +30,7 @@ pub(in crate::connections) fn archive_wallet(
         .enumerate()
         .map(|(ordinal, member)| {
             Ok(MemberSpec {
+                start: member.discovery_target.range().start(),
                 member: u32::try_from(ordinal)?,
                 gap_limit: member
                     .discovery_target

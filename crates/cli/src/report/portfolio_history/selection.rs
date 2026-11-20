@@ -6,6 +6,15 @@ use clams_reports::portfolio_history::{PortfolioPrice, PortfolioSample};
 
 use crate::args::report::PortfolioMetric;
 
+pub(super) fn rate_hint(receipt: &clams_engine::PortfolioHistoryReceipt) -> Option<String> {
+    receipt
+        .report
+        .samples
+        .iter()
+        .any(|sample| !matches!(sample.price, PortfolioPrice::Found { .. }))
+        .then(|| crate::rates::sync_command(&receipt.fiat))
+}
+
 pub(super) fn metric_name(metric: PortfolioMetric) -> &'static str {
     match metric {
         PortfolioMetric::Value => "value",

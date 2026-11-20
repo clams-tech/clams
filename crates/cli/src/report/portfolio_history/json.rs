@@ -27,6 +27,7 @@ pub(super) fn render(
         "metric": selection::metric_name(args.metric),
         "networks": receipts.iter().map(|receipt| json!({
             "network": receipt.network,
+            "next_command": selection::rate_hint(receipt),
             "fiat": receipt.fiat.as_str(),
             "unit": selection::unit(args.metric, &receipt.fiat),
             "selection_policy": receipt.method.as_str(),

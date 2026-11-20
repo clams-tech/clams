@@ -42,9 +42,13 @@ pub(super) fn run(args: &GetRatesArgs) -> CliResult<Output> {
         ),
         _ => "Missing: no rate is stored at or before the requested hour".to_owned(),
     };
+    let next = (!matches!(lookup, RateLookup::Found(_))).then(|| super::sync_command(pair.quote()));
+    let action = next
+        .as_ref()
+        .map_or_else(String::new, |command| format!("\nNext: {command}"));
     record_output(
         format!(
-            "{} at hour {}\n{summary}\n{}",
+            "{} at hour {}\n{summary}\n{}{action}",
             pair,
             at.unix_seconds(),
             coverage_text(&coverage)
@@ -54,6 +58,7 @@ pub(super) fn run(args: &GetRatesArgs) -> CliResult<Output> {
             "pair": pair.to_string(),
             "at": at.unix_seconds(),
             "status": status,
+            "next_command": next,
             "rate": rate.map_or(Value::Null, rate_json),
             "age_hours": age_hours,
             "coverage": coverage_json(&coverage),

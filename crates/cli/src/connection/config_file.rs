@@ -14,7 +14,7 @@ pub(crate) const MAX_POLICY_FILE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CONFIG_BYTES: usize = 65_536;
 
 pub(super) fn read<T: DeserializeOwned>(path: &Path, kind: &str, title: &str) -> CliResult<T> {
-    let bytes = read_bounded(path, kind, MAX_CONFIG_BYTES)?;
+    let bytes = read_bytes(path, &format!("{kind} configuration"), MAX_CONFIG_BYTES)?;
 
     crate::config::decode(
         &bytes,
@@ -52,8 +52,18 @@ pub(super) fn settings_source_id(
 }
 
 pub(super) fn read_text(path: &Path, kind: &str, maximum: usize) -> CliResult<String> {
-    String::from_utf8(read_bounded(path, kind, maximum)?)
+    String::from_utf8(read_bytes(path, kind, maximum)?)
         .map_err(context(format!("{kind} must be UTF-8")))
+}
+
+pub(super) fn source_flag(
+    engine: &LocalEngine,
+    id: Option<&str>,
+    chain: OnchainChain,
+) -> CliResult<OnchainSourceId> {
+    settings_source_id(engine, id, chain).map_err(context(format!(
+        "could not select a {chain} source; run clams-cli onchain list and pass --source UUID, or register one with clams-cli onchain add --chain {chain}"
+    )))
 }
 
 pub(crate) fn read_bytes(path: &Path, kind: &str, maximum: usize) -> CliResult<Vec<u8>> {
@@ -61,14 +71,6 @@ pub(crate) fn read_bytes(path: &Path, kind: &str, maximum: usize) -> CliResult<V
         .map_err(context(format!("cannot read the {kind}")))?;
     if bytes.len() > maximum {
         return Err(format!("{kind} exceeds the {maximum}-byte input limit").into());
-    }
-    Ok(bytes)
-}
-
-fn read_bounded(path: &Path, kind: &str, maximum: usize) -> CliResult<Vec<u8>> {
-    let bytes = crate::presentation::read_up_to(path, u64::try_from(maximum)?.saturating_add(1))?;
-    if bytes.len() > maximum {
-        return Err(format!("{kind} configuration exceeds the {maximum}-byte input limit").into());
     }
     Ok(bytes)
 }

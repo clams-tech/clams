@@ -76,7 +76,7 @@ mod lnd_bitcoin_archive;
 pub(crate) use lnd_bitcoin_archive::decode_lnd_native_transaction;
 
 mod error;
-pub use error::ProjectionError;
+pub use error::{JournalGenerationError, ProjectionError};
 
 mod decode;
 use decode::{

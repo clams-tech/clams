@@ -7,11 +7,23 @@ use crate::{
 use clap::{Arg, ArgAction, ArgGroup, Command, CommandFactory as _};
 use serde_json::{Value, json};
 
-pub(crate) fn run() -> CliResult<Output> {
+pub(crate) fn run(path: &[String]) -> CliResult<Output> {
     let mut root = Cli::command();
     root.build();
-    let mut spec = command(&root);
+    let mut selected = &root;
+    for name in path {
+        selected = selected.find_subcommand(name)
+            .filter(|child| !child.is_hide_set() && child.get_name() != "help")
+            .ok_or_else(|| format!("unexpected argument '{name}' in command path; run {} --help for available commands", selected.get_bin_name().unwrap_or("clams-cli")))?;
+    }
+    let mut spec = command(selected);
     if let Some(object) = spec.as_object_mut() {
+        if !path.is_empty() {
+            object.insert(
+                "help".into(),
+                json!(selected.clone().render_long_help().to_string()),
+            );
+        }
         object.insert("schema".to_owned(), json!("clams.spec.v1"));
     }
     output("", spec)
@@ -60,11 +72,18 @@ fn group(group: &ArgGroup) -> Option<Value> {
 }
 
 fn argument(command: &Command, argument: &Arg) -> Value {
-    let choices = argument
-        .get_possible_values()
-        .into_iter()
-        .filter(|value| !value.is_hide_set())
-        .map(|value| value.get_name().to_owned())
+    let values = argument.get_possible_values();
+    let visible = values.iter().filter(|value| !value.is_hide_set());
+    let descriptions = visible
+        .clone()
+        .filter_map(|value| {
+            value
+                .get_help()
+                .map(|help| (value.get_name(), help.to_string()))
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let choices = visible
+        .map(clap::builder::PossibleValue::get_name)
         .collect::<Vec<_>>();
     let defaults = argument
         .get_default_values()
@@ -90,6 +109,7 @@ fn argument(command: &Command, argument: &Arg) -> Value {
         "repeatable": matches!(argument.get_action(), ArgAction::Append | ArgAction::Count),
         "defaults": defaults,
         "possible_values": choices,
+        "value_descriptions": descriptions,
         "conflicts": conflicts,
     })
 }

@@ -31,6 +31,7 @@ pub(in crate::connections) fn archive_address(
         plan: ChainPlan {
             network: canonical.network,
             members: vec![MemberSpec {
+                start: 0,
                 member: 0,
                 gap_limit: None,
                 end,

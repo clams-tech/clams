@@ -17,7 +17,7 @@ pub(super) fn report_networks(
             Ok(vec![network.to_owned()])
         }
         Some(network) => Err(format!(
-            "source network {network} is not present in this journal generation"
+            "source network {network} is not present in this journal generation; choose {} or omit --network", networks.join(", ")
         )
         .into()),
         None => Ok(networks),

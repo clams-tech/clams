@@ -79,7 +79,7 @@ Reads only the local rate cache in an existing book. --fiat defaults to the repo
 
 The result is found when a stored rate covers the requested hour, stale when the nearest earlier rate is outside its coverage window, or missing when no rate exists at or before the hour. Later prices are never substituted. Stale results include the earlier price and its age for inspection; accounting reports treat that price as missing.
 
-JSON uses schema clams.rates-get.v1 and includes pair, at, status, rate, age_hours and coverage. A rate includes its hour, exact decimal price string, source and granularity. Coverage includes archive_through and latest. Results go to stdout; errors go to stderr.
+JSON uses schema clams.rates-get.v1 and includes pair, at, status, rate, age_hours, coverage and next_command. A stale or missing lookup names the command that downloads available rates. A rate includes its hour, exact decimal price string, source and granularity. Coverage includes archive_through and latest. Results go to stdout; errors go to stderr.
 
 Exit 0 means the lookup succeeded, including stale or missing results. Exit 1 means invalid input or a root/storage failure. Exit 2 means invalid command arguments."#)]
 pub(crate) struct GetRatesArgs {

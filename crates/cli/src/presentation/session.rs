@@ -9,6 +9,7 @@ use std::{
 use crate::args::Cli;
 
 struct State {
+    help_command: Option<String>,
     explicit_root: Option<PathBuf>,
     format: Format,
     tone: Tone,
@@ -91,8 +92,17 @@ pub(crate) fn color_from(disable: ColorDisable, enable: ColorEnable) -> bool {
     }
 }
 
-pub(crate) fn install(cli: &Cli) -> SessionGuard {
+pub(crate) fn install(cli: &Cli, mut matches: &clap::ArgMatches) -> SessionGuard {
+    let scoped_help = matches!(matches.subcommand_name(), Some("settings" | "report"));
+    let mut help_command = String::from("clams-cli");
+    while let Some((name, child)) = matches.subcommand() {
+        help_command.push(' ');
+        help_command.push_str(name);
+        matches = child;
+    }
+    help_command.push_str(" --help");
     let state = State {
+        help_command: scoped_help.then_some(help_command),
         explicit_root: cli.root.clone(),
         format: Format {
             plain: cli.output.plain,
@@ -119,6 +129,14 @@ pub(crate) fn explicit_root() -> Option<PathBuf> {
         slot.borrow()
             .as_ref()
             .and_then(|state| state.explicit_root.clone())
+    })
+}
+
+pub(super) fn help_command() -> Option<String> {
+    SESSION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .and_then(|state| state.help_command.clone())
     })
 }
 

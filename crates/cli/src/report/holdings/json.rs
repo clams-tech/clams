@@ -13,6 +13,7 @@ pub(super) fn receipt(receipt: &clams_engine::HoldingsReceipt) -> Value {
         "network": receipt.network,
         "fiat": receipt.fiat.as_str(),
         "market_rate": market_rate_json(&receipt.market_rate),
+        "next_command": (!matches!(receipt.market_rate, clams_engine::rates::RateLookup::Found(_))).then(|| crate::rates::sync_command(&receipt.fiat)),
         "scope": scope_json(report.scope()),
         "selection_policy": report.policy().as_str(),
         "origin": origin_json(report.origin()),

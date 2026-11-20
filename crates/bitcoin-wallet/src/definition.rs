@@ -15,6 +15,8 @@ mod watch;
 pub use watch::{WatchIdentity, WatchKind};
 mod wallet;
 pub use wallet::WalletDefinition;
+mod shape;
+pub use shape::{DescriptorPaths, DescriptorShape};
 mod errors;
 pub use errors::DefinitionError;
 mod descriptors;

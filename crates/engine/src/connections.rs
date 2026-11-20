@@ -78,8 +78,10 @@ pub use liquid_descriptor::{
     LiquidDescriptorSyncStatus,
 };
 mod wallet;
+pub use clams_bitcoin_wallet::definition::DescriptorPaths;
 pub use wallet::{
     ConfigureDescriptorConnectionRequest, ConfigureXpubConnectionRequest, WalletConnectionError,
+    inspect_bitcoin_descriptor,
 };
 
 use crate::{Engine, EngineRead};
