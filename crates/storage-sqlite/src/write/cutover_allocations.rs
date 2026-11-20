@@ -3,14 +3,17 @@
 use clams_ledger::{DateTime, Utc};
 use rusqlite::{Transaction, params};
 
-use super::lot_designations::{finish, validate_lots};
+use super::lot_designations::validate_lots;
 use super::to_sql_u64;
+use super::transaction::finish_data_write;
 use crate::codec::map_sql_error;
 use crate::read::cutover_allocations;
 use crate::{
     SqliteStorage,
     api::{StorageError, cutover_allocations::CutoverAllocation},
 };
+
+const FINISH_OPERATION: &str = "finishing cutover allocation transaction";
 
 impl SqliteStorage {
     #[doc = "Replaces the allocation of its custody at its policy change and returns the one it replaced."]
@@ -58,7 +61,7 @@ impl SqliteStorage {
                 )
                 .map_err(|error| map_sql_error("inserting cutover allocation", error))?;
         }
-        finish(transaction, dry_run)?;
+        finish_data_write(transaction, dry_run, FINISH_OPERATION)?;
         Ok(previous)
     }
 
@@ -78,7 +81,7 @@ impl SqliteStorage {
             return Ok(None);
         }
         delete(&transaction, effective_from, custody_id)?;
-        finish(transaction, dry_run)?;
+        finish_data_write(transaction, dry_run, FINISH_OPERATION)?;
         Ok(previous)
     }
 }

@@ -125,9 +125,23 @@ pub(crate) fn bump_chart_revision(transaction: &Transaction<'_>) -> Result<(), S
     Ok(())
 }
 
-pub(super) fn bump_journal_metadata_revision(
-    transaction: &Transaction<'_>,
+#[doc = "Advances the data revision, then commits or rolls back a dry run."]
+pub(super) fn finish_data_write(
+    transaction: Transaction<'_>,
+    dry_run: bool,
+    operation: &'static str,
+) -> Result<(), StorageError> {
+    bump_revision(&transaction)?;
+    finish_write(transaction, dry_run, operation)
+}
+
+#[doc = "Advances both data and journal metadata revisions, finishes the transaction, and returns the data revision."]
+pub(super) fn finish_journal_metadata_write(
+    transaction: Transaction<'_>,
+    dry_run: bool,
+    operation: &'static str,
 ) -> Result<Revision, StorageError> {
+    let revision = bump_revision(&transaction)?;
     let current: u64 = transaction
         .query_row(
             "SELECT journal_metadata_revision FROM root_state WHERE singleton = 1",
@@ -142,7 +156,21 @@ pub(super) fn bump_journal_metadata_revision(
             params![to_sql_u64(next, "event metadata revision")?],
         )
         .map_err(|error| map_sql_error("advancing event metadata revision", error))?;
-    Ok(Revision(next))
+    finish_write(transaction, dry_run, operation)?;
+    Ok(revision)
+}
+
+fn finish_write(
+    transaction: Transaction<'_>,
+    dry_run: bool,
+    operation: &'static str,
+) -> Result<(), StorageError> {
+    if dry_run {
+        transaction.rollback()
+    } else {
+        transaction.commit()
+    }
+    .map_err(|error| map_sql_error(operation, error))
 }
 
 pub(crate) fn checked_next(current: u64, resource: &'static str) -> Result<u64, StorageError> {

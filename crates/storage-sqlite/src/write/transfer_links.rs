@@ -4,7 +4,7 @@ use clams_journal::decisions::TransferLinkStatus;
 use clams_ledger::Uuid;
 use rusqlite::params;
 
-use super::{begin_write, bump_journal_metadata_revision, bump_revision};
+use super::{begin_write, finish_journal_metadata_write};
 use crate::codec::map_sql_error;
 use crate::read::transfer_links;
 use crate::{
@@ -56,14 +56,7 @@ impl SqliteStorage {
         if let TransferLinkStatus::Inactive(reason) = status {
             return Err(StorageError::InvalidInput(reason.to_string()));
         }
-        bump_revision(&transaction)?;
-        bump_journal_metadata_revision(&transaction)?;
-        if dry_run {
-            transaction.rollback()
-        } else {
-            transaction.commit()
-        }
-        .map_err(|error| map_sql_error("finishing transfer link transaction", error))?;
+        finish_journal_metadata_write(transaction, dry_run, "finishing transfer link transaction")?;
         Ok((TransferLinkOutcome::Changed(link), status))
     }
 
@@ -85,14 +78,7 @@ impl SqliteStorage {
                 params![id.as_bytes()],
             )
             .map_err(|error| map_sql_error("deleting transfer link", error))?;
-        bump_revision(&transaction)?;
-        bump_journal_metadata_revision(&transaction)?;
-        if dry_run {
-            transaction.rollback()
-        } else {
-            transaction.commit()
-        }
-        .map_err(|error| map_sql_error("finishing transfer deletion", error))?;
+        finish_journal_metadata_write(transaction, dry_run, "finishing transfer deletion")?;
         Ok(TransferLinkOutcome::Changed(link))
     }
 }

@@ -1,8 +1,8 @@
 #![doc = r" Application of metadata change sets."]
 
 use super::{
-    MetadataChangeSet, Revision, SqliteStorage, StorageError, begin_write,
-    bump_journal_metadata_revision, bump_revision, map_sql_error, params, to_sql_u64,
+    MetadataChangeSet, Revision, SqliteStorage, StorageError, begin_write, bump_revision,
+    finish_journal_metadata_write, map_sql_error, params, to_sql_u64,
 };
 
 impl SqliteStorage {
@@ -42,12 +42,7 @@ impl SqliteStorage {
         for record in &changes.records {
             crate::event_metadata::replace(&transaction, record)?;
         }
-        let revision = bump_revision(&transaction)?;
-        bump_journal_metadata_revision(&transaction)?;
-        transaction
-            .commit()
-            .map_err(|error| map_sql_error("committing event metadata", error))?;
-        Ok(revision)
+        finish_journal_metadata_write(transaction, false, "committing event metadata")
     }
 }
 

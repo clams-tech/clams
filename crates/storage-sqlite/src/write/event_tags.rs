@@ -2,7 +2,7 @@
 
 use rusqlite::{Transaction, params};
 
-use super::{begin_write, bump_journal_metadata_revision, bump_revision};
+use super::{begin_write, finish_journal_metadata_write};
 use crate::api::checked_size_u64;
 use crate::api::event_metadata::{EventTag, EventTagEdit, EventTagEditCounts};
 use crate::codec::map_sql_error;
@@ -32,14 +32,7 @@ impl SqliteStorage {
         if counts.events == 0 {
             return Ok(counts);
         }
-        bump_revision(&transaction)?;
-        bump_journal_metadata_revision(&transaction)?;
-        if dry_run {
-            transaction.rollback()
-        } else {
-            transaction.commit()
-        }
-        .map_err(|error| map_sql_error("finishing tag edit", error))?;
+        finish_journal_metadata_write(transaction, dry_run, "finishing tag edit")?;
         Ok(counts)
     }
 }

@@ -2,7 +2,7 @@
 
 use rusqlite::params;
 
-use super::{begin_write, bump_revision, to_sql_u64};
+use super::{begin_write, to_sql_u64, transaction::finish_data_write};
 use crate::codec::map_sql_error;
 use crate::read::lot_designations;
 use crate::{
@@ -12,6 +12,8 @@ use crate::{
         lot_designations::{DesignatedLot, DesignationLeg, LotDesignation},
     },
 };
+
+const FINISH_OPERATION: &str = "finishing lot designation transaction";
 
 impl SqliteStorage {
     #[doc = "Replaces the designation of its disposal leg and returns the one it replaced."]
@@ -49,7 +51,7 @@ impl SqliteStorage {
                 )
                 .map_err(|error| map_sql_error("inserting lot designation", error))?;
         }
-        finish(transaction, dry_run)?;
+        finish_data_write(transaction, dry_run, FINISH_OPERATION)?;
         Ok(previous)
     }
 
@@ -69,7 +71,7 @@ impl SqliteStorage {
             return Ok(None);
         }
         delete(&transaction, disposal_lot_id, leg)?;
-        finish(transaction, dry_run)?;
+        finish_data_write(transaction, dry_run, FINISH_OPERATION)?;
         Ok(previous)
     }
 }
@@ -83,21 +85,19 @@ fn validate(designation: &LotDesignation) -> Result<(), StorageError> {
     validate_lots(&designation.lots)
 }
 
-#[doc = "Rejects designated lots without an identity, with a zero quantity, or named twice."]
+#[doc = "Rejects acquisition lots without an identity, with a zero quantity, or named twice."]
 pub(super) fn validate_lots(lots: &[DesignatedLot]) -> Result<(), StorageError> {
     let reject = |reason: &str| Err(StorageError::InvalidInput(reason.to_owned()));
     for (index, lot) in lots.iter().enumerate() {
         if lot.acquisition_lot_id.is_empty() || lot.quantity_msats == 0 {
-            return reject(
-                "each designated acquisition lot has an identity and a positive quantity",
-            );
+            return reject("each acquisition lot must have an identity and a positive quantity");
         }
         if lots
             .iter()
             .take(index)
             .any(|other| other.acquisition_lot_id == lot.acquisition_lot_id)
         {
-            return reject("each acquisition lot appears once in a designation");
+            return reject("each acquisition lot must appear only once");
         }
     }
     Ok(())
@@ -115,18 +115,4 @@ fn delete(
         )
         .map(drop)
         .map_err(|error| map_sql_error("removing lot designation", error))
-}
-
-#[doc = "Bumps the data revision, then commits, or rolls back a dry run."]
-pub(super) fn finish(
-    transaction: rusqlite::Transaction<'_>,
-    dry_run: bool,
-) -> Result<(), StorageError> {
-    bump_revision(&transaction)?;
-    if dry_run {
-        transaction.rollback()
-    } else {
-        transaction.commit()
-    }
-    .map_err(|error| map_sql_error("finishing lot designation transaction", error))
 }

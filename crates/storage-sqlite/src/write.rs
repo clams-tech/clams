@@ -24,7 +24,7 @@ mod replace_units;
 mod settings;
 mod transaction;
 mod transfer_links;
-use transaction::bump_journal_metadata_revision;
+use transaction::finish_journal_metadata_write;
 pub(crate) use transaction::{
     begin_scoped, begin_write, bump_chart_revision, bump_revision, checked_next, commit_traced,
     to_sql_u64,
