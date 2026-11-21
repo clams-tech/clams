@@ -75,17 +75,6 @@ impl Request<'_> {
             asset: self.asset,
         })
     }
-
-    #[doc = r" Review code for a closing transaction the user's on-chain source did not"]
-    #[doc = r" hydrate: no source is attached to the connection, or it is attached but"]
-    #[doc = r" has not fetched the transaction."]
-    const fn closing_transaction_missing(&self) -> &'static str {
-        if self.lnd.onchain_source_attached {
-            "closing_transaction_unavailable"
-        } else {
-            "closing_transaction_source_missing"
-        }
-    }
 }
 
 #[doc = r" Prepares the closing transaction one of the LND node `source`'s closed-channel"]

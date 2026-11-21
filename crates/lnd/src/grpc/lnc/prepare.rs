@@ -48,9 +48,6 @@ impl LncGrpcClient {
         expectation: LncPeerExpectation,
         requested: Option<Instant>,
     ) -> Result<PreparedLncRequest, GrpcError> {
-        if crate::macaroon::is_native_request(request) && !self.expected_native {
-            return Err(GrpcError::CredentialProfile);
-        }
         if matches!(expectation, LncPeerExpectation::BootstrapGetInfo)
             && (request != &Request::GetInfo || self.authenticated_peer.is_some())
         {

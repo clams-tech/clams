@@ -27,6 +27,7 @@ use crate::{
 
 enum Input {
     Settings(ConnectionSetup),
+    Node(lightning::PendingNode),
     Addresses(crate::args::connection::add::bitcoin::AddressArgs),
     Descriptors(crate::args::connection::add::bitcoin::DescriptorArgs),
     Liquid(crate::args::connection::add::liquid::MemberArgs),
@@ -77,17 +78,23 @@ pub(super) fn run(args: AddKind) -> CliResult<Output> {
         AddKind::CoreLn {
             node,
             endpoint,
+            onchain_source_id,
             rune_file,
             ca_file,
         } => {
             credentials.rune = rune_file;
             credentials.ca = ca_file;
-            lightning::registration(node, endpoint, lightning::Service::CoreLn)?
+            lightning::registration(
+                node,
+                endpoint,
+                lightning::Service::CoreLn(onchain_source_id),
+            )?
         }
         AddKind::Lnd {
             node,
             endpoint,
             transport,
+            onchain_source_id,
             macaroon_file,
             lnc_pairing_file,
             ca_file,
@@ -95,7 +102,11 @@ pub(super) fn run(args: AddKind) -> CliResult<Output> {
             credentials.macaroon = macaroon_file;
             credentials.lnc_pairing = lnc_pairing_file;
             credentials.ca = ca_file;
-            lightning::registration(node, endpoint, lightning::Service::Lnd(transport))?
+            lightning::registration(
+                node,
+                endpoint,
+                lightning::Service::Lnd(transport, onchain_source_id),
+            )?
         }
         AddKind::Phoenixd {
             node,
@@ -126,6 +137,7 @@ impl Input {
     fn resolve(self, engine: &LocalEngine, kind: ConnectionKind) -> CliResult<Registration> {
         let setup = match self {
             Self::Settings(settings) => settings,
+            Self::Node(node) => node.setup(engine)?,
             Self::Addresses(args) => bitcoin::addresses(engine, args)?,
             Self::Descriptors(args) => bitcoin::descriptors(engine, args)?,
             Self::Liquid(members) => liquid::setup(engine, members)?,

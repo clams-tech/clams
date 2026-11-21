@@ -31,9 +31,9 @@ pub use sync::*;
 
 pub(crate) mod core_ln;
 pub use core_ln::{
-    ConfigureCoreLnConnectionRequest, CoreLnConnectionError, CoreLnStream, CoreLnSyncCompletion,
-    CoreLnSyncProgress, CoreLnSyncSession, CoreLnSyncStats, CoreLnSyncStatus, MAX_CORE_LN_CA_BYTES,
-    MAX_CORE_LN_RUNE_BYTES,
+    ClnCreateRuneCommand, ConfigureCoreLnConnectionRequest, CoreLnConnectionError, CoreLnStream,
+    CoreLnSyncCompletion, CoreLnSyncProgress, CoreLnSyncSession, CoreLnSyncStats, CoreLnSyncStatus,
+    MAX_CORE_LN_CA_BYTES, MAX_CORE_LN_RUNE_BYTES,
 };
 
 pub(crate) mod archived_record;
@@ -52,9 +52,9 @@ pub use onchain_source::{DefaultOnchainSourceError, OnchainSourceCandidate, onch
 
 pub(crate) mod lnd;
 pub use lnd::{
-    ConfigureLndConnectionRequest, LncPairingCredentials, LndChainFill, LndConnectionError,
-    LndSelectionError, LndStream, LndSyncCompletion, LndSyncProgress, LndSyncSession, LndSyncStats,
-    LndSyncStatus, MAX_LND_MACAROON_BYTES, MAX_LND_TLS_PEM_BYTES,
+    ConfigureLndConnectionRequest, LncPairingCredentials, LndBakeMacaroonCommand, LndChainFill,
+    LndConnectionError, LndSelectionError, LndStream, LndSyncCompletion, LndSyncProgress,
+    LndSyncSession, LndSyncStats, LndSyncStatus, MAX_LND_MACAROON_BYTES, MAX_LND_TLS_PEM_BYTES,
 };
 
 pub(crate) mod phoenixd;

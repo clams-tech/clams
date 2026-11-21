@@ -33,16 +33,7 @@ impl LndSyncSession {
     ) -> Result<Flow, LndConnectionError> {
         let connection_id = self.state.connection.id;
         let stored = self.resume(engine)?.transactions;
-        let profile_start = self
-            .state
-            .settings
-            .profile
-            .transaction_start_height()
-            .ok_or(LndConnectionError::InvalidConfiguration)?;
-        let start = stored
-            .start_height
-            .saturating_sub(REORG_WINDOW_BLOCKS)
-            .max(profile_start);
+        let start = stored.start_height.saturating_sub(REORG_WINDOW_BLOCKS);
         let mode = self
             .progress
             .mode
@@ -186,9 +177,6 @@ impl LndSyncSession {
         } else {
             self.known_pushes(engine)?
         };
-        if !self.state.settings.profile.includes_native() {
-            return Err(LndConnectionError::InvalidConfiguration);
-        }
         let snapshot = ChannelSnapshotRequest::new(if open {
             super::super::MAX_OPEN_CHANNELS
         } else {

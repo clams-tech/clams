@@ -10,7 +10,7 @@ use crate::projection::statement::history_coverage;
 use crate::{Engine, EngineRead, ProjectionError};
 use clams_ledger::ConnectionId;
 use clams_storage_sqlite::api::catalogue::{
-    ConnectionConfigurationRecord, ConnectionSettings, ConnectionSyncState, CoreLnSyncProfile,
+    ConnectionConfigurationRecord, ConnectionSettings, ConnectionSyncState,
 };
 use clams_storage_sqlite::api::{ConnectionKind, ConnectionState};
 
@@ -256,17 +256,17 @@ fn core_ln(
     id: ConnectionId,
     settings: Option<&ConnectionSettings>,
 ) -> Result<Option<Row>, ProjectionError> {
-    let Some(ConnectionSettings::CoreLn(core_ln)) = settings else {
+    let Some(ConnectionSettings::CoreLn(_)) = settings else {
         return Ok(None);
     };
-    let Some(plan) = crate::connections::core_ln::archive::archive_plan(engine, read, id)? else {
+    let Some(plan) =
+        crate::connections::node_connection::archive_plan::archive_plan(engine, read, id)?
+    else {
         return Ok(None);
     };
     let mut row = Row::new(plan.source, id, JournalSourceCoverage::Complete);
     row.records = Records::Archive(Box::new(plan));
-    if core_ln.sync_profile == CoreLnSyncProfile::NativeHistory {
-        row.bitcoin = Some(Bitcoin::CoreLnNative);
-    }
+    row.bitcoin = Some(Bitcoin::CoreLnNative);
     Ok(Some(row))
 }
 
@@ -279,7 +279,9 @@ fn lnd(
     let Some(ConnectionSettings::Lnd(_)) = settings else {
         return Ok(None);
     };
-    let Some(plan) = crate::connections::lnd::archive::archive_plan(engine, read, id)? else {
+    let Some(plan) =
+        crate::connections::node_connection::archive_plan::archive_plan(engine, read, id)?
+    else {
         return Ok(None);
     };
     let mut row = Row::new(plan.source, id, JournalSourceCoverage::Complete);

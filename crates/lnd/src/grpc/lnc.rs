@@ -20,7 +20,6 @@ pub use access::LncAccess;
 pub struct LncGrpcClient {
     endpoint: String,
     credentials: LncPairingCredentials,
-    expected_native: bool,
     limits: GrpcLimits,
     tls_config: Option<Arc<rustls::ClientConfig>>,
     authority: Arc<()>,
@@ -45,21 +44,19 @@ impl fmt::Debug for PreparedLncRequest {
 }
 
 impl LncGrpcClient {
-    #[doc = r" Creates a lazy LNC client bound to the configured mailbox and authority profile."]
+    #[doc = r" Creates a lazy LNC client bound to the configured mailbox."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Rejects endpoint/credential host disagreement before network access."]
     pub fn new(
         endpoint: &str,
         credentials: LncPairingCredentials,
-        expected_native: bool,
         limits: GrpcLimits,
         trust: crate::Trust<'_>,
     ) -> Result<Self, GrpcError> {
         Ok(Self::from_access(LncAccess::new(
             endpoint,
             credentials,
-            expected_native,
             limits,
             trust,
         )?))
@@ -70,7 +67,7 @@ impl LncGrpcClient {
     #[doc = " This only assembles local client state; the mailbox remains unopened."]
     #[must_use]
     pub fn from_access(access: LncAccess) -> Self {
-        access.inner.into_client()
+        access.into_client()
     }
 }
 
@@ -81,10 +78,7 @@ impl LncGrpcClient {
     }
 }
 
-fn handshake_macaroon(
-    metadata: &[(String, String)],
-    expected_native: bool,
-) -> Result<GrpcMacaroon, GrpcError> {
+fn handshake_macaroon(metadata: &[(String, String)]) -> Result<GrpcMacaroon, GrpcError> {
     let [(key, value)] = metadata else {
         return Err(GrpcError::InvalidMacaroon);
     };
@@ -92,12 +86,7 @@ fn handshake_macaroon(
         return Err(GrpcError::InvalidMacaroon);
     }
     let bytes = decode_hex(value)?;
-    let profile = if expected_native {
-        crate::LndReadProfile::SettlementAndNative
-    } else {
-        crate::LndReadProfile::SettlementHistory
-    };
-    GrpcMacaroon::parse_for_profile(&bytes, profile)
+    GrpcMacaroon::parse(&bytes)
 }
 
 fn authenticated_peer(transport: &MailboxTransport) -> Result<PublicKey, GrpcError> {

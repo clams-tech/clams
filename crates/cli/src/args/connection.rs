@@ -9,6 +9,7 @@ pub(crate) mod credentials;
 pub(crate) mod custom;
 pub(crate) mod delete;
 pub(crate) mod get;
+pub(crate) mod node_help;
 pub(crate) mod phoenix;
 pub(crate) mod policy;
 pub(crate) mod records;

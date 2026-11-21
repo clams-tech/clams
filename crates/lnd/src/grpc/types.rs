@@ -155,9 +155,6 @@ pub enum GrpcError {
     #[doc = " The strict verifier for the explicit CA bundle could not be built."]
     #[error("LND gRPC TLS client setup failed")]
     ClientSetup,
-    #[doc = " Credential profile does not permit native transaction or channel reads."]
-    #[error("LND credential profile does not permit native fetch")]
-    CredentialProfile,
     #[doc = " The TLS transport to the gRPC origin could not be established."]
     #[error("LND gRPC channel setup failed")]
     ChannelSetup,

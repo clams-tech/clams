@@ -136,9 +136,7 @@ fn source_binding(
     settings: Option<&ConnectionSettings>,
 ) -> Result<Option<(OnchainSourceId, Revision)>, ConnectionSyncError> {
     let source_id = if let Some(ConnectionSettings::Lnd(settings)) = settings {
-        settings
-            .onchain_source_id
-            .filter(|_| settings.profile.includes_native())
+        Some(settings.onchain_source_id)
     } else {
         super::selection::configured_source_id(settings)
     };

@@ -19,8 +19,8 @@ mod transport;
 pub use clams_source::lnd_rest::MAX_RESPONSE_BYTES;
 pub use endpoint::{Endpoint, Limits, Trust};
 pub use macaroon::{
-    LndAuthorityError, LndMacaroonCredential, LndMacaroonError, LndMissingPermissions,
-    LndReadProfile,
+    LndAuthorityError, LndBakeMacaroonCommand, LndMacaroonCredential, LndMacaroonError,
+    LndMissingPermissions,
 };
 pub use transport::{Client, Error, Response, RestAccess};
 

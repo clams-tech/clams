@@ -13,17 +13,20 @@ fn node_id() -> Field {
 }
 
 fn onchain() -> Field {
-    field(
+    conditional(
         "onchain_source_id",
         "UUID",
-        false,
-        "Select a registered Bitcoin backend for onchain history associated with the node. Omit to leave this source unspecified.",
+        "several registered Bitcoin onchain sources exist",
+        "Select the Bitcoin backend from clams-cli onchain list that supplies the node wallet's chain history. Omit to use the only Bitcoin source. If none exists, run clams-cli onchain add --chain bitcoin first.",
     )
 }
 
 pub(super) fn core_ln() -> Reference {
     reference(
-        "Select a history profile supported by your read-only rune. Pass the rune using --rune-file FILE. REST supports --ca-file for a private CA.",
+        &format!(
+            "Each sync reads the node's full history. Pass {}. REST supports --ca-file for a private CA.",
+            crate::args::connection::node_help::core_ln_rune()
+        ),
         vec![
             network(),
             node_id(),
@@ -39,38 +42,21 @@ pub(super) fn core_ln() -> Reference {
                 true,
                 "REST HTTPS URL or Commando node_id@host:port. For Commando use the same public key as node_id.",
             ),
-            choice(
-                "sync_profile",
-                &[
-                    "settlement_history",
-                    "settlement_and_native_movements",
-                    "settlement_and_native_movements_and_peer_channels",
-                    "native_history",
-                ],
-                "Choose settlement_history for invoices, forwards and outgoing payments. The next two add native movements, then peer channel snapshots. Use native_history for wallet outputs, transactions and channel history as well.",
-            ),
         ],
         examples::core_ln(),
     )
 }
 
 pub(super) fn lnd() -> Reference {
-    let profile = Field {
-        default: Some(serde_json::json!({"kind":"settlement_history"})),
-        ..field(
-            "profile",
-            "object",
-            false,
-            "Omit to sync settlement history. Select settlement_and_native to acquire wallet transactions and channel snapshots too.",
-        )
-    };
     reference(
-        "REST and gRPC use --macaroon-file. Lightning Node Connect uses --lnc-pairing-file. See connection configure --help for credential file requirements.",
+        &format!(
+            "Each sync reads the node's full history. REST and gRPC use {}. Lightning Node Connect uses --lnc-pairing-file.",
+            crate::args::connection::node_help::lnd_macaroon()
+        ),
         vec![
             network(),
             node_id(),
             onchain(),
-            profile,
             choice(
                 "transport",
                 &["rest", "grpc", "lnc"],
@@ -81,18 +67,6 @@ pub(super) fn lnd() -> Reference {
                 "string",
                 true,
                 "REST HTTPS URL, gRPC HTTPS origin with an explicit port and no path, or LNC mailbox host:port.",
-            ),
-            conditional(
-                "profile.kind",
-                "string",
-                "profile is supplied",
-                "settlement_history acquires invoices, payments and forwards. settlement_and_native adds wallet transactions and channel snapshots.",
-            ),
-            conditional(
-                "profile.transaction_start_height",
-                "integer",
-                "profile.kind is settlement_and_native",
-                "Inclusive first block height for wallet transactions, from 0 through 2147483647. Use 0 for history from genesis.",
             ),
         ],
         examples::lnd(),

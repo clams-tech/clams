@@ -1,4 +1,4 @@
-#![doc = r" Read-only CLN rune validation against the Clams method profiles."]
+#![doc = r" Read-only CLN rune validation against the methods Clams requires."]
 use std::fmt;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE};
@@ -6,12 +6,13 @@ use runeauth::{Condition, Restriction};
 
 mod authority;
 mod error;
-mod profile;
+mod methods;
 mod rejection;
 
 use authority::require_read_only_authority;
 pub use error::ClnRuneError;
-pub use profile::ClnReadProfile;
+use methods::CLN_REQUIRED_METHODS;
+pub use methods::ClnCreateRuneCommand;
 pub use rejection::{ClnAuthorityError, ClnMissingMethods};
 
 use crate::{
@@ -22,7 +23,7 @@ use crate::{
 const MAX_CLN_RUNE_ID: u64 = 9_223_372_036_854_775_807;
 
 #[doc = r" A runtime-only Core Lightning rune whose method authority is read-only and"]
-#[doc = r" covers one sync profile."]
+#[doc = r" allows every method a Clams sync calls."]
 #[doc = r""]
 #[doc = r" The raw credential is private, is never formatted, and is not serializable or"]
 #[doc = r" cloneable. Persist an application-owned secret reference and parse its value"]
@@ -30,39 +31,27 @@ const MAX_CLN_RUNE_ID: u64 = 9_223_372_036_854_775_807;
 pub struct ClnRuneCredential {
     encoded: Box<str>,
     unique_id: u64,
-    profile: ClnReadProfile,
 }
 
 impl ClnRuneCredential {
-    #[doc = r" Validate a rune for the settlement-history profile."]
+    #[doc = r" Validate a rune that is read-only and allows every required method."]
     #[doc = r""]
+    #[doc = r" A read-only superset is accepted, such as CLN's built-in `readonly` rune."]
     #[doc = r" This verifies a static authority upper bound, not the authenticator,"]
     #[doc = r" revocation state, rate limits, or validity for a particular node."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r" Rejects oversized, malformed, non-canonical, versioned, write-capable or"]
-    #[doc = r" insufficient runes without returning any credential content."]
+    #[doc = r" Rejects oversized, malformed or non-canonical runes, runes whose methods"]
+    #[doc = r" are not provably read-only, and runes whose method restrictions can block"]
+    #[doc = r" a required method. An authority error names the blocked methods and the"]
+    #[doc = r" `lightning-cli createrune` command, never rune content."]
     pub fn parse(value: &str) -> Result<Self, ClnRuneError> {
-        Self::parse_for_profile(value, ClnReadProfile::SettlementHistory)
-    }
-
-    #[doc = r" Validate a rune against one requested sync profile."]
-    #[doc = r""]
-    #[doc = r" A read-only superset is accepted, such as CLN's built-in `readonly` rune."]
-    #[doc = r""]
-    #[doc = r" # Errors"]
-    #[doc = r" Rejects malformed or non-canonical runes, runes whose methods are not"]
-    #[doc = r" provably read-only, and runes whose method restrictions can block a"]
-    #[doc = r" profile method. An authority error names the blocked methods and the"]
-    #[doc = r" `lightning-cli createrune` command for the profile, never rune content."]
-    pub fn parse_for_profile(value: &str, profile: ClnReadProfile) -> Result<Self, ClnRuneError> {
         let restrictions = decode_restrictions(value)?;
         let unique_id = validate_unique_id(&restrictions)?;
-        require_read_only_authority(&restrictions, profile)?;
+        require_read_only_authority(&restrictions)?;
         Ok(Self {
             encoded: value.into(),
             unique_id,
-            profile,
         })
     }
 
@@ -74,32 +63,6 @@ impl ClnRuneCredential {
 
     pub(crate) fn expose_for_rune_header(&self) -> &str {
         &self.encoded
-    }
-
-    pub(crate) const fn permits(&self, request: &clams_source::cln_rest::Request) -> bool {
-        match request {
-            clams_source::cln_rest::Request::ListChannelMoves(_)
-            | clams_source::cln_rest::Request::ListChainMoves(_) => matches!(
-                self.profile,
-                ClnReadProfile::SettlementAndNativeMovements
-                    | ClnReadProfile::SettlementAndNativeMovementsAndPeerChannels
-                    | ClnReadProfile::NativeHistory
-            ),
-            clams_source::cln_rest::Request::ListPeerChannels(_) => matches!(
-                self.profile,
-                ClnReadProfile::SettlementAndNativeMovementsAndPeerChannels
-                    | ClnReadProfile::NativeHistory
-            ),
-            clams_source::cln_rest::Request::ListFunds(_)
-            | clams_source::cln_rest::Request::ListTransactions(_)
-            | clams_source::cln_rest::Request::ListClosedChannels(_) => {
-                matches!(self.profile, ClnReadProfile::NativeHistory)
-            }
-            clams_source::cln_rest::Request::GetInfo
-            | clams_source::cln_rest::Request::ListInvoices(_)
-            | clams_source::cln_rest::Request::ListForwards(_)
-            | clams_source::cln_rest::Request::ListSendPays(_) => true,
-        }
     }
 }
 

@@ -34,11 +34,9 @@ impl LndSyncSession {
         else {
             return Err(LndConnectionError::UnreadableResponse { request: "GetInfo" });
         };
-        if self.state.settings.profile.includes_native() {
-            self.progress.mode = Some(transaction_mode_for_node_version(&version).map_err(
-                because(LndConnectionError::UnreadableResponse { request: "GetInfo" }),
-            )?);
-        }
+        self.progress.mode = Some(transaction_mode_for_node_version(&version).map_err(because(
+            LndConnectionError::UnreadableResponse { request: "GetInfo" },
+        ))?);
         self.progress.stage = Stage::Invoices;
         Ok(Flow::Return(LndSyncProgress::Advanced))
     }

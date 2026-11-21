@@ -1,7 +1,7 @@
-#![doc = r" Check that a rune grants only read methods and covers the requested profile."]
+#![doc = r" Check that a rune grants only read methods and allows every required method."]
 use runeauth::{Alternative, Condition, ConditionChecker, Restriction};
 
-use super::{ClnAuthorityError, ClnMissingMethods, ClnReadProfile};
+use super::{CLN_REQUIRED_METHODS, ClnAuthorityError, ClnMissingMethods};
 
 const METHOD_FIELD: &str = "method";
 const READ_PREFIXES: [&str; 2] = ["list", "get"];
@@ -9,14 +9,13 @@ const READ_SUMMARY: &str = "summary";
 const SECRET_READ: &str = "listdatastore";
 
 #[doc = r" Accept rune restrictions that provably allow only CLN's read-only family and"]
-#[doc = r" cannot block any method of the profile."]
+#[doc = r" cannot block any required method."]
 #[doc = r""]
 #[doc = r" The read-only family is what CLN's built-in `readonly` rune allows:"]
 #[doc = r" `method^list|method^get|method=summary&method/listdatastore`. Restrictions on"]
 #[doc = r" other fields, such as `time`, `rate` or `id`, are left to the node."]
 pub(super) fn require_read_only_authority(
     restrictions: &[Restriction],
-    profile: ClnReadProfile,
 ) -> Result<(), ClnAuthorityError> {
     let groups = restrictions.get(1..).unwrap_or_default();
     let bounding = groups
@@ -24,18 +23,18 @@ pub(super) fn require_read_only_authority(
         .filter(|group| bounds_methods(group))
         .collect::<Vec<_>>();
     if bounding.is_empty() {
-        return Err(ClnAuthorityError::Unrestricted { profile });
+        return Err(ClnAuthorityError::Unrestricted);
     }
     if !proves_read_only(&bounding) {
-        return Err(ClnAuthorityError::NotReadOnly { profile });
+        return Err(ClnAuthorityError::NotReadOnly);
     }
-    let blocked = profile.methods().iter().copied().filter(|method| {
+    let blocked = CLN_REQUIRED_METHODS.iter().copied().filter(|method| {
         groups
             .iter()
             .any(|group| refers_to_methods(group) && !allows(group, method))
     });
     match ClnMissingMethods::from_methods(blocked) {
-        Some(missing) => Err(ClnAuthorityError::MissingMethods { profile, missing }),
+        Some(missing) => Err(ClnAuthorityError::MissingMethods { missing }),
         None => Ok(()),
     }
 }

@@ -40,13 +40,7 @@ fn plan(engine: &Engine, connection_id: ConnectionId) -> Result<NativePlan, Conn
     let read = engine.read().or(Err(ConnectionSyncError::Storage))?;
     let state = crate::connections::lnd::validated_lnd_state(&read, connection_id)
         .or(Err(ConnectionSyncError::InvalidConfiguration))?;
-    let Some(source_id) = state.settings.onchain_source_id else {
-        return Ok(NativePlan::NotApplicable);
-    };
-    if !state.settings.profile.includes_native() {
-        return Ok(NativePlan::NotApplicable);
-    }
-    match resolve_onchain_source(&read, source_id) {
+    match resolve_onchain_source(&read, state.settings.onchain_source_id) {
         Ok(source) => Ok(NativePlan::Provider {
             source,
             network: state.settings.network,

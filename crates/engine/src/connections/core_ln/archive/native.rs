@@ -13,7 +13,6 @@ use clams_bitcoin::archive::{
 use clams_ledger::ConnectionId;
 use clams_source::{OriginalPayload, RecordEncoding};
 use clams_storage_sqlite::LndRecordKind;
-use clams_storage_sqlite::api::catalogue::CoreLnSyncProfile;
 
 const PAGE_ROWS: usize = 1_000;
 
@@ -39,16 +38,12 @@ fn archived(engine: &Engine, connection: ConnectionId) -> Result<Archived, Proje
     let state = validated_core_ln_state(&read, connection).map_err(because(invalid(
         "Core Lightning source binding is unavailable or stale",
     )))?;
-    if state.settings.sync_profile != CoreLnSyncProfile::NativeHistory {
-        return Err(invalid(
-            "Core Lightning history requires a native-history connection",
-        ));
-    }
     let resume = engine
         .store
         .read_cln_resume(connection)
         .map_err(ProjectionError::SourceStorage)?;
-    super::completed_at(&resume, &state.settings)
+    resume
+        .completed_at
         .ok_or(invalid("Core Lightning history requires a completed sync"))?;
     let data_revision = read
         .view()

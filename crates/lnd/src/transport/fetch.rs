@@ -6,7 +6,6 @@ use clams_source::lnd_rest::Request;
 
 use super::request::RequestSpec;
 use super::{Client, Error, Response};
-use crate::macaroon::is_native_request;
 
 impl Client {
     #[doc = r" Fetch one closed read-only request without interpreting status or body."]
@@ -34,9 +33,6 @@ impl Client {
         requested: Option<Instant>,
     ) -> Result<Response, Error> {
         let deadline = self.fetcher.deadline(requested)?;
-        if is_native_request(request) && !self.credential.permits_native() {
-            return Err(Error::CredentialProfile);
-        }
         ensure_unexpired(deadline)?;
         let spec = RequestSpec::for_request(self.fetcher.root(), request)?;
         let reply = self.fetcher.execute(deadline, |http| {

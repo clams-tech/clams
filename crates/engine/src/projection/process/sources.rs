@@ -91,23 +91,18 @@ impl State<'_> {
         id: clams_ledger::ConnectionId,
         configuration: &ConnectionConfigurationRecord,
     ) -> Result<bool, ProjectionError> {
-        let Some(clams_storage_sqlite::api::catalogue::ConnectionSettings::CoreLn(settings)) =
+        let Some(clams_storage_sqlite::api::catalogue::ConnectionSettings::CoreLn(_)) =
             configuration.configuration.settings.as_ref()
         else {
             return Ok(false);
         };
-        if settings.sync_profile
-            != clams_storage_sqlite::api::catalogue::CoreLnSyncProfile::NativeHistory
-        {
-            return Ok(false);
-        }
         let resume = self
             .input
             .engine
             .store
             .read_cln_resume(id)
             .map_err(ProjectionError::SourceStorage)?;
-        Ok(crate::connections::core_ln::archive::completed_at(&resume, settings).is_some())
+        Ok(resume.completed_at.is_some())
     }
 
     fn visit(

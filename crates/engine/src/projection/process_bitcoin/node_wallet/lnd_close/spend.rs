@@ -121,7 +121,7 @@ fn breach_outputs(
         let closing = channel.closing_txid.to_string();
         let Some((revoked, revoked_row)) = hydrated_transaction(request.group, &closing)? else {
             return Ok(Err(Decided::Review(
-                request.closing_transaction_missing(),
+                "closing_transaction_unavailable",
                 serde_json::json!({"closing_transaction": closing}),
             )));
         };

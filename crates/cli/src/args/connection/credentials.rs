@@ -4,10 +4,10 @@ use super::{Args, PathBuf};
 
 #[derive(Args, Default)]
 pub(crate) struct CredentialArgs {
-    #[doc = r" core-ln: file containing one read-only Core Lightning rune."]
+    #[doc = r" core-ln: file containing one read-only Core Lightning rune allowing every method Clams calls."]
     #[arg(long = "rune-file", value_name = "FILE")]
     pub rune: Option<PathBuf>,
-    #[doc = r" lnd: REST/gRPC macaroon authorizing the selected profile's exact read-only methods."]
+    #[doc = r" lnd: read-only REST/gRPC macaroon authorizing every method Clams calls."]
     #[arg(
         long = "macaroon-file",
         value_name = "FILE",

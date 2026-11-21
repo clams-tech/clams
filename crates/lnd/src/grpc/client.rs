@@ -15,7 +15,6 @@ use clams_source::lnd_rest::Request;
 use rustls::client::danger::ServerCertVerifier;
 
 use super::types::{GrpcEndpoint, GrpcError, GrpcLimits, GrpcMacaroon, GrpcResponse};
-use crate::macaroon::is_native_request;
 
 use super::failure::Failure;
 
@@ -164,9 +163,6 @@ impl GrpcClient {
         request: &Request,
         deadline: Instant,
     ) -> Result<PreparedGrpcRequest, GrpcError> {
-        if is_native_request(request) && !self.macaroon.permits_native() {
-            return Err(GrpcError::CredentialProfile);
-        }
         if Instant::now() >= deadline {
             return Err(GrpcError::Timeout);
         }
@@ -204,9 +200,6 @@ impl GrpcClient {
     pub async fn fetch(&self, prepared: PreparedGrpcRequest) -> Result<GrpcResponse, GrpcError> {
         if !Arc::ptr_eq(&self.authority, &prepared.authority) {
             return Err(GrpcError::PreparedGrpcRequestMismatch);
-        }
-        if is_native_request(&prepared.request) && !self.macaroon.permits_native() {
-            return Err(GrpcError::CredentialProfile);
         }
         let deadline = tokio::time::Instant::from_std(prepared.deadline);
         if tokio::time::Instant::now() >= deadline {

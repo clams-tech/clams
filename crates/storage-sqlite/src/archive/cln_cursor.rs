@@ -101,22 +101,17 @@ impl ClnTip {
 pub struct ClnSyncMark {
     #[doc = "Completion time in Unix seconds."]
     pub completed_at: u64,
-    #[doc = "Opaque code of the stream profile the completed sync covered."]
-    pub profile: u64,
 }
 
 impl ClnSyncMark {
     #[doc = "The marker as a checkpoint entry."]
     #[must_use]
     pub fn entry(self) -> SourceCursor {
-        entry(CLN_SYNC_STREAM, &[self.completed_at, self.profile])
+        entry(CLN_SYNC_STREAM, &[self.completed_at])
     }
 
     pub(super) fn decode(bytes: &[u8]) -> Result<Self, StorageError> {
-        let [completed_at, profile] = words(bytes, "Core Lightning sync marker")?;
-        Ok(Self {
-            completed_at,
-            profile,
-        })
+        let [completed_at] = words(bytes, "Core Lightning sync marker")?;
+        Ok(Self { completed_at })
     }
 }

@@ -10,7 +10,6 @@ pub(super) fn status(
     let resume = read.engine().store.read_lnd_resume(state.connection.id)?;
     let positive = |value: u64| (value > 0).then_some(value);
     Ok(LndSyncStatus {
-        profile: state.settings.profile,
         connection_generation: state.connection.generation,
         configuration_revision: state.configuration.revision,
         data_revision: read.view().connection_data_revision(state.connection.id)?,

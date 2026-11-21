@@ -8,8 +8,11 @@ use clams_engine::connections::ConnectionSetup;
 use clams_ledger::ConnectionId;
 use std::path::Path;
 
-pub(in crate::connection) fn setup(config: &Path) -> CliResult<ConnectionSetup> {
-    Ok(ConnectionSetup::CoreLn(config::read(config)?))
+pub(in crate::connection) fn setup(
+    engine: &LocalEngine,
+    config: &Path,
+) -> CliResult<ConnectionSetup> {
+    Ok(ConnectionSetup::CoreLn(config::read(engine, config)?))
 }
 
 pub(in crate::connection) fn configured(

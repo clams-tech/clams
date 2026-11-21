@@ -6,31 +6,6 @@ use super::{
 };
 use clams_ledger::OnchainSourceId;
 
-#[doc = r" Explicit stream set and matching credential authority for Core Lightning."]
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CoreLnSyncProfile {
-    #[doc = r" Acquire invoices, forwards, and outgoing payment parts."]
-    SettlementHistory,
-    #[doc = r" Acquire native channel and chain movements before settlement history."]
-    SettlementAndNativeMovements,
-    #[doc = r" Settlement history plus native movements and a bounded peer snapshot."]
-    SettlementAndNativeMovementsAndPeerChannels,
-    #[doc = r" Native movements, settlements, wallet outputs, transactions and channel history."]
-    NativeHistory,
-}
-
-impl CoreLnSyncProfile {
-    #[doc = r" Whether this profile acquires current peer-channel authority."]
-    #[must_use]
-    pub const fn includes_peer_channels(self) -> bool {
-        matches!(
-            self,
-            Self::SettlementAndNativeMovementsAndPeerChannels | Self::NativeHistory
-        )
-    }
-}
-
 #[doc = r" Network protocol used for bounded Core Lightning sync."]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -45,17 +20,11 @@ pub enum CoreLnTransport {
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CoreLnConnectionConfiguration {
-    #[doc = r" Exact stream set and matching runtime rune authority required by this connection."]
-    pub sync_profile: CoreLnSyncProfile,
     #[doc = r" Exact wire transport selected for this connection."]
     pub transport: CoreLnTransport,
-    #[doc = r" Optional explicitly selected Bitcoin source for native history replay."]
-    #[serde(
-        default,
-        serialize_with = "super::super::super::serialization::onchain_source_id::serialize_optional",
-        deserialize_with = "super::super::super::serialization::onchain_source_id::deserialize_optional"
-    )]
-    pub onchain_source_id: Option<OnchainSourceId>,
+    #[doc = r" Bitcoin source that supplies the node wallet's chain history; every node needs one."]
+    #[serde(with = "super::super::super::serialization::onchain_source_id")]
+    pub onchain_source_id: OnchainSourceId,
     #[doc = r" User-selected endpoint for the chosen transport; transport parses it."]
     pub endpoint: String,
     #[doc = r" Expected node identity, checked against retained `GetInfo`."]

@@ -21,7 +21,6 @@ fn read_status(engine: &LocalEngine, connection: ConnectionId) -> CliResult<Core
 
 fn status_json(status: &CoreLnSyncStatus) -> Value {
     json!({
-        "sync_profile": status.sync_profile,
         "connection_generation": status.connection_generation,
         "configuration_revision": status.configuration_revision,
         "data_revision": status.data_revision,

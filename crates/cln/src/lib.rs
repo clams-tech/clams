@@ -17,7 +17,7 @@ pub use commando::{
 };
 pub use endpoint::{Endpoint, Limits, Trust};
 pub use rune::{
-    ClnAuthorityError, ClnMissingMethods, ClnReadProfile, ClnRuneCredential, ClnRuneError,
+    ClnAuthorityError, ClnCreateRuneCommand, ClnMissingMethods, ClnRuneCredential, ClnRuneError,
 };
 pub use transport::{Client, Error, Response, RestAccess};
 

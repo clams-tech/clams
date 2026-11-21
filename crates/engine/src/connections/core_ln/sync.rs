@@ -7,14 +7,12 @@ mod pages;
 mod snapshots;
 mod stats;
 
-pub(super) use snapshots::profile_code;
 pub use stats::{CoreLnStream, CoreLnSyncStats};
 
 use super::{CoreLnConnectionError, CoreLnSyncCompletion, CoreLnSyncProgress, CoreLnSyncSession};
 use crate::Engine;
 use crate::connections::SyncExecution;
 use crate::connections::full_resync::FullResync;
-use clams_storage_sqlite::api::catalogue::{CoreLnConnectionConfiguration, CoreLnSyncProfile};
 use clams_storage_sqlite::{ClnCheckpoint, ClnResume, ClnStream};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,12 +34,8 @@ pub(crate) struct Progress {
     pub(super) full: Option<FullResync>,
 }
 
-const SETTLEMENT: [ClnStream; 3] = [
-    ClnStream::Invoices,
-    ClnStream::Forwards,
-    ClnStream::Payments,
-];
-const WITH_MOVES: [ClnStream; 5] = [
+#[doc = r" The cursor streams every sync pages through, in order."]
+pub(super) const STREAMS: [ClnStream; 5] = [
     ClnStream::ChannelMoves,
     ClnStream::ChainMoves,
     ClnStream::Invoices,
@@ -49,21 +43,12 @@ const WITH_MOVES: [ClnStream; 5] = [
     ClnStream::Payments,
 ];
 
-pub(super) fn streams(profile: CoreLnSyncProfile) -> &'static [ClnStream] {
-    match profile {
-        CoreLnSyncProfile::SettlementHistory => &SETTLEMENT,
-        CoreLnSyncProfile::SettlementAndNativeMovements
-        | CoreLnSyncProfile::SettlementAndNativeMovementsAndPeerChannels
-        | CoreLnSyncProfile::NativeHistory => &WITH_MOVES,
-    }
-}
-
-pub(super) fn after(settings: &CoreLnConnectionConfiguration, stream: ClnStream) -> Stage {
-    let list = streams(settings.sync_profile);
-    list.iter()
+pub(super) fn after(stream: ClnStream) -> Stage {
+    STREAMS
+        .iter()
         .position(|candidate| *candidate == stream)
         .and_then(|index| index.checked_add(1))
-        .and_then(|index| list.get(index))
+        .and_then(|index| STREAMS.get(index))
         .map_or(Stage::Finish, |next| Stage::Stream(*next))
 }
 

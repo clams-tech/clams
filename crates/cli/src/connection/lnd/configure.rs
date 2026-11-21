@@ -10,8 +10,11 @@ use clams_storage_sqlite::api::catalogue::ConnectionSettings;
 use serde_json::json;
 use std::path::Path;
 
-pub(in crate::connection) fn setup(config: &Path) -> CliResult<ConnectionSetup> {
-    Ok(ConnectionSetup::Lnd(config::read(config)?))
+pub(in crate::connection) fn setup(
+    engine: &LocalEngine,
+    config: &Path,
+) -> CliResult<ConnectionSetup> {
+    Ok(ConnectionSetup::Lnd(config::read(engine, config)?))
 }
 
 pub(in crate::connection) fn configured(

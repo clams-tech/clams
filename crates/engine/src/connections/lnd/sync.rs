@@ -18,7 +18,6 @@ use crate::connections::full_resync::FullResync;
 use bitcoin::Txid;
 use bitcoin::secp256k1::PublicKey;
 use clams_source::lnd_rest::TransactionPaginationMode;
-use clams_storage_sqlite::api::catalogue::{LndConnectionConfiguration, LndTransport};
 use clams_storage_sqlite::{LndCheckpoint, LndResume};
 use std::collections::BTreeSet;
 
@@ -56,15 +55,9 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
-    pub(crate) fn new(settings: &LndConnectionConfiguration) -> Self {
-        let needs_info =
-            settings.transport == LndTransport::Lnc || settings.profile.includes_native();
+    pub(crate) fn new() -> Self {
         Self {
-            stage: if needs_info {
-                Stage::Info
-            } else {
-                Stage::Invoices
-            },
+            stage: Stage::Info,
             peer: None,
             mode: None,
             page_limit: super::PAGE_SIZE,

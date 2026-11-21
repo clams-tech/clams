@@ -33,7 +33,7 @@ pub struct CommandoClient {
 }
 
 impl CommandoClient {
-    #[doc = r" Creates a lazy client for one endpoint, exact rune profile, and finite bounds."]
+    #[doc = r" Creates a lazy client for one endpoint, validated rune, and finite bounds."]
     #[doc = r""]
     #[doc = r" The remote pubkey in `endpoint` must agree with `expected_node_id`. Opening"]
     #[doc = r" the client does not make a network request."]
@@ -77,7 +77,7 @@ impl CommandoClient {
     #[doc = r" a fresh client rather than retrying or reconnecting here."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r" Rejects a mismatched rune profile, timeout, transport, framing, or byte bound."]
+    #[doc = r" Rejects a timeout, transport, framing, or byte bound."]
     pub fn fetch(
         &mut self,
         request: &Request,
@@ -108,9 +108,6 @@ impl CommandoClient {
         request_id: u64,
         requested_deadline: Option<Instant>,
     ) -> Result<CommandoResponse, CommandoError> {
-        if !self.credential.permits(&request) {
-            return Err(CommandoError::RequestProfileMismatch);
-        }
         if request_id == 0 {
             return Err(CommandoError::InvalidResponse);
         }

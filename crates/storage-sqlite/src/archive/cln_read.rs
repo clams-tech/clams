@@ -26,8 +26,6 @@ pub struct ClnResume {
     pub tip: Option<u32>,
     #[doc = "Completion time of the last sync that reached the end of every stream."]
     pub completed_at: Option<u64>,
-    #[doc = "Profile code of the last completed sync."]
-    pub profile: Option<u64>,
 }
 
 impl ClnResume {
@@ -81,7 +79,6 @@ impl ClnResume {
                 .transpose()?
                 .map(|tip| tip.height),
             completed_at: mark.map(|mark| mark.completed_at),
-            profile: mark.map(|mark| mark.profile),
         })
     }
 }

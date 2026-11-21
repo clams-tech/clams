@@ -45,8 +45,7 @@ pub(super) mod asset_id {
 
 pub(crate) mod onchain_source_id {
     use clams_ledger::OnchainSourceId;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-    use std::ops::Deref;
+    use serde::{Deserialize, Deserializer, Serializer};
     pub(crate) fn serialize<S: Serializer>(
         id: &OnchainSourceId,
         serializer: S,
@@ -59,28 +58,6 @@ pub(crate) mod onchain_source_id {
         let text = String::deserialize(deserializer)?;
         text.parse::<OnchainSourceId>()
             .map_err(serde::de::Error::custom)
-    }
-
-    pub(crate) fn serialize_optional<S, O>(id: O, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-        O: Deref<Target = Option<OnchainSourceId>>,
-    {
-        id.deref()
-            .as_ref()
-            .map(ToString::to_string)
-            .serialize(serializer)
-    }
-
-    pub(crate) fn deserialize_optional<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<OnchainSourceId>, D::Error> {
-        Option::<String>::deserialize(deserializer)?
-            .map(|text| {
-                text.parse::<OnchainSourceId>()
-                    .map_err(serde::de::Error::custom)
-            })
-            .transpose()
     }
 }
 

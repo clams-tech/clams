@@ -59,16 +59,17 @@ fn script_types() -> impl clap::builder::TypedValueParser<Value = WalletScriptTy
 #[derive(Subcommand)]
 pub(crate) enum AddKind {
     #[doc = "Core Lightning node via REST or Commando."]
-    #[command(
-        after_help = "Example:\n  clams-cli connection add core-ln --label Home --endpoint https://localhost:3010 --node-id '<id>' --rune-file rune.txt --ca-file ca.pem\n\nCopy id from lightning-cli getinfo. This registers REST settlement history offline: invoices, forwards and outgoing payments. Use a read-only rune permitting getinfo, listinvoices, listforwards and listsendpays. For Commando, additional channel history or an onchain source use --config FILE. Run clams-cli config connection add core-ln for all fields."
-    )]
+    #[command(after_help = super::node_help::core_ln_add())]
     CoreLn {
         #[command(flatten)]
         node: lightning::NodeArgs,
         #[doc = "HTTPS REST endpoint. Supply --node-id and --rune-file, plus --ca-file for a private CA."]
         #[arg(long, requires_all = ["node_id", "rune_file"], value_name = "URL")]
         endpoint: Option<String>,
-        #[doc = "File containing the node's read-only rune for the chosen sync profile."]
+        #[doc = "Bitcoin onchain source that supplies the node wallet's chain history. Omit when exactly one Bitcoin source is registered; that source is used and saved."]
+        #[arg(long, requires = "endpoint", value_name = "UUID")]
+        onchain_source_id: Option<String>,
+        #[doc = "File containing the node's read-only rune; it must allow every method Clams calls."]
         #[arg(long, requires = "node_input", value_name = "FILE")]
         rune_file: Option<PathBuf>,
         #[doc = "PEM authority certificate for a private REST endpoint."]
@@ -76,9 +77,7 @@ pub(crate) enum AddKind {
         ca_file: Option<PathBuf>,
     },
     #[doc = "LND node via REST, gRPC or Lightning Node Connect."]
-    #[command(
-        after_help = "Example:\n  clams-cli connection add lnd --label Home --endpoint https://localhost:10009 --node-id '<identity_pubkey>' --macaroon-file clams-lnd.macaroon --ca-file tls.cert\n\nCopy identity_pubkey from lncli getinfo. The endpoint shortcut registers gRPC settlement history offline. Choose --transport rest for the REST interface. Supply a read-only macaroon covering GetInfo, ListInvoices, ListPayments and ForwardingHistory. Use --config FILE for native wallet and channel history or Lightning Node Connect. Run clams-cli config connection add lnd for all fields."
-    )]
+    #[command(after_help = super::node_help::lnd_add())]
     Lnd {
         #[command(flatten)]
         node: lightning::NodeArgs,
@@ -88,7 +87,10 @@ pub(crate) enum AddKind {
         #[doc = "Transport for --endpoint. Omit for gRPC. Select rest when using LND's REST port."]
         #[arg(long, value_enum, requires = "endpoint")]
         transport: Option<lightning::LndApi>,
-        #[doc = "Read-only macaroon for REST or gRPC."]
+        #[doc = "Bitcoin onchain source that supplies the node wallet's chain history. Omit when exactly one Bitcoin source is registered; that source is used and saved."]
+        #[arg(long, requires = "endpoint", value_name = "UUID")]
+        onchain_source_id: Option<String>,
+        #[doc = "Read-only macaroon for REST or gRPC; it must authorize every method Clams calls."]
         #[arg(
             long,
             requires = "node_input",

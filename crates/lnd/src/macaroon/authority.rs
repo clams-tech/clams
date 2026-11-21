@@ -2,8 +2,8 @@
 use prost::Message;
 
 use super::{
-    LndAuthorityError, LndMacaroonError, LndMissingPermissions, LndReadProfile, MacaroonFailure,
-    profile::LndReadMethod,
+    LndAuthorityError, LndMacaroonError, LndMissingPermissions, MacaroonFailure,
+    methods::LndReadMethod,
 };
 
 pub(super) const BAKERY_IDENTIFIER_VERSION: u8 = 3;
@@ -57,24 +57,20 @@ impl Permission {
 }
 
 #[doc = r" Accept a macaroon whose declared permissions are all read-only and cover every"]
-#[doc = r" method of the profile, either by its exact `uri` permission or by the broad"]
+#[doc = r" required method, either by its exact `uri` permission or by the broad"]
 #[doc = r" `entity:action` permission LND checks first."]
-pub(super) fn require_read_only_authority(
-    identifier: &[u8],
-    profile: LndReadProfile,
-) -> Result<(), LndMacaroonError> {
+pub(super) fn require_read_only_authority(identifier: &[u8]) -> Result<(), LndMacaroonError> {
     let id = decode_canonical_bakery_identifier(identifier)?;
     let granted = declared_permissions(id.ops)?;
     if !granted.iter().all(Permission::is_read_only) {
-        return Err(LndAuthorityError::NotReadOnly { profile }.into());
+        return Err(LndAuthorityError::NotReadOnly.into());
     }
-    let uncovered = profile
-        .methods()
+    let uncovered = LndReadMethod::all()
         .iter()
         .copied()
         .filter(|method| !covers(&granted, *method));
     match LndMissingPermissions::from_methods(uncovered) {
-        Some(missing) => Err(LndAuthorityError::MissingPermissions { profile, missing }.into()),
+        Some(missing) => Err(LndAuthorityError::MissingPermissions { missing }.into()),
         None => Ok(()),
     }
 }

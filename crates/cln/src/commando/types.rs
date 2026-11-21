@@ -73,9 +73,6 @@ pub enum CommandoError {
     #[doc = " The node address does not use the supported bounded syntax."]
     #[error("invalid Core Lightning Commando endpoint")]
     InvalidEndpoint,
-    #[doc = " The credential does not authorize this closed request."]
-    #[error("Core Lightning request is outside the rune read profile")]
-    RequestProfileMismatch,
     #[doc = " A current-thread transport runtime could not be created."]
     #[error("Core Lightning Commando runtime setup failed")]
     RuntimeSetup,

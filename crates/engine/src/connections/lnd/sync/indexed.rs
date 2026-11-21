@@ -173,11 +173,7 @@ impl LndSyncSession {
         }
         let wrote = !checkpoint.forwards.is_empty();
         if ended {
-            self.progress.stage = if self.state.settings.profile.includes_native() {
-                Stage::Transactions
-            } else {
-                Stage::Done
-            };
+            self.progress.stage = Stage::Transactions;
         }
         Ok(settled(retry, wrote, ended))
     }

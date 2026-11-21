@@ -17,7 +17,7 @@ pub enum LndMacaroonError {
     #[doc = r" operation without an entity or action."]
     #[error("invalid LND macaroon identifier")]
     InvalidIdentifier,
-    #[doc = r" The declared permissions are not read-only or do not cover the profile."]
+    #[doc = r" The declared permissions are not read-only or miss a required method."]
     #[error(transparent)]
     Authority(#[from] LndAuthorityError),
 }

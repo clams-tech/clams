@@ -8,7 +8,10 @@ use super::LncGrpcClient;
 
 #[doc = " Locally validated LNC pairing material, before mailbox resolution or setup."]
 pub struct LncAccess {
-    pub(super) inner: Access,
+    endpoint: String,
+    credentials: LncPairingCredentials,
+    limits: GrpcLimits,
+    tls_config: Option<Arc<rustls::ClientConfig>>,
 }
 
 impl LncAccess {
@@ -22,35 +25,6 @@ impl LncAccess {
     pub fn new(
         endpoint: &str,
         credentials: LncPairingCredentials,
-        expected_native: bool,
-        limits: GrpcLimits,
-        trust: crate::Trust<'_>,
-    ) -> Result<Self, GrpcError> {
-        Ok(Self {
-            inner: Access::new(endpoint, credentials, expected_native, limits, trust)?,
-        })
-    }
-}
-
-impl fmt::Debug for LncAccess {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("LncAccess(<redacted>)")
-    }
-}
-
-pub(super) struct Access {
-    endpoint: String,
-    credentials: LncPairingCredentials,
-    expected_native: bool,
-    limits: GrpcLimits,
-    tls_config: Option<Arc<rustls::ClientConfig>>,
-}
-
-impl Access {
-    pub(super) fn new(
-        endpoint: &str,
-        credentials: LncPairingCredentials,
-        expected_native: bool,
         limits: GrpcLimits,
         trust: crate::Trust<'_>,
     ) -> Result<Self, GrpcError> {
@@ -70,7 +44,6 @@ impl Access {
         Ok(Self {
             endpoint,
             credentials,
-            expected_native,
             limits,
             tls_config,
         })
@@ -80,7 +53,6 @@ impl Access {
         LncGrpcClient {
             endpoint: self.endpoint,
             credentials: self.credentials,
-            expected_native: self.expected_native,
             limits: self.limits,
             tls_config: self.tls_config,
             authority: Arc::new(()),
@@ -88,5 +60,11 @@ impl Access {
             connected: false,
             authenticated_peer: None,
         }
+    }
+}
+
+impl fmt::Debug for LncAccess {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("LncAccess(<redacted>)")
     }
 }

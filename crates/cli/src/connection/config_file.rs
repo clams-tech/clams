@@ -47,7 +47,28 @@ pub(super) fn settings_source_id(
 ) -> CliResult<OnchainSourceId> {
     match source_id {
         Some(text) => onchain_source_id(text, "source_id"),
-        None => Ok(engine.read()?.default_onchain_source(chain)?),
+        None => Ok(engine
+            .read()?
+            .default_onchain_source(chain, "source_id in the settings")?),
+    }
+}
+
+#[doc = r" A node's supplied `field`, or when omitted the only live Bitcoin source."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Rejects a malformed UUID, or an omitted one when no Bitcoin source or several serve the"]
+#[doc = r" node, telling the user to set `setting`."]
+pub(super) fn node_source_id(
+    engine: &LocalEngine,
+    source_id: Option<&str>,
+    field: &'static str,
+    setting: &'static str,
+) -> CliResult<OnchainSourceId> {
+    match source_id {
+        Some(text) => onchain_source_id(text, field),
+        None => Ok(engine
+            .read()?
+            .default_onchain_source(OnchainChain::Bitcoin, setting)?),
     }
 }
 

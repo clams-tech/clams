@@ -46,6 +46,7 @@ pub(crate) fn is_native_wallet_source(source: &str) -> bool {
 
 #[doc = r" Maximum runtime Core Lightning CA input accepted by the owning transport."]
 #[doc = r" Its bytes and path are never persisted."]
+pub use clams_cln::ClnCreateRuneCommand;
 pub use clams_cln::MAX_CLN_TLS_PEM_BYTES as MAX_CORE_LN_CA_BYTES;
 #[doc = r" Maximum encoded runtime rune, excluding a caller-stripped line ending."]
 pub const MAX_CORE_LN_RUNE_BYTES: usize = clams_cln::MAX_CLN_RUNE_BASE64_BYTES;

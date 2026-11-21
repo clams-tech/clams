@@ -5,7 +5,7 @@ use crate::connections::node_connection::NodeSyncCompletion;
 use clams_ledger::ConnectionId;
 use clams_ledger::{Generation, Revision};
 use clams_source::Timestamp;
-use clams_storage_sqlite::api::catalogue::{CoreLnConnectionConfiguration, CoreLnSyncProfile};
+use clams_storage_sqlite::api::catalogue::CoreLnConnectionConfiguration;
 use serde::Serialize;
 use std::fmt;
 
@@ -38,8 +38,6 @@ pub enum CoreLnSyncProgress {
 #[doc = r" Safe current state without node identity, endpoint, response contents or credentials."]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct CoreLnSyncStatus {
-    #[doc = r" Explicit transport authority and retained stream topology."]
-    pub sync_profile: CoreLnSyncProfile,
     #[doc = r" Current connection generation."]
     pub connection_generation: Generation,
     #[doc = r" Current configuration revision."]

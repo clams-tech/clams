@@ -26,9 +26,9 @@ fn grpc_failure(error: GrpcError) -> Result<Fetched, LndConnectionError> {
         authority @ GrpcError::MacaroonAuthority(_) => {
             Err(LndConnectionError::InvalidMacaroon.with_cause(Box::new(authority)))
         }
-        GrpcError::CredentialProfile
-        | GrpcError::InvalidMacaroon
-        | GrpcError::InvalidLncCredentials => Err(LndConnectionError::InvalidMacaroon),
+        GrpcError::InvalidMacaroon | GrpcError::InvalidLncCredentials => {
+            Err(LndConnectionError::InvalidMacaroon)
+        }
         GrpcError::PreparedRequestMismatch
         | GrpcError::InvalidPeerExpectation
         | GrpcError::AuthenticatedPeerMismatch

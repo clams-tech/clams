@@ -1,5 +1,6 @@
 #![doc = r" Failure vocabulary, validated settings state and configuration shared by the Lightning node connections."]
 
+pub(crate) mod archive_plan;
 pub(crate) mod configure;
 pub(crate) mod options;
 pub(crate) mod state;

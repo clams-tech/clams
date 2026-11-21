@@ -11,7 +11,6 @@ pub(super) fn status(
     let data_revision = read.view().connection_data_revision(state.connection.id)?;
     let positive = |value: u64| (value > 0).then_some(value);
     Ok(CoreLnSyncStatus {
-        sync_profile: state.settings.sync_profile,
         connection_generation: state.connection.generation,
         configuration_revision: state.configuration.revision,
         data_revision,

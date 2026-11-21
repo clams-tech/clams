@@ -1,8 +1,8 @@
-#![doc = "Core Lightning sync snapshots and the profile code stored with the completion marker."]
+#![doc = "Core Lightning wallet, transaction and channel snapshots, and the sync completion marker."]
 
 use super::decode::Decoded;
 use super::pages::Answer;
-use super::{Flow, Stage, streams};
+use super::{Flow, STREAMS, Stage};
 use crate::Engine;
 use crate::cause::because;
 use crate::connections::SyncExecution;
@@ -11,22 +11,11 @@ use crate::connections::core_ln::{
 };
 use bitcoin::{OutPoint, Transaction, Txid, hex::FromHex as _};
 use clams_source::cln_rest::{MAX_SNAPSHOT_RECORDS, PeerChannelsRequest, Request, SnapshotRequest};
-use clams_storage_sqlite::api::catalogue::CoreLnSyncProfile;
 use clams_storage_sqlite::{
     ChainTransaction, ClnCheckpoint, ClnSyncMark, ClnTip, ClnWalletOutput, ConnectionTransaction,
     LndChannel, LndChannelSnapshot, LndChannelState, LndRecordBytes, LndRecordEncoding,
 };
 use std::collections::BTreeSet;
-
-#[doc = r" Opaque code stored with the completion marker so a profile change reads as unsynced."]
-pub(crate) const fn profile_code(profile: CoreLnSyncProfile) -> u64 {
-    match profile {
-        CoreLnSyncProfile::SettlementHistory => 0,
-        CoreLnSyncProfile::SettlementAndNativeMovements => 1,
-        CoreLnSyncProfile::SettlementAndNativeMovementsAndPeerChannels => 2,
-        CoreLnSyncProfile::NativeHistory => 3,
-    }
-}
 
 fn record(original: Vec<u8>) -> LndRecordBytes {
     LndRecordBytes {
@@ -106,68 +95,61 @@ impl CoreLnSyncSession {
         execution: &mut SyncExecution<'_>,
     ) -> Result<Flow, CoreLnConnectionError> {
         let connection_id = self.state.connection.id;
-        let profile = self.state.settings.sync_profile;
         let mut checkpoint = ClnCheckpoint::new(connection_id, self.state.settings.network);
-        if profile == CoreLnSyncProfile::NativeHistory {
-            let everything = SnapshotRequest::new(MAX_SNAPSHOT_RECORDS)
-                .map_err(because(CoreLnConnectionError::InvalidConfiguration))?;
-            let Some(Decoded::Rows(funds)) =
-                self.rows(execution, &Request::ListFunds(everything))?
-            else {
-                return Ok(Flow::Return(CoreLnSyncProgress::RetryableFailure));
-            };
-            checkpoint.wallet_outputs = Some(
-                funds
-                    .into_iter()
-                    .map(|(outpoint, original)| ClnWalletOutput {
-                        txid: outpoint.txid,
-                        vout: outpoint.vout,
-                        record: record(original),
-                    })
-                    .collect(),
-            );
-            let Some(Decoded::Transactions(rows)) =
-                self.rows(execution, &Request::ListTransactions(everything))?
-            else {
-                return Ok(Flow::Return(CoreLnSyncProgress::RetryableFailure));
-            };
-            let mut fetched = BTreeSet::<Txid>::new();
-            for row in &rows {
-                if let Some((chain, attached)) = confirmed_transaction(row)? {
-                    fetched.insert(chain.txid);
-                    checkpoint.chain.transactions.push(chain);
-                    checkpoint.chain.connection_transactions.push(attached);
-                }
-            }
-            checkpoint.chain.removed_transactions = engine
-                .store
-                .lnd_transactions_from(connection_id, 0)?
+        let everything = SnapshotRequest::new(MAX_SNAPSHOT_RECORDS)
+            .map_err(because(CoreLnConnectionError::InvalidConfiguration))?;
+        let Some(Decoded::Rows(funds)) = self.rows(execution, &Request::ListFunds(everything))?
+        else {
+            return Ok(Flow::Return(CoreLnSyncProgress::RetryableFailure));
+        };
+        checkpoint.wallet_outputs = Some(
+            funds
                 .into_iter()
-                .filter(|txid| !fetched.contains(txid))
-                .collect();
-            let Some(Decoded::Rows(closed)) =
-                self.rows(execution, &Request::ListClosedChannels(everything))?
-            else {
-                return Ok(Flow::Return(CoreLnSyncProgress::RetryableFailure));
-            };
-            checkpoint
-                .channels
-                .push(channel_snapshot(LndChannelState::Closed, "closed", closed));
+                .map(|(outpoint, original)| ClnWalletOutput {
+                    txid: outpoint.txid,
+                    vout: outpoint.vout,
+                    record: record(original),
+                })
+                .collect(),
+        );
+        let Some(Decoded::Transactions(rows)) =
+            self.rows(execution, &Request::ListTransactions(everything))?
+        else {
+            return Ok(Flow::Return(CoreLnSyncProgress::RetryableFailure));
+        };
+        let mut fetched = BTreeSet::<Txid>::new();
+        for row in &rows {
+            if let Some((chain, attached)) = confirmed_transaction(row)? {
+                fetched.insert(chain.txid);
+                checkpoint.chain.transactions.push(chain);
+                checkpoint.chain.connection_transactions.push(attached);
+            }
         }
-        if profile.includes_peer_channels() {
-            let cap = PeerChannelsRequest::new(super::super::MAX_PEER_CHANNELS)
-                .map_err(because(CoreLnConnectionError::InvalidConfiguration))?;
-            let Some(Decoded::Rows(open)) =
-                self.rows(execution, &Request::ListPeerChannels(cap))?
-            else {
-                return Ok(Flow::Return(CoreLnSyncProgress::RetryableFailure));
-            };
-            checkpoint
-                .channels
-                .push(channel_snapshot(LndChannelState::Open, "peer", open));
-        }
+        checkpoint.chain.removed_transactions = engine
+            .store
+            .lnd_transactions_from(connection_id, 0)?
+            .into_iter()
+            .filter(|txid| !fetched.contains(txid))
+            .collect();
+        let Some(Decoded::Rows(closed)) =
+            self.rows(execution, &Request::ListClosedChannels(everything))?
+        else {
+            return Ok(Flow::Return(CoreLnSyncProgress::RetryableFailure));
+        };
+        checkpoint
+            .channels
+            .push(channel_snapshot(LndChannelState::Closed, "closed", closed));
+        let cap = PeerChannelsRequest::new(super::super::MAX_PEER_CHANNELS)
+            .map_err(because(CoreLnConnectionError::InvalidConfiguration))?;
+        let Some(Decoded::Rows(open)) = self.rows(execution, &Request::ListPeerChannels(cap))?
+        else {
+            return Ok(Flow::Return(CoreLnSyncProgress::RetryableFailure));
+        };
+        checkpoint
+            .channels
+            .push(channel_snapshot(LndChannelState::Open, "peer", open));
         self.progress.snapshots = Some(checkpoint);
-        self.progress.stage = streams(profile)
+        self.progress.stage = STREAMS
             .first()
             .map_or(Stage::Finish, |first| Stage::Stream(*first));
         Ok(Flow::Return(CoreLnSyncProgress::Advanced))
@@ -178,7 +160,6 @@ impl CoreLnSyncSession {
         engine: &mut Engine,
         completion: &CoreLnSyncCompletion,
     ) -> Result<Flow, CoreLnConnectionError> {
-        let profile = self.state.settings.sync_profile;
         let mut checkpoint = self.progress.snapshots.take().unwrap_or_else(|| {
             ClnCheckpoint::new(self.state.connection.id, self.state.settings.network)
         });
@@ -188,7 +169,6 @@ impl CoreLnSyncSession {
         checkpoint.completion = Some(ClnSyncMark {
             completed_at: u64::try_from(completion.completed_at.seconds())
                 .map_err(because(CoreLnConnectionError::InvalidResponse))?,
-            profile: profile_code(profile),
         });
         checkpoint.completion_required = self.progress.wrote
             || engine

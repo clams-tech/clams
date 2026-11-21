@@ -22,11 +22,8 @@ impl LndClientAccess {
         let transport_trust = runtime_tls_trust(ca_pem)?;
         let transport = match settings.transport {
             LndTransport::Rest => {
-                let credential = clams_lnd::LndMacaroonCredential::parse_for_profile(
-                    macaroon,
-                    read_profile(settings),
-                )
-                .map_err(because(LndConnectionError::InvalidMacaroon))?;
+                let credential = clams_lnd::LndMacaroonCredential::parse(macaroon)
+                    .map_err(because(LndConnectionError::InvalidMacaroon))?;
                 let endpoint = clams_lnd::Endpoint::parse(&settings.endpoint)
                     .map_err(because(LndConnectionError::InvalidConfiguration))?;
                 let limits =
@@ -38,11 +35,8 @@ impl LndClientAccess {
                 LndTransportAccess::Rest(access)
             }
             LndTransport::Grpc => {
-                let grpc_macaroon = clams_lnd::grpc::GrpcMacaroon::parse_for_profile(
-                    macaroon,
-                    read_profile(settings),
-                )
-                .map_err(because(LndConnectionError::InvalidMacaroon))?;
+                let grpc_macaroon = clams_lnd::grpc::GrpcMacaroon::parse(macaroon)
+                    .map_err(because(LndConnectionError::InvalidMacaroon))?;
                 let endpoint = clams_lnd::grpc::GrpcEndpoint::parse(&settings.endpoint)
                     .map_err(because(LndConnectionError::InvalidConfiguration))?;
                 let limits = clams_lnd::grpc::GrpcLimits::new(
@@ -102,7 +96,6 @@ impl LncClientAccess {
         let access = clams_lnd::grpc::LncAccess::new(
             &settings.endpoint,
             credentials,
-            settings.profile.includes_native(),
             limits,
             transport_trust,
         )
@@ -140,12 +133,4 @@ fn sync_runtime() -> Result<tokio::runtime::Runtime, LndConnectionError> {
         .enable_time()
         .build()
         .map_err(because(LndConnectionError::InvalidTransportConfiguration))
-}
-
-const fn read_profile(settings: &LndConnectionConfiguration) -> clams_lnd::LndReadProfile {
-    if settings.profile.includes_native() {
-        clams_lnd::LndReadProfile::SettlementAndNative
-    } else {
-        clams_lnd::LndReadProfile::SettlementHistory
-    }
 }

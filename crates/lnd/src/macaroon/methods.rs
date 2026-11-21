@@ -1,36 +1,21 @@
-#![doc = r" Read-only LND method sets required by each Clams sync profile."]
-#[doc = r" The LND sync profile whose read methods a macaroon must authorize."]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LndReadProfile {
-    #[doc = r" Invoice, payment, and forwarding settlement history only."]
-    SettlementHistory,
-    #[doc = r" Settlement history plus wallet transactions and channel snapshots."]
-    SettlementAndNative,
-}
+#![doc = r" The read-only LND methods Clams calls to account for a node's full balance."]
+use std::fmt;
 
-impl LndReadProfile {
-    #[doc = r" The profile's stable configuration name."]
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::SettlementHistory => "settlement_history",
-            Self::SettlementAndNative => "settlement_and_native",
+#[doc = r" The `lncli` command that bakes the least-privilege macaroon Clams needs."]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LndBakeMacaroonCommand;
+
+impl fmt::Display for LndBakeMacaroonCommand {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("lncli bakemacaroon --save_to clams-lnd.macaroon")?;
+        for method in LndReadMethod::all() {
+            write!(formatter, " uri:{}", method.uri())?;
         }
-    }
-
-    pub(crate) const fn methods(self) -> &'static [LndReadMethod] {
-        match self {
-            Self::SettlementHistory => &SETTLEMENT_METHODS,
-            Self::SettlementAndNative => &NATIVE_METHODS,
-        }
-    }
-
-    pub(crate) const fn includes_native(self) -> bool {
-        matches!(self, Self::SettlementAndNative)
+        Ok(())
     }
 }
 
-#[doc = r" One closed LND RPC that a sync profile calls."]
+#[doc = r" One closed LND RPC that a Clams sync calls."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LndReadMethod {
     GetInfo,
@@ -42,13 +27,7 @@ pub(crate) enum LndReadMethod {
     ClosedChannels,
 }
 
-const SETTLEMENT_METHODS: [LndReadMethod; 4] = [
-    LndReadMethod::GetInfo,
-    LndReadMethod::ListInvoices,
-    LndReadMethod::ListPayments,
-    LndReadMethod::ForwardingHistory,
-];
-const NATIVE_METHODS: [LndReadMethod; 7] = [
+const REQUIRED_METHODS: [LndReadMethod; 7] = [
     LndReadMethod::GetInfo,
     LndReadMethod::ListInvoices,
     LndReadMethod::ListPayments,
@@ -86,9 +65,9 @@ impl LndReadMethod {
         }
     }
 
-    #[doc = r" Every method any profile calls, in profile order."]
+    #[doc = r" Every method a Clams sync calls; a macaroon must authorize all of them."]
     pub(crate) const fn all() -> &'static [Self] {
-        &NATIVE_METHODS
+        &REQUIRED_METHODS
     }
 
     pub(crate) const fn bit(self) -> u8 {

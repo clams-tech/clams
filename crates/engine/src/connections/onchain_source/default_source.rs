@@ -15,22 +15,26 @@ pub struct OnchainSourceCandidate {
     pub label: String,
 }
 
-#[doc = "Why no onchain source could be chosen for settings that omit `source_id`."]
+#[doc = "Why no onchain source could be chosen for a connection that names none."]
 #[derive(Debug, thiserror::Error)]
 pub enum DefaultOnchainSourceError {
     #[doc = "No live onchain source serves the connection's chain."]
     #[error(
-        "no {chain} onchain source is registered; add one with onchain add --chain {chain}, or set source_id in the settings"
+        "no {chain} onchain source is registered; add one with onchain add --chain {chain}, or set {setting}"
     )]
     NoSource {
         #[doc = "Chain the connection reads."]
         chain: OnchainChain,
+        #[doc = "Where the user names a source, such as `source_id in the settings`."]
+        setting: &'static str,
     },
     #[doc = "Several live onchain sources serve the connection's chain, so the choice is the user's."]
-    #[error("{}", SeveralSources(*chain, candidates))]
+    #[error("{}", SeveralSources(*chain, setting, candidates))]
     SeveralSources {
         #[doc = "Chain the connection reads."]
         chain: OnchainChain,
+        #[doc = "Where the user names a source, such as `source_id in the settings`."]
+        setting: &'static str,
         #[doc = "Every live source on that chain, in catalogue identity order."]
         candidates: Vec<OnchainSourceCandidate>,
     },
@@ -39,17 +43,18 @@ pub enum DefaultOnchainSourceError {
     Storage(#[from] StorageError),
 }
 
-struct SeveralSources<'error>(OnchainChain, &'error [OnchainSourceCandidate]);
+struct SeveralSources<'error>(OnchainChain, &'error str, &'error [OnchainSourceCandidate]);
 
 impl fmt::Display for SeveralSources<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "{} {} onchain sources are registered; set source_id in the settings to one of:",
-            self.1.len(),
-            self.0
+            "{} {} onchain sources are registered; set {} to one of:",
+            self.2.len(),
+            self.0,
+            self.1
         )?;
-        for (index, candidate) in self.1.iter().enumerate() {
+        for (index, candidate) in self.2.iter().enumerate() {
             let separator = if index == 0 { " " } else { ", " };
             write!(
                 formatter,
@@ -67,6 +72,7 @@ impl fmt::Display for SeveralSources<'_> {
 #[doc = "Rejects when no source or more than one source serves `chain`."]
 fn choose(
     chain: OnchainChain,
+    setting: &'static str,
     sources: impl IntoIterator<Item = OnchainSourceDefinition>,
 ) -> Result<OnchainSourceId, DefaultOnchainSourceError> {
     let candidates: Vec<OnchainSourceCandidate> = sources
@@ -78,23 +84,28 @@ fn choose(
         })
         .collect();
     match candidates.as_slice() {
-        [] => Err(DefaultOnchainSourceError::NoSource { chain }),
+        [] => Err(DefaultOnchainSourceError::NoSource { chain, setting }),
         [only] => Ok(only.id),
-        [_, _, ..] => Err(DefaultOnchainSourceError::SeveralSources { chain, candidates }),
+        [_, _, ..] => Err(DefaultOnchainSourceError::SeveralSources {
+            chain,
+            setting,
+            candidates,
+        }),
     }
 }
 
 impl EngineRead<'_> {
-    #[doc = "The onchain source for settings that omit `source_id`: the only live source on `chain`."]
+    #[doc = "The onchain source for a connection that names none: the only live source on `chain`."]
     #[doc = ""]
     #[doc = "Callers store the returned identity, so sources added later never change the connection."]
     #[doc = ""]
     #[doc = "# Errors"]
-    #[doc = "Rejects when no live source or several live sources serve `chain`, naming each candidate;"]
-    #[doc = "the caller then asks for an explicit `source_id`. Returns catalogue read failures."]
+    #[doc = "Rejects when no live source or several live sources serve `chain`, naming each candidate"]
+    #[doc = "and telling the user to set `setting`. Returns catalogue read failures."]
     pub fn default_onchain_source(
         &self,
         chain: OnchainChain,
+        setting: &'static str,
     ) -> Result<OnchainSourceId, DefaultOnchainSourceError> {
         let mut sources = Vec::new();
         let mut cursor = None;
@@ -103,7 +114,7 @@ impl EngineRead<'_> {
             sources.extend(page.items.into_iter().map(|record| record.definition));
             cursor = page.next;
             if cursor.is_none() {
-                return choose(chain, sources);
+                return choose(chain, setting, sources);
             }
         }
     }

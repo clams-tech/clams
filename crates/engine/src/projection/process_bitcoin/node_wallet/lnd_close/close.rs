@@ -21,7 +21,7 @@ pub(super) fn prepare(request: &Request<'_>, closed: &Closed) -> Result<Decided,
     let Some((transaction, closing)) = hydrated_transaction(request.group, request.txid_text)?
     else {
         return Ok(Decided::Review(
-            request.closing_transaction_missing(),
+            "closing_transaction_unavailable",
             serde_json::json!({"source": closed.evidence}),
         ));
     };

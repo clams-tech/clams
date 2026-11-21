@@ -50,8 +50,6 @@ struct LndSource {
     source_version: SourceVersion,
     provider_source: String,
     wallet_source: String,
-    #[doc = r" Whether the user attached an on-chain source that hydrates closing transactions."]
-    onchain_source_attached: bool,
     limits: super::lnd_bitcoin_archive::LndWalletArchiveLimits,
     archive: crate::connections::lnd::archive::ArchiveInput,
 }
@@ -121,9 +119,6 @@ impl Source {
         let state = crate::connections::lnd::validated_lnd_state(&read, connection_id).map_err(
             ProjectionError::invalid_because("LND configuration or run is unavailable or changed"),
         )?;
-        if !state.settings.profile.includes_native() {
-            return Ok(None);
-        }
         let Some(origin) = native_origin(engine, &state)? else {
             return Ok(None);
         };
@@ -168,7 +163,6 @@ impl Source {
                 source_version: origin.source_version,
                 provider_source,
                 wallet_source,
-                onchain_source_attached: state.settings.onchain_source_id.is_some(),
                 archive: origin.archive,
                 limits: super::lnd_bitcoin_archive::LndWalletArchiveLimits {
                     native: NativeTransactionLimits {

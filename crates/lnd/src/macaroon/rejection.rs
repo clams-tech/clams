@@ -1,37 +1,29 @@
 #![doc = r" Rejection of LND macaroons that can write or lack required permissions."]
 use std::fmt;
 
-use super::profile::{LndReadMethod, LndReadProfile};
+use super::methods::{LndBakeMacaroonCommand, LndReadMethod};
 
-#[doc = r" Why a well-formed macaroon cannot serve one sync profile."]
+#[doc = r" Why a well-formed macaroon cannot serve a Clams sync."]
 #[doc = r""]
-#[doc = r" Messages name only LND permissions and the profile, never credential bytes."]
+#[doc = r" Messages name only LND permissions, never credential bytes."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LndAuthorityError {
-    #[doc = r" The macaroon is read-only but cannot call every method the profile needs."]
+    #[doc = r" The macaroon is read-only but cannot call every required method."]
     #[error(
-        "LND macaroon is missing read permissions that the {} profile needs: {missing}; {}",
-        profile.name(),
-        BakeCommand(*profile)
+        "LND macaroon is missing read permissions Clams needs to account for the node's full balance: {missing}; {BAKE}"
     )]
     MissingPermissions {
-        #[doc = r" The selected sync profile."]
-        profile: LndReadProfile,
-        #[doc = r" The profile methods the macaroon cannot call."]
+        #[doc = r" The required methods the macaroon cannot call."]
         missing: LndMissingPermissions,
     },
     #[doc = r" The macaroon grants a permission that is not provably read-only."]
     #[error(
-        "LND macaroon is not read-only: it grants a write, generate or other permission that Clams cannot verify as read-only; Clams only reads, and a credential that can write lets a compromised machine spend from the node; {}",
-        BakeCommand(*profile)
+        "LND macaroon is not read-only: it grants a write, generate or other permission that Clams cannot verify as read-only; Clams only reads, and a credential that can write lets a compromised machine spend from the node; {BAKE}"
     )]
-    NotReadOnly {
-        #[doc = r" The selected sync profile."]
-        profile: LndReadProfile,
-    },
+    NotReadOnly,
 }
 
-#[doc = r" The nonempty set of profile methods a macaroon cannot call."]
+#[doc = r" The nonempty set of required methods a macaroon cannot call."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LndMissingPermissions(u8);
 
@@ -64,19 +56,16 @@ impl fmt::Display for LndMissingPermissions {
     }
 }
 
-#[doc = r" The `lncli` command that bakes the least-privilege macaroon for a profile."]
-struct BakeCommand(LndReadProfile);
+#[doc = r" Recovery advice naming the command that bakes a suitable macaroon."]
+struct BakeAdvice;
 
-impl fmt::Display for BakeCommand {
+const BAKE: BakeAdvice = BakeAdvice;
+
+impl fmt::Display for BakeAdvice {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "bake a read-only macaroon for the {} profile with: lncli bakemacaroon --save_to clams-lnd.macaroon",
-            self.0.name()
-        )?;
-        for method in self.0.methods() {
-            write!(formatter, " uri:{}", method.uri())?;
-        }
-        Ok(())
+            "bake a read-only macaroon with: {LndBakeMacaroonCommand}"
+        )
     }
 }

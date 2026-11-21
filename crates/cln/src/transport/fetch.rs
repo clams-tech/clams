@@ -14,7 +14,7 @@ impl Client {
     #[doc = r" bodies are never returned as complete evidence."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r" Returns a redacted profile, encoding, DNS, busy, setup, transport, timeout, or response-size failure."]
+    #[doc = r" Returns a redacted encoding, DNS, busy, setup, transport, timeout, or response-size failure."]
     pub fn fetch(&self, request: &Request) -> Result<Response, Error> {
         self.fetch_at(request, None)
     }
@@ -33,9 +33,6 @@ impl Client {
         requested: Option<Instant>,
     ) -> Result<Response, Error> {
         let deadline = self.fetcher.deadline(requested)?;
-        if !self.credential.permits(request) {
-            return Err(Error::RequestProfileMismatch);
-        }
         ensure_unexpired(deadline)?;
         let url = self
             .fetcher

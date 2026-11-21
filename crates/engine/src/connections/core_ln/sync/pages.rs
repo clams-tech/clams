@@ -133,7 +133,7 @@ impl CoreLnSyncSession {
             self.commit(engine, &mut checkpoint)?;
         }
         if ended {
-            self.progress.stage = after(&self.state.settings, stream);
+            self.progress.stage = after(stream);
         }
         Ok(if retry {
             Flow::Return(CoreLnSyncProgress::RetryableFailure)

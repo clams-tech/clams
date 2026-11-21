@@ -182,8 +182,8 @@ pub(super) fn setup(
     input: &Path,
 ) -> CliResult<ConnectionSetup> {
     match kind {
-        ConnectionKind::CoreLn => core_ln::setup(input),
-        ConnectionKind::Lnd => lnd::setup(input),
+        ConnectionKind::CoreLn => core_ln::setup(engine, input),
+        ConnectionKind::Lnd => lnd::setup(engine, input),
         ConnectionKind::Nwc => nwc::setup(input),
         ConnectionKind::Phoenixd => phoenixd::setup(input),
         ConnectionKind::Address => address::setup(engine, input),

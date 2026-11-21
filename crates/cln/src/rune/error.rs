@@ -16,7 +16,7 @@ pub enum ClnRuneError {
     #[doc = r" Current CLN numeric identifier was absent or unsupported."]
     #[error("Core Lightning rune has no supported numeric identifier")]
     InvalidUniqueId,
-    #[doc = r" The method authority is not read-only or does not cover the profile."]
+    #[doc = r" The method authority is not read-only or does not allow every required method."]
     #[error(transparent)]
     Authority(#[from] ClnAuthorityError),
 }

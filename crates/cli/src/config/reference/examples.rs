@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 
 pub(super) fn core_ln() -> Value {
     json!({
-        "sync_profile": "settlement_history",
         "transport": "rest",
         "endpoint": "https://cln.example:3010",
         "node_id": "<node-public-key>",

@@ -45,7 +45,7 @@ pub(crate) const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::fro
 #[doc = r" Per-request LNC timeout covering mailbox connect, Noise handshake and the RPC."]
 pub(crate) const LNC_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 
-pub use clams_lnd::{MAX_LND_MACAROON_BYTES, MAX_LND_TLS_PEM_BYTES};
+pub use clams_lnd::{LndBakeMacaroonCommand, MAX_LND_MACAROON_BYTES, MAX_LND_TLS_PEM_BYTES};
 
 const WALLET_SOURCE_PREFIX: &str = "lnd-wallet-feed:";
 
@@ -201,7 +201,7 @@ impl PreparedLndSyncSession {
     pub(crate) fn into_session(self) -> Result<LndSyncSession, LndConnectionError> {
         let client = self.access.into_client()?;
         Ok(LndSyncSession {
-            progress: Box::new(sync::Progress::new(&self.state.settings)),
+            progress: Box::new(sync::Progress::new()),
             state: self.state,
             client,
         })

@@ -29,9 +29,6 @@ pub enum Error {
     #[doc = r" Macaroon cannot be sent as a request header."]
     #[error("invalid LND REST macaroon")]
     InvalidMacaroon,
-    #[doc = r" Credential profile does not permit native transaction or channel reads."]
-    #[error("LND credential profile does not permit native fetch")]
-    CredentialProfile,
     #[doc = r" Request or body transfer failed."]
     #[error("LND REST transport failed")]
     Transport,

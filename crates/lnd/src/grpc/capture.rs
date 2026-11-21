@@ -319,7 +319,6 @@ impl CapturingBody {
             | GrpcError::MissingAuthenticatedPeer
             | GrpcError::InvalidCertificateAuthority
             | GrpcError::ClientSetup
-            | GrpcError::CredentialProfile
             | GrpcError::ChannelSetup
             | GrpcError::Transport
             | GrpcError::Timeout

@@ -7,7 +7,7 @@ use super::{Args, sync_timeout::SyncTimeout};
     after_help = "The connection's stored kind selects its sync. Sync uses only the credentials saved by connection add or connection configure and takes no credential files; a configured connection with none saved fails, naming the connection configure flag that saves them. Credentials are excluded from backups unless --include-credentials is selected. Failures exit with status 1; --json includes the caused_by chain.
 
 By kind:
-  core-ln, lnd: the saved rune, macaroon or LNC pairing, and optional CA. LNC checks the handshake macaroon against the read-only profile before its first RPC, and a completed sync saves the node's key for later sessions.
+  core-ln, lnd: the saved rune, macaroon or LNC pairing, and optional CA. LNC checks that the handshake macaroon is read-only and authorizes every method Clams calls before its first RPC, and a completed sync saves the node's key for later sessions.
   phoenixd: the saved limited-access password and optional CA. Native sync journals completed Lightning payments; connection configure --help explains amount precision.
   nwc: the pairing secret and optional CA saved by connection configure. Each sync records the network the wallet reports. Relay failures name the failing request step without exposing credentials or relay URLs.
   address, xpub, descriptor: no credentials; sync uses the saved onchain source.

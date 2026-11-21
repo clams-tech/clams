@@ -65,9 +65,6 @@ impl LncGrpcClient {
         if !Arc::ptr_eq(&self.authority, &prepared.authority) {
             return Err(GrpcError::PreparedRequestMismatch);
         }
-        if crate::macaroon::is_native_request(&prepared.request) && !self.expected_native {
-            return Err(GrpcError::CredentialProfile);
-        }
         if matches!(prepared.expectation, LncPeerExpectation::BootstrapGetInfo)
             && (prepared.request != Request::GetInfo || self.authenticated_peer.is_some())
         {
@@ -116,7 +113,6 @@ impl LncGrpcClient {
             perform_authenticated_request(
                 &mut transport,
                 &self.endpoint,
-                self.expected_native,
                 self.limits,
                 request,
                 expectation,
@@ -148,12 +144,11 @@ impl LncGrpcClient {
 async fn perform_authenticated_request(
     transport: &mut MailboxTransport,
     endpoint: &str,
-    expected_native: bool,
     limits: GrpcLimits,
     request: &Request,
     expectation: LncPeerExpectation,
 ) -> Result<LncGrpcResponse, GrpcError> {
-    let request_macaroon = handshake_macaroon(&transport.metadata(), expected_native)?;
+    let request_macaroon = handshake_macaroon(&transport.metadata())?;
     let peer = authenticated_peer(transport)?;
     if let LncPeerExpectation::Pinned(expected) = expectation
         && peer != expected

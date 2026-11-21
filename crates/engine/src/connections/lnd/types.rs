@@ -5,7 +5,7 @@ use crate::connections::node_connection::NodeSyncCompletion;
 use clams_ledger::ConnectionId;
 use clams_ledger::{Generation, Revision};
 use clams_source::Timestamp;
-use clams_storage_sqlite::api::catalogue::{LndConnectionConfiguration, LndSyncProfile};
+use clams_storage_sqlite::api::catalogue::LndConnectionConfiguration;
 use serde::Serialize;
 use std::fmt;
 
@@ -38,8 +38,6 @@ pub enum LndSyncProgress {
 #[doc = r" Safe current state without node identity, endpoint, response contents or credentials."]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct LndSyncStatus {
-    #[doc = r" Exact persisted sync profile."]
-    pub profile: LndSyncProfile,
     #[doc = r" Current connection generation."]
     pub connection_generation: Generation,
     #[doc = r" Current configuration revision."]

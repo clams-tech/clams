@@ -26,9 +26,6 @@ fn status_json(status: &LndSyncStatus) -> Value {
         "invoice_offset": status.invoice_offset,
         "payment_offset": status.payment_offset,
         "forward_cursor": status.forward_cursor,
-        "profile": status.profile,
-        "transaction_start_height": status.profile.transaction_start_height(),
-        "transaction_end_height": Value::Null,
     })
 }
 

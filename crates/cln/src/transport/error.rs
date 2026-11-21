@@ -25,9 +25,6 @@ pub enum Error {
     #[doc = r" Closed request parameters could not be encoded."]
     #[error("Core Lightning REST request encoding failed")]
     RequestEncoding,
-    #[doc = r" The request is outside the credential's validated sync profile."]
-    #[error("Core Lightning REST request is outside the rune read profile")]
-    RequestProfileMismatch,
     #[doc = r" Request or body transfer failed."]
     #[error("Core Lightning REST transport failed")]
     Transport,

@@ -19,21 +19,7 @@ impl CoreLnClientAccess {
         rune: &str,
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, CoreLnConnectionError> {
-        let profile = match settings.sync_profile {
-            clams_storage_sqlite::api::catalogue::CoreLnSyncProfile::NativeHistory => {
-                clams_cln::ClnReadProfile::NativeHistory
-            }
-            clams_storage_sqlite::api::catalogue::CoreLnSyncProfile::SettlementHistory => {
-                clams_cln::ClnReadProfile::SettlementHistory
-            }
-            clams_storage_sqlite::api::catalogue::CoreLnSyncProfile::SettlementAndNativeMovements => {
-                clams_cln::ClnReadProfile::SettlementAndNativeMovements
-            }
-            clams_storage_sqlite::api::catalogue::CoreLnSyncProfile::SettlementAndNativeMovementsAndPeerChannels => {
-                clams_cln::ClnReadProfile::SettlementAndNativeMovementsAndPeerChannels
-            }
-        };
-        let credential = clams_cln::ClnRuneCredential::parse_for_profile(rune, profile)
+        let credential = clams_cln::ClnRuneCredential::parse(rune)
             .map_err(because(CoreLnConnectionError::InvalidRune))?;
         let limits = clams_cln::Limits::new(super::REQUEST_TIMEOUT, super::MAX_RESPONSE_BYTES)
             .map_err(because(CoreLnConnectionError::InvalidConfiguration))?;

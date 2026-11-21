@@ -20,7 +20,7 @@ pub(crate) struct NativeConfigure<'a, S, E: 'static> {
     pub(crate) wrap: fn(S) -> ConnectionSettings,
     pub(crate) target: Configuring<'a>,
     pub(crate) configuration: &'a S,
-    pub(crate) bitcoin_source: Option<OnchainSourceId>,
+    pub(crate) bitcoin_source: OnchainSourceId,
     pub(crate) invalid_configuration: fn(ConfigurationRejection) -> E,
 }
 
@@ -50,10 +50,8 @@ impl Engine {
             .ok_or_else(E::missing_connection)?;
         let (_, current) = require_connection_kind::<E>(descriptor, native.kind)?;
         crate::connections::bitcoin_asset::registered_native_bitcoin_asset(&read, E::from)?;
-        if let Some(id) = request.bitcoin_source {
-            configured_source(&read, id, OnchainChain::Bitcoin)
-                .map_err(request.invalid_configuration)?;
-        }
+        configured_source(&read, request.bitcoin_source, OnchainChain::Bitcoin)
+            .map_err(request.invalid_configuration)?;
         if (native.owner)(&read, request.configuration)?.is_some_and(|owner| owner != connection_id)
         {
             return Err(E::source_scope_ownership_conflict());

@@ -1,10 +1,7 @@
 #![doc = r" LNC pairing credentials with validation, redaction and pairing commitment."]
 use std::fmt;
 
-use crate::{
-    LndMacaroonCredential, LndMacaroonError, LndReadProfile, MAX_LND_MACAROON_BYTES,
-    macaroon::lower_hex,
-};
+use crate::{LndMacaroonCredential, LndMacaroonError, MAX_LND_MACAROON_BYTES, macaroon::lower_hex};
 use lnd_rs::transport::mailbox::MailboxTransport;
 use reqwest::Url;
 use tonic::metadata::{AsciiMetadataKey, AsciiMetadataValue};
@@ -163,31 +160,21 @@ const MAX_LNC_SERVER_HOST_BYTES: usize = 320;
 pub struct GrpcMacaroon {
     key: AsciiMetadataKey,
     value: AsciiMetadataValue,
-    native: bool,
 }
 
 impl GrpcMacaroon {
-    #[doc = " Inspect one bounded binary macaroon for the settlement-history profile."]
-    #[doc = ""]
-    #[doc = " # Errors"]
-    #[doc = " Rejects what [`GrpcMacaroon::parse_for_profile`] rejects for"]
-    #[doc = " [`LndReadProfile::SettlementHistory`]."]
-    pub fn parse(bytes: &[u8]) -> Result<Self, GrpcError> {
-        Self::parse_for_profile(bytes, LndReadProfile::SettlementHistory)
-    }
-
-    #[doc = " Inspect one bounded binary macaroon against one sync profile and"]
-    #[doc = " retain only its metadata form."]
+    #[doc = " Inspect one bounded binary macaroon that is read-only and authorizes every"]
+    #[doc = " required method, and retain only its metadata form."]
     #[doc = ""]
     #[doc = " # Errors"]
     #[doc = " Returns [`GrpcError::MacaroonAuthority`] for a well-formed macaroon that is"]
-    #[doc = " not read-only or misses a profile method, and [`GrpcError::InvalidMacaroon`]"]
+    #[doc = " not read-only or misses a required method, and [`GrpcError::InvalidMacaroon`]"]
     #[doc = " for malformed or oversized bytes."]
-    pub fn parse_for_profile(bytes: &[u8], profile: LndReadProfile) -> Result<Self, GrpcError> {
+    pub fn parse(bytes: &[u8]) -> Result<Self, GrpcError> {
         if bytes.is_empty() || bytes.len() > MAX_LND_MACAROON_BYTES {
             return Err(GrpcError::InvalidMacaroon);
         }
-        match LndMacaroonCredential::parse_for_profile(bytes, profile) {
+        match LndMacaroonCredential::parse(bytes) {
             Ok(_) => {}
             Err(LndMacaroonError::Authority(authority)) => {
                 return Err(GrpcError::MacaroonAuthority(authority));
@@ -196,17 +183,7 @@ impl GrpcMacaroon {
         }
         let key = AsciiMetadataKey::from_static(MACAROON_KEY);
         let value = AsciiMetadataValue::try_from(lower_hex(bytes)).map_err(Failure::Metadata)?;
-        Ok(Self {
-            key,
-            value,
-            native: profile.includes_native(),
-        })
-    }
-
-    #[doc = " Whether the credential permits transaction and channel reads."]
-    #[must_use]
-    pub const fn permits_native(&self) -> bool {
-        self.native
+        Ok(Self { key, value })
     }
 
     pub(crate) fn metadata(&self) -> (AsciiMetadataKey, AsciiMetadataValue) {

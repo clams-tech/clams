@@ -34,15 +34,11 @@ pub(in crate::projection) fn eligible_wallet_scope(
         (
             ConnectionKind::CoreLn,
             clams_storage_sqlite::api::catalogue::ConnectionSettings::CoreLn(settings),
-        ) if settings.sync_profile
-            == clams_storage_sqlite::api::catalogue::CoreLnSyncProfile::NativeHistory =>
-        {
-            Some(settings.network)
-        }
+        ) => Some(settings.network),
         (
             ConnectionKind::Lnd,
             clams_storage_sqlite::api::catalogue::ConnectionSettings::Lnd(settings),
-        ) if settings.profile.includes_native() => Some(settings.network),
+        ) => Some(settings.network),
         _ => None,
     };
     let Some(network) = network else {

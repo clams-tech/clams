@@ -2,9 +2,8 @@
 
 use std::path::Path;
 
-use clams_storage_sqlite::api::catalogue::{
-    LndConnectionConfiguration, LndSyncProfile, LndTransport,
-};
+use clams_engine::LocalEngine;
+use clams_storage_sqlite::api::catalogue::{LndConnectionConfiguration, LndTransport};
 use serde::Deserialize;
 
 use crate::storage::CliResult;
@@ -12,8 +11,6 @@ use crate::storage::CliResult;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SettingsFile {
-    #[serde(default = "settlement_history")]
-    profile: LndSyncProfile,
     transport: LndTransport,
     #[serde(default)]
     onchain_source_id: Option<String>,
@@ -22,23 +19,18 @@ struct SettingsFile {
     network: bitcoin::Network,
 }
 
-pub(super) fn read(path: &Path) -> CliResult<LndConnectionConfiguration> {
+pub(super) fn read(engine: &LocalEngine, path: &Path) -> CliResult<LndConnectionConfiguration> {
     let value: SettingsFile = super::super::config_file::read(path, "lnd", "LND")?;
     Ok(LndConnectionConfiguration {
-        profile: value.profile,
         transport: value.transport,
-        onchain_source_id: value
-            .onchain_source_id
-            .map(|source| {
-                super::super::config_file::onchain_source_id(&source, "onchain_source_id")
-            })
-            .transpose()?,
+        onchain_source_id: super::super::config_file::node_source_id(
+            engine,
+            value.onchain_source_id.as_deref(),
+            "onchain_source_id",
+            "onchain_source_id in the settings",
+        )?,
         endpoint: value.endpoint,
         node_id: value.node_id,
         network: value.network,
     })
-}
-
-const fn settlement_history() -> LndSyncProfile {
-    LndSyncProfile::SettlementHistory
 }
