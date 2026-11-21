@@ -1,4 +1,4 @@
-#![doc = r" Historical LND channel openings prepared from explicit node-reported facts."]
+#![doc = r" Historical LND and Core Lightning channel openings prepared from explicit node-reported facts."]
 #![doc = r""]
 #![doc = r" This narrow path takes the node's channel record as reported, keeps node"]
 #![doc = r" transaction time separate from generic active-chain confirmation evidence,"]
@@ -14,7 +14,7 @@ mod transaction;
 mod types;
 
 
-pub use prepare::prepare_node_wallet_funding;
+pub use prepare::{FundingSibling, prepare_node_wallet_funding, prepare_node_wallet_funding_group};
 pub use received::{
     NodeWalletReceivedPushInput, NodeWalletReceivedPushResult, prepare_node_wallet_received_push,
 };

@@ -1,4 +1,4 @@
-#![doc = "Core Lightning fund output outpoint."]
+#![doc = "Core Lightning fund output identity, observed amount and spent status."]
 use super::{DecodeError, Limits, snapshot::outpoint};
 use crate::Cause;
 use crate::native_json;
@@ -12,9 +12,16 @@ use serde_json::Value;
 pub struct FundOutput {
     outpoint: OutPoint,
     amount_msat: Option<u64>,
+    reported_spent: bool,
 }
 
 impl FundOutput {
+    #[doc = "Whether the retained listfunds row explicitly reports spent status."]
+    #[must_use]
+    pub const fn reported_spent(self) -> bool {
+        self.reported_spent
+    }
+
     #[doc = " Exact funding outpoint reported by the native wallet row."]
     #[must_use]
     pub const fn outpoint(self) -> OutPoint {
@@ -51,6 +58,7 @@ pub fn decode_fund_output(bytes: &[u8], limits: Limits) -> Result<FundOutput, De
     Ok(FundOutput {
         outpoint,
         amount_msat,
+        reported_spent: object.get("status").and_then(Value::as_str) == Some("spent"),
     })
 }
 

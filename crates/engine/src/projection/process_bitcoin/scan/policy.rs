@@ -21,6 +21,7 @@ pub(super) struct PolicyIndex {
     by_outpoint: HashMap<OutPoint, Vec<usize>>,
     by_spend: HashMap<OutPoint, Vec<usize>>,
     by_txid: HashMap<Txid, Vec<usize>>,
+    movement_outpoints: HashMap<Txid, (Vec<OutPoint>, bool)>,
     by_alias: HashMap<Txid, Vec<usize>>,
     by_evidence: BTreeMap<ArchiveEvidence, Vec<usize>>,
     targets: BTreeSet<Txid>,
@@ -42,6 +43,7 @@ impl PolicyIndex {
             by_outpoint: HashMap::new(),
             by_spend: HashMap::new(),
             by_txid: HashMap::new(),
+            movement_outpoints: HashMap::new(),
             by_alias: HashMap::new(),
             by_evidence: BTreeMap::new(),
             targets: BTreeSet::new(),
@@ -116,10 +118,7 @@ impl PolicyIndex {
                 }
             }
             BitcoinArchiveRecord::ChainMovement(input) => {
-                self.by_outpoint
-                    .entry(movement_outpoint(input)?)
-                    .or_default()
-                    .push(position);
+                self.add_movement(position, input)?;
             }
             BitcoinArchiveRecord::Scope(_)
             | BitcoinArchiveRecord::NativeTransaction(_)
@@ -131,6 +130,39 @@ impl PolicyIndex {
             }
         }
         Ok(())
+    }
+
+    fn add_movement(
+        &mut self,
+        position: usize,
+        input: &ChainMovementInput,
+    ) -> Result<(), ProjectionError> {
+        let movement = movement(input)?;
+        let chain = movement
+            .chain()
+            .ok_or(invalid("a chain movement names no outpoint"))?;
+        let target = chain.spending_txid().unwrap_or(chain.utxo().txid);
+        let (outpoints, wallet_spends) = self.movement_outpoints.entry(target).or_default();
+        outpoints.push(chain.utxo());
+        *wallet_spends |= movement.account() == &clams_source::movements::MovementAccount::Wallet
+            && movement.primary_tag() == "withdrawal";
+        self.by_outpoint
+            .entry(chain.utxo())
+            .or_default()
+            .push(position);
+        Ok(())
+    }
+
+    pub(super) fn movement_points(&self, id: Txid) -> &[OutPoint] {
+        self.movement_outpoints
+            .get(&id)
+            .map_or(&[], |(points, _)| points.as_slice())
+    }
+
+    pub(super) fn wallet_spenders(&self) -> impl Iterator<Item = Txid> {
+        self.movement_outpoints
+            .iter()
+            .filter_map(|(txid, (_, spent))| spent.then_some(*txid))
     }
 
     fn add_target(&mut self, position: usize, target: &str) -> Result<(), ProjectionError> {
@@ -151,6 +183,7 @@ impl PolicyIndex {
             .keys()
             .chain(self.by_alias.keys())
             .copied()
+            .chain(self.wallet_spenders())
             .chain(self.by_outpoint.keys().map(|point| point.txid))
             .chain(self.by_spend.keys().map(|point| point.txid))
             .collect()
@@ -260,15 +293,14 @@ fn channel_outpoint(text: &str) -> Result<OutPoint, ProjectionError> {
     Ok(outpoint)
 }
 
-fn movement_outpoint(input: &ChainMovementInput) -> Result<OutPoint, ProjectionError> {
-    let decoded = decode_cln_movement_record(&input.payload, MovementKind::Chain, MAX_RECORD_BYTES)
-        .map_err(ProjectionError::invalid_because(
+fn movement(
+    input: &ChainMovementInput,
+) -> Result<clams_source::movements::NativeMovementRecord, ProjectionError> {
+    decode_cln_movement_record(&input.payload, MovementKind::Chain, MAX_RECORD_BYTES).map_err(
+        ProjectionError::invalid_because(
             "a chain movement record does not decode; resync the connection",
-        ))?;
-    decoded
-        .chain()
-        .map(clams_source::movements::NativeChainMovement::utxo)
-        .ok_or(invalid("a chain movement record names no wallet output"))
+        ),
+    )
 }
 
 fn txid(value: &str) -> Result<Txid, ProjectionError> {

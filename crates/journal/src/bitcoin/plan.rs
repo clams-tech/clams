@@ -18,6 +18,8 @@ pub use dispatch::ReviewReason;
 pub use dispatch::SkipReason;
 pub use dispatch::plan_bitcoin_transaction;
 
+mod withdrawal;
+pub use withdrawal::plan_node_wallet_withdrawal;
 mod ordinary;
 pub use ordinary::{
     MAX_ORDINARY_BITCOIN_FLOW_ITEMS, OrdinaryBitcoinFlow, OrdinaryBitcoinFlowOutcome,

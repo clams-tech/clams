@@ -26,6 +26,8 @@ mod prepare;
 mod receipt;
 mod types;
 mod value;
+mod withdrawal;
+pub use withdrawal::wallet_withdrawal;
 
 
 pub use prepare::prepare_node_wallet_core_ln;

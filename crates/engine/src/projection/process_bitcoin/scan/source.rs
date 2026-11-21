@@ -292,7 +292,12 @@ impl<'a> SourceScan<'a> {
         if let Rows::Lnd(lnd) = &self.rows {
             named.extend(lnd.lifecycle().map(|txid| (txid.to_string(), txid)));
         }
-        named.extend(self.policy.targets().map(|txid| (txid.to_string(), txid)));
+        named.extend(
+            self.policy
+                .targets()
+                .chain(self.policy.wallet_spenders())
+                .map(|txid| (txid.to_string(), txid)),
+        );
         named
     }
 }

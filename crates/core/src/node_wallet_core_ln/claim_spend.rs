@@ -24,8 +24,8 @@ struct Inputs<'a> {
 
 #[doc = r" Plans a transaction spending channel claims or a close anchor, or returns"]
 #[doc = r" none when it spends neither. Every input must be a consumed claim, a wallet"]
-#[doc = r" withdrawal or an anchor, and every output a wallet deposit or a continuation"]
-#[doc = r" claim, each at the value the node's movement reports."]
+#[doc = r" withdrawal or an anchor. Outputs identify wallet deposits or continuation"]
+#[doc = r" claims. Unattributed anchor-child outputs keep the wallet outflow in clearing."]
 pub(super) fn prepare(
     facts: CoreLnLifecycleFacts<'_>,
     txid: Txid,
@@ -43,10 +43,12 @@ pub(super) fn prepare(
             CoreLnReview::ClaimSpendInputUnexplained { index },
         )));
     }
-    let (wallet_outputs, continuations) = match created_outputs(facts, txid, moves) {
-        Ok(outputs) => outputs,
-        Err(review) => return Ok(Some(CoreLnLifecycle::NeedsReview(review))),
-    };
+    let anchor = inputs.claims.is_empty() && !inputs.anchors.is_empty();
+    let (wallet_outputs, continuations, unresolved) =
+        match created_outputs(facts, txid, moves, anchor) {
+            Ok(outputs) => outputs,
+            Err(review) => return Ok(Some(CoreLnLifecycle::NeedsReview(review))),
+        };
     let justice = justice_claims(facts, &inputs.claims);
     let kind = if justice == inputs.claims.len() && justice > 0 && continuations.is_empty() {
         NodeWalletClaimSpendKind::Penalty
@@ -54,6 +56,8 @@ pub(super) fn prepare(
         return Ok(Some(CoreLnLifecycle::NeedsReview(
             CoreLnReview::PenaltyUnsupported,
         )));
+    } else if unresolved {
+        NodeWalletClaimSpendKind::UnallocatedAnchor
     } else if inputs.claims.is_empty() {
         NodeWalletClaimSpendKind::Anchor
     } else if continuations.is_empty() {
@@ -212,16 +216,26 @@ fn created_outputs(
     facts: CoreLnLifecycleFacts<'_>,
     txid: Txid,
     moves: &[&NativeMovementRecord],
-) -> Reviewed<(Outputs, Outputs)> {
+    anchor: bool,
+) -> Reviewed<(Outputs, Outputs, bool)> {
+    let mut unresolved = false;
     let mut wallet = Vec::new();
     let mut continuations = Vec::new();
-    for (vout, _) in (0_u32..).zip(&facts.transaction.output) {
+    for (vout, output) in (0_u32..).zip(&facts.transaction.output) {
         let point = OutPoint::new(txid, vout);
         let Some(record) = moves.iter().copied().find(|record| {
             created_by(record, txid)
                 && record.credit_msat() > 0
                 && record.chain().is_some_and(|chain| chain.utxo() == point)
         }) else {
+            if anchor {
+                if facts.wallet_outputs.contains(&point) {
+                    wallet.push((point, output.value.to_sat()));
+                } else {
+                    unresolved = true;
+                }
+                continue;
+            }
             return Err(CoreLnReview::ClaimSpendOutputUnexplained { vout });
         };
         let Some(sats) = whole_sats(record.credit_msat()) else {
@@ -235,5 +249,5 @@ fn created_outputs(
             }
         }
     }
-    Ok((wallet, continuations))
+    Ok((wallet, continuations, unresolved))
 }

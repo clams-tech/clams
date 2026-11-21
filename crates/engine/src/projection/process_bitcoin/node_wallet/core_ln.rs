@@ -1,5 +1,6 @@
 #![doc = r" Core Lightning openings, receipts, and closes from the node's own records."]
 
+mod detached;
 mod facts;
 mod lifecycle;
 mod opening;
@@ -39,8 +40,8 @@ pub(super) enum Decided {
 }
 
 #[doc = r" Prepares a transaction the Core Lightning node `source` reported in its wallet."]
-#[doc = r" Transactions the node never reported or reports unconfirmed, and wallet"]
-#[doc = r" spends that are not openings, return `None` and keep their ordinary"]
+#[doc = r" A movement-only withdrawal may establish a spend absent from listtransactions."]
+#[doc = r" Remaining unrecognized transactions keep their ordinary"]
 #[doc = r" preparation, which retains stronger chain evidence when it has any. A receipt"]
 #[doc = r" whose value another owned wallet shares is not an external receipt: the node"]
 #[doc = r" reports it as its ordinary wallet transaction for ordinary preparation."]
@@ -62,7 +63,7 @@ pub(super) fn prepare(state: CoreLnState<'_>) -> Result<NodeWalletDecision, Proj
     };
     let facts = match facts::collect(group, source, txid, options) {
         Ok(Some(facts)) => facts,
-        Ok(None) => return Ok(NodeWalletDecision::Nothing),
+        Ok(None) => return detached::withdrawal(owner, txid, claims),
         Err(reason) => {
             return review_outcome(
                 "ordinary",
@@ -111,12 +112,12 @@ pub(super) fn prepare(state: CoreLnState<'_>) -> Result<NodeWalletDecision, Proj
             }
         }
     }
-    finish(&request, facts, decided, kind, claims).map(NodeWalletDecision::Outcome)
+    finish(&request, &facts.evidence, decided, kind, claims).map(NodeWalletDecision::Outcome)
 }
 
 fn finish(
     request: &CoreLnRequest<'_>,
-    facts: &facts::NodeFacts,
+    evidence: &clams_bitcoin::archive::ArchiveEvidence,
     decided: Decided,
     review_kind: &'static str,
     claims: &mut super::claims::Claims,
@@ -132,10 +133,25 @@ fn finish(
         source: request.source,
         options: request.options,
         txid_text: request.txid_text,
-        evidence: &facts.evidence,
-        sources: std::slice::from_ref(&facts.evidence),
+        evidence,
+        sources: std::slice::from_ref(evidence),
     };
-    super::posting::post(&poster, claims, planned)
+    let unresolved_anchor = planned.plans.iter().any(|plan| {
+        plan.activity()
+            == clams_journal::ActivityKind::Channel(clams_journal::ChannelActivityKind::Anchor)
+            && plan
+                .postings()
+                .iter()
+                .any(|leg| leg.account_role() == clams_journal::AccountRole::ChannelCloseClearing)
+    });
+    let mut outcome = super::posting::post(&poster, claims, planned)?;
+    if unresolved_anchor && !outcome.journals.is_empty() {
+        outcome.related_details.push(crate::projection::issue_detail::NodeReview {
+            code: "anchor_child_allocation_unknown".into(),
+            detail: "CLN reports the wallet input to an anchor child. Its records do not identify every child output's owner. The unallocated wallet outflow is in channel-close clearing.".into(),
+        });
+    }
+    Ok(outcome)
 }
 
 const fn skipped(kind: &'static str) -> NodeWalletOutcome {

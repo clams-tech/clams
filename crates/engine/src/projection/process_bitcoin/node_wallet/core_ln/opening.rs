@@ -5,9 +5,9 @@ mod received;
 use bitcoin::{OutPoint, Txid};
 use clams_core::node_wallet_funding::{
     NodeReportedConfirmation, NodeWalletFundingDisposition, NodeWalletFundingInput, NodeWalletPeer,
-    prepare_node_wallet_funding,
+    prepare_node_wallet_funding_group,
 };
-use clams_journal::{JournalPlan, bitcoin::ResolvedBitcoinTransaction};
+use clams_journal::JournalPlan;
 use clams_ledger::{DateTime, Utc};
 use clams_source::funding::FundingOpener;
 
@@ -71,56 +71,70 @@ fn prepare_confirmed(
                 ));
             }
         };
-    let mut plans = Vec::new();
+    let mut members = Vec::new();
+    let mut earliest = None;
     for opening in &facts.openings {
-        let evidence = &opening.evidence;
-        let Some((timestamp, open_msats)) =
+        let Some((timestamp, amount)) =
             open_movement(facts, opening.record.outpoint(), request.txid)?
         else {
             return Ok(Decided::Review(
                 "opening_movement_missing",
-                serde_json::json!({"source": evidence, "reason": "the node reported no channel_open movement"}),
+                serde_json::json!({"source": opening.evidence}),
             ));
         };
-        let confirmation = NodeReportedConfirmation {
-            source_connection: request.source.connection_id,
-            confirmation_count: count,
-            block_height: height,
-            block_hash: None,
-            transaction_timestamp: timestamp,
-        };
-        let result = match plan_one(
-            request,
-            opening,
-            open_msats,
-            transaction.clone(),
-            confirmation,
-        ) {
-            Ok(result) => result,
-            Err(error) => {
-                return Ok(Decided::Review(
-                    "funding_preparation_failed",
-                    serde_json::json!({"source": evidence, "error": error.to_string()}),
-                ));
-            }
-        };
-        match result.disposition {
-            NodeWalletFundingDisposition::Planned(planned) => {
-                plans.extend(planned);
-            }
-            NodeWalletFundingDisposition::Skipped(_) => {}
-            NodeWalletFundingDisposition::NeedsReview(reason) => {
-                return Ok(Decided::Review(
-                    "node_wallet_funding_review",
-                    serde_json::json!({
-                        "source": evidence,
-                        "reason": review_text::review_reason_text(&reason)?,
-                    }),
-                ));
-            }
-        }
+        earliest =
+            Some(earliest.map_or(timestamp, |previous: DateTime<Utc>| previous.min(timestamp)));
+        members.push((
+            &opening.record,
+            owned_peer(request, opening),
+            opening.closed.then_some(amount),
+        ));
     }
-    Ok(opening_decision(plans))
+    let (
+        Some((&(native_record, peer, open_movement_msats), siblings)),
+        Some(transaction_timestamp),
+    ) = (members.split_first(), earliest)
+    else {
+        return Ok(Decided::Skipped);
+    };
+    let confirmation = NodeReportedConfirmation {
+        source_connection: request.source.connection_id,
+        confirmation_count: count,
+        block_height: height,
+        block_hash: None,
+        transaction_timestamp,
+    };
+    let network = network(request.source).map_err(ProjectionError::invalid_because(
+        "invalid Core Lightning network",
+    ))?;
+    let result = prepare_node_wallet_funding_group(
+        NodeWalletFundingInput {
+            network,
+            node_connection: request.source.connection_id,
+            native_record,
+            local_onchain_wallet: request.source.connection_id,
+            peer,
+            transaction,
+            confirmation,
+            open_movement_msats,
+        },
+        siblings,
+        request.asset,
+    );
+    Ok(match result {
+        Ok(result) => match result.disposition {
+            NodeWalletFundingDisposition::Planned(plans) => opening_decision(plans),
+            NodeWalletFundingDisposition::Skipped(_) => Decided::Skipped,
+            NodeWalletFundingDisposition::NeedsReview(reason) => Decided::Review(
+                "node_wallet_funding_review",
+                serde_json::json!({"source": facts.evidence, "reason": review_text::review_reason_text(&reason)?}),
+            ),
+        },
+        Err(error) => Decided::Review(
+            "funding_preparation_failed",
+            serde_json::json!({"source":facts.evidence,"error":error.to_string()}),
+        ),
+    })
 }
 
 #[doc = r" Confirmations of a transaction at `height` under the node's reported tip."]
@@ -147,34 +161,6 @@ fn involves_node(facts: &NodeFacts) -> bool {
         || (0_u32..)
             .zip(&facts.transaction.output)
             .any(|(vout, _)| facts.wallet_outputs.contains(&OutPoint::new(txid, vout)))
-}
-
-#[doc = r" A forgotten channel's closed record omits its contributions, so its opening"]
-#[doc = r" rests on the node's channel-open movement; its push is the closed record's."]
-fn plan_one(
-    request: &CoreLnRequest<'_>,
-    opening: &Opening,
-    open_msats: u64,
-    transaction: ResolvedBitcoinTransaction,
-    confirmation: NodeReportedConfirmation,
-) -> Result<
-    clams_core::node_wallet_funding::NodeWalletFundingResult,
-    Box<dyn std::error::Error + Send + Sync>,
-> {
-    let network = network(request.source)?;
-    Ok(prepare_node_wallet_funding(
-        NodeWalletFundingInput {
-            network,
-            node_connection: request.source.connection_id,
-            native_record: &opening.record,
-            local_onchain_wallet: request.source.connection_id,
-            peer: owned_peer(request, opening),
-            transaction,
-            confirmation,
-            open_movement_msats: opening.closed.then_some(open_msats),
-        },
-        request.asset,
-    )?)
 }
 
 #[doc = r" The peer of a channel this node opened: another owned node when one reports the"]

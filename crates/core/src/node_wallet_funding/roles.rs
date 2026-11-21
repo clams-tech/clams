@@ -108,38 +108,39 @@ pub(super) fn resolve_inputs(
 
 pub(super) fn resolve_outputs(
     transaction: &ResolvedBitcoinTransaction,
-    funding_outpoint: bitcoin::OutPoint,
-    channel_id: &ChannelId,
+    channels: &std::collections::BTreeMap<u32, ChannelId>,
     funders: Funders,
 ) -> Result<Reviewable<(u64, Vec<OutputDisposition>)>, NodeWalletFundingError> {
     let mut output_total = 0_u64;
     let mut outputs = Vec::with_capacity(transaction.outputs().len());
-    let mut funded = false;
+    let mut funded = 0_usize;
     for output in transaction.outputs() {
         output_total = output_total
             .checked_add(output.amount_sats())
             .ok_or(NodeWalletFundingError::AmountOverflow)?;
-        let funding = output.vout() == funding_outpoint.vout;
-        funded |= funding;
+        let funding = channels.get(&output.vout());
         let role = match (funding, output.purpose()) {
             (
-                true,
+                Some(channel_id),
                 OutputPurpose::Specialized(
                     clams_journal::bitcoin::SpecializedPurpose::ChannelFunding,
                 ),
-            ) => OutputRole::Funding(channel_id.clone()),
-            (true, _) => {
+            ) => {
+                funded = funded.saturating_add(1);
+                OutputRole::Funding(channel_id.clone())
+            }
+            (Some(_), _) => {
                 return Ok(Err(NodeWalletFundingReviewReason::FundingOutputMissing));
             }
-            (false, OutputPurpose::Specialized(_)) => {
+            (None, OutputPurpose::Specialized(_)) => {
                 return Ok(Err(NodeWalletFundingReviewReason::Transaction(
                     TransactionReview::UnsupportedTransactionRole {
                         location: format!("output {}", output.vout()),
                     },
                 )));
             }
-            (false, OutputPurpose::Burn) => OutputRole::Unspendable,
-            (false, purpose @ (OutputPurpose::Unknown | OutputPurpose::Ordinary)) => {
+            (None, OutputPurpose::Burn) => OutputRole::Unspendable,
+            (None, purpose @ (OutputPurpose::Unknown | OutputPurpose::Ordinary)) => {
                 let unknown = purpose == OutputPurpose::Unknown;
                 match (
                     funders.owns(output.ownership()),
@@ -158,7 +159,7 @@ pub(super) fn resolve_outputs(
             role,
         });
     }
-    if !funded {
+    if funded != channels.len() {
         return Ok(Err(NodeWalletFundingReviewReason::FundingOutputMissing));
     }
     Ok(Ok((output_total, outputs)))

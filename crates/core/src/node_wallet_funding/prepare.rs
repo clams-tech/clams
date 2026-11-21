@@ -1,13 +1,14 @@
 #![doc = "Preparation of node-wallet channel funding from node-reported records."]
 use bitcoin::hashes::Hash as _;
-use clams_journal::channel::{ChannelId, NodeWalletFundingTime, plan_node_wallet_channel_funding};
+use clams_journal::channel::{NodeWalletFundingTime, plan_node_wallet_channel_funding};
 use clams_ledger::AssetId;
 use clams_source::{SourceProtocol, funding::FundingOpener};
 
 use super::{
     dual::{DualTransactionInput, prepare_dual_transaction},
     record::{dual_contributions, identity, resolve_push, single_funder_contributions},
-    transaction::{PrepareTransactionInput, PreparedTransaction, Reviewable, prepare_transaction},
+    roles::Funders,
+    transaction::{channel_parties, funding_channel, prepare_transaction},
     types::{
         NodeReportedConfirmation, NodeWalletFundingDisposition as Disposition,
         NodeWalletFundingError, NodeWalletFundingInput as Input,
@@ -40,94 +41,114 @@ pub fn prepare_node_wallet_funding(
     input: Input<'_>,
     asset: AssetId,
 ) -> Result<ResultValue, NodeWalletFundingError> {
-    let identity = identity(input.network, input.native_record)?;
-    let confirmation = input.confirmation;
-    let review_result = |reason| ResultValue {
-        identity: identity.clone(),
-        confirmation,
-        disposition: Disposition::NeedsReview(reason),
-    };
-
-    let validated = match validate_input(&input) {
-        Ok(validated) => validated,
-        Err(reason) => return Ok(review_result(reason)),
-    };
-    let push_msats = match resolve_push(input.native_record) {
-        Ok(push_msats) => push_msats,
-        Err(reason) => return Ok(review_result(reason)),
-    };
-    if validated
-        .capacity_sats
-        .checked_mul(1_000)
-        .is_none_or(|capacity_msats| push_msats > capacity_msats)
-    {
-        return Ok(review_result(Review::Push(
-            PushReview::PushExceedsCapacity {
-                amount_msats: push_msats,
-            },
-        )));
-    }
-
-    let node_time =
-        NodeWalletFundingTime::try_new(input.node_connection, confirmation.transaction_timestamp)?;
-    let prepared = prepare_opening(
-        input,
-        &validated,
-        (identity.channel_id.clone(), push_msats, node_time),
-    )?;
-    let prepared = match prepared {
-        Ok(prepared) => prepared,
-        Err(reason) => return Ok(review_result(reason)),
-    };
-    let disposition = plan_node_wallet_channel_funding(
-        &prepared.transaction,
-        std::slice::from_ref(&prepared.channel),
-        asset,
-        node_time,
-    )?;
-    let disposition = Disposition::from(disposition);
-    Ok(ResultValue {
-        identity,
-        confirmation,
-        disposition,
-    })
+    prepare_node_wallet_funding_group(input, &[], asset)
 }
 
-fn prepare_opening(
-    input: Input<'_>,
-    validated: &ValidatedInput,
-    (channel_id, push_msats, node_time): (ChannelId, u64, NodeWalletFundingTime),
-) -> Result<Reviewable<PreparedTransaction>, NodeWalletFundingError> {
-    let Some((local_sats, remote_sats)) = validated.dual else {
-        return prepare_transaction(PrepareTransactionInput {
-            transaction: input.transaction,
-            channel_id,
-            funding_outpoint: validated.outpoint,
-            capacity_sats: validated.capacity_sats,
-            local_node: input.node_connection,
-            local_onchain_wallet: input.local_onchain_wallet,
-            peer: input.peer,
-            local_initiator: validated.opener == FundingOpener::Local,
-            push_msats,
-            node_time,
-        });
+#[doc = "Additional channels opened in the same transaction by the same funding wallet."]
+pub type FundingSibling<'a> = (
+    &'a clams_source::funding::NativeFundingRecord,
+    NodeWalletPeer,
+    Option<u64>,
+);
+
+#[doc = "Plans the transaction once across every reported funding outpoint, with one mining fee."]
+#[doc = "# Errors"]
+#[doc = "Returns a funding error for invalid amounts or journal identities."]
+pub fn prepare_node_wallet_funding_group<'a>(
+    mut input: Input<'a>,
+    siblings: &[FundingSibling<'a>],
+    asset: AssetId,
+) -> Result<ResultValue, NodeWalletFundingError> {
+    let first = identity(input.network, input.native_record)?;
+    let confirmation = input.confirmation;
+    let result = |disposition| ResultValue {
+        identity: first.clone(),
+        confirmation,
+        disposition,
     };
-    if push_msats != 0 || !matches!(input.peer, NodeWalletPeer::External) {
-        return Ok(Err(Review::ContributionsUnsupported {
-            local_sats: Some(local_sats),
-            remote_sats: Some(remote_sats),
-        }));
+    let review = |reason| result(Disposition::NeedsReview(reason));
+    let mut channels = Vec::new();
+    let mut funders = None;
+    let members = std::iter::once((input.native_record, input.peer, input.open_movement_msats))
+        .chain(siblings.iter().copied());
+    for (record, peer, movement) in members {
+        input.native_record = record;
+        input.peer = peer;
+        input.open_movement_msats = movement;
+        let facts = match validate_input(&input) {
+            Ok(facts) => facts,
+            Err(reason) => return Ok(review(reason)),
+        };
+        let push = facts.push_msats;
+        let time = NodeWalletFundingTime::try_new(
+            input.node_connection,
+            confirmation.transaction_timestamp,
+        )?;
+        let id = identity(input.network, record)?.channel_id;
+        if let Some((local, remote)) = facts.dual {
+            if !siblings.is_empty() || push != 0 || !matches!(peer, NodeWalletPeer::External) {
+                return Ok(review(Review::ContributionsUnsupported {
+                    local_sats: Some(local),
+                    remote_sats: Some(remote),
+                }));
+            }
+            let prepared = match prepare_dual_transaction(DualTransactionInput {
+                transaction: input.transaction,
+                channel_id: id,
+                funding_outpoint: facts.outpoint,
+                capacity_sats: facts.capacity_sats,
+                local_node: input.node_connection,
+                local_onchain_wallet: input.local_onchain_wallet,
+                contributions: (local, remote),
+                node_time: time,
+            })? {
+                Ok(prepared) => prepared,
+                Err(reason) => return Ok(review(reason)),
+            };
+            return Ok(result(
+                plan_node_wallet_channel_funding(
+                    &prepared.transaction,
+                    &[prepared.channel],
+                    asset,
+                    time,
+                )?
+                .into(),
+            ));
+        }
+        let (local, remote, peer_wallet) =
+            channel_parties(input.node_connection, input.local_onchain_wallet, peer);
+        let initiator = facts.opener == FundingOpener::Local;
+        let payer = Funders::from_wallet(if initiator {
+            Some(input.local_onchain_wallet)
+        } else {
+            peer_wallet
+        });
+        if funders
+            .replace(payer)
+            .is_some_and(|previous| previous != payer)
+        {
+            return Ok(review(Review::OpenerMismatch));
+        }
+        channels.push(funding_channel(
+            id,
+            facts.outpoint,
+            facts.capacity_sats,
+            (local, remote),
+            (initiator, push),
+        )?);
     }
-    prepare_dual_transaction(DualTransactionInput {
-        transaction: input.transaction,
-        channel_id,
-        funding_outpoint: validated.outpoint,
-        capacity_sats: validated.capacity_sats,
-        local_node: input.node_connection,
-        local_onchain_wallet: input.local_onchain_wallet,
-        contributions: (local_sats, remote_sats),
-        node_time,
-    })
+    let time =
+        NodeWalletFundingTime::try_new(input.node_connection, confirmation.transaction_timestamp)?;
+    let Some(payer) = funders else {
+        return Ok(review(Review::InitiatorUnavailable));
+    };
+    let transaction = match prepare_transaction(input.transaction, &channels, payer, time)? {
+        Ok(transaction) => transaction,
+        Err(reason) => return Ok(review(reason)),
+    };
+    Ok(result(
+        plan_node_wallet_channel_funding(&transaction, &channels, asset, time)?.into(),
+    ))
 }
 
 struct ValidatedInput {
@@ -135,6 +156,7 @@ struct ValidatedInput {
     capacity_sats: u64,
     opener: FundingOpener,
     dual: Option<(u64, u64)>,
+    push_msats: u64,
 }
 
 fn validate_input(input: &Input<'_>) -> Result<ValidatedInput, Review> {
@@ -152,6 +174,9 @@ fn validate_input(input: &Input<'_>) -> Result<ValidatedInput, Review> {
     }
 
     let outpoint = input.native_record.outpoint();
+    if outpoint.txid != input.transaction.txid() {
+        return Err(Review::FundingOutputMissing);
+    }
     let Some(capacity_sats) = input
         .transaction
         .outputs()
@@ -191,11 +216,21 @@ fn validate_input(input: &Input<'_>) -> Result<ValidatedInput, Review> {
             connection: onchain_wallet,
         });
     }
+    let push_msats = resolve_push(input.native_record)?;
+    if capacity_sats
+        .checked_mul(1000)
+        .is_none_or(|capacity| push_msats > capacity)
+    {
+        return Err(Review::Push(PushReview::PushExceedsCapacity {
+            amount_msats: push_msats,
+        }));
+    }
     Ok(ValidatedInput {
         outpoint,
         capacity_sats,
         opener,
         dual,
+        push_msats,
     })
 }
 

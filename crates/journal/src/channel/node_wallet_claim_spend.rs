@@ -16,6 +16,8 @@ pub enum NodeWalletClaimSpendKind {
     HtlcResolution,
     #[doc = r" Wallet value spent beside an anchor to raise a close's package fee."]
     Anchor,
+    #[doc = "Anchor child with a known wallet outflow whose destination or fee allocation remains unresolved."]
+    UnallocatedAnchor,
     #[doc = r" Claims on a peer's revoked commitment taken by a justice transaction."]
     Penalty,
 }
@@ -68,9 +70,9 @@ pub enum NodeWalletClaimSpendOutcome {
 
 #[doc = r" Plans one claim spend. Consumed claims credit channel claims, wallet inputs"]
 #[doc = r" credit the wallet asset, wallet outputs debit it and continuation claims"]
-#[doc = r" debit channel claims. The owned value left over is the fee, posted against"]
-#[doc = r" the close that created the claims; the caller has already proven it equals"]
-#[doc = r" the consensus fee for a fully owned transaction."]
+#[doc = r" debit channel claims. An unallocated anchor outflow goes to close clearing."]
+#[doc = r" For a fully attributed spend the residual is the wallet fee, posted against"]
+#[doc = r" the close that created the claims."]
 #[doc = r""]
 #[doc = r" # Errors"]
 #[doc = r" Rejects a sweep or resolution without claims, an anchor spend without wallet"]
@@ -87,7 +89,9 @@ pub fn plan_node_wallet_claim_spend(
     let activity = ActivityKind::Channel(match spend.kind {
         NodeWalletClaimSpendKind::Sweep => ChannelActivityKind::Sweep,
         NodeWalletClaimSpendKind::HtlcResolution => ChannelActivityKind::HtlcResolution,
-        NodeWalletClaimSpendKind::Anchor => ChannelActivityKind::Anchor,
+        NodeWalletClaimSpendKind::Anchor | NodeWalletClaimSpendKind::UnallocatedAnchor => {
+            ChannelActivityKind::Anchor
+        }
         NodeWalletClaimSpendKind::Penalty => ChannelActivityKind::Penalty,
     });
     let mut legs = Legs::new(
@@ -119,18 +123,24 @@ pub fn plan_node_wallet_claim_spend(
     let outputs = delivered
         .checked_add(continued)
         .ok_or("node-wallet claim spend amount overflow")?;
-    let Some(fee_msats) = inputs.checked_sub(outputs) else {
+    let Some(residual) = inputs.checked_sub(outputs) else {
         return Ok(NodeWalletClaimSpendOutcome::OutputsExceedInputs {
             outputs_msats: outputs,
         });
     };
-    if fee_msats > 0 {
+    let unresolved = spend.kind == NodeWalletClaimSpendKind::UnallocatedAnchor;
+    let fee_msats = if unresolved { 0 } else { residual };
+    if residual > 0 {
         legs.push(
             legs.channel,
-            "fee",
+            if unresolved { "unallocated" } else { "fee" },
             EntrySide::Debit,
-            fee_msats,
-            AccountRole::Fee,
+            residual,
+            if unresolved {
+                AccountRole::ChannelCloseClearing
+            } else {
+                AccountRole::Fee
+            },
         )?;
     }
     let plan = JournalPlan::new(
@@ -171,7 +181,9 @@ fn validate(txid: Txid, spend: &NodeWalletClaimSpend) -> Result<(), String> {
         NodeWalletClaimSpendKind::Sweep
         | NodeWalletClaimSpendKind::HtlcResolution
         | NodeWalletClaimSpendKind::Penalty => !spend.claims.is_empty(),
-        NodeWalletClaimSpendKind::Anchor => !spend.wallet_inputs.is_empty(),
+        NodeWalletClaimSpendKind::Anchor | NodeWalletClaimSpendKind::UnallocatedAnchor => {
+            !spend.wallet_inputs.is_empty()
+        }
     };
     let foreign = spend
         .wallet_outputs

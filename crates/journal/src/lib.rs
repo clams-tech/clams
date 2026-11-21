@@ -1,6 +1,6 @@
 #![doc = "Interprets Bitcoin, Lightning, channel lifecycle, managed-wallet, trade and (with the `liquid` feature) Liquid evidence into account-independent posting plans. Deterministic rules assign accounts and `clams-ledger` validates balance per asset. It performs no wallet access, network requests, file loading, persistence, rate lookup or report rendering."]
 #[doc = "Version of the journaling rules: raise it whenever a change alters the journals produced from unchanged inputs, so generations built by older rules are rebuilt."]
-pub const RULES_VERSION: &str = "17";
+pub const RULES_VERSION: &str = "18";
 
 mod activity;
 pub mod artifact;

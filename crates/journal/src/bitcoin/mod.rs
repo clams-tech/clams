@@ -17,7 +17,7 @@ pub use facts::{
 pub use plan::{
     MAX_ORDINARY_BITCOIN_FLOW_ITEMS, OrdinaryBitcoinFlow, OrdinaryBitcoinFlowOutcome, PlanError,
     PlanOutcome, ReviewReason, SkipReason, decompose_ordinary_bitcoin_transaction,
-    plan_bitcoin_transaction, plan_node_wallet_external_receipt_at,
+    plan_bitcoin_transaction, plan_node_wallet_external_receipt_at, plan_node_wallet_withdrawal,
 };
 pub use reconcile::{
     ConflictingSpend, ReconcileError, ResolvedBitcoinTransaction, SpendConflict,

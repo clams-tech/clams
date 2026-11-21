@@ -40,7 +40,21 @@ pub fn prepare_node_wallet_core_ln(
         ),
         [] => match super::claim_spend::prepare(facts, txid, &moves)? {
             Some(decided) => Ok(decided),
-            None => super::receipt::prepare(facts, txid, &moves),
+            None => match super::wallet_withdrawal(
+                facts.network,
+                facts.node,
+                facts.asset,
+                txid,
+                Some(facts.transaction),
+                facts.chain_moves,
+                facts.tip_height.unwrap_or_default(),
+            )? {
+                Some((plan, _)) => Ok(CoreLnLifecycle::Planned {
+                    plan,
+                    claims: crate::node_wallet_claims::NodeWalletClaims::default(),
+                }),
+                None => super::receipt::prepare(facts, txid, &moves),
+            },
         },
         [close] => super::close::prepare(facts, txid, close, &moves),
         _ => Ok(CoreLnLifecycle::NeedsReview(

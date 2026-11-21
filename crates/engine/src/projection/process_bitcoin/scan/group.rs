@@ -42,7 +42,10 @@ impl Scan<'_> {
 
     #[doc = r" The group of a transaction no source archive holds: the scope and the policy records naming it."]
     pub(super) fn detached(&mut self, txid: Txid) -> Result<ArchivedTransaction, ProjectionError> {
-        let keys = Keys::detached(txid);
+        let mut keys = Keys::detached(txid);
+        for source in &self.sources {
+            keys.outpoints.extend(source.policy.movement_points(txid));
+        }
         self.reload_referenced(&keys)?;
         self.group(txid, &keys, Vec::new())
     }

@@ -19,65 +19,32 @@ pub(super) struct PreparedTransaction {
     pub(super) channel: FundingChannel,
 }
 
-pub(super) struct PrepareTransactionInput {
-    pub(super) transaction: ResolvedBitcoinTransaction,
-    pub(super) channel_id: ChannelId,
-    pub(super) funding_outpoint: bitcoin::OutPoint,
-    pub(super) capacity_sats: u64,
-    pub(super) local_node: ConnectionId,
-    pub(super) local_onchain_wallet: ConnectionId,
-    pub(super) peer: NodeWalletPeer,
-    pub(super) local_initiator: bool,
-    pub(super) push_msats: u64,
-    pub(super) node_time: NodeWalletFundingTime,
-}
-
 pub(super) type Reviewable<T> = Result<T, NodeWalletFundingReviewReason>;
 
 pub(super) fn prepare_transaction(
-    input: PrepareTransactionInput,
-) -> Result<Reviewable<PreparedTransaction>, NodeWalletFundingError> {
-    let PrepareTransactionInput {
-        transaction,
-        channel_id,
-        funding_outpoint,
-        capacity_sats,
-        local_node,
-        local_onchain_wallet,
-        peer,
-        local_initiator,
-        push_msats,
-        node_time,
-    } = input;
-    let (local_party, remote_party, remote_onchain_wallet) =
-        channel_parties(local_node, local_onchain_wallet, peer);
-    let funders = Funders::from_wallet(if local_initiator {
-        Some(local_onchain_wallet)
-    } else {
-        remote_onchain_wallet
-    });
+    transaction: ResolvedBitcoinTransaction,
+    channels: &[FundingChannel],
+    funders: Funders,
+    node_time: NodeWalletFundingTime,
+) -> Result<Reviewable<ChannelTransaction>, NodeWalletFundingError> {
+    let by_vout = channels
+        .iter()
+        .map(|channel| (channel.funding_outpoint.vout, channel.channel_id.clone()))
+        .collect();
     let (input_total, inputs) = match resolve_inputs(&transaction, funders)? {
         Ok(resolved) => resolved,
         Err(reason) => return Ok(Err(reason)),
     };
-    let (output_total, outputs) =
-        match resolve_outputs(&transaction, funding_outpoint, &channel_id, funders)? {
-            Ok(resolved) => resolved,
-            Err(reason) => return Ok(Err(reason)),
-        };
+    let (output_total, outputs) = match resolve_outputs(&transaction, &by_vout, funders)? {
+        Ok(resolved) => resolved,
+        Err(reason) => return Ok(Err(reason)),
+    };
     let Some(fee_total) = input_total.checked_sub(output_total) else {
         return Ok(Err(NodeWalletFundingReviewReason::Transaction(
             TransactionReview::TransactionValueMismatch,
         )));
     };
     let fees = fee_allocations(fee_total, funders)?;
-    let channel = funding_channel(
-        channel_id,
-        funding_outpoint,
-        capacity_sats,
-        (local_party, remote_party),
-        (local_initiator, push_msats),
-    )?;
     let transaction = ChannelTransaction::try_new_node_wallet_funding(
         transaction,
         inputs,
@@ -86,10 +53,7 @@ pub(super) fn prepare_transaction(
         node_time,
         funders.wallet(),
     )?;
-    Ok(Ok(PreparedTransaction {
-        transaction,
-        channel,
-    }))
+    Ok(Ok(transaction))
 }
 
 pub(super) const fn channel_parties(

@@ -47,11 +47,14 @@ pub(super) fn prepare_dual_transaction(
         Ok(resolved) => resolved,
         Err(reason) => return Ok(Err(reason)),
     };
-    let (output_total, outputs) =
-        match resolve_outputs(&transaction, funding_outpoint, &channel_id, funders)? {
-            Ok(resolved) => resolved,
-            Err(reason) => return Ok(Err(reason)),
-        };
+    let (output_total, outputs) = match resolve_outputs(
+        &transaction,
+        &[(funding_outpoint.vout, channel_id.clone())].into(),
+        funders,
+    )? {
+        Ok(resolved) => resolved,
+        Err(reason) => return Ok(Err(reason)),
+    };
     let Some(fee_sats) = input_total.checked_sub(output_total) else {
         return Ok(Err(Review::Transaction(
             TransactionReview::TransactionValueMismatch,
