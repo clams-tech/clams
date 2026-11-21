@@ -18,6 +18,8 @@ pub enum AssetUser {
     Postings,
     #[doc = r" A Liquid connection's policy asset resolves to it."]
     LiquidConnection(ConnectionId),
+    #[doc = r" A plugin connection's retained exchange fill names it."]
+    PluginTrade(ConnectionId),
 }
 
 impl fmt::Display for AssetUser {
@@ -31,6 +33,10 @@ impl fmt::Display for AssetUser {
             ),
             Self::Postings => formatter.write_str(
                 "published journal postings, and the lots and reports built from them, use it; delete the connections that hold it and run journals process first",
+            ),
+            Self::PluginTrade(connection) => write!(
+                formatter,
+                "connection {connection} has exchange fills in this asset; remove those records before deleting or changing its denomination"
             ),
             Self::LiquidConnection(id) => write!(
                 formatter,

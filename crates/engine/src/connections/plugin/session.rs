@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use clams_journal::plugin::PluginId;
+use clams_journal::plugin::{PluginId, PluginOutcome};
 use clams_ledger::ConnectionId;
 use clams_plugin_host::{
     CatalogueAsset, Credential, License, PageRequest, Plugin, PluginError, SyncMode,
@@ -114,10 +114,7 @@ impl<'p> PluginSession<'p> {
     fn remap_record(
         &mut self,
         stored: &StoredPluginRecord,
-    ) -> Result<
-        Option<clams_journal::transfer::managed_balance::ManagedBalanceActivity>,
-        PluginSyncError,
-    > {
+    ) -> Result<PluginOutcome, PluginSyncError> {
         let assets = &self.assets;
         Ok(self.plugin.remap(
             &stored.provider_id,

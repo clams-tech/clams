@@ -121,6 +121,8 @@ const fn load_failure(error: &PluginStoreError) -> PluginSyncFailure {
         | PluginStoreError::Signature { .. }
         | PluginStoreError::PublisherRequired { .. }
         | PluginStoreError::PublisherChanged { .. }
+        | PluginStoreError::PayloadMismatch { .. }
+        | PluginStoreError::CsvMapping { .. }
         | PluginStoreError::Limits(_) => PluginSyncFailure::Unloadable,
     }
 }

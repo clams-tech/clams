@@ -14,6 +14,8 @@ pub enum KeyedRows {
     All,
     #[doc = "Only the rows that name no payment hash, read through the table's partial index of them."]
     Unhashed,
+    #[doc = "Only the plugin records with a trade."]
+    Trades,
 }
 
 impl KeyedRows {
@@ -21,6 +23,7 @@ impl KeyedRows {
         match self {
             Self::All => "",
             Self::Unhashed => "AND payment_hash IS NULL ",
+            Self::Trades => "AND trade_settled_at IS NOT NULL ",
         }
     }
 }

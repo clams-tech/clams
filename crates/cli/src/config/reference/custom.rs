@@ -35,6 +35,26 @@ pub(in crate::config) fn custom() -> Reference {
             "Match the encoding of the timestamp column. RFC 3339 requires an explicit offset, such as Z.",
         ),
     ];
+    fields.extend([
+        field(
+            "quote_asset",
+            "object",
+            false,
+            "Explicit registered fiat quote asset. Required when an amount uses quote or quote_minor. Omit --usd-asset for mappings with quote_asset.",
+        ),
+        conditional(
+            "quote_asset.code",
+            "string",
+            "quote_asset is present",
+            "Exact catalogue currency code, for example NGN.",
+        ),
+        conditional(
+            "quote_asset.precision",
+            "integer",
+            "quote_asset is present",
+            "Exact catalogue precision in currency units.",
+        ),
+    ]);
     fields.extend(pattern_fields());
     column_fields(&mut fields, "source_id");
     column_fields(&mut fields, "timestamp.selector");
@@ -98,7 +118,7 @@ fn pattern_fields() -> Vec<Field> {
         choice(
             "patterns[].event.kind",
             &["managed_deposit", "managed_withdrawal", "managed_trade"],
-            "Select gross BTC receipts, fee-exclusive BTC withdrawals or completed BTC/USD trades.",
+            "Select gross BTC receipts, fee-exclusive BTC withdrawals or completed BTC/fiat trades.",
         ),
         conditional(
             "patterns[].event.gross_principal",
@@ -116,13 +136,13 @@ fn pattern_fields() -> Vec<Field> {
             "patterns[].event.gross_sold",
             "amount",
             "kind is managed_trade",
-            "Positive gross amount sold. Supply --usd-asset when importing BTC/USD trades for accounting.",
+            "Positive gross amount sold. Supply --usd-asset for mappings using usd or usd_cent.",
         ),
         conditional(
             "patterns[].event.gross_bought",
             "amount",
             "kind is managed_trade",
-            "Positive gross amount bought. One trade leg uses a BTC unit and the other a USD unit.",
+            "Positive gross amount bought. One trade leg uses a BTC unit and the other uses the quote currency.",
         ),
         field(
             "patterns[].event.fee",
@@ -158,7 +178,7 @@ fn amount_fields(fields: &mut Vec<Field>, role: &str) {
     ));
     column_fields(fields, &format!("{path}.selector.column"));
     fields.push(choice(&format!("{path}.sign"), &["unsigned", "negative"], "Match the text in the cell. unsigned accepts digits without a sign prefix. negative requires a leading minus and rejects negative zero."));
-    fields.push(choice(&format!("{path}.unit"), &["btc", "sat", "msat", "usd", "usd_cent"], "Choose the denomination in the source. BTC accepts up to 11 decimal places, sat 3 and USD 2. Millisatoshis and cents use integers."));
+    fields.push(choice(&format!("{path}.unit"), &["btc", "sat", "msat", "usd", "usd_cent", "quote", "quote_minor"], "Choose the denomination in the CSV. BTC accepts up to 11 decimal places, sat 3 and USD 2. quote uses quote_asset.precision. msat, usd_cent and quote_minor use integers."));
 }
 
 fn example() -> Value {

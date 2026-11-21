@@ -1,19 +1,16 @@
 #![doc = "Compiles a statement policy's account rules once for every event of an archive."]
 
 use super::Policy;
+use crate::connection_policy::accounts::managed_trade_rules;
 use crate::projection::ProjectionError;
 use clams_chart::ChartOfAccounts;
-use clams_core::{
-    StandardRulesError, build_standard_lightning_rules, build_standard_managed_trade_rules,
-    validate_account_references,
-};
+use clams_core::build_standard_lightning_rules;
 use clams_journal::rules::RuleConfig;
 use clams_journal::statement::{StatementDisposition, StatementEvent};
 use clams_journal::{
     JournalEnvelope, JournalOrigin, JournalPlan, apply_account_rules, rules::AccountRules,
     transfer::TransferEndpoint,
 };
-use clams_ledger::ConnectionId;
 
 const fn invalid(message: &'static str) -> ProjectionError {
     ProjectionError::InvalidRequest(message)
@@ -77,17 +74,6 @@ fn account_rules(
     .map_err(ProjectionError::invalid_because(
         "statement account rules are invalid; check the connection policy and chart",
     ))
-}
-
-fn managed_trade_rules(
-    chart: &ChartOfAccounts,
-    wallets: &[ConnectionId],
-    user: RuleConfig,
-) -> Result<AccountRules, StandardRulesError> {
-    let defaults = build_standard_managed_trade_rules(chart, wallets)?;
-    let rules = AccountRules::try_new(defaults, user, wallets)?;
-    validate_account_references(chart, &rules)?;
-    Ok(rules)
 }
 
 struct TradeFamily {

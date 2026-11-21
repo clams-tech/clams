@@ -28,6 +28,12 @@ pub fn managed_balance_unit(activity: &ManagedBalanceActivity) -> Vec<u8> {
     }
 }
 
+#[doc = "The per-connection managed unit of a connector's exchange fills."]
+#[must_use]
+pub fn plugin_trade_unit(connection: ConnectionId) -> Vec<u8> {
+    format!("trade:{connection}").into_bytes()
+}
+
 #[doc = "The transfer link key a managed-balance unit key names; `None` for one activity's own unit."]
 #[must_use]
 pub fn managed_balance_link_key(unit_key: &[u8]) -> Option<String> {

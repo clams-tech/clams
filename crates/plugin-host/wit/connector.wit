@@ -20,13 +20,21 @@
 ///    every later update must be signed by the same publisher.
 /// 2. Authorize. `begin-authorization`, given the plugin's license, returns
 ///    a page the user opens and signs in on; the host polls `poll-authorization`
-///    until it answers and saves the issued credential privately.
+///    until it answers and saves the issued credential privately. A connector
+///    with `credential_file = true` in its manifest receives a user-supplied
+///    read-only credential instead. The user runs `connection authorize
+///    --connection UUID_OR_LABEL --credential-file FILE` with the publisher's
+///    encoding in printable ASCII, at most 16 KiB. These bytes, with surrounding
+///    whitespace trimmed, go to `sync-page` as its credential. For example, a
+///    connector may accept a token or a JSON object on one line. Never include
+///    any part of the credential in errors, evidence or returned records.
 /// 3. Sync. Each sync first re-maps, through `remap`, every stored record
 ///    whose mapping version differs from `mapping-version`, then calls
 ///    `sync-page` repeatedly, committing each page in one transaction, until
 ///    a page reports `done`.
-/// 4. Revoke. `revoke` is called when the user deauthorizes or deletes the
-///    connection.
+/// 4. Revoke. `revoke` is called for browser credentials when the user
+///    deauthorizes or deletes the connection. The host clears file credentials
+///    locally. The user revokes those credentials with the provider.
 ///
 /// Licenses. A paid plugin declares a `[license]` table in its manifest,
 /// which the user approves at install with the rest of the manifest:
@@ -367,8 +375,8 @@ interface connector {
 
   /// Everything one `sync-page` call receives, and nothing else.
   record page-input {
-    /// The credential `poll-authorization` issued, as saved: printable ASCII
-    /// with surrounding whitespace trimmed.
+    /// The browser-issued or user-supplied credential, as saved: printable
+    /// ASCII with surrounding whitespace trimmed.
     credential: list<u8>,
     /// The cursor this plugin returned last, exactly as returned, possibly
     /// empty. `none` on the first page of a full pass, and on an incremental

@@ -47,6 +47,7 @@ mod phoenixd_read;
 mod plugin_checkpoint;
 mod plugin_read;
 mod plugin_remap;
+mod plugin_trade_rows;
 mod record_movements;
 mod source_cursor_read;
 mod source_network;

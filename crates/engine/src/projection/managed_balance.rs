@@ -2,6 +2,7 @@
 
 mod emit;
 mod rules;
+mod trades;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -64,6 +65,13 @@ pub(super) fn plan(
     let active = rules::plugin_connections(read)?;
     if active.is_empty() {
         return Ok(());
+    }
+    let selected_connections = active.iter().copied().filter(|connection| match selection {
+        Selection::Every => true,
+        Selection::Units { connections, .. } => connections.contains(connection),
+    });
+    for connection in selected_connections {
+        trades::plan(engine, read, connection, sorter, cancellation)?;
     }
     let mut planner = Planner {
         engine,

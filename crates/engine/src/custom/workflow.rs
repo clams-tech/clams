@@ -1,10 +1,11 @@
 #![doc = "Standard Custom import workflow whose account rules come from the connection policy."]
 
 use super::{CustomImportError, CustomImportRequest, CustomStatementPolicy};
-use crate::{Engine, StatementEventCorrection, StatementImportReceipt};
-use clams_core::custom::CustomStatementContext;
+use crate::{Engine, EngineRead, StatementEventCorrection, StatementImportReceipt};
+use clams_core::custom::{CustomStatementContext, CustomTradeContext};
 use clams_journal::statement::{MAX_STATEMENT_EVENT_ID_BYTES, MAX_STATEMENT_ORIGINAL_BYTES};
-use clams_storage_sqlite::api::{ConnectionKind, ConnectionState};
+use clams_source::custom::{CustomQuoteAsset, decode_custom_mapping};
+use clams_storage_sqlite::api::{ConnectionKind, ConnectionState, catalogue::AssetClass};
 
 #[doc = r" One fresh Custom import whose account rules come from the connection policy."]
 #[derive(Clone, Debug)]
@@ -25,7 +26,8 @@ impl Engine {
     #[doc = r" Imports an active Custom registration whose account rules come from the connection policy."]
     #[doc = r""]
     #[doc = r" Registration establishes adapter identity only. The request independently"]
-    #[doc = r" supplies mapping, ownership, asset and network bindings."]
+    #[doc = r" supplies mapping, ownership, BTC and network bindings. A declared quote is resolved"]
+    #[doc = r" in the book's catalogue."]
     #[doc = r" This convenience call captures current root authority; exact lost-receipt"]
     #[doc = r" retry uses [`Self::import_custom_statement`] with its low-level request."]
     #[doc = r""]
@@ -46,9 +48,19 @@ impl Engine {
                 "Custom import requires an active Custom connection",
             ));
         }
+        let mapping = decode_custom_mapping(request.mapping_json.as_bytes())?;
+        let mut context = request.context.clone();
+        if let Some(quote) = &mapping.quote_asset {
+            if context.trade.is_some() {
+                return Err(CustomImportError::Invalid(
+                    "Custom mapping declares its quote asset; omit --usd-asset",
+                ));
+            }
+            context.trade = Some(bind_quote(&read, quote)?);
+        }
         drop(read);
-        let policy =
-            CustomStatementPolicy::new(request.context.clone(), request.mapping_json.as_bytes())?;
+        let policy = CustomStatementPolicy { context, mapping };
+        policy.validate()?;
         self.import_validated_custom_statement(&CustomImportRequest {
             imported_at_millis: request.imported_at_millis,
             original: request.original.clone(),
@@ -56,6 +68,28 @@ impl Engine {
             corrections: request.corrections.clone(),
         })
     }
+}
+
+fn bind_quote(
+    read: &EngineRead<'_>,
+    quote: &CustomQuoteAsset,
+) -> Result<CustomTradeContext, CustomImportError> {
+    let asset = read
+        .asset_by_code(&quote.code)?
+        .map(|asset| asset.definition)
+        .filter(|asset| {
+            asset.class == AssetClass::Fiat
+                && asset.unit.as_str() == quote.code
+                && asset.precision == quote.precision
+        })
+        .ok_or_else(|| CustomImportError::InvalidQuoteAsset {
+            code: quote.code.clone(),
+            precision: quote.precision,
+        })?;
+    Ok(CustomTradeContext {
+        quote_asset: asset.id,
+        quote_precision: asset.precision,
+    })
 }
 
 fn validate_import_bounds(request: &StandardCustomImportRequest) -> Result<(), CustomImportError> {

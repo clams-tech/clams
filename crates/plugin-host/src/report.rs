@@ -46,7 +46,10 @@ impl ReportPlugin {
         let plugin = manifest.id().clone();
         let requirements = match (manifest.world(), manifest.report()) {
             (World::ReportV1, Some(requirements)) => requirements.clone(),
-            (World::ReportV1 | World::ConnectorV1, _) => {
+            (
+                World::ReportV1 | World::ConnectorV1 | World::ConnectorV2 | World::CsvTemplateV1,
+                _,
+            ) => {
                 return Err(PluginError::Kind {
                     plugin,
                     expected: PluginKind::Report,

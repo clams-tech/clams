@@ -6,6 +6,7 @@ use super::{
     MAX_CUSTOM_PREDICATES_PER_PATTERN, MAX_CUSTOM_STREAM_ID_BYTES,
 };
 use crate::Cause;
+use clams_ledger::{MAX_PRECISION, is_fiat_currency_code};
 use std::collections::BTreeSet;
 use std::io::{self, Write};
 
@@ -38,6 +39,7 @@ impl CustomCsvMapping {
         if self.patterns.is_empty() || self.patterns.len() > MAX_CUSTOM_PATTERNS {
             return Err(invalid("patterns"));
         }
+        self.validate_quote_asset()?;
         let mut names = BTreeSet::new();
         for pattern in &self.patterns {
             name(&pattern.name)?;
@@ -65,6 +67,26 @@ impl CustomCsvMapping {
             event(&pattern.event)?;
         }
         encoded_bound(self)
+    }
+
+    fn validate_quote_asset(&self) -> Result<(), CustomMappingError> {
+        let mut units = self
+            .patterns
+            .iter()
+            .flat_map(|pattern| amounts(&pattern.event))
+            .map(|amount| amount.unit)
+            .filter(|unit| !btc(*unit));
+        if let Some(asset) = &self.quote_asset {
+            if !is_fiat_currency_code(&asset.code) || asset.precision > MAX_PRECISION {
+                return Err(invalid("quote asset code or precision"));
+            }
+            if units.next().is_none_or(|unit| !quote(unit)) || !units.all(quote) {
+                return Err(invalid("quote_asset requires quote or quote_minor units"));
+            }
+        } else if units.any(quote) {
+            return Err(invalid("quote or quote_minor units require quote_asset"));
+        }
+        Ok(())
     }
 
     pub(super) fn referenced_columns(&self) -> Vec<&str> {
@@ -186,6 +208,10 @@ pub(super) const fn btc(unit: CustomAmountUnit) -> bool {
         unit,
         CustomAmountUnit::Btc | CustomAmountUnit::Sat | CustomAmountUnit::Msat
     )
+}
+
+const fn quote(unit: CustomAmountUnit) -> bool {
+    matches!(unit, CustomAmountUnit::Quote | CustomAmountUnit::QuoteMinor)
 }
 
 const fn same_family(left: CustomAmountUnit, right: CustomAmountUnit) -> bool {

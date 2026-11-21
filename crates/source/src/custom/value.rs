@@ -66,7 +66,7 @@ pub(super) fn amount(
     raw: Option<&str>,
     mapping: &CustomAmountMapping,
     role: CustomAmountRole,
-    principal: bool,
+    quote_precision: Option<u8>,
 ) -> Result<CustomMoney, CustomReviewReason> {
     let units = match &mapping.selector {
         CustomAmountSelector::LiteralZero => 0,
@@ -75,21 +75,24 @@ pub(super) fn amount(
             if value.is_empty() {
                 return Err(CustomReviewReason::MissingAmount(role));
             }
-            parse_units(value, mapping.sign, mapping.unit)
+            precision(mapping.unit, quote_precision)
+                .and_then(|scale| parse_units(value, mapping.sign, scale))
                 .ok_or(CustomReviewReason::InvalidAmount(role))?
         }
     };
-    if principal && units == 0 {
+    if role != CustomAmountRole::Fee && units == 0 {
         return Err(CustomReviewReason::ZeroPrincipal(role));
     }
-    Ok(if btc(mapping.unit) {
-        CustomMoney::BtcMsat(units)
-    } else {
-        CustomMoney::UsdCents(units)
+    Ok(match mapping.unit {
+        CustomAmountUnit::Btc | CustomAmountUnit::Sat | CustomAmountUnit::Msat => {
+            CustomMoney::BtcMsat(units)
+        }
+        CustomAmountUnit::Usd | CustomAmountUnit::UsdCent => CustomMoney::UsdCents(units),
+        CustomAmountUnit::Quote | CustomAmountUnit::QuoteMinor => CustomMoney::QuoteMinor(units),
     })
 }
 
-fn parse_units(value: &str, sign: CustomAmountSign, unit: CustomAmountUnit) -> Option<u64> {
+fn parse_units(value: &str, sign: CustomAmountSign, precision: u8) -> Option<u64> {
     let magnitude = match sign {
         CustomAmountSign::Unsigned if !matches!(value.as_bytes().first(), Some(b'+' | b'-')) => {
             value
@@ -97,25 +100,21 @@ fn parse_units(value: &str, sign: CustomAmountSign, unit: CustomAmountUnit) -> O
         CustomAmountSign::Negative => value.strip_prefix('-')?,
         CustomAmountSign::Unsigned => return None,
     };
-    let units = native_json::parse_ascii_decimal(magnitude, u32::from(precision(unit)))?;
+    let units = native_json::parse_ascii_decimal(magnitude, u32::from(precision))?;
     if sign == CustomAmountSign::Negative && units == 0 {
         return None;
     }
     Some(units)
 }
 
-const fn precision(unit: CustomAmountUnit) -> u8 {
+const fn precision(unit: CustomAmountUnit, quote_precision: Option<u8>) -> Option<u8> {
     match unit {
-        CustomAmountUnit::Btc => 11,
-        CustomAmountUnit::Sat => 3,
-        CustomAmountUnit::Msat | CustomAmountUnit::UsdCent => 0,
-        CustomAmountUnit::Usd => 2,
+        CustomAmountUnit::Btc => Some(11),
+        CustomAmountUnit::Sat => Some(3),
+        CustomAmountUnit::Msat | CustomAmountUnit::UsdCent | CustomAmountUnit::QuoteMinor => {
+            Some(0)
+        }
+        CustomAmountUnit::Usd => Some(2),
+        CustomAmountUnit::Quote => quote_precision,
     }
-}
-
-const fn btc(unit: CustomAmountUnit) -> bool {
-    matches!(
-        unit,
-        CustomAmountUnit::Btc | CustomAmountUnit::Sat | CustomAmountUnit::Msat
-    )
 }

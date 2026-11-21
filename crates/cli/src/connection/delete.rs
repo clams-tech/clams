@@ -20,6 +20,8 @@ enum Revoke {
     NotApplicable,
     #[doc = "The server revoked the credential."]
     Revoked,
+    #[doc = "The saved key is managed by the provider."]
+    ProviderManaged,
     #[doc = "The revocation failed for this reason; the connection is deleted anyway."]
     Failed(String),
 }
@@ -30,6 +32,7 @@ impl Revoke {
         match engine.revoke_plugin_credential(id, &mut plugins) {
             Ok(Revocation::Revoked) => Self::Revoked,
             Ok(Revocation::NotAuthorized) => Self::NotApplicable,
+            Ok(Revocation::ProviderManaged) => Self::ProviderManaged,
             Err(error) => Self::Failed(error.to_string()),
         }
     }
@@ -37,6 +40,7 @@ impl Revoke {
     fn sentence(&self) -> String {
         match self {
             Self::NotApplicable => String::new(),
+            Self::ProviderManaged => " Revoke the API key at the provider.".to_owned(),
             Self::Revoked => " Its server-side authorization was revoked.".to_owned(),
             Self::Failed(reason) => format!(
                 " Its server-side authorization could not be revoked ({reason}); revoke it at the account server."
@@ -85,7 +89,7 @@ pub(super) fn run(args: &DeleteArgs) -> CliResult<Output> {
         ),
     };
     let (revoked, revoke_error) = match revoke {
-        Revoke::NotApplicable => (None, None),
+        Revoke::NotApplicable | Revoke::ProviderManaged => (None, None),
         Revoke::Revoked => (Some(true), None),
         Revoke::Failed(reason) => (Some(false), Some(reason)),
     };

@@ -48,7 +48,7 @@ impl fmt::Display for PublisherKey {
 pub enum Signer {
     #[doc = r" Its manifest names no publisher, so nothing is verified."]
     Unsigned,
-    #[doc = r" Its component and manifest carry valid signatures by this publisher key."]
+    #[doc = r" The manifest and any component carry valid signatures by this publisher key."]
     Publisher(PublisherKey),
 }
 
@@ -76,7 +76,7 @@ impl fmt::Display for Signer {
 #[doc = r" The detached signature texts of a package's component and manifest."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Signatures {
-    pub(super) component: Vec<u8>,
+    pub(super) component: Option<Vec<u8>>,
     pub(super) manifest: Vec<u8>,
 }
 
@@ -109,12 +109,12 @@ fn check(
     Ok(())
 }
 
-#[doc = r" Verifies a package: unsigned when its manifest names no publisher; otherwise both signatures"]
+#[doc = r" Verifies a package: unsigned when its manifest names no publisher; otherwise a manifest signature and, for a component, its signature"]
 #[doc = r" must be present and valid for the publisher key and name this plugin id and version."]
 pub(super) fn verify(
     manifest: &Manifest,
     manifest_text: &[u8],
-    component: &[u8],
+    component: Option<&[u8]>,
     signatures: Option<&Signatures>,
 ) -> Result<Signer, PluginStoreError> {
     let signer = Signer::claimed(manifest)?;
@@ -132,14 +132,13 @@ pub(super) fn verify(
     })?;
     let key =
         PublicKey::from_base64(publisher.as_str()).map_err(|error| rejected(error.to_string()))?;
-    check(
-        manifest,
-        &key,
-        "component",
-        component,
-        &signatures.component,
-    )
-    .map_err(rejected)?;
+    if let Some(component) = component {
+        let signature = signatures
+            .component
+            .as_deref()
+            .ok_or_else(|| rejected("its signed component has no detached signature".to_owned()))?;
+        check(manifest, &key, "component", component, signature).map_err(rejected)?;
+    }
     check(
         manifest,
         &key,

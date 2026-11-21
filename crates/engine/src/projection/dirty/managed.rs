@@ -1,7 +1,9 @@
 #![doc = r" Seeds the managed-balance units an incremental build redoes: each plugin connection's stored and current units, for the connections whose data moved, or for all of them when one needs every unit or was removed."]
 
 use clams_ledger::ConnectionId;
-use clams_storage_sqlite::{MAX_PLUGIN_PAGE_ROWS, UNIT_KIND_MANAGED_BALANCE, managed_balance_unit};
+use clams_storage_sqlite::{
+    MAX_PLUGIN_PAGE_ROWS, UNIT_KIND_MANAGED_BALANCE, managed_balance_unit, plugin_trade_unit,
+};
 
 use super::{Pending, seed};
 use crate::{Engine, ProjectionError};
@@ -49,6 +51,7 @@ pub(super) fn extend(engine: &Engine, pending: &mut Pending) -> Result<(), Proje
         )?);
         if source.active {
             units.extend(current_units(engine, source.connection_id)?);
+            units.push(plugin_trade_unit(source.connection_id));
             managed.push(source.connection_id);
         }
     }

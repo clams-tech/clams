@@ -1,4 +1,8 @@
-#![doc = r" Host-side mirror of the `clams:connector@1.0.0` WIT world in `wit/connector.wit`; wasmtime checks these shapes against the plugin's exports and imports when it binds them."]
+#![doc = r" Host-side mirror of the connector worlds in `wit/`; wasmtime checks these shapes against the plugin's exports and imports when it binds them."]
+
+mod trade;
+
+pub(crate) use trade::{ItemV2, OutcomeV2, PageOutputV2, Quantity, Trade};
 
 use wasmtime::component::{ComponentType, Lift, Lower};
 
@@ -6,6 +10,10 @@ use wasmtime::component::{ComponentType, Lift, Lower};
 pub(crate) const HTTP_INTERFACE: &str = "clams:connector/http@1.0.0";
 #[doc = r" The export interface every connector plugin provides."]
 pub(crate) const CONNECTOR_INTERFACE: &str = "clams:connector/connector@1.0.0";
+#[doc = r" The HTTP import for the second connector major."]
+pub(crate) const HTTP_INTERFACE_V2: &str = "clams:connector/http@2.0.0";
+#[doc = r" The export interface for the second connector major."]
+pub(crate) const CONNECTOR_INTERFACE_V2: &str = "clams:connector/connector@2.0.0";
 
 #[doc = r" `http.request`: one HTTP request a plugin asks the host to send."]
 #[derive(ComponentType, Lift)]

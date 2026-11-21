@@ -16,6 +16,7 @@ pub(crate) use unit::{
 };
 pub use unit::{
     lightning_partition, managed_balance_link_key, managed_balance_unit, movement_units,
+    plugin_trade_unit,
 };
 
 #[doc = "Unit kind of the journal planned from one statement event; its unit key is the event identity."]

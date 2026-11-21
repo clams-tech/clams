@@ -8,8 +8,8 @@ use clams_journal::plugin::PluginId;
 use clams_plugin_host::{License, Manifest, Plugin, PluginKind, ReportPlugin};
 
 use super::files::{
-    COMPONENT_EXTENSION, MANIFEST_EXTENSION, PUBLISHER_FILE, SOURCE_FILE, installed_version,
-    plugin_directory, read_bounded, read_component, read_manifest, versioned,
+    COMPONENT_EXTENSION, PUBLISHER_FILE, SOURCE_FILE, installed_version, plugin_directory,
+    read_bounded, read_component, read_manifest, versioned,
 };
 use super::{PluginSource, PluginStoreError, PublisherKey, required_license};
 
@@ -62,10 +62,9 @@ pub(super) fn installed(
     plugin: &PluginId,
 ) -> Result<Option<(Manifest, PathBuf)>, PluginStoreError> {
     let folder = plugin_directory(directory, plugin);
-    let Some(version) = installed_version(&folder)? else {
+    let Some((version, path)) = installed_version(&folder)? else {
         return Ok(None);
     };
-    let path = versioned(&folder, version, MANIFEST_EXTENSION);
     let manifest = read_manifest(&path)?;
     if manifest.id() != plugin || manifest.version() != version {
         return Err(PluginStoreError::Mismatch { path });
@@ -193,14 +192,13 @@ fn load<'loaded>(
             installed(directory, plugin)?.ok_or_else(|| PluginStoreError::NotInstalled {
                 plugin: plugin.clone(),
             })?;
-        let wasm = read_component(&component)?;
         if manifest.kind() != PluginKind::Connector {
             return Err(PluginStoreError::NotConnector {
                 plugin: plugin.clone(),
                 kind: manifest.kind(),
             });
         }
-        let compiled = super::package::load(manifest, &wasm)?;
+        let compiled = super::package::load(manifest, &read_component(&component)?)?;
         loaded.insert(plugin.clone(), compiled);
     }
     loaded

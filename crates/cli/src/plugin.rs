@@ -54,6 +54,7 @@ fn access(manifest: &Manifest) -> String {
             "a connector plugin for {interface}, which may contact {}, needing {license}",
             origins(manifest).join(", ")
         ),
+        PluginKind::CsvTemplate => format!("a data-only CSV template for {interface}"),
         PluginKind::Report => {
             format!("a report plugin for {interface}, which can contact no host, needing {license}")
         }

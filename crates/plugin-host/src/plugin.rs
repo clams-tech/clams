@@ -3,8 +3,7 @@
 mod authorization;
 
 use clams_http::Tls;
-use clams_journal::plugin::PluginId;
-use clams_journal::transfer::managed_balance::ManagedBalanceActivity;
+use clams_journal::plugin::{PluginId, PluginOutcome};
 use clams_ledger::ConnectionId;
 use wasmtime::component::{
     ComponentExportIndex, ComponentNamedList, Instance, Lift, Linker, Lower,
@@ -19,7 +18,9 @@ use crate::manifest::{Manifest, PluginKind, World};
 use crate::output::{CatalogueAsset, Page, Validation};
 use crate::runner::{ImportRule, Runner, export_functions};
 use crate::sandbox::CallState;
-use crate::wit::{self, CONNECTOR_INTERFACE, HTTP_INTERFACE};
+use crate::wit::{
+    self, CONNECTOR_INTERFACE, CONNECTOR_INTERFACE_V2, HTTP_INTERFACE, HTTP_INTERFACE_V2,
+};
 
 type SyncPageResult = (Result<wit::PageOutput, String>,);
 type RemapResult = (Result<wit::Outcome, String>,);
@@ -28,6 +29,12 @@ type RemapResult = (Result<wit::Outcome, String>,);
 const CONNECTOR_IMPORTS: ImportRule = ImportRule {
     allowed: &[HTTP_INTERFACE],
     statement: "a connector plugin may import only clams:connector/http@1.0.0",
+};
+
+#[doc = r" The only import a `clams:connector@2.x` plugin may have."]
+const CONNECTOR_IMPORTS_V2: ImportRule = ImportRule {
+    allowed: &[HTTP_INTERFACE_V2],
+    statement: "a connector v2 plugin may import only clams:connector/http@2.0.0",
 };
 
 #[doc = r" The connector interface's functions."]
@@ -66,16 +73,21 @@ impl Plugin {
         tls: &Tls,
     ) -> Result<Self, PluginError> {
         let plugin = manifest.id().clone();
-        match manifest.world() {
-            World::ConnectorV1 => {}
-            World::ReportV1 => {
+        let (imports, http, interface) = match manifest.world() {
+            World::ConnectorV1 => (&CONNECTOR_IMPORTS, HTTP_INTERFACE, CONNECTOR_INTERFACE),
+            World::ConnectorV2 => (
+                &CONNECTOR_IMPORTS_V2,
+                HTTP_INTERFACE_V2,
+                CONNECTOR_INTERFACE_V2,
+            ),
+            World::ReportV1 | World::CsvTemplateV1 => {
                 return Err(PluginError::Kind {
                     plugin,
                     expected: PluginKind::Connector,
                     found: manifest.kind(),
                 });
             }
-        }
+        };
         let fetchers = origin_fetchers(manifest.origins(), &limits, tls).map_err(|error| {
             PluginError::Load {
                 plugin: plugin.clone(),
@@ -86,8 +98,8 @@ impl Plugin {
             &plugin,
             wasm,
             limits,
-            &CONNECTOR_IMPORTS,
-            link,
+            imports,
+            |engine| link(engine, http),
             fetchers.into(),
         )?;
         let [
@@ -99,7 +111,7 @@ impl Plugin {
             revoke,
         ] = export_functions(
             &component,
-            CONNECTOR_INTERFACE,
+            interface,
             [
                 "sync-page",
                 "remap",
@@ -145,11 +157,19 @@ impl Plugin {
         connection: ConnectionId,
         assets: &dyn Fn(&str) -> Option<CatalogueAsset>,
     ) -> Result<Page, PluginError> {
-        let (mapping_version, (output,)): (u32, SyncPageResult) = self.run(|store, instance| {
+        let (mapping_version, (output,)) = self.run(|store, instance| {
             let version = self.version(store, instance)?;
             let input = (request.lower(),);
-            let output = self.call(store, instance, &self.exports.sync_page, input)?;
-            Ok((version, output))
+            let export = &self.exports.sync_page;
+            let result = if self.manifest.world() == World::ConnectorV2 {
+                self.call::<_, (Result<wit::PageOutputV2, String>,)>(
+                    store, instance, export, input,
+                )?
+            } else {
+                let (page,): SyncPageResult = self.call(store, instance, export, input)?;
+                (page.map(Into::into),)
+            };
+            Ok((version, result))
         })?;
         let secrets = request.secrets();
         let output = output.map_err(|message| self.failed(&message, &secrets))?;
@@ -159,7 +179,7 @@ impl Plugin {
 
     #[doc = r" Re-maps one stored provider record with the plugin's current mapping."]
     #[doc = r""]
-    #[doc = r" Returns the record's activity, or `None` when the plugin archives it only or deletes it."]
+    #[doc = r" Returns the record's current accounting outcome."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r""]
@@ -170,12 +190,18 @@ impl Plugin {
         record: &[u8],
         connection: ConnectionId,
         assets: &dyn Fn(&str) -> Option<CatalogueAsset>,
-    ) -> Result<Option<ManagedBalanceActivity>, PluginError> {
-        let (mapping_version, (outcome,)): (u32, RemapResult) = self.run(|store, instance| {
+    ) -> Result<PluginOutcome, PluginError> {
+        let (mapping_version, (outcome,)) = self.run(|store, instance| {
             let version = self.version(store, instance)?;
             let params = (provider_id.to_owned(), record.to_vec());
-            let outcome = self.call(store, instance, &self.exports.remap, params)?;
-            Ok((version, outcome))
+            let export = &self.exports.remap;
+            let result = if self.manifest.world() == World::ConnectorV2 {
+                self.call::<_, (Result<wit::OutcomeV2, String>,)>(store, instance, export, params)?
+            } else {
+                let (outcome,): RemapResult = self.call(store, instance, export, params)?;
+                (outcome.map(Into::into),)
+            };
+            Ok((version, result))
         })?;
         let outcome = outcome.map_err(|message| self.failed(&message, &[]))?;
         self.validation(connection, mapping_version, assets, &[])
@@ -248,9 +274,9 @@ impl Plugin {
     }
 }
 
-fn link(engine: &Engine) -> wasmtime::Result<Linker<CallState>> {
+fn link(engine: &Engine, http: &str) -> wasmtime::Result<Linker<CallState>> {
     let mut linker = Linker::new(engine);
-    linker.instance(HTTP_INTERFACE)?.func_wrap(
+    linker.instance(http)?.func_wrap(
         "fetch",
         |mut store: StoreContextMut<'_, CallState>, (request,): (wit::Request,)| {
             let state = store.data();

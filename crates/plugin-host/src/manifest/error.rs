@@ -11,7 +11,7 @@ pub enum ManifestError {
     TooLarge,
     #[doc = r" The manifest is not TOML with only the known keys."]
     #[error(
-        "a plugin manifest must be TOML with the keys id, version and world, an optional publisher and [license] table with exactly server and scope, origins for a connector plugin, or lot_methods and optionally selection_scopes, loss_deferral, holding_period, tax_year_start and options for a report plugin, and no others"
+        "a plugin manifest must be TOML with the keys id, version and world, an optional publisher and [license] table with exactly server and scope, origins and optionally credential_file for a connector plugin, or lot_methods and optionally selection_scopes, loss_deferral, holding_period, tax_year_start and options for a report plugin, mapping for a CSV template, and no others"
     )]
     Syntax(#[source] toml::de::Error),
     #[doc = r" The plugin identifier is invalid."]
@@ -39,6 +39,9 @@ pub enum ManifestError {
     #[doc = r" A connector's origin list is missing, empty or longer than [`MAX_ORIGINS`]."]
     #[error("a connector plugin manifest must approve 1 to {MAX_ORIGINS} origins")]
     OriginCount,
+    #[doc = r" A non-connector manifest declares file-based credentials."]
+    #[error("credential_file applies only to a connector plugin")]
+    ConnectorCredentialFile,
     #[doc = r" A report manifest names origins."]
     #[error(
         "a report plugin manifest must not name origins: report plugins cannot contact any host"
@@ -47,6 +50,15 @@ pub enum ManifestError {
     #[doc = r" A connector manifest names a key that only report plugins use."]
     #[error("a connector plugin manifest must not name {0}; it applies only to report plugins")]
     ConnectorReportKey(&'static str),
+    #[doc = "A CSV template manifest contains a key reserved for executable plugins."]
+    #[error("a CSV template manifest must not name {0}; templates only provide a mapping")]
+    CsvTemplateKey(&'static str),
+    #[doc = "The CSV template has no mapping."]
+    #[error("a CSV template manifest must supply its Custom importer JSON in mapping")]
+    MissingMapping,
+    #[doc = "An executable plugin manifest has a data-only mapping."]
+    #[error("the mapping key applies only to a CSV template manifest")]
+    MappingKind,
     #[doc = r" An origin is not a bare `https://host[:port]`."]
     #[error("plugin origin {0} must be a bare https://host[:port] with no path, query or user")]
     Origin(String),

@@ -11,7 +11,7 @@ use clams_journal::{
         MAX_TRANSFER_ID_BYTES, ManagedTransferEndpoint, ManagedTransferError, TransferDirection,
     },
 };
-use clams_ledger::{AssetId, ConnectionId, DateTime, JournalId, Utc};
+use clams_ledger::{AssetId, ConnectionId, DateTime, JournalId, MAX_PRECISION, Utc};
 use clams_source::custom::{
     CustomEvent, CustomReviewReason, CustomRow, CustomRowOutcome, MAX_CUSTOM_SOURCE_ID_BYTES,
     MAX_CUSTOM_STREAM_ID_BYTES,
@@ -31,17 +31,19 @@ pub struct CustomStatementContext {
     #[doc = r" Explicit Bitcoin network accepted by the managed endpoint."]
     #[serde(with = "serde_text")]
     pub network: Network,
-    #[doc = r" Optional USD binding required only by mapped trades."]
+    #[doc = r" Optional fiat quote asset binding required only by mapped trades."]
     pub trade: Option<CustomTradeContext>,
 }
 
-#[doc = r" Explicit USD asset binding for managed BTC/USD trades."]
+#[doc = r" Explicit quote asset binding for managed BTC/fiat trades."]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomTradeContext {
-    #[doc = r" Caller-established USD asset identity using dollar units and cent precision."]
+    #[doc = r" Caller-established fiat asset identity."]
     #[serde(with = "serde_text")]
-    pub usd_asset: AssetId,
+    pub quote_asset: AssetId,
+    #[doc = r" Accounting precision of the quote asset in the book."]
+    pub quote_precision: u8,
 }
 
 #[doc = r" One row's accounting eligibility."]
@@ -64,7 +66,7 @@ pub enum CustomCompositionReview {
     InvalidSourceId,
     #[doc = r" A trade row has no explicit USD binding."]
     MissingUsdBinding,
-    #[doc = r" Directly constructed trade legs do not represent exactly BTC and USD."]
+    #[doc = r" Directly constructed trade legs do not represent the bound asset pair."]
     InvalidAssetBinding,
     #[doc = r" Principal, fee, or checked account movement is contradictory."]
     ContradictoryAmounts,
@@ -77,7 +79,7 @@ pub enum CustomCompositionReview {
 #[doc = r" Invalid application binding or planner construction."]
 #[derive(Debug, thiserror::Error)]
 pub enum CustomCompositionError {
-    #[doc = r" BTC and USD roles use the same asset identity."]
+    #[doc = r" An invalid quote precision or a shared identity for BTC and quote roles."]
     #[error("Custom statement context is invalid")]
     InvalidContext,
     #[doc = r" Persistence must supply a positive retained source revision."]
@@ -98,14 +100,12 @@ impl CustomStatementContext {
     #[doc = r" for transfer-only files and becomes a row review only when a trade occurs."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r" Returns [`CustomCompositionError::InvalidContext`] if BTC and USD roles"]
-    #[doc = r" share one asset identity."]
+    #[doc = r" Returns [`CustomCompositionError::InvalidContext`] for an out-of-range quote precision"]
+    #[doc = r" or when the BTC and quote roles share one asset identity."]
     pub fn validate(&self) -> Result<(), CustomCompositionError> {
-        if self
-            .trade
-            .as_ref()
-            .is_some_and(|trade| trade.usd_asset == self.bitcoin_asset)
-        {
+        if self.trade.as_ref().is_some_and(|trade| {
+            trade.quote_asset == self.bitcoin_asset || trade.quote_precision > MAX_PRECISION
+        }) {
             return Err(CustomCompositionError::InvalidContext);
         }
         Ok(())

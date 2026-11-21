@@ -1,4 +1,4 @@
-#![doc = r" Bounded file reads, atomic file writes and the installed layout: one directory per plugin holding `<version>.wasm` and `<version>.toml`."]
+#![doc = r" Bounded file reads, atomic file writes and the installed layout: one directory per plugin holding a complete version and its provenance."]
 
 use std::fs::{self, File};
 use std::io::Read as _;
@@ -11,6 +11,7 @@ use super::PluginStoreError;
 
 pub(super) const COMPONENT_EXTENSION: &str = "wasm";
 pub(super) const MANIFEST_EXTENSION: &str = "toml";
+pub(super) const TEMPLATE_EXTENSION: &str = "csv-template";
 #[doc = r" File in a plugin's directory holding the URL it was downloaded from."]
 pub(super) const SOURCE_FILE: &str = "source";
 #[doc = r" File in a plugin's directory holding the publisher key it is pinned to."]
@@ -69,11 +70,10 @@ pub(super) fn plugin_directory(directory: &Path, plugin: &PluginId) -> PathBuf {
     directory.join(plugin.as_str())
 }
 
-#[doc = r" The highest version in `plugin_directory` with both its component and its manifest, which an"]
-#[doc = r" install writes last; `None` when the directory is absent or holds no complete version."]
+#[doc = "The highest complete version and its manifest path, or None if no version is installed."]
 pub(super) fn installed_version(
     plugin_directory: &Path,
-) -> Result<Option<PluginVersion>, PluginStoreError> {
+) -> Result<Option<(PluginVersion, PathBuf)>, PluginStoreError> {
     let entries = match std::fs::read_dir(plugin_directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -84,7 +84,9 @@ pub(super) fn installed_version(
         let path = entry
             .map_err(PluginStoreError::io("list", plugin_directory))?
             .path();
-        if path.extension().and_then(|extension| extension.to_str()) != Some(MANIFEST_EXTENSION) {
+        let extension = path.extension().and_then(|extension| extension.to_str());
+        let template = extension == Some(TEMPLATE_EXTENSION);
+        if !template && extension != Some(MANIFEST_EXTENSION) {
             continue;
         }
         let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
@@ -93,10 +95,10 @@ pub(super) fn installed_version(
         let Ok(version) = stem.parse::<PluginVersion>() else {
             continue;
         };
-        if versioned(plugin_directory, version, COMPONENT_EXTENSION).is_file()
-            && best.is_none_or(|best| version > best)
+        if (template || versioned(plugin_directory, version, COMPONENT_EXTENSION).is_file())
+            && best.as_ref().is_none_or(|(best, _)| version > *best)
         {
-            best = Some(version);
+            best = Some((version, path));
         }
     }
     Ok(best)

@@ -1,14 +1,15 @@
 #![doc = r" Re-mapping a plugin connection's stored provider records under a new plugin mapping version, in one commit."]
 
-use clams_journal::transfer::managed_balance::ManagedBalanceActivity;
+use clams_journal::plugin::PluginOutcome;
 use clams_ledger::ConnectionId;
 use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 
 use super::{
     chain_write::record_removals,
     checkpoint_transaction::CheckpointTransaction,
-    managed_activity_rows::{delete_activity, replace_activity},
+    plugin_checkpoint::store_outcome,
     plugin_read::{MAX_PLUGIN_PAGE_ROWS, StoredPluginRecord, record},
+    plugin_trade_rows,
 };
 use crate::SqliteStorage;
 use crate::api::StorageError;
@@ -74,28 +75,10 @@ fn store_version(
         .map_err(|error| map_sql_error("storing a plugin record's mapping version", error))
 }
 
-fn store_activity(
-    transaction: &Transaction<'_>,
-    (connection_id, provider_id): (ConnectionId, &str),
-    activity: Option<&ManagedBalanceActivity>,
-) -> Result<(usize, usize), StorageError> {
-    match activity {
-        Some(activity) => {
-            if activity.connection() != connection_id || activity.source_event_id() != provider_id {
-                return Err(StorageError::InvalidInput(format!(
-                    "the re-mapped activity of plugin record {provider_id} must belong to its connection and carry its provider id"
-                )));
-            }
-            Ok((replace_activity(transaction, activity)?, 0))
-        }
-        None => Ok((0, delete_activity(transaction, connection_id, provider_id)?)),
-    }
-}
-
 impl SqliteStorage {
     #[doc = "Re-maps every stored record of the plugin connection whose mapping version is not"]
     #[doc = "`mapping_version` through `remap`, and stores each result with that version in one commit:"]
-    #[doc = "the record's activity is replaced, or removed when `remap` returns `None`. Records are read"]
+    #[doc = "the record's accounting facts are replaced or removed. Records are read"]
     #[doc = "a bounded page at a time; the provider is never asked again. Returns how many records were"]
     #[doc = "re-mapped; with none outdated nothing is written."]
     #[doc = ""]
@@ -106,7 +89,7 @@ impl SqliteStorage {
         &mut self,
         connection_id: ConnectionId,
         mapping_version: u32,
-        mut remap: impl FnMut(&StoredPluginRecord) -> Result<Option<ManagedBalanceActivity>, E>,
+        mut remap: impl FnMut(&StoredPluginRecord) -> Result<PluginOutcome, E>,
     ) -> Result<usize, E> {
         if !has_outdated(&self.connection, connection_id, mapping_version)? {
             return Ok(0);
@@ -126,11 +109,14 @@ impl SqliteStorage {
                 break;
             };
             after = last.provider_id.as_bytes().to_vec();
-            for stored in &page {
-                let activity = remap(stored)?;
+            let outcomes = page.iter().map(&mut remap).collect::<Result<Vec<_>, _>>()?;
+            plugin_trade_rows::validate_assets(transaction, &outcomes)?;
+            for (stored, outcome) in page.iter().zip(outcomes) {
                 let id = stored.provider_id.as_str();
-                let (changed, deleted) =
-                    store_activity(transaction, (connection_id, id), activity.as_ref())?;
+                outcome
+                    .validate_identity(connection_id, id)
+                    .map_err(|error| StorageError::InvalidInput(error.to_string()))?;
+                let (changed, deleted) = store_outcome(transaction, connection_id, id, &outcome)?;
                 rows = rows
                     .saturating_add(store_version(
                         transaction,

@@ -3,8 +3,11 @@
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use clams_engine::connections::{PendingAuthorization, PluginAuthorizationError, Revocation};
+use clams_engine::connections::{
+    MAX_PLUGIN_SECRET_BYTES, PendingAuthorization, PluginAuthorizationError, Revocation,
+};
 use clams_engine::plugins::InstalledPlugins;
+use clams_ledger::ConnectionId;
 use serde_json::json;
 
 use crate::args::connection::authorize::{AuthorizeArgs, DeauthorizeArgs};
@@ -65,6 +68,7 @@ fn unanswered(connection: &str, error: PluginAuthorizationError) -> CliResult<Ou
         }
         PluginAuthorizationError::TimedOut => ("authorization_timed_out", None),
         PluginAuthorizationError::Connection(..)
+        | PluginAuthorizationError::CredentialMethod { .. }
         | PluginAuthorizationError::Plugin(..)
         | PluginAuthorizationError::Failed(..) => return Err(error.into()),
     };
@@ -88,6 +92,15 @@ pub(super) fn authorize(args: &AuthorizeArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
     let id = super::selector::resolve_connection(&engine, &args.connection)?;
     let mut plugins = InstalledPlugins::new(crate::args::plugins_dir());
+    if let Some(path) = &args.credential_file {
+        let credential = super::config_file::read_bytes(
+            path,
+            "plugin credential file",
+            MAX_PLUGIN_SECRET_BYTES,
+        )?;
+        engine.authorize_plugin_from_file(id, &mut plugins, &credential)?;
+        return authorized(id, &args.connection);
+    }
     let pending = engine
         .begin_plugin_authorization(id, &mut plugins)
         .map_err(context(format!(
@@ -100,11 +113,12 @@ pub(super) fn authorize(args: &AuthorizeArgs) -> CliResult<Output> {
     if let Err(error) = engine.finish_plugin_authorization(&pending, &mut plugins, deadline) {
         return unanswered(&id.to_string(), error);
     }
+    authorized(id, pending.label())
+}
+
+fn authorized(id: ConnectionId, label: &str) -> CliResult<Output> {
     record_output(
-        format!(
-            "{} is authorized; run `clams-cli connection sync --connection {id}`.",
-            pending.label()
-        ),
+        format!("{label} is authorized; run `clams-cli connection sync --connection {id}`."),
         json!({
             "schema": "clams.connection-authorize.v1",
             "connection_id": id.to_string(),
@@ -142,6 +156,12 @@ pub(super) fn deauthorize(args: &DeauthorizeArgs) -> CliResult<Output> {
                 WriteStatus::Applied,
                 format!(
                     "Connection {id}: credential revoked and cleared; records are kept. Run connection authorize to sync it again."
+                ),
+            ),
+            Ok(Revocation::ProviderManaged) => (
+                WriteStatus::Applied,
+                format!(
+                    "Connection {id}: credential cleared locally; records are kept. Revoke the key at the provider."
                 ),
             ),
             Ok(Revocation::NotAuthorized) => (

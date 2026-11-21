@@ -59,7 +59,7 @@ const fn custom(reason: &CustomCompositionReview) -> &'static str {
         }
         CustomCompositionReview::MissingUsdBinding => "Custom trade requires a USD asset binding",
         CustomCompositionReview::InvalidAssetBinding => {
-            "Custom trade must use the configured BTC and USD assets"
+            "Custom trade must use the configured BTC and quote assets"
         }
         CustomCompositionReview::ContradictoryAmounts => {
             "Custom statement amounts contradict the account movement"

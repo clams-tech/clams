@@ -36,11 +36,18 @@ pub(super) fn select_reporting_currency(
 }
 
 pub(super) fn put(tx: &Transaction<'_>, definition: &AssetDefinition) -> Result<(), StorageError> {
-    let revision = next_revision(
-        asset(tx, definition.id)?
-            .map(|record| record.revision)
-            .unwrap_or_default(),
-    )?;
+    let current = asset(tx, definition.id)?;
+    if current.as_ref().is_some_and(|record| {
+        record.definition.unit != definition.unit
+            || record.definition.precision != definition.precision
+    }) && let Some(connection) = super::super::asset_usage::plugin_trade_user(tx, definition.id)?
+    {
+        return Err(StorageError::AssetInUse {
+            code: definition.code.clone(),
+            user: crate::api::catalogue::AssetUser::PluginTrade(connection),
+        });
+    }
+    let revision = next_revision(current.map(|record| record.revision).unwrap_or_default())?;
     write_asset(
         tx,
         &AssetRecord {

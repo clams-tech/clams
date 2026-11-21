@@ -1,7 +1,10 @@
 #![doc = "Chart accounts a connection books unknown receipts and sends to: validation and user rules."]
 
 use clams_chart::{AccountKind, ChartOfAccounts};
-use clams_journal::rules::{AccountMapping, AccountRule, RuleConfig, RulesError};
+use clams_core::{
+    StandardRulesError, build_standard_managed_trade_rules, validate_account_references,
+};
+use clams_journal::rules::{AccountMapping, AccountRule, AccountRules, RuleConfig, RulesError};
 use clams_journal::{
     ActivityKind, BitcoinActivityKind, ChannelActivityKind, LightningActivityKind,
     LiquidActivityKind, ManagedActivityKind,
@@ -172,4 +175,18 @@ pub(crate) fn chart_and_rules(
         ),
     )?;
     Ok((chart, rules))
+}
+
+#[doc = r" Compiles the same managed trade rules for statement imports and API fills."]
+#[doc = r" # Errors"]
+#[doc = r" Rejects invalid defaults, overrides or references outside the chart."]
+pub(crate) fn managed_trade_rules(
+    chart: &ChartOfAccounts,
+    wallets: &[ConnectionId],
+    user: RuleConfig,
+) -> Result<AccountRules, StandardRulesError> {
+    let defaults = build_standard_managed_trade_rules(chart, wallets)?;
+    let rules = AccountRules::try_new(defaults, user, wallets)?;
+    validate_account_references(chart, &rules)?;
+    Ok(rules)
 }

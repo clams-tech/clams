@@ -42,6 +42,18 @@ impl CustomStatementPolicy {
     pub(crate) fn validate(&self) -> Result<(), CustomImportError> {
         self.context.validate()?;
         self.mapping.validate()?;
+        if let Some(quote) = &self.mapping.quote_asset
+            && self
+                .context
+                .trade
+                .as_ref()
+                .is_none_or(|binding| binding.quote_precision != quote.precision)
+        {
+            return Err(CustomImportError::InvalidQuoteAsset {
+                code: quote.code.clone(),
+                precision: quote.precision,
+            });
+        }
         super::prepare::policy_binding(self).map(drop)
     }
 }
@@ -80,6 +92,16 @@ pub enum CustomImportError {
     #[doc = r" The retained policy could not be encoded canonically within its archive bound."]
     #[error("Custom policy exceeds archive bound or is not canonical UTF-8")]
     PolicyEncoding(#[from] crate::statement::BoundedEncodeError),
+    #[doc = r" The mapping's fiat quote asset does not match a book asset with its declared precision."]
+    #[error(
+        "Custom mapping requires a registered fiat asset {code} in {code} units with precision {precision}"
+    )]
+    InvalidQuoteAsset {
+        #[doc = r" The quote currency declared by the mapping."]
+        code: String,
+        #[doc = r" The required precision in the quote currency's accounting unit."]
+        precision: u8,
+    },
     #[doc = r" A bounded input or correction authority is invalid."]
     #[error("{0}")]
     Invalid(&'static str),

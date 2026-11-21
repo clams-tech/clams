@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use clams_engine::plugins::installed_plugin;
+use clams_engine::plugins::{PluginKind, installed_plugin};
 use clams_journal::plugin::PluginId;
 use serde_json::{Value, json};
 
@@ -20,6 +20,15 @@ pub(super) fn run(directory: &Path, id: &PluginId) -> CliResult<Output> {
         manifest.version(),
         super::access(manifest)
     );
+    if manifest.credential_file() {
+        message.push_str("\nAuthorize with a read-only API credential using connection authorize --credential-file FILE.");
+    }
+    if manifest.csv_mapping().is_some() {
+        write!(
+            &mut message,
+            "\nUse clams-cli connection import custom --template {id} to import a matching CSV."
+        )?;
+    }
     let settings = if let Some(report) = manifest.report() {
         let methods = report.cost_methods().join(", ");
         let scopes = report
@@ -55,6 +64,13 @@ pub(super) fn run(directory: &Path, id: &PluginId) -> CliResult<Output> {
     if let Some(object) = value.as_object_mut() {
         object.insert("schema".to_owned(), json!("clams.plugin-get.v1"));
         object.insert("report".to_owned(), settings);
+        let authorization =
+            (manifest.kind() == PluginKind::Connector).then_some(if manifest.credential_file() {
+                "credential_file"
+            } else {
+                "browser"
+            });
+        object.insert("authorization".to_owned(), json!(authorization));
     }
     record_output(message, value)
 }

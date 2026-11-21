@@ -29,6 +29,14 @@ pub enum PluginCheckpointError {
         #[doc = r" The record's provider id."]
         provider_id: String,
     },
+    #[doc = r" A trade uses a foreign identity, is an aggregate or has more than one charge."]
+    #[error(
+        "the trade of plugin record {provider_id} must be one fill with at most one charge and carry its connection and provider id"
+    )]
+    InvalidTrade {
+        #[doc = r" The record's provider id."]
+        provider_id: String,
+    },
     #[doc = r" Two records share a provider id."]
     #[error("plugin record {provider_id} appears twice in one checkpoint")]
     DuplicateRecord {

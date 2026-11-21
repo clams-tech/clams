@@ -72,7 +72,7 @@ pub use journal::{
     IssueCounts, UNIT_KIND_BITCOIN_TX, UNIT_KIND_LIGHTNING_HASH, UNIT_KIND_LIGHTNING_RECORD,
     UNIT_KIND_LIQUID_TRANSACTION, UNIT_KIND_MANAGED_BALANCE, UNIT_KIND_STATEMENT_EVENT,
     is_unit_issue_key, lightning_partition, managed_balance_link_key, managed_balance_unit,
-    movement_units,
+    movement_units, plugin_trade_unit,
 };
 pub use journal_read::{ActivitySpan, JournalChannelFacts, LightningChannel, SqliteJournalRead};
 #[doc = r" Current root-database schema version used by the `SQLite` adapter."]

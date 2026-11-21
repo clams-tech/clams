@@ -1,4 +1,4 @@
-#![doc = r" Connector and report plugins installed on this machine under `<directory>/<id>/<version>.wasm` beside its `<version>.toml` manifest, with fetched licenses under `<directory>/<id>/licenses/`: install, list, remove, license, and load each at most once per run."]
+#![doc = r" Installed connectors, report plugins and data-only CSV templates: package validation, publisher pinning, updates, licenses and loading."]
 
 mod error;
 mod files;

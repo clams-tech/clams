@@ -42,6 +42,7 @@ struct RawManifest {
     world: String,
     publisher: Option<String>,
     origins: Option<Vec<String>>,
+    credential_file: Option<bool>,
     lot_methods: Option<Vec<String>>,
     selection_scopes: Option<Vec<String>>,
     loss_deferral: Option<bool>,
@@ -49,6 +50,7 @@ struct RawManifest {
     tax_year_start: Option<String>,
     options: Option<Vec<options::RawOption>>,
     license: Option<license::RawLicense>,
+    mapping: Option<String>,
 }
 
 #[doc = r" What a plugin of its kind may do, as its manifest grants."]
@@ -56,6 +58,7 @@ struct RawManifest {
 enum Grant {
     Connector(Vec<Origin>),
     Report(ReportRequirements),
+    CsvTemplate(String),
 }
 
 #[doc = r" A validated plugin manifest."]
@@ -67,6 +70,7 @@ pub struct Manifest {
     interface_version: PluginVersion,
     publisher: Option<String>,
     license: Option<LicenseRequirement>,
+    credential_file: bool,
     grant: Grant,
 }
 
@@ -86,20 +90,40 @@ fn origins(texts: Option<Vec<String>>) -> Result<Vec<Origin>, ManifestError> {
     Ok(origins)
 }
 
+impl RawManifest {
+    fn report_key(&self) -> Option<&'static str> {
+        [
+            ("lot_methods", self.lot_methods.is_some()),
+            ("selection_scopes", self.selection_scopes.is_some()),
+            ("loss_deferral", self.loss_deferral.is_some()),
+            ("holding_period", self.holding_period.is_some()),
+            ("tax_year_start", self.tax_year_start.is_some()),
+            ("options", self.options.is_some()),
+        ]
+        .into_iter()
+        .find_map(|(key, present)| present.then_some(key))
+    }
+
+    fn csv_template(self) -> Result<Grant, ManifestError> {
+        if let Some(key) = self.report_key() {
+            return Err(ManifestError::CsvTemplateKey(key));
+        }
+        if self.origins.is_some() {
+            return Err(ManifestError::CsvTemplateKey("origins"));
+        }
+        self.mapping
+            .map(Grant::CsvTemplate)
+            .ok_or(ManifestError::MissingMapping)
+    }
+}
+
 fn grant(world: World, fields: RawManifest) -> Result<Grant, ManifestError> {
+    if fields.mapping.is_some() && world.kind() != PluginKind::CsvTemplate {
+        return Err(ManifestError::MappingKind);
+    }
     match world.kind() {
         PluginKind::Connector => {
-            let report_key = [
-                ("lot_methods", fields.lot_methods.is_some()),
-                ("selection_scopes", fields.selection_scopes.is_some()),
-                ("loss_deferral", fields.loss_deferral.is_some()),
-                ("holding_period", fields.holding_period.is_some()),
-                ("tax_year_start", fields.tax_year_start.is_some()),
-                ("options", fields.options.is_some()),
-            ]
-            .into_iter()
-            .find_map(|(key, present)| present.then_some(key));
-            if let Some(key) = report_key {
+            if let Some(key) = fields.report_key() {
                 return Err(ManifestError::ConnectorReportKey(key));
             }
             origins(fields.origins).map(Grant::Connector)
@@ -121,6 +145,7 @@ fn grant(world: World, fields: RawManifest) -> Result<Grant, ManifestError> {
             )
             .map(Grant::Report)
         }
+        PluginKind::CsvTemplate => fields.csv_template(),
     }
 }
 
@@ -130,9 +155,10 @@ impl Manifest {
     #[doc = r" [`CONNECTOR_WORLD`] or [`REPORT_WORLD`]) and optionally `publisher`, the publisher's"]
     #[doc = r" minisign public key, and a `[license]` table with `server`, the license server's bare"]
     #[doc = r" origin, and `scope`, `tax-year` (report plugins only) or `period`. A connector adds"]
-    #[doc = r" `origins`, 1 to [`MAX_ORIGINS`] bare `https://host[:port]` origins. A report plugin names"]
+    #[doc = r" `origins`, 1 to [`MAX_ORIGINS`] bare `https://host[:port]` origins, and may set `credential_file = true` for direct credentials. A report plugin names"]
     #[doc = r" no origins and adds `lot_methods`, optionally `selection_scopes`, `loss_deferral`, a"]
-    #[doc = r" `[holding_period]` table, `tax_year_start` and `[[options]]`."]
+    #[doc = r" `[holding_period]` table, `tax_year_start` and `[[options]]`. A CSV template includes"]
+    #[doc = r" a Custom CSV mapping in `mapping` and may name a publisher."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r""]
@@ -152,9 +178,15 @@ impl Manifest {
         }) {
             return Err(ManifestError::Publisher);
         }
+        if fields.credential_file.is_some() && world.kind() != PluginKind::Connector {
+            return Err(ManifestError::ConnectorCredentialFile);
+        }
         let id = fields.id.parse().map_err(ManifestError::Id)?;
         let version = fields.version.parse()?;
         let publisher = fields.publisher.take();
+        if world.kind() == PluginKind::CsvTemplate && fields.license.is_some() {
+            return Err(ManifestError::CsvTemplateKey("license"));
+        }
         let license = fields
             .license
             .take()
@@ -167,6 +199,7 @@ impl Manifest {
             interface_version,
             publisher,
             license,
+            credential_file: fields.credential_file.unwrap_or_default(),
             grant: grant(world, fields)?,
         })
     }
@@ -214,21 +247,36 @@ impl Manifest {
         self.license.as_ref()
     }
 
-    #[doc = r" The origins the plugin may fetch from, in manifest order; none for a report plugin."]
+    #[doc = r" Whether the connector takes an API credential file in place of browser authorization."]
+    #[must_use]
+    pub const fn credential_file(&self) -> bool {
+        self.credential_file
+    }
+
+    #[doc = r" The origins the plugin may fetch from, in manifest order; empty for report plugins and CSV templates."]
     #[must_use]
     pub fn origins(&self) -> &[Origin] {
         match &self.grant {
             Grant::Connector(origins) => origins,
-            Grant::Report(_) => &[],
+            Grant::Report(_) | Grant::CsvTemplate(_) => &[],
         }
     }
 
-    #[doc = r" A report plugin's requirements; `None` for a connector."]
+    #[doc = "The Custom CSV mapping JSON carried by a data-only template."]
+    #[must_use]
+    pub fn csv_mapping(&self) -> Option<&str> {
+        match &self.grant {
+            Grant::CsvTemplate(mapping) => Some(mapping),
+            Grant::Connector(_) | Grant::Report(_) => None,
+        }
+    }
+
+    #[doc = r" A report plugin's requirements, when present."]
     #[must_use]
     pub const fn report(&self) -> Option<&ReportRequirements> {
         match &self.grant {
             Grant::Report(requirements) => Some(requirements),
-            Grant::Connector(_) => None,
+            Grant::Connector(_) | Grant::CsvTemplate(_) => None,
         }
     }
 }

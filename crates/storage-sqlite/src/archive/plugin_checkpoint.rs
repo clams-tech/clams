@@ -1,6 +1,6 @@
 #![doc = r" The plugin connection checkpoint: one page of provider records, their activities, the connection's managed accounts and the plugin's cursor, written in one commit."]
 
-use clams_journal::plugin::{PluginCheckpoint, PluginCheckpointError, PluginRecord};
+use clams_journal::plugin::{PluginCheckpoint, PluginCheckpointError, PluginOutcome, PluginRecord};
 use clams_ledger::{ConnectionId, Instrument, Revision};
 use rusqlite::{Transaction, params};
 
@@ -12,6 +12,7 @@ use super::{
     full_pass::{FullPass, clear_cursors, remove_unreturned, restamp_through},
     limits::widen,
     managed_activity_rows::{delete_activity, replace_activity},
+    plugin_trade_rows,
 };
 use crate::SqliteStorage;
 use crate::api::StorageError;
@@ -40,6 +41,7 @@ fn checkpoint_error(error: PluginCheckpointError) -> StorageError {
         },
         invalid @ (PluginCheckpointError::ProviderId
         | PluginCheckpointError::ForeignActivity { .. }
+        | PluginCheckpointError::InvalidTrade { .. }
         | PluginCheckpointError::DuplicateRecord { .. }
         | PluginCheckpointError::AccountLabel { .. }
         | PluginCheckpointError::Account(_)
@@ -121,6 +123,31 @@ fn write_record(
         .map_err(|error| map_sql_error("storing plugin record", error))
 }
 
+#[doc = r" Replaces all accounting facts of one provider record with its latest outcome."]
+pub(super) fn store_outcome(
+    transaction: &Transaction<'_>,
+    connection: ConnectionId,
+    provider_id: &str,
+    outcome: &PluginOutcome,
+) -> Result<(usize, usize), StorageError> {
+    match outcome {
+        PluginOutcome::Activity(activity) => Ok((
+            replace_activity(transaction, activity)?,
+            plugin_trade_rows::clear(transaction, connection, provider_id)?,
+        )),
+        PluginOutcome::Trade(trade) => Ok((
+            plugin_trade_rows::replace(transaction, connection, provider_id, trade)?,
+            delete_activity(transaction, connection, provider_id)?,
+        )),
+        PluginOutcome::ArchiveOnly => Ok((
+            0,
+            delete_activity(transaction, connection, provider_id)?.saturating_add(
+                plugin_trade_rows::clear(transaction, connection, provider_id)?,
+            ),
+        )),
+    }
+}
+
 impl SqliteStorage {
     #[doc = "Commits one page of plugin sync atomically: the managed accounts as instruments with their"]
     #[doc = "latest labels, each record overwritten with the provider's latest answer, each record's activity"]
@@ -150,6 +177,10 @@ impl SqliteStorage {
         )?;
         let transaction = writer.transaction();
         require_plugin(transaction, checkpoint.connection_id)?;
+        plugin_trade_rows::validate_assets(
+            transaction,
+            checkpoint.records.iter().map(|record| &record.outcome),
+        )?;
         let connection = connection_blob(checkpoint.connection_id);
         let restamp = restamp_through(full_pass)?;
         let mut rows = 0_usize;
@@ -163,18 +194,14 @@ impl SqliteStorage {
         let mut removed = 0_usize;
         for record in &checkpoint.records {
             rows = rows.saturating_add(write_record(transaction, (connection, restamp), record)?);
-            match &record.activity {
-                Some(activity) => {
-                    rows = rows.saturating_add(replace_activity(transaction, activity)?);
-                }
-                None => {
-                    removed = removed.saturating_add(delete_activity(
-                        transaction,
-                        checkpoint.connection_id,
-                        &record.provider_id,
-                    )?);
-                }
-            }
+            let (changed, deleted) = store_outcome(
+                transaction,
+                checkpoint.connection_id,
+                &record.provider_id,
+                &record.outcome,
+            )?;
+            rows = rows.saturating_add(changed);
+            removed = removed.saturating_add(deleted);
         }
         record_removals(transaction, connection, removed)?;
         rows = rows

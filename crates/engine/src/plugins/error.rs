@@ -82,7 +82,7 @@ pub enum PluginStoreError {
     },
     #[doc = r" A plugin or registry URL is not usable."]
     #[error(
-        "plugin URL {url} must be https:// (or http:// to a loopback address) ending in NAME.wasm, with no query, fragment or user"
+        "plugin URL {url} must be https:// (or http:// to a loopback address) ending in NAME.wasm or NAME.toml, with no query, fragment or user"
     )]
     Source {
         #[doc = r" The rejected URL."]
@@ -170,6 +170,25 @@ pub enum PluginStoreError {
     #[doc = r" The component could not be loaded into the sandbox."]
     #[error(transparent)]
     Plugin(#[from] PluginError),
+    #[doc = "The package files do not match the manifest's kind."]
+    #[error(
+        "plugin {plugin} has the wrong payload for a {kind} package; reinstall from its publisher"
+    )]
+    PayloadMismatch {
+        #[doc = "The plugin's ID."]
+        plugin: PluginId,
+        #[doc = "The kind declared in the manifest."]
+        kind: PluginKind,
+    },
+    #[doc = "The CSV template's Custom mapping did not pass the importer validation."]
+    #[error("plugin {plugin} has an invalid Custom CSV mapping: {source}")]
+    CsvMapping {
+        #[doc = "The CSV template."]
+        plugin: PluginId,
+        #[doc = "The mapping error from the Custom importer."]
+        #[source]
+        source: clams_source::custom::CustomMappingError,
+    },
     #[doc = r" The sandbox's production bounds are inconsistent."]
     #[error(transparent)]
     Limits(#[from] LimitsError),

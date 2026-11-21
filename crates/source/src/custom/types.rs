@@ -48,8 +48,21 @@ pub struct CustomCsvMapping {
     pub source_id: CustomColumnSelector,
     #[doc = r" Common source settlement-time mapping."]
     pub timestamp: CustomTimestampMapping,
+    #[doc = r" Currency and accounting precision for `quote` and `quote_minor` amounts."]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quote_asset: Option<CustomQuoteAsset>,
     #[doc = r" Bounded event mappings tested in source order."]
     pub patterns: Vec<CustomPattern>,
+}
+
+#[doc = r" One explicitly named fiat quote currency for a Custom CSV mapping."]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomQuoteAsset {
+    #[doc = r" Three-letter uppercase currency code matching the book's catalogue."]
+    pub code: String,
+    #[doc = r" Decimal places in the book's accounting unit for that currency."]
+    pub precision: u8,
 }
 
 #[doc = r" One named column and its explicit whitespace policy."]
@@ -134,7 +147,7 @@ pub enum CustomEventMapping {
         #[doc = r" Complete explicit BTC fee."]
         fee: CustomAmountMapping,
     },
-    #[doc = r" One completed managed BTC/USD statement transaction."]
+    #[doc = r" One completed managed BTC/fiat statement transaction."]
     ManagedTrade {
         #[doc = r" Positive gross sold leg."]
         gross_sold: CustomAmountMapping,
@@ -191,6 +204,10 @@ pub enum CustomAmountUnit {
     Usd,
     #[doc = r" Integer US cents."]
     UsdCent,
+    #[doc = r" Decimal text in the mapping's declared fiat quote currency."]
+    Quote,
+    #[doc = r" Integer minor units in the mapping's declared fiat quote currency."]
+    QuoteMinor,
 }
 
 #[doc = r" Custom statement facts; callers retain original bytes separately."]
@@ -307,7 +324,7 @@ pub enum CustomEvent {
     ManagedDeposit(CustomTransfer),
     #[doc = r" Fee-exclusive managed BTC send."]
     ManagedWithdrawal(CustomTransfer),
-    #[doc = r" Gross managed BTC/USD trade."]
+    #[doc = r" Gross managed BTC/fiat trade."]
     ManagedTrade(CustomTrade),
 }
 
@@ -323,7 +340,7 @@ pub struct CustomTransfer {
     pub fee_msat: u64,
 }
 
-#[doc = r" Exact completed BTC/USD exchange facts."]
+#[doc = r" Exact completed BTC/fiat exchange facts."]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomTrade {
@@ -344,6 +361,8 @@ pub enum CustomMoney {
     BtcMsat(u64),
     #[doc = r" US cents."]
     UsdCents(u64),
+    #[doc = r" Minor units of the mapping's declared fiat quote currency."]
+    QuoteMinor(u64),
 }
 
 #[doc = r" Typed reason that one row cannot be supported."]

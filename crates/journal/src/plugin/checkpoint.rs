@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use clams_ledger::{ConnectionId, Instrument, InstrumentKind};
 
 use super::error::PluginCheckpointError;
+use crate::trade::{ManagedTrade, TradeGranularity};
 use crate::transfer::managed_balance::{
     MAX_SOURCE_ID_BYTES, ManagedAccountKind, ManagedBalanceActivity,
 };
@@ -24,18 +25,63 @@ pub const MAX_ACCOUNT_LABEL_BYTES: usize = 256;
 #[doc = r" Maximum bytes of a plugin's cursor; storage's source cursor bound must admit it."]
 pub const MAX_PLUGIN_CURSOR_BYTES: usize = 65_536;
 
-#[doc = r" One provider record as the plugin last returned it, with the activity the plugin mapped it to."]
+#[doc = r" The typed accounting facts a connector mapped from one provider record."]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PluginOutcome {
+    #[doc = r" The record has no current accounting facts."]
+    ArchiveOnly,
+    #[doc = r" The record is an activity on a provider account."]
+    Activity(ManagedBalanceActivity),
+    #[doc = r" The record is one settled exchange fill with an optional fee or rebate."]
+    Trade(ManagedTrade),
+}
+
+impl PluginOutcome {
+    #[doc = r" Requires the accounting facts to have the identity of their provider record."]
+    #[doc = r" # Errors"]
+    #[doc = r" Rejects foreign facts, aggregate trades, or fills with more than one charge."]
+    pub fn validate_identity(
+        &self,
+        connection: ConnectionId,
+        provider_id: &str,
+    ) -> Result<(), PluginCheckpointError> {
+        match self {
+            Self::ArchiveOnly => Ok(()),
+            Self::Activity(activity)
+                if activity.connection() == connection
+                    && activity.source_event_id() == provider_id =>
+            {
+                Ok(())
+            }
+            Self::Trade(trade)
+                if trade.facts().wallet_id == connection.to_string()
+                    && trade.facts().source_id == provider_id
+                    && trade.facts().granularity == TradeGranularity::IndividualFill
+                    && trade.facts().charges.len() <= 1 =>
+            {
+                Ok(())
+            }
+            Self::Activity(_) => Err(PluginCheckpointError::ForeignActivity {
+                provider_id: provider_id.to_owned(),
+            }),
+            Self::Trade(_) => Err(PluginCheckpointError::InvalidTrade {
+                provider_id: provider_id.to_owned(),
+            }),
+        }
+    }
+}
+
+#[doc = r" One provider record as the plugin last returned it, with its mapped accounting facts."]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PluginRecord {
     #[doc = r" The provider's identifier for the record, unique within the connection."]
     pub provider_id: String,
     #[doc = r" The provider's bytes as returned."]
     pub record: Vec<u8>,
-    #[doc = r" The plugin mapping version that produced `activity`."]
+    #[doc = r" The plugin mapping version that produced `outcome`."]
     pub mapping_version: u32,
-    #[doc = r" The record's activity, keyed by `provider_id`; `None` when the record is archive-only or"]
-    #[doc = r" the provider deleted it, which removes any stored activity and keeps the record."]
-    pub activity: Option<ManagedBalanceActivity>,
+    #[doc = r" The record's current accounting facts; an archive-only result removes any earlier facts."]
+    pub outcome: PluginOutcome,
 }
 
 #[doc = r" One deposit or credit account of the connection as the provider reports it."]
@@ -133,14 +179,9 @@ fn validate_record(
         MAX_PLUGIN_RECORD_BYTES,
         record.record.len(),
     )?;
-    if let Some(activity) = &record.activity
-        && (activity.connection() != connection || activity.source_event_id() != record.provider_id)
-    {
-        return Err(PluginCheckpointError::ForeignActivity {
-            provider_id: record.provider_id.clone(),
-        });
-    }
-    Ok(())
+    record
+        .outcome
+        .validate_identity(connection, &record.provider_id)
 }
 
 fn instrument(

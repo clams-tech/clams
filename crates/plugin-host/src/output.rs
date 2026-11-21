@@ -1,6 +1,11 @@
 #![doc = r" Validates what a plugin returns into managed-balance activities and a plugin checkpoint, or rejects all of it."]
 
-use clams_journal::plugin::{ManagedAccount, PluginCheckpoint, PluginId, PluginRecord};
+use clams_journal::plugin::{
+    ManagedAccount, PluginCheckpoint, PluginId, PluginOutcome, PluginRecord,
+};
+use clams_journal::trade::{
+    ManagedTrade, ManagedTradeInput, TradeCharge, TradeChargeKind, TradeGranularity, TradeQuantity,
+};
 use clams_journal::transfer::managed_balance::{
     BalanceEffect, ManagedAccountKind, ManagedBalanceActivity, ManagedBalanceActivityInput,
     ManagedBalanceLeg, ManagedLegTarget,
@@ -49,7 +54,7 @@ impl Validation<'_> {
         }
     }
 
-    pub(crate) fn page(&self, output: wit::PageOutput) -> Result<Page, PluginError> {
+    pub(crate) fn page(&self, output: wit::PageOutputV2) -> Result<Page, PluginError> {
         let records = output
             .items
             .into_iter()
@@ -80,28 +85,79 @@ impl Validation<'_> {
         })
     }
 
-    fn record(&self, item: wit::Item) -> Result<PluginRecord, PluginError> {
-        let activity = self.outcome(&item.provider_id, item.outcome)?;
+    fn record(&self, item: wit::ItemV2) -> Result<PluginRecord, PluginError> {
+        let outcome = self.outcome(&item.provider_id, item.outcome)?;
         Ok(PluginRecord {
             provider_id: item.provider_id,
             record: item.record,
             mapping_version: self.mapping_version,
-            activity,
+            outcome,
         })
     }
 
     pub(crate) fn outcome(
         &self,
         provider_id: &str,
-        outcome: wit::Outcome,
-    ) -> Result<Option<ManagedBalanceActivity>, PluginError> {
+        outcome: wit::OutcomeV2,
+    ) -> Result<PluginOutcome, PluginError> {
         match outcome {
-            wit::Outcome::Activity(activity) => self
+            wit::OutcomeV2::Activity(activity) => self
                 .activity(provider_id, activity)
-                .map(Some)
-                .map_err(|reason| self.invalid(Some(provider_id), &reason)),
-            wit::Outcome::ArchiveOnly | wit::Outcome::Delete => Ok(None),
+                .map(PluginOutcome::Activity),
+            wit::OutcomeV2::Trade(trade) => {
+                self.trade(provider_id, trade).map(PluginOutcome::Trade)
+            }
+            wit::OutcomeV2::ArchiveOnly | wit::OutcomeV2::Delete => Ok(PluginOutcome::ArchiveOnly),
         }
+        .map_err(|reason| self.invalid(Some(provider_id), &reason))
+    }
+
+    fn asset(&self, code: &str) -> Result<CatalogueAsset, String> {
+        (self.assets)(code).ok_or_else(|| {
+            format!(
+                "asset {} is not in the book's catalogue",
+                plugin_text(code, self.secrets)
+            )
+        })
+    }
+
+    fn quantity(&self, value: wit::Quantity) -> Result<TradeQuantity, String> {
+        let asset = self.asset(&value.asset)?;
+        Ok(TradeQuantity {
+            asset_id: asset.id.to_string(),
+            amount: value.amount,
+            precision: asset.precision,
+        })
+    }
+
+    fn trade(&self, provider_id: &str, trade: wit::Trade) -> Result<ManagedTrade, String> {
+        let settled_at = DateTime::<Utc>::from_timestamp_millis(trade.settled_at)
+            .ok_or_else(|| "settled-at is outside the supported time range".to_owned())?;
+        let sold = self.quantity(trade.sold)?;
+        let bought = self.quantity(trade.bought)?;
+        let mut charges = Vec::new();
+        if let Some(charge) = trade.charge {
+            charges.push(TradeCharge {
+                id: charge.id,
+                quantity: self.quantity(charge.quantity)?,
+                kind: if charge.rebate {
+                    TradeChargeKind::Rebate
+                } else {
+                    TradeChargeKind::Fee
+                },
+            });
+        }
+        ManagedTrade::try_from(ManagedTradeInput {
+            source_id: provider_id.to_owned(),
+            wallet_id: self.connection.to_string(),
+            revision: 1,
+            settled_at: settled_at.to_rfc3339(),
+            granularity: TradeGranularity::IndividualFill,
+            sold,
+            bought,
+            charges,
+        })
+        .map_err(|error| error.to_string())
     }
 
     fn activity(
@@ -109,12 +165,7 @@ impl Validation<'_> {
         provider_id: &str,
         activity: wit::Activity,
     ) -> Result<ManagedBalanceActivity, String> {
-        let asset = (self.assets)(&activity.asset).ok_or_else(|| {
-            format!(
-                "asset {} is not in the book's catalogue",
-                plugin_text(&activity.asset, self.secrets)
-            )
-        })?;
+        let asset = self.asset(&activity.asset)?;
         let occurred_at = DateTime::<Utc>::from_timestamp(activity.occurred_at, 0)
             .ok_or_else(|| "occurred-at is outside the supported time range".to_owned())?;
         let legs = activity

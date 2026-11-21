@@ -1,4 +1,4 @@
-#![doc = r" A plugin package read from user-chosen files, checked by loading it into the sandbox, and installed."]
+#![doc = r" Validation and installation of WebAssembly plugin and data-only CSV template packages."]
 
 use std::fs;
 use std::path::Path;
@@ -7,8 +7,8 @@ use clams_http::Tls;
 use clams_plugin_host::{HostLimits, Manifest, Plugin, PluginKind, ReportPlugin};
 
 use super::files::{
-    COMPONENT_EXTENSION, MANIFEST_EXTENSION, PUBLISHER_FILE, SOURCE_FILE, plugin_directory,
-    read_bounded, read_component, versioned, write_replacing,
+    COMPONENT_EXTENSION, MANIFEST_EXTENSION, PUBLISHER_FILE, SOURCE_FILE, TEMPLATE_EXTENSION,
+    plugin_directory, read_bounded, read_component, versioned, write_replacing,
 };
 use super::license::LICENSES_DIRECTORY;
 use super::signature::{MAX_SIGNATURE_BYTES, SIGNATURE_EXTENSION, Signatures, verify};
@@ -45,29 +45,41 @@ pub(super) fn load_report(
     )?)
 }
 
-#[doc = r" Loads `wasm` once as the kind its manifest names, proving it links under that world's rules."]
-fn check(manifest: Manifest, wasm: &[u8]) -> Result<(), PluginStoreError> {
-    match manifest.kind() {
-        PluginKind::Connector => load(manifest, wasm).map(drop),
-        PluginKind::Report => load_report(manifest, wasm).map(drop),
+#[doc = "Validates the component in the sandbox or the template mapping through the Custom importer."]
+fn check(manifest: Manifest, wasm: Option<&[u8]>) -> Result<(), PluginStoreError> {
+    match (manifest.kind(), wasm, manifest.csv_mapping()) {
+        (PluginKind::Connector, Some(wasm), _) => load(manifest, wasm).map(drop),
+        (PluginKind::Report, Some(wasm), _) => load_report(manifest, wasm).map(drop),
+        (PluginKind::CsvTemplate, None, Some(mapping)) => {
+            clams_source::custom::decode_custom_mapping(mapping.as_bytes())
+                .map(drop)
+                .map_err(|source| PluginStoreError::CsvMapping {
+                    plugin: manifest.id().clone(),
+                    source,
+                })
+        }
+        (PluginKind::Connector | PluginKind::Report | PluginKind::CsvTemplate, _, _) => {
+            Err(PluginStoreError::PayloadMismatch {
+                plugin: manifest.id().clone(),
+                kind: manifest.kind(),
+            })
+        }
     }
 }
 
-#[doc = r" A validated plugin component and its manifest, ready to install."]
+#[doc = r" A validated plugin manifest and its component when executable, ready to install."]
 pub struct PluginPackage {
     manifest: Manifest,
     manifest_text: Vec<u8>,
-    component: Vec<u8>,
+    component: Option<Vec<u8>>,
     source: Option<PluginSource>,
     signer: Signer,
 }
 
 impl PluginPackage {
-    #[doc = r" Reads the component at `component` and the manifest at `manifest`, verifies the"]
-    #[doc = r" `.minisig` signatures beside them when the manifest names a publisher, and loads the"]
-    #[doc = r" component into the sandbox once to prove it links under its world's import rule: the HTTP"]
-    #[doc = r" import alone for a connector, nothing for a report plugin."]
-    #[doc = r" Nothing is installed and the plugin is never called."]
+    #[doc = "Reads a package manifest and its component for executable plugins."]
+    #[doc = "Verifies detached signatures when the manifest names a publisher, then checks the sandbox"]
+    #[doc = "linkage of a component or the mapping of a CSV template. Nothing is installed or run."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns [`PluginStoreError`] for an unreadable or oversized file, an invalid manifest, a"]
@@ -75,10 +87,11 @@ impl PluginPackage {
     pub fn read(component: &Path, manifest: &Path) -> Result<Self, PluginStoreError> {
         let manifest_text = read_bounded(manifest, clams_plugin_host::MAX_MANIFEST_BYTES)?;
         let parsed = super::files::parse_manifest(manifest, manifest_text.clone())?;
+        let has_component = parsed.kind() != PluginKind::CsvTemplate;
         let signatures = if parsed.publisher().is_some() {
             let read = |path: &Path| read_bounded(&signature_path(path), MAX_SIGNATURE_BYTES);
             Some(Signatures {
-                component: read(component)?,
+                component: has_component.then(|| read(component)).transpose()?,
                 manifest: read(manifest)?,
             })
         } else {
@@ -87,23 +100,24 @@ impl PluginPackage {
         Self::new(
             parsed,
             manifest_text,
-            read_component(component)?,
+            has_component
+                .then(|| read_component(component))
+                .transpose()?,
             None,
             signatures.as_ref(),
         )
     }
 
-    #[doc = r" Verifies `signatures` for `manifest`, which `manifest_text` holds, and loads `component`"]
-    #[doc = r" into the sandbox once."]
+    #[doc = "Verifies the release signatures and validates the package payload."]
     pub(super) fn new(
         manifest: Manifest,
         manifest_text: Vec<u8>,
-        component: Vec<u8>,
+        component: Option<Vec<u8>>,
         source: Option<PluginSource>,
         signatures: Option<&Signatures>,
     ) -> Result<Self, PluginStoreError> {
-        let signer = verify(&manifest, &manifest_text, &component, signatures)?;
-        check(manifest.clone(), &component)?;
+        let signer = verify(&manifest, &manifest_text, component.as_deref(), signatures)?;
+        check(manifest.clone(), component.as_deref())?;
         Ok(Self {
             manifest,
             manifest_text,
@@ -142,8 +156,13 @@ impl PluginPackage {
         fs::create_dir_all(&target).map_err(PluginStoreError::io("create", &target))?;
         let version = self.manifest.version();
         let component = versioned(&target, version, COMPONENT_EXTENSION);
-        let manifest = versioned(&target, version, MANIFEST_EXTENSION);
-        write_replacing(&component, &self.component)?;
+        let extension = if let Some(wasm) = self.component.as_deref() {
+            write_replacing(&component, wasm)?;
+            MANIFEST_EXTENSION
+        } else {
+            TEMPLATE_EXTENSION
+        };
+        let manifest = versioned(&target, version, extension);
         write_replacing(&manifest, &self.manifest_text)?;
         let source = target.join(SOURCE_FILE);
         if let Some(url) = &self.source {
@@ -161,7 +180,7 @@ impl PluginPackage {
         let entries = fs::read_dir(&target).map_err(PluginStoreError::io("list", &target))?;
         for entry in entries {
             let path = entry.map_err(PluginStoreError::io("list", &target))?.path();
-            let kept = path == component
+            let kept = (path == component && self.component.is_some())
                 || path == manifest
                 || path == licenses
                 || (path == source && self.source.is_some())

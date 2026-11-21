@@ -25,6 +25,14 @@ pub enum PluginAuthorizationError {
     #[doc = r" not stored."]
     #[error(transparent)]
     Plugin(#[from] PluginStoreError),
+    #[doc = r" The connector expects the other credential setup method."]
+    #[error("plugin {plugin} requires {method}")]
+    CredentialMethod {
+        #[doc = r" The installed connector."]
+        plugin: PluginId,
+        #[doc = r" The setup command to run."]
+        method: &'static str,
+    },
     #[doc = r" The plugin failed, broke the sandbox or returned an invalid answer; secrets are redacted."]
     #[error("{0}")]
     Failed(String),
@@ -72,6 +80,8 @@ pub enum Revocation {
     NotAuthorized,
     #[doc = r" The server revoked the saved credential."]
     Revoked,
+    #[doc = r" A user-supplied credential can be removed locally. Its provider manages revocation."]
+    ProviderManaged,
 }
 
 impl Engine {
@@ -90,7 +100,13 @@ impl Engine {
         plugins: &mut InstalledPlugins,
     ) -> Result<PendingAuthorization, PluginAuthorizationError> {
         let plugin = self.plugin_connection(connection_id)?.plugin;
-        let (_, license) = plugins.licensed(&plugin)?;
+        let (loaded, license) = plugins.licensed(&plugin)?;
+        if loaded.manifest().credential_file() {
+            return Err(PluginAuthorizationError::CredentialMethod {
+                plugin,
+                method: "connection authorize --connection UUID_OR_LABEL --credential-file FILE",
+            });
+        }
         self.deauthorize_plugin_connection(connection_id, plugins)?;
         let connection = self.plugin_connection(connection_id)?;
         let now = DateTime::<Utc>::from(SystemTime::now()).timestamp();
@@ -105,6 +121,27 @@ impl Engine {
             page: started.url,
             poll_state: started.poll_state,
         })
+    }
+
+    #[doc = r" Saves a supplied read-only API credential for a connector that declares file authorization."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Rejects a missing or invalid connector, a browser-authorized connector, an invalid"]
+    #[doc = r" credential or a storage failure. Nothing is changed on failure."]
+    pub fn authorize_plugin_from_file(
+        &mut self,
+        connection_id: ConnectionId,
+        plugins: &mut InstalledPlugins,
+        credential: &[u8],
+    ) -> Result<(), PluginAuthorizationError> {
+        let plugin = self.plugin_connection(connection_id)?.plugin;
+        if !plugins.plugin(&plugin)?.manifest().credential_file() {
+            return Err(PluginAuthorizationError::CredentialMethod {
+                plugin,
+                method: "browser authorization via connection authorize without --credential-file",
+            });
+        }
+        Ok(self.save_plugin_credential(connection_id, credential)?)
     }
 
     #[doc = r" Polls `pending` every [`AUTHORIZATION_POLL_INTERVAL`] until the user answers or `deadline`"]
@@ -145,7 +182,7 @@ impl Engine {
         }
     }
 
-    #[doc = r" Asks the server to revoke the plugin connection's saved credential, keeping it saved."]
+    #[doc = r" Asks the server to revoke a browser-issued credential. A file credential remains provider-managed."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns [`PluginAuthorizationError`] for a missing, inactive or non-plugin connection, an"]
@@ -159,14 +196,17 @@ impl Engine {
         let Some(credential) = connection.credential else {
             return Ok(Revocation::NotAuthorized);
         };
-        plugins
-            .plugin(&connection.plugin)?
+        let plugin = plugins.plugin(&connection.plugin)?;
+        if plugin.manifest().credential_file() {
+            return Ok(Revocation::ProviderManaged);
+        }
+        plugin
             .revoke(&Credential::new(credential))
             .map_err(|error| PluginAuthorizationError::Failed(error.to_string()))?;
         Ok(Revocation::Revoked)
     }
 
-    #[doc = r" Revokes the plugin connection's saved credential, then clears it in one commit that keeps"]
+    #[doc = r" Revokes a browser-issued credential and clears any saved credential in one commit that keeps"]
     #[doc = r" every record and journal. A connection without a saved credential is left unchanged."]
     #[doc = r""]
     #[doc = r" # Errors"]
@@ -178,7 +218,7 @@ impl Engine {
         plugins: &mut InstalledPlugins,
     ) -> Result<Revocation, PluginAuthorizationError> {
         let revocation = self.revoke_plugin_credential(connection_id, plugins)?;
-        if revocation == Revocation::Revoked {
+        if revocation != Revocation::NotAuthorized {
             let connection = self.plugin_connection(connection_id)?;
             self.write_plugin_credential(&connection, None)?;
         }

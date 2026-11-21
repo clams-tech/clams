@@ -17,15 +17,18 @@ pub enum PluginKind {
     Connector,
     #[doc = r" Renders a tax-year report from host-supplied gains; it can contact nothing."]
     Report,
+    #[doc = "Maps a local CSV statement through the Custom importer without running code."]
+    CsvTemplate,
 }
 
 impl PluginKind {
-    #[doc = r" The stable lowercase name: `connector` or `report`."]
+    #[doc = r" The stable lowercase name printed by plugin commands."]
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Connector => "connector",
             Self::Report => "report",
+            Self::CsvTemplate => "csv-template",
         }
     }
 }
@@ -41,8 +44,12 @@ impl fmt::Display for PluginKind {
 pub enum World {
     #[doc = r" `clams:connector/connector-plugin@1.x`."]
     ConnectorV1,
+    #[doc = r" `clams:connector/connector-plugin@2.x` adds typed exchange fills."]
+    ConnectorV2,
     #[doc = r" `clams:report/report-plugin@1.x`."]
     ReportV1,
+    #[doc = "Data-only `clams:csv-template/csv-template@1.x`."]
+    CsvTemplateV1,
 }
 
 #[doc = r" One supported world major and the newest minor of it this host provides."]
@@ -55,7 +62,7 @@ struct Supported {
 }
 
 #[doc = r" Every world major this host runs: the current and previous major of each interface."]
-const SUPPORTED: [Supported; 2] = [
+const SUPPORTED: [Supported; 4] = [
     Supported {
         world: World::ConnectorV1,
         package: "clams:connector",
@@ -64,9 +71,23 @@ const SUPPORTED: [Supported; 2] = [
         minor: 0,
     },
     Supported {
+        world: World::ConnectorV2,
+        package: "clams:connector",
+        name: "connector-plugin",
+        major: 2,
+        minor: 0,
+    },
+    Supported {
         world: World::ReportV1,
         package: "clams:report",
         name: "report-plugin",
+        major: 1,
+        minor: 0,
+    },
+    Supported {
+        world: World::CsvTemplateV1,
+        package: "clams:csv-template",
+        name: "csv-template",
         major: 1,
         minor: 0,
     },
@@ -77,17 +98,19 @@ impl World {
     #[must_use]
     pub const fn kind(self) -> PluginKind {
         match self {
-            Self::ConnectorV1 => PluginKind::Connector,
+            Self::ConnectorV1 | Self::ConnectorV2 => PluginKind::Connector,
             Self::ReportV1 => PluginKind::Report,
+            Self::CsvTemplateV1 => PluginKind::CsvTemplate,
         }
     }
 
-    #[doc = r" The WIT package, such as `clams:report`."]
+    #[doc = r" The interface package, such as `clams:report`."]
     #[must_use]
     pub const fn package(self) -> &'static str {
         match self {
-            Self::ConnectorV1 => "clams:connector",
+            Self::ConnectorV1 | Self::ConnectorV2 => "clams:connector",
             Self::ReportV1 => "clams:report",
+            Self::CsvTemplateV1 => "clams:csv-template",
         }
     }
 
