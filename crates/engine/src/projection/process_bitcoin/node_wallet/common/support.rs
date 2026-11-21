@@ -78,16 +78,16 @@ pub(in crate::projection::process_bitcoin::node_wallet) fn decode_channel(
         (ChannelRow::Open, RecordEncoding::Json) => {
             clams_source::funding::decode_lnd_funding_record(&support.payload, max_bytes)
         }
-        (ChannelRow::Closed, RecordEncoding::Json) => {
-            clams_source::funding::decode_lnd_closed_funding_record(&support.payload, max_bytes)
-        }
         (ChannelRow::Open, RecordEncoding::Protobuf) => {
             clams_source::funding::decode_lnd_grpc_funding_record(&support.payload, max_bytes)
         }
-        (ChannelRow::Closed, RecordEncoding::Protobuf) => {
-            clams_source::funding::decode_lnd_grpc_closed_funding_record(
+        (ChannelRow::Closed, RecordEncoding::Json | RecordEncoding::Protobuf) => {
+            clams_source::funding::decode_lnd_archived_closed_funding_record(
                 &support.payload,
                 max_bytes,
+                lnd.channel_pushes
+                    .get(support.evidence.record.as_bytes())
+                    .copied(),
             )
         }
         (

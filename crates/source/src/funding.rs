@@ -16,7 +16,10 @@ mod grpc;
 pub use closed::decode_lnd_closed_funding_record;
 pub use decode::{decode_cln_funding_record, decode_lnd_funding_record};
 #[cfg(feature = "lnd-grpc")]
-pub use grpc::{decode_lnd_grpc_closed_funding_record, decode_lnd_grpc_funding_record};
+pub use grpc::{
+    decode_lnd_archived_closed_funding_record, decode_lnd_grpc_closed_funding_record,
+    decode_lnd_grpc_funding_record,
+};
 
 #[doc = r" The source-relative initiator, without any inference about contributions."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

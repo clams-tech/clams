@@ -47,6 +47,7 @@ pub(super) struct Source {
 }
 
 struct LndSource {
+    channel_pushes: BTreeMap<Vec<u8>, u64>,
     source_version: SourceVersion,
     provider_source: String,
     wallet_source: String,
@@ -160,6 +161,12 @@ impl Source {
                 .and_then(|stored| stored.policy.unknown_counterparties),
             core_ln_tip: None,
             lnd: Some(LndSource {
+                channel_pushes: engine
+                    .store
+                    .lnd_channel_pushes(connection_id)
+                    .map_err(ProjectionError::SourceStorage)?
+                    .into_iter()
+                    .collect(),
                 source_version: origin.source_version,
                 provider_source,
                 wallet_source,

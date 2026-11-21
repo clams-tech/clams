@@ -12,7 +12,7 @@ use super::super::helpers::{ChannelCandidate, remote_zero_push};
 use super::Reviewed;
 
 pub(super) struct CandidateAssessment {
-    pub(super) local_outpoints: Vec<OutPoint>,
+    pub(super) locally_funded: bool,
     pub(super) received_pushes: Vec<OutPoint>,
 }
 
@@ -23,29 +23,13 @@ pub(super) fn assess_candidates(
     candidates: &BTreeMap<OutPoint, ChannelCandidate<'_>>,
     owned_peer: impl Fn(OutPoint) -> Option<clams_ledger::ConnectionId>,
 ) -> Result<Reviewed<CandidateAssessment>, ProjectionError> {
-    let local_outpoints = candidates
-        .iter()
-        .filter_map(|(outpoint, candidate)| {
-            (candidate.record.opener() == Some(FundingOpener::Local)).then_some(*outpoint)
-        })
-        .collect::<Vec<_>>();
-    if !local_outpoints.is_empty() && candidates.len() > 1 {
-        return Ok(Err(review_outcome(
-            "funding",
-            "multiple_channel_outputs",
-            serde_json::json!({
-                "outpoints": candidates.keys().collect::<Vec<_>>(),
-                "reason": "one transaction contains multiple retained LND funding outputs; this path does not allocate its fee across openings",
-            }),
-        )?));
-    }
     let mut assessment = CandidateAssessment {
-        local_outpoints,
+        locally_funded: false,
         received_pushes: Vec::new(),
     };
     for (outpoint, candidate) in candidates {
         match candidate.record.opener() {
-            Some(FundingOpener::Local) => {}
+            Some(FundingOpener::Local) => assessment.locally_funded = true,
             Some(FundingOpener::Remote)
                 if owned_peer(*outpoint).is_some()
                     || candidate.record.push().is_none()

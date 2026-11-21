@@ -133,7 +133,7 @@ impl PositionEvent<Basis> {
     #[doc = r" The same acquisition under another identity at the same causal time."]
     pub(crate) fn with_id(&self, id: super::EventId) -> Self {
         Self {
-            key: EventKey::new(self.key.at(), id),
+            key: self.key.with_id(id),
             ..self.clone()
         }
     }

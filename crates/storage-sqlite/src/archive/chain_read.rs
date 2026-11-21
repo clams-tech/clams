@@ -85,6 +85,18 @@ pub(super) fn lookup_bound(actual: usize) -> Result<(), StorageError> {
 }
 
 impl SqliteStorage {
+    #[doc = "Reads the consensus bytes of a stored chain transaction."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Fails on database errors."]
+    pub fn chain_transaction_bytes(
+        &self,
+        network: bitcoin::Network,
+        txid: Txid,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        chain_bytes(&self.connection, &network.to_string(), txid)
+    }
+
     #[doc = "Loads a connection's scan frontier and member resume points, if any were stored."]
     #[doc = ""]
     #[doc = "# Errors"]
@@ -360,4 +372,20 @@ pub(super) fn read_history_entry(row: &Row<'_>) -> Result<HistoryEntry, StorageE
             StorageError::MissingDependency("attached transaction has no stored bytes".to_owned())
         })?,
     })
+}
+
+pub(crate) fn chain_bytes(
+    connection: &rusqlite::Connection,
+    network: &str,
+    txid: Txid,
+) -> Result<Option<Vec<u8>>, StorageError> {
+    let read = |error| map_sql_error("reading chain transaction", error);
+    connection
+        .prepare_cached("SELECT tx FROM chain_transactions WHERE network = ?1 AND txid = ?2")
+        .map_err(read)?
+        .query_row(params![network, txid.to_byte_array()], |row| {
+            row.get::<_, Vec<u8>>(0)
+        })
+        .optional()
+        .map_err(read)
 }

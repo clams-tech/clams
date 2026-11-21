@@ -4,6 +4,7 @@ mod chain_checkpoint;
 mod chain_counts;
 mod chain_history;
 mod chain_read;
+pub(crate) use chain_read::chain_bytes;
 mod chain_validation;
 mod chain_write;
 mod checkpoint_transaction;

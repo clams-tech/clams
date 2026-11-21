@@ -123,7 +123,7 @@ fn finish(
     claims: &mut super::claims::Claims,
 ) -> Result<NodeWalletOutcome, ProjectionError> {
     let planned = match decided {
-        Decided::Skipped => return Ok(skipped(review_kind)),
+        Decided::Skipped => return Ok(super::common::skipped(review_kind)),
         Decided::Review(code, detail) => {
             return review_outcome(review_kind, code, detail);
         }
@@ -152,15 +152,4 @@ fn finish(
         });
     }
     Ok(outcome)
-}
-
-const fn skipped(kind: &'static str) -> NodeWalletOutcome {
-    NodeWalletOutcome {
-        kind,
-        disposition: "skipped",
-        journal_ids: Vec::new(),
-        journals: Vec::new(),
-        review: false,
-        related_details: Vec::new(),
-    }
 }

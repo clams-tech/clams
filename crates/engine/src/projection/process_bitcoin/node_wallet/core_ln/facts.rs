@@ -27,6 +27,7 @@ pub(super) struct NodeFacts {
     pub(super) chain_moves: Vec<NativeMovementRecord>,
     pub(super) channel_fundings: BTreeSet<OutPoint>,
     pub(super) openings: Vec<Opening>,
+    pub(super) delayed_return: Option<OutPoint>,
 }
 
 #[doc = r" One channel the node reports opening in this transaction."]
@@ -59,6 +60,7 @@ pub(super) fn collect(
         chain_moves: Vec::new(),
         channel_fundings: BTreeSet::new(),
         openings: Vec::new(),
+        delayed_return: None,
     };
     for record in &group.records {
         match record {
@@ -182,6 +184,9 @@ fn add_channel(
         .map_err(|error| format!("CoreLn channel record is invalid: {error}"))?;
     let funding = decoded.funding_outpoint();
     facts.channel_fundings.insert(funding);
+    if let Some(point) = decoded.delayed_return().filter(|point| point.txid == txid) {
+        facts.delayed_return = Some(point);
+    }
     if funding.txid == txid {
         let record = decode_cln_funding_record(&input.payload, max_bytes)
             .map_err(|error| format!("CoreLn channel funding terms are invalid: {error}"))?;

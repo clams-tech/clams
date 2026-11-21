@@ -50,6 +50,7 @@ fn decode_cln_record(
         funding_outpoint,
         additional_funding_outpoints: Vec::new(),
         resolutions: Vec::new(),
+        delayed_return: None,
         commitment_txids: Vec::new(),
         closing_txid: None,
         last_commitment_txid: None,
@@ -61,6 +62,7 @@ fn decode_cln_record(
         record.last_commitment_txid = txid(fields, "last_commitment_txid")?;
     }
     if kind == Kind::ClnPeerChannel {
+        record.delayed_return = super::anchors::delayed_return(fields)?;
         record.commitment_txids = super::anchors::commitments(fields)?;
         record.additional_funding_outpoints = inflight_anchors(fields, funding_outpoint)?;
     }
@@ -83,6 +85,7 @@ fn decode_lnd_record(
         funding_outpoint,
         additional_funding_outpoints: Vec::new(),
         resolutions: Vec::new(),
+        delayed_return: None,
         commitment_txids: Vec::new(),
         closing_txid: None,
         last_commitment_txid: None,

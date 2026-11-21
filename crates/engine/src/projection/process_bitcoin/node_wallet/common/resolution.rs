@@ -46,6 +46,16 @@ pub(in crate::projection::process_bitcoin::node_wallet) fn resolve_group(
     txid: &str,
     options: &BitcoinArchiveOptions,
 ) -> Result<ResolvedBitcoinTransaction, String> {
+    resolve_wallet_transaction(group, txid, options, false)
+}
+
+#[doc = "Resolves node-wallet facts, defaulting unspecified purposes to ordinary only after channel and other specialized transactions have been excluded."]
+pub(in crate::projection::process_bitcoin::node_wallet) fn resolve_wallet_transaction(
+    group: &EvidenceGroup,
+    txid: &str,
+    options: &BitcoinArchiveOptions,
+    ordinary: bool,
+) -> Result<ResolvedBitcoinTransaction, String> {
     let prepared =
         crate::projection::bitcoin::prepare::prepare_evidence(group, txid, options, false)
             .map_err(|error| {
@@ -94,6 +104,13 @@ pub(in crate::projection::process_bitcoin::node_wallet) fn resolve_group(
             &observation.input_purposes,
             &observation.output_purposes,
         );
+        let request = if ordinary {
+            request
+                .with_ordinary_purpose_defaults()
+                .with_allocation(prepared.allocation.as_ref())
+        } else {
+            request
+        };
         match normalize_bitcoin_transaction(request, &ownership, &previous, normalization)
             .map_err(|error| format!("transaction evidence could not be normalized: {error}"))?
         {

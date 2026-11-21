@@ -10,8 +10,6 @@ use clams_source::{DatasetKind, RecordEncoding, SourceLimits};
 use clams_storage_sqlite::api::catalogue::{LndConnectionConfiguration, LndTransport};
 use clams_storage_sqlite::{LndChannelState, LndRecordEncoding, LndRecordKind, SqliteStore};
 
-use std::collections::BTreeMap;
-
 #[doc = r" Everything needed to read archived records."]
 pub(crate) struct ArchiveSource<'a> {
     pub(crate) store: &'a SqliteStore,
@@ -49,46 +47,17 @@ fn expected_encoding(transport: LndTransport) -> LndRecordEncoding {
     }
 }
 
-#[doc = r" A closed-channel REST row carrying the opening push the archive kept from the open row."]
-#[doc = r""]
-#[doc = r" LND's closed-channel summary has no push field. The stored provider bytes are not changed;"]
-#[doc = r" the archive copy gets `push_amount_sat` so one decoder reads it for every channel state."]
-pub(crate) fn closed_with_push(
-    bytes: &[u8],
-    push_sat: Option<u64>,
-) -> Result<Vec<u8>, serde_json::Error> {
-    let Some(push) = push_sat else {
-        return Ok(bytes.to_vec());
-    };
-    let mut row: serde_json::Value = serde_json::from_slice(bytes)?;
-    if let Some(fields) = row.as_object_mut() {
-        fields.insert("push_amount_sat".into(), push.to_string().into());
-    }
-    serde_json::to_vec(&row)
-}
-
 struct Rebuild {
     scope: RecordScope,
     expected: LndRecordEncoding,
-    pushes: BTreeMap<Vec<u8>, u64>,
 }
 
 impl Rebuild {
-    fn new(source: &ArchiveSource<'_>, dataset: DatasetKind) -> Result<Self, ProjectionError> {
+    fn new(source: &ArchiveSource<'_>) -> Result<Self, ProjectionError> {
         let scope = source
             .settings
             .source_scope()
             .map_err(ProjectionError::SourceStorage)?;
-        let pushes = if dataset == DatasetKind::ClosedChannels {
-            source
-                .store
-                .lnd_channel_pushes(source.connection_id)
-                .map_err(ProjectionError::SourceStorage)?
-                .into_iter()
-                .collect()
-        } else {
-            BTreeMap::new()
-        };
         Ok(Self {
             scope: RecordScope {
                 connection_id: source.connection_id,
@@ -99,7 +68,6 @@ impl Rebuild {
                 limits: source_limits(),
             },
             expected: expected_encoding(source.settings.transport),
-            pushes,
         })
     }
 
@@ -114,21 +82,12 @@ impl Rebuild {
                 "archived LND record encoding differs from the configured transport",
             ));
         }
-        let (bytes, encoding) = match stored.record.encoding {
-            LndRecordEncoding::Json => (
-                closed_with_push(
-                    &stored.record.bytes,
-                    self.pushes.get(&stored.provider_id).copied(),
-                )
-                .map_err(because(ProjectionError::InvalidRequest(
-                    "archived LND closed channel is not JSON",
-                )))?,
-                RecordEncoding::Json,
-            ),
-            LndRecordEncoding::Protobuf => (stored.record.bytes, RecordEncoding::Protobuf),
+        let encoding = match stored.record.encoding {
+            LndRecordEncoding::Json => RecordEncoding::Json,
+            LndRecordEncoding::Protobuf => RecordEncoding::Protobuf,
         };
         self.scope
-            .record(dataset, bytes, encoding, decoder_version)
+            .record(dataset, stored.record.bytes, encoding, decoder_version)
             .map_err(because(ProjectionError::InvalidRequest(
                 "archived LND record is not a valid source record",
             )))
@@ -151,7 +110,7 @@ pub(crate) fn visit_archived_records(
     mut visit: impl FnMut(ArchivedRecord, Decoded) -> Result<(), ProjectionError>,
 ) -> Result<(), ProjectionError> {
     let kind = kind_of(dataset)?;
-    let rebuild = Rebuild::new(source, dataset)?;
+    let rebuild = Rebuild::new(source)?;
     visit_pages(
         source.store,
         source.connection_id,
@@ -170,7 +129,7 @@ pub(crate) fn archived_records(
     provider_ids: &[Vec<u8>],
     decoder_version: u32,
 ) -> Result<Vec<Option<(ArchivedRecord, Decoded)>>, ProjectionError> {
-    let rebuild = Rebuild::new(source, dataset)?;
+    let rebuild = Rebuild::new(source)?;
     read_records(
         source.store,
         source.connection_id,

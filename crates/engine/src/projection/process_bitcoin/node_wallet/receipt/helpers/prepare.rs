@@ -1,12 +1,12 @@
-#![doc = "Prepares the node's external receipt unless another owned wallet shares its value."]
+#![doc = "Plans ordinary LND wallet spending and receipts after excluding channel transactions and other owned wallets."]
 
 use crate::projection::process_bitcoin::node_wallet::review_text;
 use bitcoin::Network;
 use clams_bitcoin::EvidenceRef;
 use clams_bitcoin::archive::{ArchivePurpose, BitcoinArchiveRecord};
 use clams_core::node_wallet::{
-    NodeWalletReceipt, NodeWalletReceiptOutcome, NodeWalletReceiptRequest,
-    NodeWalletTransactionPurpose, prepare_node_wallet_receipt,
+    NodeWalletReceiptOutcome, NodeWalletReceiptRequest, NodeWalletTransactionPurpose,
+    prepare_node_wallet_receipt,
 };
 use clams_ledger::AssetId;
 use clams_source::transactions::NativeTransactionRecord;
@@ -20,57 +20,83 @@ use super::super::super::common::{
 };
 use super::{Candidate, check_spends};
 
-pub(in crate::projection::process_bitcoin::node_wallet::receipt) struct PreparedReceipt {
-    pub receipt: NodeWalletReceipt,
-    pub txid: String,
+pub(in crate::projection::process_bitcoin::node_wallet::receipt) struct PreparedTransaction {
+    pub plan: Option<clams_journal::JournalPlan>,
     pub network: Network,
 }
 
-#[doc = r" Prepares the node's external receipt, or `None` when another owned wallet shares"]
+#[doc = r" Prepares an ordinary LND wallet transaction, or `None` when another owned wallet shares"]
 #[doc = r" the transaction's value."]
-pub(in crate::projection::process_bitcoin::node_wallet::receipt) fn prepare_native_receipt(
+pub(in crate::projection::process_bitcoin::node_wallet::receipt) fn prepare_native_transaction(
     group: &EvidenceGroup,
     txid: &str,
     candidate: &Candidate<'_>,
     options: &BitcoinArchiveOptions,
     asset: AssetId,
-) -> Result<Option<PreparedReceipt>, (&'static str, String)> {
+) -> Result<Option<PreparedTransaction>, (&'static str, String)> {
     let Some(native) = validate_native_candidate(group, txid, candidate)? else {
         return Ok(None);
     };
-    validate_archive_evidence(group, txid, &native, options)?;
-    let request = NodeWalletReceiptRequest::new(
-        &native.record,
-        &native.source_evidence,
-        candidate.source.connection_id,
-        candidate.source.connection_id,
-        native.network,
-        asset,
-        NodeWalletTransactionPurpose::Ordinary,
-    );
+    let plan = if native
+        .record
+        .previous_outpoints()
+        .iter()
+        .any(|input| input.is_our_output() == Some(true))
+    {
+        let resolved =
+            super::super::super::common::resolve_wallet_transaction(group, txid, options, true)
+                .map_err(|reason| ("transaction_evidence_unavailable", reason))?;
+        match clams_journal::bitcoin::plan_bitcoin_transaction(&resolved, asset)
+            .map_err(|error| ("withdrawal_planning_failed", error.to_string()))?
+        {
+            clams_journal::bitcoin::PlanOutcome::Planned(plan) => Some(plan),
+            clams_journal::bitcoin::PlanOutcome::Skipped(_) => None,
+            clams_journal::bitcoin::PlanOutcome::NeedsReview(reason) => {
+                return Err((
+                    "native_wallet_spend_review",
+                    serde_json::to_string(&reason)
+                        .map_err(|error| ("invalid_review_detail", error.to_string()))?,
+                ));
+            }
+        }
+    } else {
+        validate_archive_evidence(group, txid, &native, options)?;
+        let request = NodeWalletReceiptRequest::new(
+            &native.record,
+            &native.source_evidence,
+            candidate.source.connection_id,
+            candidate.source.connection_id,
+            native.network,
+            asset,
+            NodeWalletTransactionPurpose::Ordinary,
+        );
+        Some(receipt_plan(request)?)
+    };
+    Ok(Some(PreparedTransaction {
+        plan,
+        network: native.network,
+    }))
+}
+
+fn receipt_plan(
+    request: NodeWalletReceiptRequest<'_>,
+) -> Result<clams_journal::JournalPlan, (&'static str, String)> {
     let outcome = prepare_node_wallet_receipt(request).map_err(|error| {
         (
             "receipt_planning_failed",
             format!("receipt plan could not be built: {error}"),
         )
     })?;
-    let receipt = match outcome {
-        NodeWalletReceiptOutcome::Receipt(receipt) => receipt,
-        NodeWalletReceiptOutcome::NeedsReview(review) => {
-            return Err((
-                "native_wallet_receipt_review",
-                format!(
-                    "native LND receipt evidence requires review: {}",
-                    review_text::wallet_receipt_reason_text(review.reason())
-                ),
-            ));
-        }
-    };
-    Ok(Some(PreparedReceipt {
-        receipt,
-        txid: native.record.transaction().compute_txid().to_string(),
-        network: native.network,
-    }))
+    match outcome {
+        NodeWalletReceiptOutcome::Receipt(receipt) => Ok(receipt.plan().clone()),
+        NodeWalletReceiptOutcome::NeedsReview(review) => Err((
+            "native_wallet_receipt_review",
+            format!(
+                "native LND receipt evidence requires review: {}",
+                review_text::wallet_receipt_reason_text(review.reason())
+            ),
+        )),
+    }
 }
 
 struct NativeCandidate {
@@ -95,7 +121,7 @@ fn validate_native_candidate(
     let record = decode_lnd_transaction(candidate.support)
         .map_err(|reason| ("invalid_native_transaction", reason))?;
     let transaction = record.transaction();
-    if let Some(close) = channel_close_purpose(group, candidate.lnd, transaction)
+    if let Some(close) = channel_close_purpose(group, candidate.lnd, &record)
         .map_err(|reason| ("invalid_channel_record", reason))?
     {
         return Err((

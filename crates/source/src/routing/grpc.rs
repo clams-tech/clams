@@ -52,6 +52,7 @@ fn decode_protobuf(
         funding_outpoint: summary.outpoint,
         additional_funding_outpoints: Vec::new(),
         resolutions,
+        delayed_return: None,
         commitment_txids: Vec::new(),
         closing_txid: summary.closing_txid,
         last_commitment_txid: None,

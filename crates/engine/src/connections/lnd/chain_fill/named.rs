@@ -8,7 +8,8 @@ use clams_source::{
     OriginalPayload, RecordEncoding,
     closing::{decode_lnd_closing_record, decode_lnd_grpc_closing_record},
     funding::{
-        decode_lnd_closed_funding_record, decode_lnd_funding_record, decode_lnd_grpc_funding_record,
+        decode_lnd_archived_closed_funding_record, decode_lnd_funding_record,
+        decode_lnd_grpc_funding_record,
     },
     routing::{
         NativeResolutionOutcome as Outcome, NativeResolutionType as Kind,
@@ -20,7 +21,6 @@ use clams_storage_sqlite::{
 };
 
 use super::ChainFillError;
-use crate::connections::lnd::archive::closed_with_push;
 
 
 const PAGE_ROWS: usize = 1_000;
@@ -74,14 +74,10 @@ fn closing(
     {
         found.insert(txid);
     }
-    if payload.encoding == RecordEncoding::Json {
-        let bytes = closed_with_push(&payload.bytes, push_sat).map_err(ChainFillError::channel)?;
-        let patched = OriginalPayload::new(bytes, RecordEncoding::Json);
-        if let Ok(funding) = decode_lnd_closed_funding_record(&patched, max_bytes)
-            && funding.pushed_by_peer()
-        {
-            found.insert(funding.outpoint().txid);
-        }
+    if let Ok(funding) = decode_lnd_archived_closed_funding_record(payload, max_bytes, push_sat)
+        && funding.pushed_by_peer()
+    {
+        found.insert(funding.outpoint().txid);
     }
     if !with_peer_spends {
         return Ok(());

@@ -1,6 +1,8 @@
 #![doc = "Explicit Bitcoin wallet ownership claims, previous-transaction resolution, channel funding and closing evidence, and portable retained processing inputs. It performs no network access, descriptor discovery, persistence or accounting classification, and does not depend on the journal, core or storage crates. `WalletSources` maps observing sources to logical wallets."]
 mod inventory;
+mod order;
 mod ownership;
+pub use order::parent_first;
 
 pub mod archive;
 pub mod closing;

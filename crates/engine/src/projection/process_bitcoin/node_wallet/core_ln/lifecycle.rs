@@ -26,6 +26,7 @@ pub(super) fn prepare(
         block_height: facts.block_height,
         tip_height: request.source.core_ln_tip,
         wallet_outputs: &facts.wallet_outputs,
+        delayed_return: facts.delayed_return,
         chain_moves: &facts.chain_moves,
         channel_fundings: &facts.channel_fundings,
     })

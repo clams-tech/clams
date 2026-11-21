@@ -5,7 +5,9 @@ mod resolution;
 mod support;
 
 pub(super) use closes::channel_close_purpose;
-pub(super) use resolution::{confirmation_time, resolve_group, resolve_node_reported_group};
+pub(super) use resolution::{
+    confirmation_time, resolve_group, resolve_node_reported_group, resolve_wallet_transaction,
+};
 pub(super) use support::{
     channel_row, channel_supports, decode_channel, decode_lnd_transaction, evidence_ref,
     has_wallet_transaction_binding, other_wallet_owns, transaction_support,
@@ -50,4 +52,15 @@ pub(super) fn network(source: &Source) -> Result<Network, String> {
         .network
         .parse()
         .map_err(|error| format!("LND archive network is invalid: {error}"))
+}
+
+pub(super) const fn skipped(kind: &'static str) -> NodeWalletOutcome {
+    NodeWalletOutcome {
+        kind,
+        disposition: "skipped",
+        journal_ids: Vec::new(),
+        journals: Vec::new(),
+        review: false,
+        related_details: Vec::new(),
+    }
 }

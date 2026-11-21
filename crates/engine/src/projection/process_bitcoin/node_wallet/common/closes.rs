@@ -1,8 +1,12 @@
 #![doc = "How a wallet transaction relates to a retained LND closed channel."]
 
-use bitcoin::{OutPoint, Transaction, Txid};
+use bitcoin::{OutPoint, Txid};
 use clams_bitcoin::archive::{ArchiveEvidence, BitcoinArchiveRecord};
-use clams_source::routing::{NativeChannelRecord, decode_lnd_closed_channel_record};
+use clams_source::closing::NativeCloseType;
+use clams_source::routing::{
+    NativeChannelRecord, NativeResolutionOutcome, decode_lnd_closed_channel_record,
+};
+use clams_source::transactions::NativeTransactionRecord;
 
 use crate::projection::process_bitcoin::EvidenceGroup;
 
@@ -14,8 +18,7 @@ use super::support::{ChannelRow, channel_row};
 pub(in crate::projection::process_bitcoin::node_wallet) enum ChannelClosePurpose {
     #[doc = r" The transaction is the row's reported closing transaction."]
     Close,
-    #[doc = r" The transaction is a reported resolution sweep, or spends an output of"]
-    #[doc = r" the closing transaction, a resolution outpoint, or a reported sweep."]
+    #[doc = r" The transaction resolves a closing output or a first-stage HTLC output."]
     Sweep,
 }
 
@@ -44,7 +47,7 @@ pub(in crate::projection::process_bitcoin::node_wallet) struct ChannelCloseMatch
 pub(in crate::projection::process_bitcoin::node_wallet) fn channel_close_purpose(
     group: &EvidenceGroup,
     lnd: &LndSource,
-    transaction: &Transaction,
+    transaction: &NativeTransactionRecord,
 ) -> Result<Option<ChannelCloseMatch>, String> {
     for record in &group.records {
         let BitcoinArchiveRecord::Support(support) = record else {
@@ -76,29 +79,41 @@ pub(in crate::projection::process_bitcoin::node_wallet) fn channel_close_purpose
 
 fn purpose(
     channel: &NativeChannelRecord,
-    transaction: &Transaction,
+    transaction: &NativeTransactionRecord,
 ) -> Option<ChannelClosePurpose> {
-    let txid = transaction.compute_txid();
+    let txid = transaction.transaction().compute_txid();
     if channel.closing_txid() == Some(txid) {
         return Some(ChannelClosePurpose::Close);
     }
     let spends = |outpoint: OutPoint| {
         transaction
+            .transaction()
             .input
             .iter()
             .any(|input| input.previous_output == outpoint)
     };
-    let spends_from = |parent: Txid| {
+    let spends_unresolved = |parent: Txid| {
         transaction
+            .transaction()
             .input
             .iter()
-            .any(|input| input.previous_output.txid == parent)
+            .enumerate()
+            .any(|(index, input)| {
+                input.previous_output.txid == parent
+                    && transaction
+                        .previous_outpoints()
+                        .get(index)
+                        .and_then(|previous| previous.is_our_output())
+                        != Some(true)
+            })
     };
-    let sweep = channel.closing_txid().is_some_and(spends_from)
+    let sweep = (channel.close_type() != Some(NativeCloseType::Cooperative)
+        && channel.closing_txid().is_some_and(spends_unresolved))
         || channel.resolutions().iter().any(|resolution| {
             resolution.sweep_txid() == Some(txid)
                 || spends(resolution.outpoint())
-                || resolution.sweep_txid().is_some_and(spends_from)
+                || (resolution.outcome() == NativeResolutionOutcome::FirstStage
+                    && resolution.sweep_txid().is_some_and(spends_unresolved))
         });
     sweep.then_some(ChannelClosePurpose::Sweep)
 }

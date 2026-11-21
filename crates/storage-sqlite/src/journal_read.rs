@@ -120,6 +120,7 @@ struct SelectedPage {
 mod activity;
 pub use activity::ActivitySpan;
 mod adjustments;
+mod bitcoin_order;
 mod candidates;
 mod channel_facts;
 mod cursors;

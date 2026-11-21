@@ -8,10 +8,7 @@ use crate::{
 use bitcoin::{Transaction, Txid, consensus::deserialize, hashes::Hash as _};
 use clams_bitcoin::archive::BitcoinArchiveRecord;
 use clams_storage_sqlite::HistoryEntry;
-use std::{
-    cmp::Reverse,
-    collections::{BTreeMap, BinaryHeap, HashMap, HashSet},
-};
+use std::collections::{BTreeMap, HashMap};
 
 #[doc = r" The height of a block and the archive rows of it, each with the position of the source that holds it."]
 pub(super) type TakenBlock = (u32, Vec<(usize, HistoryEntry)>);
@@ -92,61 +89,31 @@ impl Scan<'_> {
 
     fn parent_first(&self, ids: impl Iterator<Item = Txid>) -> Result<Vec<Txid>, ProjectionError> {
         let ids = ids.collect::<Vec<_>>();
-        let members = ids.iter().copied().collect::<HashSet<_>>();
-        let mut waiting = HashMap::<Txid, usize>::new();
-        let mut children = HashMap::<Txid, Vec<Txid>>::new();
+        let positions: HashMap<_, _> = ids.iter().copied().zip(0..).collect();
+        let mut dependencies = Vec::with_capacity(ids.len());
         for child in &ids {
-            let parents = self.in_block_parents(*child, &members)?;
-            waiting.insert(*child, parents.len());
-            for parent in parents {
-                children.entry(parent).or_default().push(*child);
-            }
+            let archived = self
+                .retained
+                .get(child)
+                .ok_or_else(|| invalid("archived block lost a transaction"))?;
+            dependencies.push(
+                archived
+                    .transaction
+                    .input
+                    .iter()
+                    .filter(|input| input.previous_output.txid != *child)
+                    .filter_map(|input| positions.get(&input.previous_output.txid).copied())
+                    .collect(),
+            );
         }
-        let mut ready = ids
-            .iter()
-            .filter(|id| waiting.get(*id) == Some(&0))
-            .map(|id| Reverse(id.to_byte_array()))
-            .collect::<BinaryHeap<_>>();
-        let mut ordered = Vec::with_capacity(ids.len());
-        while let Some(Reverse(key)) = ready.pop() {
-            let id = Txid::from_byte_array(key);
-            ordered.push(id);
-            for child in children.remove(&id).unwrap_or_default() {
-                let Some(count) = waiting.get_mut(&child) else {
-                    return Err(invalid("archived block lost a transaction"));
-                };
-                *count = count.saturating_sub(1);
-                if *count == 0 {
-                    ready.push(Reverse(child.to_byte_array()));
-                }
-            }
-        }
-        if ordered.len() == ids.len() {
-            Ok(ordered)
-        } else {
-            Err(invalid(
-                "archived block transactions spend each other in a cycle",
-            ))
-        }
-    }
-
-    fn in_block_parents(
-        &self,
-        child: Txid,
-        ids: &HashSet<Txid>,
-    ) -> Result<Vec<Txid>, ProjectionError> {
-        let Some(archived) = self.retained.get(&child) else {
-            return Err(invalid("archived block lost a transaction"));
-        };
-        let mut parents = archived
-            .transaction
-            .input
-            .iter()
-            .map(|input| input.previous_output.txid)
-            .filter(|parent| *parent != child && ids.contains(parent))
-            .collect::<Vec<_>>();
-        parents.sort_by_key(|id| id.to_byte_array());
-        parents.dedup();
-        Ok(parents)
+        clams_bitcoin::parent_first(&dependencies)
+            .ok_or_else(|| invalid("archived block transactions spend each other in a cycle"))?
+            .into_iter()
+            .map(|index| {
+                ids.get(index)
+                    .copied()
+                    .ok_or_else(|| invalid("archived block lost a transaction"))
+            })
+            .collect()
     }
 }

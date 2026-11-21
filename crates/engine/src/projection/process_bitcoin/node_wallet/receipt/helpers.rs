@@ -4,7 +4,7 @@ mod candidate;
 mod prepare;
 
 pub(super) use candidate::{Candidate, select_candidate};
-pub(super) use prepare::prepare_native_receipt;
+pub(super) use prepare::prepare_native_transaction;
 
 use crate::projection::process_bitcoin::node_wallet::review_text;
 use clams_core::{

@@ -6,7 +6,7 @@ use clams_ledger::{AssetId, ConnectionId};
 use clams_source::movements::{MovementAccount, NativeMovementRecord};
 use std::collections::BTreeMap;
 
-#[doc = "Plans a net wallet spend from the node's movements. With raw bytes every input and output must be explained. A movement-only payment books the wallet outflow with unallocated costs."]
+#[doc = "Plans a net wallet spend from the node's movements. CLN can announce the external output at height zero before its confirmed wallet spend. With raw bytes every input and output must be explained. A movement-only payment books the wallet outflow with unallocated costs."]
 #[doc = "# Errors"]
 #[doc = "Returns an error for unrepresentable timestamps, amounts or identifiers."]
 pub fn wallet_withdrawal(
@@ -30,9 +30,6 @@ pub fn wallet_withdrawal(
         if sender.unwrap_or(point.txid) != txid {
             continue;
         }
-        if chain.blockheight() == 0 || chain.blockheight() > tip {
-            return Ok(None);
-        }
         let (entries, value, owned) = match (sender, record.account(), record.primary_tag()) {
             (Some(_), MovementAccount::Wallet, "withdrawal") => {
                 first = first.or(Some(record));
@@ -48,7 +45,11 @@ pub fn wallet_withdrawal(
             }
             _ => return Ok(None),
         };
-        if !value.is_multiple_of(1000) || entries.insert(point, (value / 1000, owned)).is_some() {
+        let included_heights = if owned { 1..=tip } else { 0..=tip };
+        if !included_heights.contains(&chain.blockheight())
+            || !value.is_multiple_of(1000)
+            || entries.insert(point, (value / 1000, owned)).is_some()
+        {
             return Ok(None);
         }
     }

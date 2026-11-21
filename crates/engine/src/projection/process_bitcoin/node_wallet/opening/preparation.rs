@@ -19,10 +19,10 @@ use crate::{ProjectionError, projection::process_bitcoin::EvidenceGroup};
 
 use super::super::{ChannelNodes, NodeWalletOutcome};
 use super::helpers::ChannelCandidate;
-use evidence::{OpeningEvidence, resolve_funding_evidence};
-use planning::{PreparedChannels, prepare_channels};
-use posting::{post_channels, skipped_outcome};
-use selection::{CandidateAssessment, assess_candidates};
+use evidence::resolve_funding_evidence;
+use planning::prepare_channels;
+use posting::skipped_outcome;
+use selection::assess_candidates;
 
 pub(super) type Reviewed<T> = Result<T, NodeWalletOutcome>;
 
@@ -48,7 +48,7 @@ pub(super) fn prepare_selected<'a>(
         Ok(assessment) => assessment,
         Err(outcome) => return Ok(outcome),
     };
-    if assessment.local_outpoints.is_empty() {
+    if !assessment.locally_funded {
         if assessment.received_pushes.is_empty() {
             return Ok(skipped_outcome());
         }
@@ -58,29 +58,5 @@ pub(super) fn prepare_selected<'a>(
         Ok(evidence) => evidence,
         Err(outcome) => return Ok(outcome),
     };
-    prepare_with_evidence(request, candidates, assessment, &evidence)
-}
-
-fn prepare_with_evidence<'a>(
-    request: &OpeningRequest<'a>,
-    candidates: &BTreeMap<OutPoint, ChannelCandidate<'a>>,
-    assessment: CandidateAssessment,
-    evidence: &OpeningEvidence,
-) -> Result<NodeWalletOutcome, ProjectionError> {
-    let prepared = match prepare_channels(request, candidates, assessment, evidence)? {
-        Ok(prepared) => prepared,
-        Err(outcome) => return Ok(outcome),
-    };
-    finish_channels(request, &prepared)
-}
-
-fn finish_channels(
-    request: &OpeningRequest<'_>,
-    prepared: &PreparedChannels,
-) -> Result<NodeWalletOutcome, ProjectionError> {
-    if prepared.plans.is_empty() {
-        Ok(skipped_outcome())
-    } else {
-        post_channels(request, prepared)
-    }
+    prepare_channels(request, candidates, evidence)
 }

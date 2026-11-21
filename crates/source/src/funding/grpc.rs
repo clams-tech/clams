@@ -133,6 +133,27 @@ pub fn decode_lnd_grpc_closed_funding_record(
     })
 }
 
+#[doc = "Decodes an LND closed channel and restores the push the same channel reported while open."]
+#[doc = "# Errors"]
+#[doc = "Rejects an invalid closed-channel row or unsupported encoding."]
+pub fn decode_lnd_archived_closed_funding_record(
+    payload: &OriginalPayload,
+    max_bytes: usize,
+    push_sat: Option<u64>,
+) -> Result<NativeFundingRecord, Error> {
+    let mut record = match payload.encoding {
+        RecordEncoding::Json => super::decode_lnd_closed_funding_record(payload, max_bytes),
+        RecordEncoding::Protobuf => decode_lnd_grpc_closed_funding_record(payload, max_bytes),
+        RecordEncoding::BitcoinConsensus | RecordEncoding::OpaqueBytes => {
+            Err(Error::UnsupportedEncoding)
+        }
+    }?;
+    if let Some(sat) = push_sat {
+        record.push = Some(NativeFundingPush::TruncatedSat(sat));
+    }
+    Ok(record)
+}
+
 fn canonical_channel_point(text: &str) -> Result<OutPoint, Error> {
     let outpoint = text
         .parse::<OutPoint>()

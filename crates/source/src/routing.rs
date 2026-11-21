@@ -33,6 +33,7 @@ pub struct NativeChannelRecord {
     funding_outpoint: OutPoint,
     additional_funding_outpoints: Vec<OutPoint>,
     resolutions: Vec<NativeResolutionAnchor>,
+    delayed_return: Option<OutPoint>,
     commitment_txids: Vec<Txid>,
     closing_txid: Option<Txid>,
     last_commitment_txid: Option<Txid>,
@@ -83,6 +84,11 @@ impl NativeChannelRecord {
     pub fn additional_funding_outpoints(&self) -> &[OutPoint] {
         &self.additional_funding_outpoints
     }
+    #[doc = "The delayed output CLN currently names for return to this node’s wallet."]
+    #[must_use]
+    pub const fn delayed_return(&self) -> Option<OutPoint> {
+        self.delayed_return
+    }
     #[doc = r" Exact LND resolution anchors, without ownership or settlement inference."]
     #[must_use]
     pub fn resolutions(&self) -> &[NativeResolutionAnchor] {
@@ -117,6 +123,7 @@ impl NativeChannelRecord {
                     .iter()
                     .map(|point| point.txid),
             )
+            .chain(self.delayed_return.map(|point| point.txid))
             .chain(self.closing_txid)
             .chain(self.last_commitment_txid)
             .chain(self.commitment_txids.iter().copied())

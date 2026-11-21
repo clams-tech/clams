@@ -79,17 +79,40 @@ pub enum EvidenceKind {}
 #[doc = r" An opaque reference to evidence retained by the caller."]
 pub type EvidenceRef = Reference<EvidenceKind>;
 
-#[doc = r" Causal inventory order, breaking timestamp ties by stable event identity."]
+#[doc = "Causal inventory order, breaking timestamp ties by the caller’s ordering slot and immutable event identity."]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EventKey {
     at: DateTime<Utc>,
-    id: EventId,
+    slot: EventId,
+    identity: Option<EventId>,
 }
 impl EventKey {
-    #[doc = r" Constructs a causal key from a supplied timestamp and stable identity."]
+    #[doc = "Constructs a causal key whose supplied identity orders events sharing its timestamp."]
     #[must_use]
     pub const fn new(at: DateTime<Utc>, id: EventId) -> Self {
-        Self { at, id }
+        Self {
+            at,
+            slot: id,
+            identity: None,
+        }
+    }
+    #[doc = "Places this event at another slot within its instant, retaining its immutable identity."]
+    #[must_use]
+    pub fn ordered_as(self, slot: EventId) -> Self {
+        let identity = self.identity.unwrap_or(self.slot);
+        Self {
+            at: self.at,
+            identity: (identity != slot).then_some(identity),
+            slot,
+        }
+    }
+    pub(crate) fn with_id(&self, id: EventId) -> Self {
+        let key = Self::new(self.at, id);
+        if self.identity.is_some() {
+            key.ordered_as(self.slot.clone())
+        } else {
+            key
+        }
     }
     #[doc = r" Returns the caller-supplied causal timestamp."]
     #[must_use]
@@ -99,6 +122,9 @@ impl EventKey {
     #[doc = r" Returns the stable event identity."]
     #[must_use]
     pub const fn id(&self) -> &EventId {
-        &self.id
+        match &self.identity {
+            Some(id) => id,
+            None => &self.slot,
+        }
     }
 }

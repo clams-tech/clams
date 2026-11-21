@@ -201,8 +201,20 @@ impl LotFold {
         journal: &JournalInput,
         value: impl FnOnce() -> Result<Valuation, E>,
     ) -> Result<Vec<Disposed>, FoldError<E>> {
+        self.apply_in_slot(journal, &journal.id, value)
+    }
+
+    #[doc = "Applies a journal in the supplied equal-time ordering slot, preserving the journal’s own lot identities, provenance and economic timestamp."]
+    #[doc = "# Errors"]
+    #[doc = "Returns the same posting, valuation and causal-order errors as applying a journal in its own slot."]
+    pub fn apply_in_slot<E: std::error::Error + 'static>(
+        &mut self,
+        journal: &JournalInput,
+        slot: &str,
+        value: impl FnOnce() -> Result<Valuation, E>,
+    ) -> Result<Vec<Disposed>, FoldError<E>> {
         let plan = plan::plan(journal)?;
-        apply::apply(self, journal, &plan, value)
+        apply::apply(self, journal, slot, &plan, value)
     }
 }
 

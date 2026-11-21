@@ -11,6 +11,7 @@ use crate::{
 
 struct Sequence<'a> {
     journal: &'a JournalInput,
+    slot: &'a str,
     evidence: EvidenceRef,
     next: u32,
 }
@@ -19,7 +20,14 @@ impl Sequence<'_> {
     fn key(&mut self) -> Result<EventKey, LotError> {
         self.next = self.next.saturating_add(1);
         let id = EventId::try_new(&format!("{} {:04}", self.journal.id, self.next))?;
-        Ok(EventKey::new(self.journal.at, id))
+        let key = EventKey::new(self.journal.at, id);
+        if self.slot == self.journal.id {
+            return Ok(key);
+        }
+        Ok(key.ordered_as(EventId::try_new(&format!(
+            "{} {:04}",
+            self.slot, self.next
+        ))?))
     }
 }
 
@@ -31,11 +39,13 @@ fn amount(mantissa: i128) -> Result<Amount, LotError> {
 pub(super) fn apply<E: std::error::Error + 'static>(
     fold: &mut LotFold,
     journal: &JournalInput,
+    slot: &str,
     plan: &Plan,
     value: impl FnOnce() -> Result<Valuation, E>,
 ) -> Result<Vec<Disposed>, FoldError<E>> {
     let mut sequence = Sequence {
         journal,
+        slot,
         evidence: super::provenance::journal_evidence(&journal.id)?,
         next: 0,
     };

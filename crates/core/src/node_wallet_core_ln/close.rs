@@ -49,7 +49,7 @@ pub(super) fn prepare(
         Some(Err(review)) => return Ok(CoreLnLifecycle::NeedsReview(review)),
         None => None,
     };
-    let (wallet_outputs, claims) = owned_outputs(txid, close, moves);
+    let (wallet_outputs, claims) = owned_outputs(facts, txid, close, moves);
     if close.debit_msat() == 0 && wallet_outputs.is_empty() && claims.is_empty() {
         return Ok(CoreLnLifecycle::NotNodeActivity);
     }
@@ -122,12 +122,14 @@ fn plan_breach(
 #[doc = r" node names an originating account (Core Lightning records none for a"]
 #[doc = r" mutual close)."]
 fn owned_outputs(
+    facts: CoreLnLifecycleFacts<'_>,
     txid: Txid,
     close: &NativeMovementRecord,
     moves: &[&NativeMovementRecord],
 ) -> (Outputs, Outputs) {
     let mut outputs = Vec::new();
     let mut claims = Vec::new();
+    let mut pending = facts.delayed_return.filter(|point| point.txid == txid);
     for record in moves
         .iter()
         .copied()
@@ -136,10 +138,13 @@ fn owned_outputs(
         let Some(chain) = record.chain() else {
             continue;
         };
+        let point = chain.utxo();
+        if pending == Some(point) {
+            pending = None;
+        }
         let Some(sats) = whole_sats(record.credit_msat()) else {
             continue;
         };
-        let point = chain.utxo();
         match record.account() {
             MovementAccount::Wallet => outputs.push((point, sats)),
             account if account == close.account() => claims.push((point, sats)),
@@ -147,6 +152,12 @@ fn owned_outputs(
             | MovementAccount::External
             | MovementAccount::Unknown(_) => {}
         }
+    }
+    if let Some(point) = pending
+        && let Ok(index) = usize::try_from(point.vout)
+        && let Some(output) = facts.transaction.output.get(index)
+    {
+        claims.push((point, output.value.to_sat()));
     }
     (outputs, claims)
 }

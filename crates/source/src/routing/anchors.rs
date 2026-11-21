@@ -8,6 +8,32 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use bitcoin::{OutPoint, Txid, hashes::Hash};
 use serde_json::{Map, Value};
 
+#[doc = "CLN onchaind names the outpoint in its pending or broadcast wallet-return proposal."]
+pub(super) fn delayed_return(raw: &Map<String, Value>) -> Result<Option<OutPoint>, Error> {
+    let Some(statuses) = raw.get("status") else {
+        return Ok(None);
+    };
+    let statuses = statuses
+        .as_array()
+        .ok_or(Error::InvalidField("status", Cause::Rejected))?;
+    let point = statuses
+        .iter()
+        .filter_map(Value::as_str)
+        .find_map(|status| {
+            let text = status
+                .strip_prefix("ONCHAIN:")?
+                .strip_suffix(") using OUR_DELAYED_RETURN_TO_WALLET")?;
+            let (_, point) = text.rsplit_once(" DELAYED_OUTPUT_TO_US (")?;
+            Some(point)
+        });
+    point
+        .map(|text| {
+            text.parse()
+                .map_err(|error| Error::InvalidField("status", Cause::from(error)))
+        })
+        .transpose()
+}
+
 pub(super) fn commitments(raw: &Map<String, Value>) -> Result<Vec<Txid>, Error> {
     let mut txids = Vec::new();
     if let Some(txid) = decode::txid(raw, "scratch_txid")? {

@@ -25,6 +25,8 @@ pub struct CoreLnLifecycleFacts<'a> {
     pub tip_height: Option<u32>,
     #[doc = r" Every outpoint in the retained `listfunds(spent=true)` snapshot."]
     pub wallet_outputs: &'a BTreeSet<OutPoint>,
+    #[doc = "The delayed output CLN identified for a return to its wallet before the movement is recorded."]
+    pub delayed_return: Option<OutPoint>,
     #[doc = r" Every retained `listchainmoves` row of the run."]
     pub chain_moves: &'a [NativeMovementRecord],
     #[doc = r" Funding outpoints named by the node's peer and closed channel records."]

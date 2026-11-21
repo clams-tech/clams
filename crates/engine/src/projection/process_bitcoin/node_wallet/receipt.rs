@@ -1,6 +1,6 @@
-#![doc = "Node-wallet external receipt prepared from an LND node's wallet evidence."]
+#![doc = "Ordinary receipts and spends reported by the LND node wallet."]
 
-use clams_core::node_wallet::NodeWalletReceipt;
+use clams_journal::JournalPlan;
 use clams_journal::apply_account_rules;
 use clams_ledger::AssetId;
 use serde_json::json;
@@ -13,9 +13,9 @@ use super::{NodeWalletDecision, NodeWalletOutcome};
 mod helpers;
 use crate::projection::bitcoin::BitcoinArchiveOptions;
 pub(in crate::projection::process_bitcoin::node_wallet) use helpers::receipt_rules;
-use helpers::{prepare_native_receipt, select_candidate};
+use helpers::{prepare_native_transaction, select_candidate};
 
-#[doc = r" Prepares one opted-in external receipt from the LND node `source`'s exact native"]
+#[doc = r" Prepares one ordinary transaction from the LND node `source`'s exact native"]
 #[doc = r" wallet evidence."]
 #[doc = r""]
 #[doc = r" Missing source bindings, unknown ownership, specialized channel purpose,"]
@@ -42,16 +42,22 @@ pub(super) fn prepare(
             return review(code, json!({"txid": txid, "detail": detail}));
         }
     };
-    let prepared = match prepare_native_receipt(group, txid, &candidate, options, asset) {
+    let prepared = match prepare_native_transaction(group, txid, &candidate, options, asset) {
         Ok(Some(prepared)) => prepared,
         Ok(None) => return Ok(NodeWalletDecision::Shared(vec![source.connection_id])),
         Err((code, detail)) => {
             return review(code, json!({"txid": txid, "detail": detail}));
         }
     };
+    let Some(plan) = prepared.plan else {
+        return Ok(NodeWalletDecision::Outcome(super::common::skipped(
+            "ordinary",
+        )));
+    };
     journalize(
-        &prepared.receipt,
-        (&prepared.txid, prepared.network),
+        &plan,
+        source.connection_id,
+        (txid, prepared.network),
         options,
     )
     .map(NodeWalletDecision::Outcome)
@@ -65,15 +71,16 @@ fn review(
 }
 
 fn journalize(
-    receipt: &NodeWalletReceipt,
+    plan: &JournalPlan,
+    node: clams_ledger::ConnectionId,
     (txid, network): (&str, bitcoin::Network),
     options: &BitcoinArchiveOptions,
 ) -> Result<NodeWalletOutcome, ProjectionError> {
-    let rules = receipt_rules(receipt.audit().node_wallet(), options).map_err(
-        ProjectionError::invalid_because("node-wallet receipt account policy is invalid"),
-    )?;
-    let journalized = apply_account_rules(receipt.plan(), &rules).map_err(
-        ProjectionError::invalid_because("node-wallet receipt journalization failed"),
+    let rules = receipt_rules(node, options).map_err(ProjectionError::invalid_because(
+        "node-wallet account policy is invalid",
+    ))?;
+    let journalized = apply_account_rules(plan, &rules).map_err(
+        ProjectionError::invalid_because("node-wallet journalization failed"),
     )?;
     let origin = crate::projection::bitcoin::outcomes::origin(network, txid)?;
     let journal = journalized.into_envelope(origin);

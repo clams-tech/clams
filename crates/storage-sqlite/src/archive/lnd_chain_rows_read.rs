@@ -170,26 +170,6 @@ impl SqliteStorage {
         .collect()
     }
 
-    #[doc = "Reads the consensus bytes of a stored chain transaction."]
-    #[doc = ""]
-    #[doc = "# Errors"]
-    #[doc = "Fails on database errors."]
-    pub fn chain_transaction_bytes(
-        &self,
-        network: bitcoin::Network,
-        txid: Txid,
-    ) -> Result<Option<Vec<u8>>, StorageError> {
-        let read = |error| map_sql_error("reading chain transaction", error);
-        self.connection
-            .prepare_cached("SELECT tx FROM chain_transactions WHERE network = ?1 AND txid = ?2")
-            .map_err(read)?
-            .query_row(params![network.to_string(), txid.to_byte_array()], |row| {
-                row.get::<_, Vec<u8>>(0)
-            })
-            .optional()
-            .map_err(read)
-    }
-
     #[doc = "Reads the output `txid:vout` as a chain source reported it with a spending transaction."]
     #[doc = ""]
     #[doc = "# Errors"]
