@@ -7,7 +7,7 @@ use super::{
 };
 use crate::api::ConnectionState;
 
-const ARCHIVE_TABLES: [&str; 17] = [
+const ARCHIVE_TABLES: [&str; 18] = [
     "connection_material",
     "connection_transactions",
     "watched_scripts",
@@ -25,10 +25,11 @@ const ARCHIVE_TABLES: [&str; 17] = [
     "phoenixd_payments",
     "liquid_watched_scripts",
     "plugin_records",
+    "movements",
 ];
 
 impl SqliteStorage {
-    #[doc = r" Deletes a connection in one transaction: fences stale work, removes its archive rows, metadata ownership"]
+    #[doc = r" Deletes a connection in one transaction: fences stale work, removes its archive rows and movements, metadata ownership"]
     #[doc = r" and source claims, and marks its configuration deleted. Its journals drop on the next process."]
     #[doc = r" Deleting an already deleted connection changes nothing."]
     #[doc = r""]
@@ -92,7 +93,7 @@ fn stage_deletion(
             "connection {connection_id} was never created"
         )));
     };
-    if state == connection_state_code(ConnectionState::Deleting) {
+    if state == connection_state_code(ConnectionState::Deleted) {
         let revision = transaction
             .query_row(
                 "SELECT data_revision FROM root_state WHERE singleton = 1",

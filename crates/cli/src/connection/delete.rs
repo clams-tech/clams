@@ -59,7 +59,7 @@ pub(super) fn run(args: &DeleteArgs) -> CliResult<Output> {
     let descriptor = engine.read()?.connection_descriptor(id)?;
     let already_deleted = descriptor
         .as_ref()
-        .is_some_and(|descriptor| descriptor.connection.state == ConnectionState::Deleting);
+        .is_some_and(|descriptor| descriptor.connection.state == ConnectionState::Deleted);
     let plugin =
         descriptor.is_some_and(|descriptor| descriptor.connection.kind == ConnectionKind::Plugin);
     let mut revoke = Revoke::NotApplicable;

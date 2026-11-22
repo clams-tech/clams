@@ -32,7 +32,7 @@ pub(crate) enum ConnectionCommand {
     Add(add::AddKind),
     #[doc = r" List registered connections by label, including their last stored sync time."]
     #[command(
-        long_about = "List connections in case-sensitive label order. Connections without a label come first. The table includes the last stored sync time in UTC, exact Unix seconds outside the calendar range, or Unknown when unavailable. JSON uses schema clams.connection-list.v1 with items and next; pass next to --cursor for another page. Requires an existing book; a missing book fails with exit 1 and is not created."
+        long_about = "List active connections in case-sensitive label order, or only deleted connections with --deleted. Connections without a label come first. A deleted connection keeps its ID and kind with state Deleted; its label, settings and archive are gone. The table includes the last stored sync time in UTC, exact Unix seconds outside the calendar range, or Unknown when unavailable. JSON uses schema clams.connection-list.v1 with items and next; pass next to --cursor for another page. Requires an existing book; a missing book fails with exit 1 and is not created."
     )]
     List(ListArgs),
     #[doc = r" Save the settings used by a connection's sync workflow."]
@@ -69,6 +69,9 @@ pub(crate) struct UpdateArgs {
 
 #[derive(Args)]
 pub(crate) struct ListArgs {
+    #[doc = r" List only deleted connections instead of active ones."]
+    #[arg(long)]
+    pub deleted: bool,
     #[doc = r" Maximum rows returned in this page (1-1000)."]
     #[arg(long, default_value_t = 100)]
     pub limit: u32,

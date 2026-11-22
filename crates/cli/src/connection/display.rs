@@ -20,7 +20,7 @@ pub(super) fn human_row(descriptor: &ConnectionDescriptor, last_sync: LastSync) 
         .map_or("(no label)", |record| record.configuration.label.as_str());
     let state = match descriptor.connection.state {
         clams_storage_sqlite::api::ConnectionState::Active => "active",
-        clams_storage_sqlite::api::ConnectionState::Deleting => "deleting",
+        clams_storage_sqlite::api::ConnectionState::Deleted => "deleted",
     };
     let last_sync = match last_sync {
         LastSync::Never => "never".to_owned(),

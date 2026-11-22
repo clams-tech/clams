@@ -3,13 +3,13 @@
 use std::collections::BTreeMap;
 
 use clams_ledger::ConnectionId;
-use clams_storage_sqlite::api::{ConnectionCursor, Page, PageLimit, StorageError};
+use clams_storage_sqlite::api::{ConnectionCursor, ConnectionState, Page, PageLimit, StorageError};
 
 use super::{ConnectionDescriptor, descriptor};
 use crate::EngineRead;
 
 impl EngineRead<'_> {
-    #[doc = "Pages descriptors by case-sensitive label, with unlabelled connections first and connection IDs breaking ties."]
+    #[doc = "Pages the descriptors of connections in `state` by case-sensitive label, with unlabelled connections first and connection IDs breaking ties."]
     #[doc = ""]
     #[doc = "Scans stored configurations while retaining only the requested rows and one connection-ID page."]
     #[doc = "Cursors identify the last returned connection in the same root revision."]
@@ -17,6 +17,7 @@ impl EngineRead<'_> {
     #[doc = "Returns stale cursors, descriptor page overflow, inconsistent references or backend errors."]
     pub fn connection_descriptors_by_label(
         &self,
+        state: ConnectionState,
         cursor: Option<&ConnectionCursor>,
         limit: PageLimit,
     ) -> Result<Page<ConnectionDescriptor, ConnectionCursor>, StorageError> {
@@ -29,6 +30,9 @@ impl EngineRead<'_> {
         loop {
             let page = self.connections(by_id.as_ref(), PageLimit::default())?;
             for connection in page.items {
+                if connection.state != state {
+                    continue;
+                }
                 let configuration = self.connection_configuration(connection.id)?;
                 let value = descriptor(connection, configuration)?;
                 let key = label_key(&value);

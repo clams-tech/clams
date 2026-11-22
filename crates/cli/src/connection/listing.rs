@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU32;
 
-use clams_storage_sqlite::api::PageLimit;
+use clams_storage_sqlite::api::{ConnectionState, PageLimit};
 use serde_json::json;
 
 use crate::{
@@ -19,7 +19,16 @@ pub(super) fn list(args: ListArgs) -> CliResult<Output> {
         .transpose()?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
-    let page = read.connection_descriptors_by_label(cursor.as_ref(), PageLimit::new(rows)?)?;
+    let (state, empty) = if args.deleted {
+        (ConnectionState::Deleted, "No deleted connections")
+    } else {
+        (
+            ConnectionState::Active,
+            "No connections; add one with clams-cli connection add KIND",
+        )
+    };
+    let page =
+        read.connection_descriptors_by_label(state, cursor.as_ref(), PageLimit::new(rows)?)?;
     let mut rows = Vec::with_capacity(page.items.len());
     let mut items = Vec::with_capacity(page.items.len());
     for descriptor in &page.items {
@@ -28,7 +37,7 @@ pub(super) fn list(args: ListArgs) -> CliResult<Output> {
         items.push(item);
     }
     let message = if page.items.is_empty() {
-        "No connections; add one with clams-cli connection add KIND".to_owned()
+        empty.to_owned()
     } else {
         let mut message = table::render(&super::display::HEADINGS, &rows);
         if let Some(next) = &page.next {

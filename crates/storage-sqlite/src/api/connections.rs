@@ -205,8 +205,8 @@ impl PreparedConnection {
 pub enum ConnectionState {
     #[doc = r" Current work may read and mutate the connection."]
     Active,
-    #[doc = r" The connection was deleted: its archive rows and ownership are gone and its journals drop on the next process."]
-    Deleting,
+    #[doc = r" The connection was deleted: its archive rows, movements and ownership are gone and its journals drop on the next process."]
+    Deleted,
 }
 
 #[doc = r" Revision-bound keyset cursor for connection listing."]

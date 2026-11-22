@@ -220,7 +220,7 @@ impl EngineRead<'_> {
     #[doc = r" Pages descriptors in connection-ID order with a shared aggregate byte budget."]
     #[doc = r""]
     #[doc = r" At most one connection page and one equally bounded configuration batch"]
-    #[doc = r" are read. Cursors retain the underlying root/snapshot binding. Deleting"]
+    #[doc = r" are read. Cursors retain the underlying root/snapshot binding. Deleted"]
     #[doc = r" connections remain visible with their lifecycle state."]
     #[doc = r" # Errors"]
     #[doc = r" Returns stale cursors, combined page overflow, inconsistent references or backend errors."]
