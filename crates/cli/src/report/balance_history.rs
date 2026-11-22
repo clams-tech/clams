@@ -1,8 +1,7 @@
 #![doc = "Runs finalized calendar balance histories through one accepted read snapshot."]
 
-mod human;
+mod document;
 mod json;
-mod pdf;
 
 use clams_engine::{
     CancellationToken,
@@ -53,8 +52,8 @@ pub(super) fn run(
             paper,
             "clams.balance-history-pdf.v1",
             json_output,
-            pdf::TITLE,
-            pdf::sections(&receipt, &request)?,
+            document::TITLE,
+            document::sections(&receipt, &request)?,
         ),
         None => display(&receipt, &request, &assets, json_output),
     }
@@ -69,7 +68,7 @@ fn display(
     if json_output {
         json::render(receipt, request, assets)
     } else {
-        human::render(receipt, request)
+        super::document::text(document::TITLE, document::sections(receipt, request)?)
     }
 }
 

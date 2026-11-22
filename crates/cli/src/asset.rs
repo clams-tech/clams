@@ -153,16 +153,16 @@ fn list(args: &ListAssetsArgs) -> CliResult<Output> {
             let definition = &record.definition;
             vec![
                 definition.code.clone(),
-                definition.id.to_string(),
                 definition.label.clone(),
                 definition.class.as_str().to_owned(),
                 definition.unit.as_str().to_owned(),
                 definition.precision.to_string(),
+                definition.id.to_string(),
             ]
         })
         .collect::<Vec<_>>();
     let mut message = crate::table::render(
-        &["CODE", "ID", "LABEL", "CLASS", "UNIT", "PRECISION"],
+        &["Code", "Label", "Class", "Unit", "Precision", "ID"],
         &rows,
     );
     if let Some(next) = &page.next {
@@ -174,25 +174,27 @@ fn list(args: &ListAssetsArgs) -> CliResult<Output> {
     )
 }
 
-fn lookup(read: &EngineRead<'_>, selector: &str) -> CliResult<AssetRecord> {
+#[doc = "The asset an exact code or UUID names; a selector naming two different assets is ambiguous."]
+pub(crate) fn lookup(read: &EngineRead<'_>, selector: &str) -> CliResult<AssetRecord> {
     let by_code = read.asset_by_code(selector)?;
     let by_id = if let Ok(id) = selector.parse::<AssetId>() {
         read.asset(id)?
     } else {
         None
     };
-    if let (Some(code), Some(id)) = (&by_code, &by_id)
-        && code.definition.id != id.definition.id
-    {
-        return Err(format!(
-            "asset selector {selector} is ambiguous: its code names asset {} and its UUID names asset {}; run asset list and use another exact code or UUID",
-            code.definition.id, id.definition.id
-        ).into());
-    }
-    by_code.or(by_id).ok_or_else(|| {
-        format!("asset {selector} was not found; run asset list to find its UUID or exact code")
-            .into()
-    })
+    crate::selector::exact(
+        selector,
+        &crate::selector::Terms {
+            kind: "asset",
+            short_kind: "asset",
+            name: "code",
+            list: "asset",
+            exact_name: "exact code",
+        },
+        by_code,
+        by_id,
+        |record| record.definition.id,
+    )
 }
 
 #[doc = "Presents one asset record; a write passes its status, a read passes none."]

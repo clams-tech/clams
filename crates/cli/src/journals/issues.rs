@@ -65,23 +65,26 @@ fn list(engine: &LocalEngine, args: &IssueListArgs) -> CliResult<Output> {
         .iter()
         .map(|row| {
             vec![
-                row.id.clone(),
                 row.kind.clone(),
-                row.event_id.clone().unwrap_or_else(|| "Unknown".into()),
                 row.connection().to_owned(),
                 row.reason.clone(),
+                row.event_id.clone().unwrap_or_else(|| "unknown".into()),
+                row.id.clone(),
             ]
         })
         .collect::<Vec<_>>();
     let mut message = format!(
-        "Journal generation {} has {} issue(s) in this page\n\n{}",
+        "Journal generation {} has {} issue(s) in this page",
         active.generation.0,
         rows.len(),
-        table::render(
-            &["ISSUE", "KIND", "EVENT", "CONNECTION", "REASON"],
-            &rendered
-        ),
     );
+    if !rendered.is_empty() {
+        message.push_str("\n\n");
+        message.push_str(&table::render(
+            &["Kind", "Connection", "Reason", "Event", "Issue"],
+            &rendered,
+        ));
+    }
     if let Some(next) = &page.next {
         crate::presentation::push_continuation(&mut message, &serde_json::to_string(next)?);
     }

@@ -1,10 +1,14 @@
 #![doc = r" Shared statement import output and corrections."]
 
 use crate::storage::{CliResult, Output, record_output};
-use clams_engine::{StatementEventCorrection, StatementEventDisposition, StatementImportReceipt};
+use clams_engine::{
+    StatementEventCorrection, StatementEventDisposition, StatementImportOutcome,
+    StatementImportReceipt,
+};
 use clams_journal::statement::{MAX_STATEMENT_EVENT_ID_BYTES, MAX_STATEMENT_ORIGINAL_BYTES};
 use clams_ledger::Revision;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 const fn disposition_label(disposition: StatementEventDisposition) -> &'static str {
@@ -14,6 +18,31 @@ const fn disposition_label(disposition: StatementEventDisposition) -> &'static s
         StatementEventDisposition::Movement => "movement",
         StatementEventDisposition::Review => "review",
         StatementEventDisposition::Unavailable => "unavailable",
+    }
+}
+
+#[doc = r" How many of `outcomes` hold each current disposition, and how many are conflict reviews of a changed event: `2 trade, 1 review; 1 conflict`."]
+fn outcome_counts(outcomes: &[StatementImportOutcome]) -> String {
+    let mut counts = BTreeMap::<&str, usize>::new();
+    for outcome in outcomes {
+        let count = counts
+            .entry(disposition_label(outcome.current_outcome_disposition))
+            .or_default();
+        *count = count.saturating_add(1);
+    }
+    let text = counts
+        .into_iter()
+        .map(|(label, count)| format!("{count} {label}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let conflicts = outcomes
+        .iter()
+        .filter(|outcome| outcome.outcome_event_id != outcome.requested_event_id)
+        .count();
+    if conflicts > 0 {
+        format!("{text}; {conflicts} conflict")
+    } else {
+        text
     }
 }
 
@@ -32,17 +61,11 @@ pub(super) fn import_output(
     } else {
         format!("This {family} file was already imported; nothing changed")
     };
-    for outcome in &receipt.outcomes {
+    if !receipt.outcomes.is_empty() {
         write!(
             message,
-            "\nCorrection authority: {}={}; target {}; outcome {} revision {} {}; review at import {}",
-            outcome.requested_event_id,
-            outcome.current_target_revision.0,
-            disposition_label(outcome.current_target_disposition),
-            outcome.outcome_event_id,
-            outcome.current_outcome_revision.0,
-            disposition_label(outcome.current_outcome_disposition),
-            outcome.outcome_review_at_application,
+            "\nEvent outcomes: {}\n--json lists each event's current revision, which --correction EVENT_ID=REVISION takes to correct it in a later import",
+            outcome_counts(&receipt.outcomes)
         )?;
     }
     record_output(

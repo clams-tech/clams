@@ -1,6 +1,7 @@
 #![doc = "Presents paginated account records and exact-selector account details."]
 
-use clams_storage_sqlite::api::catalogue::AccountCursor;
+use clams_ledger::AccountId;
+use clams_storage_sqlite::api::catalogue::{AccountCursor, AccountRecord};
 use serde_json::json;
 
 use crate::{
@@ -24,20 +25,18 @@ pub(super) fn list(args: &ListAccountsArgs) -> CliResult<Output> {
         .iter()
         .map(|record| {
             let definition = &record.definition;
-            vec![
-                definition.key.clone(),
+            Ok(vec![
                 definition.label.clone(),
-                definition.id.to_string(),
-                definition
-                    .parent_id
-                    .map_or_else(String::new, |id| id.to_string()),
+                definition.key.clone(),
                 definition.kind.to_chart().as_str().to_owned(),
+                parent_label(&read, &page.items, definition.parent_id)?,
                 definition.description.clone().unwrap_or_default(),
-            ]
+                definition.id.to_string(),
+            ])
         })
-        .collect::<Vec<_>>();
+        .collect::<CliResult<Vec<_>>>()?;
     let mut message = crate::table::render(
-        &["KEY", "LABEL", "ID", "PARENT", "KIND", "DESCRIPTION"],
+        &["Account", "Key", "Kind", "Parent", "Description", "ID"],
         &rows,
     );
     if let Some(next) = &page.next {
@@ -47,6 +46,23 @@ pub(super) fn list(args: &ListAccountsArgs) -> CliResult<Output> {
         message,
         json!({"schema": "clams.chart-account-list.v1", "accounts": page.items, "next": page.next, "root_revision": read.root_info()?.data_revision}),
     )
+}
+
+#[doc = "The label of an account's parent, read from the page when it is there; a top-level account has none."]
+fn parent_label(
+    read: &clams_engine::EngineRead<'_>,
+    page: &[AccountRecord],
+    parent: Option<AccountId>,
+) -> CliResult<String> {
+    let Some(parent) = parent else {
+        return Ok(String::new());
+    };
+    if let Some(record) = page.iter().find(|record| record.definition.id == parent) {
+        return Ok(record.definition.label.clone());
+    }
+    Ok(read
+        .account(parent)?
+        .map_or_else(|| parent.to_string(), |record| record.definition.label))
 }
 
 pub(super) fn get(args: &GetAccountArgs) -> CliResult<Output> {

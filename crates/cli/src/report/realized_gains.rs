@@ -1,16 +1,14 @@
 #![doc = "Runs realized gains with automatic assets, bounded display and explicit CSV destinations."]
 
-mod pdf;
+mod document;
 mod render;
-
-use std::io::Write as _;
 
 use clams_engine::{RealizedGainsCsvRequest, RealizedGainsRequest};
 use clams_reports::realized_gains::{GainsLimits, GainsRange};
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 use serde_json::json;
 
-use super::bounded::{BoundedOutput, MAX_CLI_OUTPUT_BYTES, bounded_render};
+use super::bounded::bounded_render;
 use super::journal_entries::parse_bound;
 use super::output_file::Destination;
 use crate::{args::report::RealizedGainsArgs, storage::CliResult};
@@ -62,8 +60,8 @@ pub(super) fn run(args: &RealizedGainsArgs, json_output: bool) -> CliResult<Stri
             paper,
             "clams.realized-gains-pdf.v1",
             json_output,
-            pdf::TITLE,
-            pdf::sections(&receipts)?,
+            document::TITLE,
+            document::sections(&receipts)?,
         );
     }
     if json_output {
@@ -73,15 +71,6 @@ pub(super) fn run(args: &RealizedGainsArgs, json_output: bool) -> CliResult<Stri
             .collect::<Result<Vec<_>, _>>()?;
         bounded_render(&json!({"schema": "clams.realized-gains.v1", "networks": networks}))
     } else {
-        let mut output = BoundedOutput::new(MAX_CLI_OUTPUT_BYTES);
-        for receipt in &receipts {
-            writeln!(
-                output,
-                "Network: {}\n{}",
-                receipt.network,
-                render::table_text(receipt)?
-            )?;
-        }
-        output.finish()
+        super::document::text(document::TITLE, document::sections(&receipts)?)
     }
 }

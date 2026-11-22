@@ -17,12 +17,13 @@ pub(super) fn pairs() -> CliResult<Output> {
         .iter()
         .map(ToString::to_string)
         .collect::<Vec<_>>();
-    let message = table::render(
-        &["PAIR"],
+    let message = table::listing(
+        &["Pair"],
         &items
             .iter()
             .map(|pair| vec![pair.clone()])
             .collect::<Vec<_>>(),
+        "No rates are stored; fetch them with clams-cli rates sync",
     );
     output(
         message,
@@ -54,8 +55,8 @@ pub(super) fn range(args: &RateRangeArgs) -> CliResult<Output> {
             .iter()
             .map(|day| {
                 vec![
-                    day.day.unix_seconds().to_string(),
-                    day.price.to_string(),
+                    super::day_text(day.day),
+                    crate::display::decimal(day.price),
                     day.samples.to_string(),
                     day.sources
                         .iter()
@@ -67,7 +68,7 @@ pub(super) fn range(args: &RateRangeArgs) -> CliResult<Output> {
             .collect::<Vec<_>>();
         (
             items,
-            table::render(&["DAY", "MEAN PRICE", "SAMPLES", "SOURCES"], &rows),
+            table::render(&["Day", "Mean price", "Samples", "Sources"], &rows),
             page.next,
         )
     } else {
@@ -78,8 +79,8 @@ pub(super) fn range(args: &RateRangeArgs) -> CliResult<Output> {
             .iter()
             .map(|rate| {
                 vec![
-                    rate.at().unix_seconds().to_string(),
-                    rate.price().to_string(),
+                    super::hour_time(rate.at()),
+                    crate::display::decimal(rate.price()),
                     rate.granularity().as_str().to_owned(),
                     rate.source().as_str().to_owned(),
                 ]
@@ -87,7 +88,7 @@ pub(super) fn range(args: &RateRangeArgs) -> CliResult<Output> {
             .collect::<Vec<_>>();
         (
             items,
-            table::render(&["HOUR", "PRICE", "GRANULARITY", "SOURCE"], &rows),
+            table::render(&["Hour", "Price", "Granularity", "Source"], &rows),
             page.next,
         )
     };

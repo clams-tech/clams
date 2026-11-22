@@ -58,8 +58,10 @@ Book selection:
 
 Output:
   --json and --plain are mutually exclusive. JSON is always compact.
-  --plain prints tables as tab-separated columns, and records, receipts and prose reports as
-  key<TAB>value lines of their JSON fields: nested keys are dotted, array elements use their
+  --plain prints tables as tab-separated columns. report balance-history, portfolio-history
+  and realized-gains print their sections as tab-separated tables and fields with exact amounts.
+  Records, receipts and the other reports print key<TAB>value lines
+  of their JSON fields: nested keys are dotted, array elements use their
   index (networks.0.status), empty arrays and objects print [] and {}, and null is unset.
   JSON results go to stdout; errors go to stderr as an object with error and caused_by fields. A hint on configuration, report or settings errors gives the recovery or help command.
   Each JSON result names its versioned format in schema, such as clams.asset-add.v1.
@@ -76,7 +78,8 @@ Output:
 Environment:
   NO_COLOR or TERM=dumb disables application error color and takes precedence over FORCE_COLOR.
   Otherwise FORCE_COLOR enables color, or color follows the stderr terminal.
-  COLUMNS sets the preferred table width; narrow tables use tab-separated columns.
+  COLUMNS, or else the stdout terminal's width, sets the table width; wider tables wrap their
+  text columns. Only --plain prints tab-separated columns.
   A nonempty DEBUG permits progress notices outside a terminal unless --quiet is set.
   Debug builds capture local diagnostics by default; release builds capture only with
   CLAMS_DEBUG=on. CLAMS_DEBUG=off disables capture and CLAMS_DEBUG_ROOT overrides its

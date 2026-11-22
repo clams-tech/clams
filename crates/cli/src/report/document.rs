@@ -1,9 +1,69 @@
-#![doc = "Blocks the built-in report PDFs share: label/value fields, tables and the retained issues table."]
+#![doc = "Report documents shown on the terminal and drawn as PDFs, and the blocks they share: label/value fields, tables and the retained issues table."]
 
-use clams_reports::document::{Block, Field, Section, Table};
+use clams_reports::document::{Block, Document, DocumentError, Field, Section, Table};
 use clams_storage_sqlite::api::JournalIssue;
 
 use crate::storage::CliResult;
+
+
+#[doc = "Validates `title` and `sections` as one report document; a report with no network says so."]
+fn build(title: &str, mut sections: Vec<Section>) -> Result<Document, DocumentError> {
+    if sections.is_empty() {
+        sections.push(Section {
+            heading: "No networks".to_owned(),
+            blocks: vec![Block::Paragraph(
+                "The book has no retained source network to report.".to_owned(),
+            )],
+        });
+    }
+    Document::try_new(title.to_owned(), sections)
+}
+
+#[doc = "Validates `title` and `sections` as one report document, naming why a rejected one cannot be shown and ending with `recovery`, the other way to get the report."]
+#[doc = ""]
+#[doc = "# Errors"]
+#[doc = "Fails when the report exceeds the document bounds, holds a text it cannot show, or is malformed."]
+pub(super) fn checked(title: &str, sections: Vec<Section>, recovery: &str) -> CliResult<Document> {
+    build(title, sections).map_err(|error| {
+        let message = match error {
+            DocumentError::SectionCount
+            | DocumentError::BlockCount
+            | DocumentError::RowCount
+            | DocumentError::TooLarge => {
+                format!("the report is too large to show; narrow the report selection or {recovery}")
+            }
+            DocumentError::Text(_) => format!(
+                "the report holds a label or note it cannot show: empty, too long or with a control character; rename the label or edit the note, or {recovery}"
+            ),
+            DocumentError::TableShape | DocumentError::EmptyFields => {
+                "clams-cli built a malformed report document; this is a bug, please report it"
+                    .to_owned()
+            }
+        };
+        crate::failure::context(message)(error)
+    })
+}
+
+#[doc = "The terminal text of the report document of `title` and `sections`, within the CLI output limit."]
+#[doc = ""]
+#[doc = "# Errors"]
+#[doc = "Fails when the report exceeds the document bounds or its text the CLI output limit."]
+pub(super) fn text(title: &str, sections: Vec<Section>) -> CliResult<String> {
+    text_within(title, sections, super::bounded::MAX_CLI_OUTPUT_BYTES)
+}
+
+#[doc = "The terminal text of the report document of `title` and `sections`, refused once it would exceed `maximum` bytes."]
+#[doc = ""]
+#[doc = "# Errors"]
+#[doc = "Fails when the report exceeds the document bounds or its text `maximum` bytes."]
+pub(super) fn text_within(
+    title: &str,
+    sections: Vec<Section>,
+    maximum: usize,
+) -> CliResult<String> {
+    let document = checked(title, sections, "write it with --output FILE")?;
+    crate::presentation::render_document(&document, maximum)
+}
 
 #[doc = "A fields block of `(label, value)` pairs, in order."]
 pub(super) fn fields<'label>(pairs: impl IntoIterator<Item = (&'label str, String)>) -> Block {
@@ -34,35 +94,42 @@ pub(super) fn section(heading: impl Into<String>, blocks: Vec<Block>) -> Section
     }
 }
 
-#[doc = "The retained issues section: their counts and one row each with the reason `journals issues list` gives."]
+#[doc = "The retained issues section: their counts, then one row each with the reason `journals issues list` gives, the source event and the ID `journals issues get --issue` takes."]
 pub(super) fn issues(
     issues: &[JournalIssue],
-    declared: Option<u64>,
+    declared: u64,
     evidence_complete: bool,
 ) -> CliResult<Section> {
     let rows = issues
         .iter()
         .map(|issue| {
             Ok(vec![
-                issue.id.clone(),
                 issue.kind.clone(),
+                crate::journals::issue_report_reason(issue)?,
                 issue
                     .event_id
                     .as_ref()
                     .map_or_else(String::new, ToString::to_string),
-                crate::journals::issue_report_reason(issue)?,
+                issue.id.clone(),
             ])
         })
         .collect::<CliResult<Vec<_>>>()?;
-    let mut counts = vec![("Retained", issues.len().to_string())];
-    counts.extend(declared.map(|declared| ("Declared", declared.to_string())));
-    counts.push(("Evidence complete", evidence_complete.to_string()));
-    let mut blocks = vec![fields(counts)];
+    let mut blocks = vec![fields([
+        ("Retained", issues.len().to_string()),
+        ("Declared", declared.to_string()),
+        ("Evidence complete", evidence_complete.to_string()),
+    ])];
     if !evidence_complete {
         blocks.push(Block::Paragraph(
             "Detailed evidence is incomplete; retained and declared counts differ.".to_owned(),
         ));
     }
-    blocks.push(table(&["ID", "Kind", "Event", "Reason"], rows));
+    blocks.push(match (rows.is_empty(), evidence_complete) {
+        (false, _) => table(&["Kind", "Reason", "Event", "Issue ID"], rows),
+        (true, true) => Block::Paragraph("No accounting issues.".to_owned()),
+        (true, false) => Block::Paragraph(
+            "No issue details are retained, so the declared issues cannot be listed.".to_owned(),
+        ),
+    });
     Ok(section("Issues", blocks))
 }

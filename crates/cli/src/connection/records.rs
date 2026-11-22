@@ -35,7 +35,11 @@ pub(super) fn run(args: &RecordsArgs) -> CliResult<Output> {
                 .iter()
                 .map(|id| vec![id.clone()])
                 .collect::<Vec<_>>();
-            let mut message = table::render(&["RECORD"], &rows);
+            let mut message = table::listing(
+                &["Record"],
+                &rows,
+                "No records are retained in this collection.",
+            );
             if let Some(next) = &page.next {
                 crate::presentation::push_continuation(&mut message, next);
             }
@@ -52,7 +56,7 @@ pub(super) fn run(args: &RecordsArgs) -> CliResult<Output> {
                 ConnectionSourceRecord::WalletOutput(row) => {
                     return record_output(
                         table::render(
-                            &["OUTPUT", "OWNED", "HEIGHT"],
+                            &["Output", "Owned", "Height"],
                             &[vec![
                                 args.record.clone(),
                                 row.owned.to_string(),

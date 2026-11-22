@@ -16,10 +16,18 @@ const FIELD_LABEL_SHARE: f32 = 0.4;
 const HEADER_RULE: f32 = 0.6;
 const ROW_RULE: f32 = 0.2;
 
-#[doc = r" One column's text position and wrap width."]
+#[doc = r" One column's text position, wrap width and alignment."]
 struct Column {
     x: f32,
     width: f32,
+    alignment: Alignment,
+}
+
+#[doc = r" Where a column's lines sit: numbers against the right edge, text against the left."]
+#[derive(Clone, Copy)]
+enum Alignment {
+    Left,
+    Right,
 }
 
 #[doc = r" The lines of each cell of one row."]
@@ -47,14 +55,16 @@ fn widths(natural: &[f32], available: f32) -> Vec<f32> {
     widths
 }
 
-fn columns(widths: &[f32]) -> Vec<Column> {
+fn columns(widths: &[f32], alignments: &[Alignment]) -> Vec<Column> {
     let mut x = LEFT;
     widths
         .iter()
-        .map(|width| {
+        .zip(alignments)
+        .map(|(width, alignment)| {
             let column = Column {
                 x: x + PADDING,
                 width: width - 2.0 * PADDING,
+                alignment: *alignment,
             };
             x += width;
             column
@@ -78,7 +88,17 @@ fn wrapped(cells: &[Vec<u8>], fonts: &[Font], columns: &[Column]) -> Row {
         .iter()
         .zip(fonts)
         .zip(columns)
-        .map(|((cell, font), column)| wrap::lines(cell, *font, CELL_SIZE, column.width))
+        .map(|((cell, font), column)| indented_lines(cell, *font, column.width))
+        .collect()
+}
+
+#[doc = r" The wrapped lines of `cell`, each keeping the cell's leading spaces, which indent account trees."]
+fn indented_lines(cell: &[u8], font: Font, width: f32) -> Vec<Vec<u8>> {
+    let indent = cell.iter().take_while(|byte| **byte == b' ').count();
+    let (prefix, text) = cell.split_at(indent);
+    wrap::lines(text, font, CELL_SIZE, width - font.width(prefix, CELL_SIZE))
+        .into_iter()
+        .map(|line| [prefix, &line].concat())
         .collect()
 }
 
@@ -106,7 +126,13 @@ fn draw(
             .zip(fonts)
             .zip(columns)
             .filter_map(|((lines, font), column)| {
-                lines.get(index).map(|line| (column.x, *font, line.clone()))
+                lines.get(index).map(|line| {
+                    let x = match column.alignment {
+                        Alignment::Left => column.x,
+                        Alignment::Right => column.x + column.width - font.width(line, CELL_SIZE),
+                    };
+                    (x, *font, line.clone())
+                })
             });
         layout.line(CELL_SIZE, runs);
     }
@@ -171,7 +197,16 @@ pub(super) fn table(layout: &mut Layout, table: &Table) -> Result<(), PdfError> 
         }
     }
     let widths = widths(&natural_widths, layout.text_width());
-    let columns = columns(&widths);
+    let alignments = (0..table.header.len())
+        .map(|index| {
+            if crate::table::numeric_column(&table.rows, index) {
+                Alignment::Right
+            } else {
+                Alignment::Left
+            }
+        })
+        .collect::<Vec<_>>();
+    let columns = columns(&widths, &alignments);
     let grid = Grid {
         header: Some((wrapped(&header, &bold, &columns), bold)),
         width: widths.iter().sum(),
@@ -197,7 +232,7 @@ pub(super) fn fields(layout: &mut Layout, fields: &[Field]) -> Result<(), PdfErr
         .min(text_width * FIELD_LABEL_SHARE);
     let widths = widths(&[label, text_width], text_width);
     let grid = Grid {
-        columns: columns(&widths),
+        columns: columns(&widths, &[Alignment::Left, Alignment::Left]),
         fonts: &fonts,
         header: None,
         width: text_width,

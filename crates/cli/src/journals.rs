@@ -80,9 +80,14 @@ fn process(args: &ProcessArgs) -> CliResult<Output> {
         )?;
     }
     message.push_str("\n\n");
+    let read = engine.read()?;
     message.push_str(&table::render(
-        &["SOURCE", "CONNECTION", "STATUS", "JOURNALS", "ISSUES"],
-        &receipt.sources.iter().map(human_row).collect::<Vec<_>>(),
+        &["Source", "Connection", "Status", "Journals", "Issues"],
+        &receipt
+            .sources
+            .iter()
+            .map(|outcome| human_row(&read, outcome))
+            .collect::<CliResult<Vec<_>>>()?,
     ));
     record_output(
         message,
@@ -98,8 +103,9 @@ fn process(args: &ProcessArgs) -> CliResult<Output> {
     )
 }
 
-fn human_row(outcome: &JournalSourceOutcome) -> Vec<String> {
-    let source = match outcome.source {
+#[doc = "How a processing receipt names a journal source."]
+const fn source_name(source: JournalSource) -> &'static str {
+    match source {
         JournalSource::Statements => "Statements",
         JournalSource::Wallet => "Bitcoin wallet",
         JournalSource::Address => "Bitcoin address",
@@ -110,27 +116,30 @@ fn human_row(outcome: &JournalSourceOutcome) -> Vec<String> {
         JournalSource::Phoenixd => "Phoenixd",
         JournalSource::Plugin => "Plugin",
         JournalSource::Unattributed => "Unattributed",
-    };
+    }
+}
+
+fn human_row(
+    read: &clams_engine::EngineRead<'_>,
+    outcome: &JournalSourceOutcome,
+) -> CliResult<Vec<String>> {
+    let source = source_name(outcome.source);
     let status = match outcome.status {
         JournalSourceStatus::Journaled => "Journaled",
         JournalSourceStatus::NeedsReview => "Needs review",
         JournalSourceStatus::NeedsEvidence => "Needs evidence",
         JournalSourceStatus::NotSynced => "Not synced",
     };
-    vec![
+    let connection = match outcome.connection_id {
+        Some(id) => crate::connection::selector::label(read, id)?,
+        None if outcome.source == JournalSource::Unattributed => "No current source".to_owned(),
+        None => "All statements".to_owned(),
+    };
+    Ok(vec![
         source.to_owned(),
-        outcome.connection_id.map_or_else(
-            || {
-                if outcome.source == JournalSource::Unattributed {
-                    "No current source".to_owned()
-                } else {
-                    "All statements".to_owned()
-                }
-            },
-            |id| id.to_string(),
-        ),
+        connection,
         status.to_owned(),
         outcome.journal_count.to_string(),
         outcome.issue_count.to_string(),
-    ]
+    ])
 }

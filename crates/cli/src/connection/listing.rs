@@ -28,9 +28,9 @@ pub(super) fn list(args: ListArgs) -> CliResult<Output> {
         items.push(item);
     }
     let message = if page.items.is_empty() {
-        "No connections".to_owned()
+        "No connections; add one with clams-cli connection add KIND".to_owned()
     } else {
-        let mut message = table::render(&["ID", "KIND", "STATE", "LABEL", "LAST SYNC"], &rows);
+        let mut message = table::render(&super::display::HEADINGS, &rows);
         if let Some(next) = &page.next {
             crate::presentation::push_continuation(&mut message, &serde_json::to_string(next)?);
         }

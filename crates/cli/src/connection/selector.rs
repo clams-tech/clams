@@ -1,7 +1,7 @@
-#![doc = "UUID and exact-label selection of a connection from one committed view."]
+#![doc = "UUID and exact-label selection of a connection from one committed view, and a connection's label for display."]
 
 use crate::storage::CliResult;
-use clams_engine::LocalEngine;
+use clams_engine::{EngineRead, LocalEngine};
 use clams_ledger::ConnectionId;
 use clams_storage_sqlite::api::PageLimit;
 
@@ -54,4 +54,11 @@ pub(crate) fn resolve_connection(engine: &LocalEngine, selector: &str) -> CliRes
     } else {
         Err("connection label was not found; run connection list and use a UUID or case-sensitive exact label".into())
     }
+}
+
+#[doc = "The saved label of connection `id`, or its UUID when it has no saved configuration."]
+pub(crate) fn label(read: &EngineRead<'_>, id: ConnectionId) -> CliResult<String> {
+    Ok(read
+        .connection_configuration(id)?
+        .map_or_else(|| id.to_string(), |record| record.configuration.label))
 }

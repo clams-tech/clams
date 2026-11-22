@@ -2,16 +2,15 @@
 
 mod balance_history;
 mod balance_sheet_csv;
-mod balance_sheet_pdf;
+mod balance_sheet_document;
+mod balance_text;
 mod bounded;
 mod catalogue;
 mod document;
-mod evidence;
 mod export;
 pub(crate) mod gains_policy;
 mod history;
 mod holdings;
-mod human;
 pub(crate) mod journal_entries;
 mod lightning_pnl;
 mod lots;
@@ -104,8 +103,8 @@ fn balance_sheet(args: &BalanceSheetArgs, json_output: bool) -> CliResult<String
                 paper,
                 "clams.balance-sheet-pdf.v1",
                 json_output,
-                balance_sheet_pdf::TITLE,
-                balance_sheet_pdf::sections(&receipt, &assets)?,
+                balance_sheet_document::TITLE,
+                balance_sheet_document::sections(&receipt, &assets)?,
             );
         }
         None => {}
@@ -119,7 +118,10 @@ fn balance_sheet(args: &BalanceSheetArgs, json_output: bool) -> CliResult<String
             &receipt, &assets,
         )?))
     } else {
-        human::receipt(&receipt, &assets)
+        document::text(
+            balance_sheet_document::TITLE,
+            balance_sheet_document::sections(&receipt, &assets)?,
+        )
     }
 }
 

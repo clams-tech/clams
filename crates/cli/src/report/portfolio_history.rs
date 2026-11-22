@@ -1,9 +1,8 @@
 #![doc = "Runs bounded Bitcoin portfolio samples for separate networks in one offline read."]
 
 mod csv;
-mod human;
+mod document;
 mod json;
-mod pdf;
 mod selection;
 
 use clams_engine::{CancellationToken, EngineRead, LotsError, PortfolioHistoryRequest};
@@ -49,11 +48,14 @@ pub(super) fn run(
             paper,
             "clams.portfolio-history-pdf.v1",
             json_output,
-            pdf::TITLE,
-            pdf::sections(&receipts, &request, args),
+            document::TITLE,
+            document::sections(&receipts, &request, args),
         ),
         None if json_output => json::render(&receipts, &request, args),
-        None => human::render(&receipts, &request, args),
+        None => super::document::text(
+            document::TITLE,
+            document::sections(&receipts, &request, args),
+        ),
     }
 }
 

@@ -117,7 +117,7 @@ pub(crate) fn install(cli: &Cli, mut matches: &clap::ArgMatches) -> SessionGuard
             verbose: env_nonempty("DEBUG"),
         },
         lines: positive_env("LINES").unwrap_or(24),
-        columns: positive_env("COLUMNS"),
+        columns: positive_env("COLUMNS").or_else(super::terminal::stdout_columns),
         status_on_stderr: false,
     };
     SESSION.with(|slot| *slot.borrow_mut() = Some(state));

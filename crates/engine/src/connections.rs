@@ -45,6 +45,7 @@ pub use bitcoin_asset::UnregisteredBitcoinAsset;
 pub use records::{ConnectionRecordKind, ConnectionSourceRecord};
 mod label_listing;
 mod last_sync;
+pub use last_sync::LastSync;
 mod native_progress;
 pub use native_progress::NativeSyncProgress;
 pub(crate) mod onchain_source;

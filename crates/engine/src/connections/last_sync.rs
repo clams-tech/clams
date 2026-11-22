@@ -7,6 +7,39 @@ use clams_storage_sqlite::{PhoenixdDirection, SqliteStorage};
 
 use crate::EngineRead;
 
+#[doc = r" When a connection last finished syncing, as far as its archive records."]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastSync {
+    #[doc = r" The archive records completions for this connection and it has none."]
+    Never,
+    #[doc = r" The connection last finished syncing at this time."]
+    At(Timestamp),
+    #[doc = r" The archive keeps no completion time for this connection: an unknown connection, or a"]
+    #[doc = r" kind whose time lives with its own sync status (Core Lightning, LND, Liquid) or is not kept"]
+    #[doc = r" (plugins)."]
+    NotRecorded,
+}
+
+impl LastSync {
+    #[doc = r" A recorded completion time, or [`LastSync::Never`] when none is recorded."]
+    #[must_use]
+    pub const fn recorded(time: Option<Timestamp>) -> Self {
+        match time {
+            Some(time) => Self::At(time),
+            None => Self::Never,
+        }
+    }
+
+    #[doc = r" The completion time, when one is known."]
+    #[must_use]
+    pub const fn time(self) -> Option<Timestamp> {
+        match self {
+            Self::At(time) => Some(time),
+            Self::Never | Self::NotRecorded => None,
+        }
+    }
+}
+
 fn timestamp(seconds: u64) -> Result<Timestamp, StorageError> {
     let seconds = i64::try_from(seconds)
         .map_err(|error| StorageError::backend("converting a stored sync time", error))?;
@@ -20,17 +53,17 @@ impl EngineRead<'_> {
     #[doc = r" Chain connections report scan completion, NWC the time its stored"]
     #[doc = r" cursor has fetched history through, and statement connections their newest import."]
     #[doc = r" Phoenixd reports the newest native completion or statement import."]
-    #[doc = r" Returns `None` for an unknown connection, one that never synced, and kinds whose"]
-    #[doc = r" status lives with their own sync status (Core Lightning, LND, Liquid)."]
+    #[doc = r" Returns [`LastSync::Never`] for a connection that never synced and"]
+    #[doc = r" [`LastSync::NotRecorded`] for an unknown connection and the kinds it names."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Fails when the archive cannot be read or holds a time that is not representable."]
     pub fn connection_last_sync(
         &self,
         connection_id: ConnectionId,
-    ) -> Result<Option<Timestamp>, StorageError> {
+    ) -> Result<LastSync, StorageError> {
         let Some(record) = self.connection(connection_id)? else {
-            return Ok(None);
+            return Ok(LastSync::NotRecorded);
         };
         let store = &self.engine().store;
         let seconds = match record.kind {
@@ -56,9 +89,9 @@ impl EngineRead<'_> {
             ConnectionKind::CoreLn
             | ConnectionKind::Lnd
             | ConnectionKind::LiquidDescriptor
-            | ConnectionKind::Plugin => None,
+            | ConnectionKind::Plugin => return Ok(LastSync::NotRecorded),
         };
-        seconds.map(timestamp).transpose()
+        Ok(LastSync::recorded(seconds.map(timestamp).transpose()?))
     }
 }
 

@@ -1,12 +1,11 @@
-#![doc = r" JSON and human rendering of the journal entries report."]
+#![doc = r" JSON of the journal entries report and its display limits."]
 
-use std::{fmt, fmt::Write as _, io, io::Write as _};
+use std::{io, io::Write as _};
 
 use clams_engine::JournalEntriesReceipt;
 use clams_reports::journal_entries::JournalEntryRow;
 use serde::Serialize;
 
-use crate::report::evidence::evidence_text;
 use crate::{report::journal_entries::DISPLAY_BYTES, storage::CliResult};
 
 pub(super) fn json_receipt(receipt: &JournalEntriesReceipt) -> CliResult<String> {
@@ -113,160 +112,6 @@ impl Serialize for ReportRow<'_> {
     }
 }
 
-pub(super) fn human_receipt(receipt: &JournalEntriesReceipt) -> CliResult<String> {
-    let mut output = CappedText {
-        text: String::new(),
-        maximum: DISPLAY_BYTES,
-        exceeded: false,
-    };
-    let result = write_human_receipt(&mut output, receipt);
-    if matches!(result, Err(RenderError::Format(_))) && output.exceeded {
-        return Err(display_limit_message().into());
-    }
-    result?;
-    Ok(output.text.trim_end().to_owned())
-}
-
-fn write_human_receipt(
-    output: &mut CappedText,
-    receipt: &JournalEntriesReceipt,
-) -> Result<(), RenderError> {
-    write_human_header(output, receipt)?;
-    if receipt.report.rows().is_empty() {
-        writeln!(output, "No posting rows in this range.")?;
-    }
-    for row in receipt.report.rows() {
-        write_human_row(output, row)?;
-    }
-    write_human_retained_evidence(output, receipt)
-}
-
-fn write_human_header(
-    output: &mut CappedText,
-    receipt: &JournalEntriesReceipt,
-) -> Result<(), RenderError> {
-    writeln!(output, "{TITLE}")?;
-    for (label, value) in header_fields(receipt) {
-        writeln!(output, "{label}: {value}")?;
-    }
-    Ok(())
-}
-
-#[doc = "The title of the journal entries report."]
-pub(super) const TITLE: &str = "Journal entries";
-
-#[doc = "The range, status, coverage, counts and provenance of the report."]
-pub(super) fn header_fields(receipt: &JournalEntriesReceipt) -> Vec<(&'static str, String)> {
-    let range = receipt.report.range();
-    vec![
-        (
-            "Range",
-            format!(
-                "[{}, {})",
-                range
-                    .start()
-                    .map_or_else(|| "-infinity".to_owned(), |v| v.to_rfc3339()),
-                range
-                    .end()
-                    .map_or_else(|| "+infinity".to_owned(), |v| v.to_rfc3339()),
-            ),
-        ),
-        ("Status", receipt.report.status().as_str().to_owned()),
-        (
-            "Coverage",
-            coverage_name(receipt.coverage.input()).to_owned(),
-        ),
-        (
-            "Journals",
-            format!(
-                "{} selected; {} scanned; {} excluded",
-                receipt.report.journal_count(),
-                receipt.scanned_journals,
-                receipt.excluded_journals,
-            ),
-        ),
-        ("Rows", receipt.report.rows().len().to_string()),
-        (
-            "Generation",
-            format!(
-                "{} (root revision {})",
-                receipt.generation.0, receipt.root_revision.0,
-            ),
-        ),
-        (
-            "Issue evidence complete",
-            receipt.issue_evidence_complete.to_string(),
-        ),
-    ]
-}
-
-fn write_human_retained_evidence(
-    output: &mut CappedText,
-    receipt: &JournalEntriesReceipt,
-) -> Result<(), RenderError> {
-    writeln!(output, "Issues ({} retained):", receipt.issues.len())?;
-    for issue in &receipt.issues {
-        writeln!(
-            output,
-            "  id={} kind={} evidence={}",
-            serde_json::to_string(&issue.id)?,
-            serde_json::to_string(&issue.kind)?,
-            evidence_text(&issue.bytes)?,
-        )?;
-    }
-    Ok(())
-}
-
-#[doc = "The instrument id and label that follow an instrument kind, or nothing."]
-pub(super) fn instrument_suffix(row: &JournalEntryRow) -> String {
-    let id = row.instrument_id();
-    match (id.is_empty(), row.instrument_label()) {
-        (true, _) => String::new(),
-        (false, Some(label)) => format!(":{id} ({label})"),
-        (false, None) => format!(":{id}"),
-    }
-}
-
-fn write_human_row(output: &mut impl fmt::Write, row: &JournalEntryRow) -> Result<(), RenderError> {
-    write!(
-        output,
-        "{}  journal={} line={} posting={} account={} ({}) connection={} ({}){} instrument={}{} asset={} ({}, {}) {} {} role={}",
-        row.timestamp().to_rfc3339(),
-        row.journal_id(),
-        row.line_id(),
-        row.posting_id(),
-        row.account_id(),
-        row.account_label(),
-        row.connection_id(),
-        row.connection_label(),
-        if row.connection_deleted() {
-            " [deleted]"
-        } else {
-            ""
-        },
-        row.instrument_kind(),
-        instrument_suffix(row),
-        row.asset_code(),
-        row.asset_id(),
-        row.unit(),
-        row.side().as_str(),
-        row.amount(),
-        row.role().as_str(),
-    )?;
-    if !row.tags().is_empty() {
-        write!(output, " tags={}", row.tags().join(","))?;
-    }
-    if let Some(note) = row.note() {
-        write!(output, " note={}", serde_json::to_string(note)?)?;
-    }
-    writeln!(
-        output,
-        " network={}",
-        row.network().unwrap_or(clams_reports::UNSCOPED_NETWORK)
-    )
-    .map_err(Into::into)
-}
-
 struct CappedBytes {
     bytes: Vec<u8>,
     maximum: usize,
@@ -300,59 +145,6 @@ impl io::Write for CappedBytes {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-#[derive(Debug)]
-enum RenderError {
-    Format(fmt::Error),
-    Json(serde_json::Error),
-}
-
-impl fmt::Display for RenderError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Format(_) => formatter.write_str("could not format journal entries"),
-            Self::Json(_) => formatter.write_str("could not render retained journal evidence"),
-        }
-    }
-}
-
-impl std::error::Error for RenderError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Format(error) => Some(error),
-            Self::Json(error) => Some(error),
-        }
-    }
-}
-
-impl From<fmt::Error> for RenderError {
-    fn from(error: fmt::Error) -> Self {
-        Self::Format(error)
-    }
-}
-
-impl From<serde_json::Error> for RenderError {
-    fn from(error: serde_json::Error) -> Self {
-        Self::Json(error)
-    }
-}
-
-struct CappedText {
-    text: String,
-    maximum: usize,
-    exceeded: bool,
-}
-
-impl fmt::Write for CappedText {
-    fn write_str(&mut self, value: &str) -> fmt::Result {
-        if value.len() > self.maximum.saturating_sub(self.text.len()) {
-            self.exceeded = true;
-            return Err(fmt::Error);
-        }
-        self.text.push_str(value);
         Ok(())
     }
 }

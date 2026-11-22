@@ -34,7 +34,7 @@ Source completeness, unknown acquisition basis and missing market prices are sep
 
 Unpaired Lightning legs and inactive user links fold as separate unknowns with partial coverage. Later activity still contributes to every sample.
 
-Default output is a table per network; --plain uses tab-separated columns. --json emits clams.portfolio-history.v1 with the requested calendar and metric, each network's source generation and revision, and scalar samples with explicit coverage, quantities, basis and original price states. Amounts use exact {value,precision} objects; null means unavailable.
+Default output is a table per network; --plain uses tab-separated columns with exact amounts. --json emits clams.portfolio-history.v1 with the requested calendar and metric, each network's source generation and revision, and scalar samples with explicit coverage, quantities, basis and original price states. Amounts use exact {value,precision} objects; null means unavailable.
 
 --output FILE writes CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.portfolio-history-csv.v1. CSV has one record per network sample with every metric (quantity_sats, known_basis, unknown_basis_quantity_sats, basis, value) regardless of --metric, plus market_rate_status, market_price and market_rate_age_hours. Amounts are exact decimals; a blank field means unavailable, never zero.
 

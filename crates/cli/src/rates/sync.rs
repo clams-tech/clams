@@ -54,8 +54,8 @@ fn render(server: &str, receipt: &RateSyncReceipt) -> CliResult<Output> {
         .map(|(request, outcome)| request_json(request, outcome))
         .collect::<Vec<_>>();
     let mut lines = vec![format!(
-        "Rate sync against {server} planned at hour {}: {} requests, {failures} failed",
-        receipt.now.unix_seconds(),
+        "Rate sync against {server} planned at {}: {} requests, {failures} failed",
+        super::hour_time(receipt.now),
         attempts.len(),
     )];
     lines.extend(
@@ -102,8 +102,15 @@ fn request_json(request: &Request, outcome: &Outcome) -> Value {
 }
 
 fn request_text(request: &Request, outcome: &Outcome) -> String {
-    let (kind, pair, window) = describe(request);
-    let span = window.map_or_else(String::new, |(from, to)| format!(" {from}..{to}"));
+    let (kind, pair, _window) = describe(request);
+    let span = match request {
+        Request::Archive(_) => String::new(),
+        Request::Recent(recent) => format!(
+            " {} to {}",
+            super::hour_time(recent.start()),
+            super::hour_time(recent.end())
+        ),
+    };
     let result = match outcome {
         Outcome::Stored(count) => format!("stored {count} rates"),
         Outcome::Failed(error) => format!("failed ({error})"),

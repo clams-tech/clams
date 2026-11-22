@@ -9,7 +9,7 @@ use clams_engine::{
     EngineRead,
     report_file::{ReportFilePublication, ReportFileRequest},
 };
-use clams_reports::document::{Block, Document, Section};
+use clams_reports::document::Section;
 use serde_json::json;
 
 use crate::{
@@ -65,7 +65,7 @@ pub(super) fn pdf(
     schema: &str,
     json_output: bool,
     title: &str,
-    mut sections: Vec<Section>,
+    sections: Vec<Section>,
 ) -> CliResult<String> {
     if output == Path::new("-") && io::stdout().is_terminal() {
         return Err(
@@ -73,18 +73,7 @@ pub(super) fn pdf(
                 .into(),
         );
     }
-    if sections.is_empty() {
-        sections.push(Section {
-            heading: "No networks".to_owned(),
-            blocks: vec![Block::Paragraph(
-                "The book has no retained source network to report.".to_owned(),
-            )],
-        });
-    }
-    let document =
-        Document::try_new(title.to_owned(), sections).map_err(crate::failure::context(
-            "the report does not fit in a PDF; narrow the report selection or use --format csv",
-        ))?;
+    let document = super::document::checked(title, sections, "use --format csv")?;
     let bytes = crate::pdf::render(&document, paper).map_err(crate::failure::context(
         "the report cannot be drawn as a PDF; rename the label or edit the note that holds the character, or use --format csv",
     ))?;

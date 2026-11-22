@@ -43,7 +43,23 @@ fn hour_json(hour: Option<UtcHour>) -> Value {
 }
 
 fn hour_text(hour: Option<UtcHour>) -> String {
-    hour.map_or_else(|| "none".to_owned(), |hour| hour.unix_seconds().to_string())
+    hour.map_or_else(|| "none".to_owned(), hour_time)
+}
+
+#[doc = "An hour as `2026-09-01 10:00 UTC`, or its Unix seconds when it is outside the calendar."]
+fn hour_time(hour: UtcHour) -> String {
+    clams_ledger::DateTime::from_timestamp(hour.unix_seconds(), 0).map_or_else(
+        || format!("Unix {}", hour.unix_seconds()),
+        |time| time.format("%Y-%m-%d %H:%M UTC").to_string(),
+    )
+}
+
+#[doc = "A day as `2026-09-01`, or its Unix seconds when it is outside the calendar."]
+fn day_text(day: UtcHour) -> String {
+    clams_ledger::DateTime::from_timestamp(day.unix_seconds(), 0).map_or_else(
+        || format!("Unix {}", day.unix_seconds()),
+        |time| time.format("%Y-%m-%d").to_string(),
+    )
 }
 
 fn coverage_json(coverage: &RateCoverage) -> Value {

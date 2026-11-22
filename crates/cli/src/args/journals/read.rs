@@ -1,7 +1,5 @@
 #![doc = "Arguments for filtered journal browsing, counts and single-journal inspection."]
 
-use clams_ledger::AssetId;
-
 use super::super::Args;
 
 #[derive(Args)]
@@ -21,9 +19,9 @@ pub(crate) struct JournalFilters {
     #[doc = "Exact stored journal kind."]
     #[arg(long)]
     pub kind: Option<String>,
-    #[doc = "Require a posting with any supplied asset UUID; repeat as needed."]
-    #[arg(long = "asset", value_name = "UUID")]
-    pub assets: Vec<AssetId>,
+    #[doc = "Require a posting in any supplied asset, by exact code (BTC) or UUID; repeat as needed."]
+    #[arg(long = "asset", value_name = "CODE_OR_UUID")]
+    pub assets: Vec<String>,
     #[doc = "Require every supplied source-event tag; repeat as needed."]
     #[arg(long = "tag", value_name = "TAG")]
     pub tags: Vec<String>,

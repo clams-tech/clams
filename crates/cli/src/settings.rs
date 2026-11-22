@@ -110,20 +110,26 @@ fn present(
     let proxy = settings.tor_proxy.as_ref().map(ToString::to_string);
     let method = settings.effective_method().as_str();
     let saved_method = settings.method.map(clams_lots::SelectionPolicy::as_str);
+    let asset_code = match asset {
+        Some(id) => Some(
+            read.asset(id)?
+                .map_or_else(|| id.to_string(), |record| record.definition.code),
+        ),
+        None => None,
+    };
     let fields = [
-        ("fiat", fiat.clone()),
-        ("basis_asset", basis.map(|id| id.to_string())),
-        ("asset", asset.map(|id| id.to_string())),
-        ("method", Some(method.to_owned())),
-        ("saved_method", saved_method.map(str::to_owned)),
+        ("Fiat", fiat.clone()),
+        ("Bitcoin asset", asset_code),
+        ("Lot method", Some(method.to_owned())),
+        ("Saved lot method", saved_method.map(str::to_owned)),
         (
-            "gains_method",
+            "Gains method",
             settings
                 .gains
                 .as_ref()
                 .map(crate::report::gains_policy::schedule_text),
         ),
-        ("tor_proxy", proxy.clone()),
+        ("Tor proxy", proxy.clone()),
     ];
     let mut lines = match status {
         Some(WriteStatus::Unchanged) => vec!["Settings already match; nothing changed".to_owned()],
@@ -133,11 +139,17 @@ fn present(
         }
         None => Vec::new(),
     };
-    lines.extend(
-        fields
+    lines.push(crate::table::fields(
+        &fields
             .iter()
-            .map(|(key, value)| format!("{key}: {}", value.as_deref().unwrap_or("unset"))),
-    );
+            .map(|(key, value)| {
+                vec![
+                    (*key).to_owned(),
+                    value.as_deref().unwrap_or("unset").to_owned(),
+                ]
+            })
+            .collect::<Vec<_>>(),
+    ));
     let value = json!({"schema":schema,"fiat":fiat,"basis_asset":basis.map(|id|id.to_string()),"asset":asset.map(|id|id.to_string()),"method":method,"saved_method":saved_method,"gains_policies":settings.gains.as_ref().map(crate::report::gains_policy::schedule_json),"tor_proxy":proxy});
     record_output(
         lines.join("\n"),

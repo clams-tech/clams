@@ -2,22 +2,37 @@
 
 use std::collections::BTreeSet;
 
-use clams_engine::adjusted_journal;
+use clams_engine::{EngineRead, adjusted_journal};
+use clams_ledger::{AccountId, AssetId, ConnectionId};
 use clams_storage_sqlite::api::journal::JournalEvent;
 use serde_json::{Value, json};
 
 use crate::{
+    connection::selector::label,
     storage::{CliResult, Output, output},
     table,
 };
 
-pub(super) fn summary_row(event: &JournalEvent) -> Vec<String> {
-    vec![
-        event.journal.timestamp().to_rfc3339(),
+#[doc = "Column headings of [`summary_row`]."]
+pub(super) const SUMMARY_HEADINGS: [&str; 6] = [
+    "Time",
+    "Kind",
+    "Connections",
+    "Note/tags",
+    "Event",
+    "Journal",
+];
+
+#[doc = "One journal under [`SUMMARY_HEADINGS`], naming its connections by label."]
+pub(super) fn summary_row(read: &EngineRead<'_>, event: &JournalEvent) -> CliResult<Vec<String>> {
+    let connections = connections(event)
+        .into_iter()
+        .map(|id| label(read, id))
+        .collect::<CliResult<Vec<_>>>()?;
+    Ok(vec![
+        crate::display::utc(event.journal.timestamp()),
         event.kind.clone(),
-        event.journal.id().to_string(),
-        event.metadata.event_id.to_string(),
-        connections(event).join(", "),
+        connections.join(", "),
         [
             event.metadata.note.clone().unwrap_or_default(),
             if event.metadata.tags.is_empty() {
@@ -30,7 +45,9 @@ pub(super) fn summary_row(event: &JournalEvent) -> Vec<String> {
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join(" "),
-    ]
+        event.metadata.event_id.to_string(),
+        event.journal.id().to_string(),
+    ])
 }
 
 pub(super) fn summary_json(event: &JournalEvent) -> serde_json::Map<String, Value> {
@@ -45,7 +62,15 @@ pub(super) fn summary_json(event: &JournalEvent) -> serde_json::Map<String, Valu
             json!(event.journal.timestamp().to_rfc3339()),
         ),
         ("kind".to_owned(), json!(event.kind)),
-        ("connections".to_owned(), json!(connections(event))),
+        (
+            "connections".to_owned(),
+            json!(
+                connections(event)
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+            ),
+        ),
         (
             "metadata".to_owned(),
             json!(crate::event::metadata_json(&event.metadata)),
@@ -53,31 +78,51 @@ pub(super) fn summary_json(event: &JournalEvent) -> serde_json::Map<String, Valu
     ])
 }
 
-fn connections(event: &JournalEvent) -> Vec<String> {
+fn connections(event: &JournalEvent) -> BTreeSet<ConnectionId> {
     event
         .journal
         .postings()
         .iter()
         .map(clams_ledger::Posting::connection_id)
-        .collect::<BTreeSet<_>>()
-        .iter()
-        .map(ToString::to_string)
         .collect()
 }
 
-pub(super) fn detail(event: &JournalEvent) -> CliResult<Output> {
+#[doc = "The label of account `id`, or its UUID when the chart no longer has it."]
+fn account_label(read: &EngineRead<'_>, id: AccountId) -> CliResult<String> {
+    Ok(read
+        .account(id)?
+        .map_or_else(|| id.to_string(), |record| record.definition.label))
+}
+
+#[doc = "The code of asset `id` with its registered unit, or its UUID when the catalogue no longer has it."]
+fn asset_text(read: &EngineRead<'_>, id: AssetId) -> CliResult<String> {
+    Ok(read.asset(id)?.map_or_else(
+        || id.to_string(),
+        |record| {
+            crate::display::asset_unit(&record.definition.code, record.definition.unit.as_str())
+        },
+    ))
+}
+
+pub(super) fn detail(read: &EngineRead<'_>, event: &JournalEvent) -> CliResult<Output> {
     let effective = adjusted_journal(event)?;
     let mut rows = Vec::new();
     let mut postings = Vec::new();
     for (original, posting) in event.journal.postings().iter().zip(effective.postings()) {
+        let account = account_label(read, posting.account_id())?;
+        let original_account = if original.account_id() == posting.account_id() {
+            String::new()
+        } else {
+            account_label(read, original.account_id())?
+        };
         rows.push(vec![
-            posting.line_id().to_string(),
-            posting.account_id().to_string(),
-            original.account_id().to_string(),
+            account,
+            original_account,
             posting.side().as_str().to_owned(),
-            posting.amount().value().to_string(),
-            posting.asset_id().to_string(),
-            posting.connection_id().to_string(),
+            crate::display::amount(posting.amount()),
+            asset_text(read, posting.asset_id())?,
+            label(read, posting.connection_id())?,
+            posting.line_id().to_string(),
         ]);
         postings.push(json!({
             "line_id": posting.line_id().as_str(),
@@ -94,27 +139,49 @@ pub(super) fn detail(event: &JournalEvent) -> CliResult<Output> {
     value.insert("schema".to_owned(), json!("clams.journals-get.v1"));
     output(
         format!(
-            "Journal {} at {} ({})\nEvent: {}\nExcluded: {}\nNote: {}\nTags: {}\nRate override: {}\n\n{}",
-            event.journal.id(),
-            event.journal.timestamp().to_rfc3339(),
-            event.kind,
-            event.metadata.event_id,
-            event.metadata.excluded,
-            event.metadata.note.as_deref().unwrap_or("none"),
-            event.metadata.tags.join(", "),
-            event.metadata.btc_fiat_override.as_ref().map_or_else(
-                || "none".to_owned(),
-                |value| format!("{} {}", value.pair, value.rate),
-            ),
+            "{}\n\n{}",
+            table::fields(&[
+                vec!["Journal".to_owned(), event.journal.id().to_string()],
+                vec![
+                    "Time".to_owned(),
+                    crate::display::utc(event.journal.timestamp())
+                ],
+                vec!["Kind".to_owned(), event.kind.clone()],
+                vec!["Event".to_owned(), event.metadata.event_id.to_string()],
+                vec!["Excluded".to_owned(), event.metadata.excluded.to_string()],
+                vec![
+                    "Note".to_owned(),
+                    event
+                        .metadata
+                        .note
+                        .clone()
+                        .unwrap_or_else(|| "none".to_owned())
+                ],
+                vec![
+                    "Tags".to_owned(),
+                    if event.metadata.tags.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        event.metadata.tags.join(", ")
+                    }
+                ],
+                vec![
+                    "Rate override".to_owned(),
+                    event.metadata.btc_fiat_override.as_ref().map_or_else(
+                        || "none".to_owned(),
+                        |value| format!("{} {}", value.pair, value.rate),
+                    )
+                ],
+            ]),
             table::render(
                 &[
-                    "LINE",
-                    "ACCOUNT",
-                    "ORIGINAL ACCOUNT",
-                    "SIDE",
-                    "AMOUNT",
-                    "ASSET",
-                    "CONNECTION"
+                    "Account",
+                    "Original account",
+                    "Side",
+                    "Amount",
+                    "Asset",
+                    "Connection",
+                    "Line",
                 ],
                 &rows
             )

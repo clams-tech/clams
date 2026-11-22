@@ -34,18 +34,12 @@ pub(super) fn list(args: &JournalListArgs) -> CliResult<Output> {
     let rows = page
         .items
         .iter()
-        .map(present::summary_row)
-        .collect::<Vec<_>>();
-    let mut message = table::render(
-        &[
-            "TIME",
-            "KIND",
-            "JOURNAL",
-            "EVENT",
-            "CONNECTIONS",
-            "NOTE/TAGS",
-        ],
+        .map(|event| present::summary_row(&read, event))
+        .collect::<CliResult<Vec<_>>>()?;
+    let mut message = table::listing(
+        &present::SUMMARY_HEADINGS,
         &rows,
+        "No journals match these filters.",
     );
     if let Some(next) = &page.next {
         crate::presentation::push_continuation(&mut message, &serde_json::to_string(next)?);
@@ -68,7 +62,7 @@ pub(super) fn get(args: &JournalGetArgs) -> CliResult<Output> {
     let event = journals
         .get(&id)?
         .ok_or("journal was not found; run journals list to select an ID")?;
-    present::detail(&event)
+    present::detail(&read, &event)
 }
 
 pub(super) fn count(args: &JournalFilters) -> CliResult<Output> {
@@ -82,19 +76,20 @@ pub(super) fn count(args: &JournalFilters) -> CliResult<Output> {
         .by_connection_kind
         .iter()
         .map(|item| {
-            vec![
-                item.connection_id.to_string(),
+            Ok(vec![
+                crate::connection::selector::label(&read, item.connection_id)?,
                 item.kind.clone(),
                 item.count.to_string(),
-            ]
+            ])
         })
-        .collect::<Vec<_>>();
+        .collect::<CliResult<Vec<_>>>()?;
+    let mut message = format!("{} matching journal(s)", counts.total);
+    if !rows.is_empty() {
+        message.push_str("\n\n");
+        message.push_str(&table::render(&["Connection", "Kind", "Count"], &rows));
+    }
     output(
-        format!(
-            "{} matching journal(s)\n\n{}",
-            counts.total,
-            table::render(&["CONNECTION", "KIND", "COUNT"], &rows)
-        ),
+        message,
         json!({
             "schema": "clams.journals-count.v1",
             "total": counts.total,
@@ -117,7 +112,11 @@ pub(crate) fn selection(
         .collect::<Result<Vec<_>, _>>()?;
     tags.sort();
     tags.dedup();
-    let mut asset_ids = args.assets.clone();
+    let mut asset_ids = args
+        .assets
+        .iter()
+        .map(|asset| crate::asset::lookup(read, asset).map(|record| record.definition.id))
+        .collect::<CliResult<Vec<_>>>()?;
     asset_ids.sort();
     asset_ids.dedup();
     Ok(JournalPageQuery {

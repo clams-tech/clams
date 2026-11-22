@@ -2,14 +2,17 @@
 
 mod confirm;
 mod cursor;
+mod document;
 mod files;
 mod record;
 mod session;
+mod terminal;
 mod write;
 
 
 pub(crate) use confirm::confirm_removal;
 pub(crate) use cursor::push_continuation;
+pub(crate) use document::render as render_document;
 pub(crate) use files::{OutputTarget, read_up_to};
 pub(crate) use record::plain_record;
 pub(crate) use session::{columns, explicit_root, install, json_mode, plain, status_on_stderr};

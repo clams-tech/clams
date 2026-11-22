@@ -1,9 +1,8 @@
 #![doc = "Runs read-only Bitcoin holdings reports with automatic assets, cutoff and cached pricing."]
 
 mod csv;
-mod human;
+mod document;
 mod json;
-mod pdf;
 
 use clams_engine::{HoldingsBreakdown, HoldingsRequest};
 use clams_reports::holdings::HoldingsLimits;
@@ -46,6 +45,14 @@ pub(super) fn run(args: &HoldingsArgs, json_output: bool) -> CliResult<String> {
             },
         })?);
     }
+    let labels = receipts
+        .iter()
+        .flat_map(|receipt| &receipt.connections)
+        .map(|custody| {
+            crate::connection::selector::label(&read, custody.connection_id)
+                .map(|label| (custody.connection_id, label))
+        })
+        .collect::<CliResult<std::collections::BTreeMap<_, _>>>()?;
     match super::output_file::destination(&args.output)? {
         Some(Destination::Csv(output)) => {
             let records = csv::records(&receipts);
@@ -64,18 +71,18 @@ pub(super) fn run(args: &HoldingsArgs, json_output: bool) -> CliResult<String> {
                 paper,
                 "clams.holdings-pdf.v1",
                 json_output,
-                human::TITLE,
-                pdf::sections(&receipts),
+                document::TITLE,
+                document::sections(&receipts, &labels),
             );
         }
         None => {}
     }
-    let document = || json!({"schema": "clams.holdings.v1", "networks": receipts.iter().map(json::receipt).collect::<Vec<_>>()});
+    let json_document = || json!({"schema": "clams.holdings.v1", "networks": receipts.iter().map(json::receipt).collect::<Vec<_>>()});
     if json_output {
-        bounded_render(&document())
+        bounded_render(&json_document())
     } else if crate::presentation::plain() {
-        Ok(crate::presentation::plain_record(&document()))
+        Ok(crate::presentation::plain_record(&json_document()))
     } else {
-        human::receipts(&receipts)
+        super::document::text(document::TITLE, document::sections(&receipts, &labels))
     }
 }

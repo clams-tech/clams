@@ -22,25 +22,26 @@ pub(super) fn list(page: &Page<ResolvedTransferLink, TransferLinkCursor>) -> Cli
         .map(|decision| {
             let link = &decision.link;
             vec![
-                link.id.to_string(),
+                eligibility_text(decision.status),
                 link.from.journal_id.to_string(),
                 link.from.line_id.to_string(),
                 link.to.journal_id.to_string(),
                 link.to.line_id.to_string(),
-                eligibility_text(decision.status),
+                link.id.to_string(),
             ]
         })
         .collect::<Vec<_>>();
-    let mut message = table::render(
+    let mut message = table::listing(
         &[
-            "LINK",
-            "FROM JOURNAL",
-            "FROM LINE",
-            "TO JOURNAL",
-            "TO LINE",
-            "ELIGIBILITY",
+            "Eligibility",
+            "From journal",
+            "From line",
+            "To journal",
+            "To line",
+            "Link",
         ],
         &rows,
+        "No transfer links are saved.",
     );
     if let Some(next) = &page.next {
         crate::presentation::push_continuation(&mut message, &serde_json::to_string(next)?);

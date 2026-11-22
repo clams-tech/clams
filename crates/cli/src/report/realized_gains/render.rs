@@ -1,4 +1,4 @@
-#![doc = "Human and JSON rendering of typed realized-gains results."]
+#![doc = "Text cells, receipts and JSON of typed realized-gains results."]
 
 use std::path::Path;
 
@@ -11,10 +11,21 @@ use clams_lots::Basis;
 use clams_reports::realized_gains::{DisposalLeg, GainsTotals, ProceedsValue, SignedGain};
 use serde_json::{Value, json};
 
-use crate::{storage::CliResult, table};
+use crate::storage::CliResult;
 
-#[doc = "The overall status and every reason it is not complete."]
-pub(super) fn banner(receipt: &RealizedGainsReceipt) -> String {
+#[doc = "The overall status and every reason it is not complete, as the JSON banner."]
+fn banner(receipt: &RealizedGainsReceipt) -> String {
+    let reasons = incomplete_reasons(receipt);
+    let status = receipt.status.as_str().to_uppercase();
+    if reasons.is_empty() {
+        format!("Realized gains status: {status}")
+    } else {
+        format!("Realized gains status: {status} ({})", reasons.join("; "))
+    }
+}
+
+#[doc = "Every reason the report is not complete; none when it is."]
+pub(super) fn incomplete_reasons(receipt: &RealizedGainsReceipt) -> Vec<String> {
     let mut reasons = receipt
         .report
         .coverage()
@@ -47,12 +58,7 @@ pub(super) fn banner(receipt: &RealizedGainsReceipt) -> String {
             receipt.history_gaps
         ));
     }
-    let status = receipt.status.as_str().to_uppercase();
-    if reasons.is_empty() {
-        format!("Realized gains status: {status}")
-    } else {
-        format!("Realized gains status: {status} ({})", reasons.join("; "))
-    }
+    reasons
 }
 
 #[doc = "One warning line per saved designation the report did not apply."]
@@ -81,78 +87,6 @@ fn unused_reason(receipt: &RealizedGainsReceipt, reason: DesignationUnused) -> S
             crate::report::gains_policy::schedule_text(&receipt.policy)
         ),
     }
-}
-
-#[doc = "Column headings of the disposal rows."]
-pub(super) const ROW_HEADINGS: [&str; 9] = [
-    "Disposed",
-    "Leg",
-    "Acquired",
-    "Sats",
-    "Basis",
-    "Proceeds",
-    "Gain/Loss",
-    "Status",
-    "Settlement",
-];
-
-#[doc = "One row of cells per disposal selection, under [`ROW_HEADINGS`]."]
-pub(super) fn rows(receipt: &RealizedGainsReceipt) -> Vec<Vec<String>> {
-    receipt
-        .rows()
-        .iter()
-        .map(|row| {
-            vec![
-                row.disposal_at.to_rfc3339(),
-                leg_name(row.leg).to_owned(),
-                row.acquisition
-                    .as_ref()
-                    .map_or_else(String::new, |acquisition| acquisition.at.to_rfc3339()),
-                row.quantity.to_string(),
-                basis_text(&row.cost_basis),
-                proceeds_text(&row.proceeds),
-                gain_text(row.gain),
-                row.status.as_str().to_owned(),
-                row.settlement.as_str().to_owned(),
-            ]
-        })
-        .collect()
-}
-
-#[doc = "The fiat, cost method and journal generation line."]
-pub(super) fn context_text(receipt: &RealizedGainsReceipt) -> String {
-    format!(
-        "Fiat {}; cost method {}; journal generation {}",
-        receipt.fiat.as_str(),
-        crate::report::gains_policy::schedule_text(&receipt.policy),
-        receipt.generation.generation.0,
-    )
-}
-
-#[doc = "The known totals line."]
-pub(super) fn totals_text(receipt: &RealizedGainsReceipt) -> CliResult<String> {
-    let totals = receipt.report.totals();
-    Ok(format!(
-        "Known gain/loss {}; known basis {}; known proceeds {}; fee cost {}; disallowed loss {}",
-        signed_text(totals.known_gain()?),
-        totals.known_basis(),
-        totals.known_proceeds(),
-        receipt.fee_cost,
-        receipt.disallowed_loss,
-    ))
-}
-
-pub(super) fn table_text(receipt: &RealizedGainsReceipt) -> CliResult<String> {
-    let header = std::iter::once(banner(receipt))
-        .chain(designation_warnings(receipt))
-        .collect::<Vec<_>>()
-        .join("\n");
-    Ok(format!(
-        "{header}\n{}\n{}\n{}",
-        context_text(receipt),
-        table::render(&ROW_HEADINGS, &rows(receipt)),
-        totals_text(receipt)?,
-    ))
 }
 
 pub(super) fn csv_receipt(
@@ -290,7 +224,7 @@ fn source_connections(source: &RealizedGainsSource) -> Vec<Value> {
         .collect()
 }
 
-const fn leg_name(leg: DisposalLeg) -> &'static str {
+pub(super) const fn leg_name(leg: DisposalLeg) -> &'static str {
     match leg {
         DisposalLeg::Principal => "principal",
         DisposalLeg::Fee => "fee",
@@ -313,23 +247,6 @@ fn proceeds_json(proceeds: &ProceedsValue) -> Value {
             json!({"known": null, "unknown_evidence": reference.as_str()})
         }
     }
-}
-
-fn proceeds_text(proceeds: &ProceedsValue) -> String {
-    proceeds
-        .known()
-        .map_or_else(|| "unknown".to_owned(), |amount| amount.to_string())
-}
-
-fn basis_text(basis: &Basis) -> String {
-    match basis {
-        Basis::Known(amount) => amount.to_string(),
-        Basis::Unknown { .. } => "unknown".to_owned(),
-    }
-}
-
-fn gain_text(gain: Option<SignedGain>) -> String {
-    gain.map_or_else(|| "n/a".to_owned(), signed_text)
 }
 
 fn signed_text(gain: SignedGain) -> String {

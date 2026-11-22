@@ -48,9 +48,9 @@ pub(super) fn run(args: &GetRatesArgs) -> CliResult<Output> {
         .map_or_else(String::new, |command| format!("\nNext: {command}"));
     record_output(
         format!(
-            "{} at hour {}\n{summary}\n{}{action}",
+            "{} at {}\n{summary}\n{}{action}",
             pair,
-            at.unix_seconds(),
+            super::hour_time(at),
             coverage_text(&coverage)
         ),
         json!({
@@ -68,9 +68,9 @@ pub(super) fn run(args: &GetRatesArgs) -> CliResult<Output> {
 
 fn rate_text(rate: &Rate) -> String {
     format!(
-        "price {} at hour {} (source {}, granularity {})",
-        rate.price(),
-        rate.at().unix_seconds(),
+        "price {} at {} (source {}, granularity {})",
+        crate::display::decimal(rate.price()),
+        super::hour_time(rate.at()),
         rate.source().as_str(),
         rate.granularity().as_str(),
     )

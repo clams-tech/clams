@@ -86,7 +86,7 @@ fn list(args: &TagPageArgs) -> CliResult<Output> {
     let message = if rows.is_empty() {
         "No tags are in use on this page.".to_owned()
     } else {
-        table::render(&["TAG", "EVENTS"], &rows)
+        table::render(&["Tag", "Events"], &rows)
     };
     let next = Cursor::next(&read, Query::List, page.next)?;
     output(
@@ -134,7 +134,7 @@ fn get(args: &GetTagArgs) -> CliResult<Output> {
     } else {
         format!(
             "Tag: {tag}\n{}",
-            table::render(&["EVENT", "RETAINED", "JOURNALS"], &rows)
+            table::render(&["Event", "Retained", "Journals"], &rows)
         )
     };
     let generation = read.active_generation()?;

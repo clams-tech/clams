@@ -49,7 +49,7 @@ pub(super) fn run(args: &GetArgs) -> CliResult<Output> {
             "configuration_revision": configuration.map(|record| record.revision),
             "data_revision": read.connection_data_revision(id)?,
         },
-        "last_sync": last_sync,
+        "last_sync": last_sync.time(),
         "sync_status": sync_status,
         "archive": archive,
     });
@@ -58,7 +58,7 @@ pub(super) fn run(args: &GetArgs) -> CliResult<Output> {
         return Err(format!("inspection summary requires {bytes} JSON bytes, exceeding --max-bytes {}; increase --max-bytes", args.max_bytes).into());
     }
     let identity = display::human_row(&descriptor, last_sync);
-    let mut rows = ["ID", "Kind", "State", "Label", "Last Sync"]
+    let mut rows = display::HEADINGS
         .into_iter()
         .zip(identity)
         .map(|(name, value)| vec![name.to_owned(), value])
@@ -70,7 +70,7 @@ pub(super) fn run(args: &GetArgs) -> CliResult<Output> {
     rows.push(vec!["Network".into(), present(&network)]);
     append_summary(&mut rows, "Sync", &sync_status);
     append_summary(&mut rows, "Archive", &archive);
-    output(table::render(&["FIELD", "VALUE"], &rows), value)
+    output(table::fields(&rows), value)
 }
 
 fn append_summary(rows: &mut Vec<Vec<String>>, label: &str, value: &Value) {

@@ -14,9 +14,9 @@ use crate::{
     storage::CliResult,
 };
 
-mod pdf;
+mod document;
 mod render;
-use render::{coverage_name, display_limit_message, human_receipt, json_receipt};
+use render::{coverage_name, display_limit_message, json_receipt};
 
 const DISPLAY_JOURNALS: u64 = 10_000;
 const DISPLAY_ROWS: u64 = 100_000;
@@ -95,8 +95,8 @@ pub(super) fn run(args: &JournalEntriesArgs, json_output: bool) -> CliResult<Str
             paper,
             "clams.journal-entries-pdf.v1",
             json_output,
-            render::TITLE,
-            pdf::sections(&receipt)?,
+            document::TITLE,
+            document::sections(&receipt)?,
         );
     }
     if json_output {
@@ -105,7 +105,11 @@ pub(super) fn run(args: &JournalEntriesArgs, json_output: bool) -> CliResult<Str
         let document: serde_json::Value = serde_json::from_str(&json_receipt(&receipt)?)?;
         Ok(crate::presentation::plain_record(&document))
     } else {
-        human_receipt(&receipt)
+        super::document::text_within(
+            document::TITLE,
+            document::sections(&receipt)?,
+            DISPLAY_BYTES,
+        )
     }
 }
 

@@ -62,10 +62,10 @@ pub(super) fn list(args: &ListArgs) -> CliResult<Output> {
         clams_storage_sqlite::api::PageLimit::new(rows)?,
     )?;
     let message = if page.items.is_empty() {
-        "No onchain sources".to_owned()
+        "No onchain sources; add one with clams-cli onchain add --kind KIND".to_owned()
     } else {
         let rows = page.items.iter().map(human_row).collect::<Vec<_>>();
-        let mut message = table::render(&["ID", "CHAIN", "KIND", "REVISION", "LABEL"], &rows);
+        let mut message = table::render(&["Label", "Chain", "Kind", "Revision", "ID"], &rows);
         if let Some(next) = &page.next {
             crate::presentation::push_continuation(&mut message, &serde_json::to_string(next)?);
         }
@@ -80,11 +80,11 @@ pub(super) fn list(args: &ListArgs) -> CliResult<Output> {
 
 fn human_row(record: &OnchainSourceRecord) -> Vec<String> {
     vec![
-        record.definition.id.to_string(),
+        record.definition.label.clone(),
         record.definition.chain.as_str().to_owned(),
         record.definition.settings.kind().as_str().to_owned(),
         record.revision.0.to_string(),
-        record.definition.label.clone(),
+        record.definition.id.to_string(),
     ]
 }
 

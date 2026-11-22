@@ -13,15 +13,17 @@ pub(crate) fn lookup(read: &EngineRead<'_>, selector: &str) -> CliResult<Onchain
     } else {
         None
     };
-    if let (Some(label), Some(id)) = (&by_label, &by_id)
-        && label.definition.id != id.definition.id
-    {
-        return Err(format!(
-            "onchain source selector {selector} is ambiguous: its label names source {} and its UUID names source {}; run onchain list and use another exact label or UUID",
-            label.definition.id, id.definition.id
-        ).into());
-    }
-    by_label.or(by_id).ok_or_else(|| {
-        format!("onchain source {selector} was not found; run onchain list to find its UUID or case-sensitive exact label").into()
-    })
+    crate::selector::exact(
+        selector,
+        &crate::selector::Terms {
+            kind: "onchain source",
+            short_kind: "source",
+            name: "label",
+            list: "onchain",
+            exact_name: "case-sensitive exact label",
+        },
+        by_label,
+        by_id,
+        |record| record.definition.id,
+    )
 }

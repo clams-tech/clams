@@ -143,14 +143,14 @@ fn list(directory: &Path) -> CliResult<Output> {
     } else {
         crate::table::render(
             &[
-                "PLUGIN",
-                "VERSION",
-                "KIND",
-                "INTERFACE",
-                "ORIGINS",
-                "SOURCE",
-                "PUBLISHER",
-                "LICENSE",
+                "Plugin",
+                "Version",
+                "Kind",
+                "Interface",
+                "Origins",
+                "Source",
+                "Publisher",
+                "License",
             ],
             &rows,
         )

@@ -7,7 +7,7 @@ use crate::{
     args::report::PostingFilters, connection::selector::resolve_connection, storage::CliResult,
 };
 
-#[doc = "Resolves account and connection selectors to the postings a balance report counts."]
+#[doc = "Resolves account, connection and asset selectors to the postings a balance report counts."]
 pub(super) fn selection(
     filters: &PostingFilters,
     engine: &LocalEngine,
@@ -27,6 +27,10 @@ pub(super) fn selection(
             .as_deref()
             .map(|selector| resolve_connection(engine, selector))
             .transpose()?,
-        asset: filters.asset,
+        asset: filters
+            .asset
+            .as_deref()
+            .map(|asset| crate::asset::lookup(read, asset).map(|record| record.definition.id))
+            .transpose()?,
     })
 }

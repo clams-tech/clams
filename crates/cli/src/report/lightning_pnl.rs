@@ -3,7 +3,7 @@
 use crate::{args::report::LightningPnlArgs, storage::CliResult};
 use clams_engine::{CancellationToken, lightning_pnl::LightningPnlRequest};
 use clams_ledger::ExactRatio;
-use clams_reports::document::{Block, Section};
+use clams_reports::document::{Block, MAX_SECTION_BLOCKS, Section};
 use clams_reports::lightning_profitability::OperatingResult;
 use clams_reports::lightning_yield::{
     NodeYieldReport, SignedYield, YieldOutcome, YieldUnavailable,
@@ -31,6 +31,7 @@ pub(super) fn run(
         },
         cancellation,
     )?;
+    let connection_label = crate::connection::selector::label(&read, connection)?;
     if let Some(destination) = super::output_file::destination(&args.output)? {
         let super::output_file::Destination::Pdf { path, paper } = destination else {
             return Err("report lightning-pnl has no CSV output; add --format pdf".into());
@@ -41,8 +42,8 @@ pub(super) fn run(
             paper,
             "clams.lightning-pnl-pdf.v1",
             json_output,
-            "Lightning operating profit",
-            pdf_sections(&connection.to_string(), &report)?,
+            TITLE,
+            pdf_sections(&connection_label, &report)?,
         );
     }
     if json_output || crate::presentation::plain() {
@@ -55,23 +56,7 @@ pub(super) fn run(
             Ok(crate::presentation::plain_record(&document))
         };
     }
-    let mut output = format!(
-        "Period: {} to {} (exclusive)\n{}",
-        report.from.to_rfc3339(),
-        report.to.to_rfc3339(),
-        human(&report.node)?
-    );
-    if let Some(channels) = report.channels {
-        use std::fmt::Write as _;
-        writeln!(&mut output, "\nChannels ({})", channels.status.as_str())?;
-        for row in channels.rows {
-            writeln!(&mut output, "\n{} ({})", row.funding, state(row.state))?;
-            output.push_str(&human(&row.report)?);
-        }
-        output.push_str("\nUnattributed\n");
-        output.push_str(&human(&channels.unattributed)?);
-    }
-    Ok(output)
+    super::document::text(TITLE, pdf_sections(&connection_label, &report)?)
 }
 
 fn channel_summary(channels: &clams_engine::lightning_pnl::ChannelBreakdown) -> CliResult<Value> {
@@ -99,9 +84,8 @@ fn summary(report: &NodeYieldReport) -> CliResult<Value> {
             .collect(),
     ))
 }
-fn human(report: &NodeYieldReport) -> CliResult<String> {
-    Ok(crate::table::render(&VALUE_HEADINGS, &value_rows(report)?))
-}
+#[doc = "The document title of the Lightning operating profit report."]
+const TITLE: &str = "Lightning operating profit";
 
 const VALUE_HEADINGS: [&str; 2] = ["Node performance (sats)", "Value"];
 
@@ -260,8 +244,8 @@ fn pdf_sections(
     let mut node = vec![
         fields([
             ("Connection", connection.to_owned()),
-            ("From (inclusive)", report.from.to_rfc3339()),
-            ("To (exclusive)", report.to.to_rfc3339()),
+            ("From (inclusive)", crate::display::utc(report.from)),
+            ("To (exclusive)", crate::display::utc(report.to)),
         ]),
         table(&VALUE_HEADINGS, value_rows(&report.node)?),
     ];
@@ -281,7 +265,20 @@ fn pdf_sections(
         )));
         blocks.push(table(&VALUE_HEADINGS, value_rows(&row.report)?));
     }
-    blocks.push(Block::Heading("Unattributed".to_owned()));
-    blocks.push(table(&VALUE_HEADINGS, value_rows(&channels.unattributed)?));
-    Ok(vec![section("Node", node), section("Channels", blocks)])
+    if blocks.is_empty() {
+        blocks.push(Block::Paragraph("No channels in this period.".to_owned()));
+    }
+    let mut sections = vec![section("Node", node)];
+    let mut heading = "Channels";
+    while !blocks.is_empty() {
+        let rest = blocks.split_off(blocks.len().min(MAX_SECTION_BLOCKS));
+        sections.push(section(heading, blocks));
+        blocks = rest;
+        heading = "Channels (continued)";
+    }
+    sections.push(section(
+        "Unattributed",
+        vec![table(&VALUE_HEADINGS, value_rows(&channels.unattributed)?)],
+    ));
+    Ok(sections)
 }
