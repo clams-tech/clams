@@ -11,7 +11,7 @@ use super::cursor::validate_cursor;
 use super::limits::check_bound;
 
 #[doc = "Validates every bound of `checkpoint` before any statement runs. No content is hashed or verified."]
-pub(super) fn validate(checkpoint: &ChainCheckpoint) -> Result<(), StorageError> {
+pub(crate) fn validate(checkpoint: &ChainCheckpoint) -> Result<(), StorageError> {
     check_count("checkpoint transactions", checkpoint.transactions.len())?;
     check_count("checkpoint headers", checkpoint.headers.len())?;
     check_count("checkpoint prevouts", checkpoint.prevouts.len())?;

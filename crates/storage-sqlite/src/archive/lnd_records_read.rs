@@ -55,7 +55,7 @@ pub(crate) fn decode_record(column: &[u8]) -> Result<LndRecordBytes, StorageErro
     })
 }
 
-fn record_table(kind: LndRecordKind) -> (&'static str, &'static str, Option<i64>) {
+pub(super) fn record_table(kind: LndRecordKind) -> (&'static str, &'static str, Option<i64>) {
     match kind {
         LndRecordKind::Invoices => ("ln_invoices", "state", None),
         LndRecordKind::Payments => ("ln_payments", "state", None),

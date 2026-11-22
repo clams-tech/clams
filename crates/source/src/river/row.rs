@@ -1,20 +1,15 @@
 #![doc = "Field access shared by every River row type."]
 use super::{RiverMoney, RiverReviewReason};
+use crate::csv_mapping::CsvRow;
 use crate::{Timestamp, native_json};
 use chrono::{DateTime, NaiveDateTime};
-use csv::StringRecord;
 
-pub(super) struct Fields<'a> {
-    pub headers: &'a StringRecord,
-    pub record: &'a StringRecord,
-}
+pub(super) struct Fields<'a>(pub(super) CsvRow<'a>);
 
 impl Fields<'_> {
     pub(super) fn get(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .position(|value| value == name)
-            .and_then(|index| self.record.get(index))
+        self.0
+            .field(name)
             .map(str::trim)
             .filter(|value| !value.is_empty())
     }

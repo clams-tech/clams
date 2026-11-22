@@ -7,9 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[doc = r" Returns a canonical Phoenix UUID, separate from row and archive hashes."]
 pub(crate) fn canonical_source_id(row: &PhoenixRow) -> Option<&str> {
-    row.evidence.id.as_deref().filter(|value| {
-        clams_ledger::Uuid::parse_str(value).map(|id| id.to_string()) == Ok((*value).to_owned())
-    })
+    row.mapped_id
+        .as_deref()
+        .or(row.evidence.id.as_deref())
+        .filter(|value| {
+            clams_ledger::Uuid::parse_str(value).map(|id| id.to_string()) == Ok((*value).to_owned())
+        })
 }
 
 #[doc = r" Returns the wallet-scoped native UUID identity, independent of payment kind."]

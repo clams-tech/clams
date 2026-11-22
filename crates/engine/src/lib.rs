@@ -16,6 +16,10 @@ pub use cause::{CauseSource, Caused};
 pub use chart_edit::{ChartEdit, ChartEditError, ChartEditOutcome, NewAccount};
 mod connection_policy;
 pub mod connections;
+pub use connections::lightning_csv::{
+    LightningCsvImportError, LightningCsvImportRequest, LightningCsvPreview,
+    LightningCsvPreviewRow, LightningCsvReceipt,
+};
 mod custom;
 mod effective_journal;
 mod engine_read;
@@ -28,10 +32,16 @@ mod event_annotations;
 pub mod journal_entries;
 mod journal_read;
 pub mod lightning_pnl;
+mod liquid_csv;
 mod local;
 pub mod lots;
 mod nwc_receipt_policy;
 mod onchain_admission;
+mod onchain_csv;
+pub use liquid_csv::{LiquidCsvError, LiquidCsvPreview, LiquidCsvRequest, LiquidCsvRowPreview};
+pub use onchain_csv::{
+    OnchainCsvError, OnchainCsvPreview, OnchainCsvRequest, OnchainCsvRowPreview,
+};
 mod paths;
 mod phoenix;
 pub mod plugins;
@@ -87,8 +97,8 @@ pub use river::{
 pub use root::{EngineKind, Root, RootError, RootManifest, RootMode};
 pub use runtime::{Engine, EngineError};
 pub use statement::{
-    BoundedEncodeError, StatementEventCorrection, StatementEventDisposition,
-    StatementImportOutcome, StatementImportReceipt,
+    BoundedEncodeError, PreviewEvent, StatementEventCorrection, StatementEventDisposition,
+    StatementImportOutcome, StatementImportReceipt, StatementPreview, StatementPreviewRow,
 };
 
 mod settings;

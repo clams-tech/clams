@@ -120,8 +120,8 @@ fn ordinary_nonsettled(record: &ArchivedRecord, fact: &DecodedFact) -> bool {
             record.source_version == clams_source::lnd_rest::source_version()
                 || record.source_version == clams_source::lnd_grpc::source_version()
         }
-        DecodedFact::PaymentPart(_)
-        | DecodedFact::Forward(_)
+        DecodedFact::Forward(_)
+        | DecodedFact::PaymentPart(_)
         | DecodedFact::Channel(_)
         | DecodedFact::Transaction(_)
         | DecodedFact::NativeMovement(_) => false,
@@ -129,14 +129,15 @@ fn ordinary_nonsettled(record: &ArchivedRecord, fact: &DecodedFact) -> bool {
     let status = match fact {
         DecodedFact::Invoice(fact) => fact.status,
         DecodedFact::Payment(fact) => fact.status,
+        DecodedFact::Forward(fact) => fact.status,
         DecodedFact::PaymentPart(_)
-        | DecodedFact::Forward(_)
         | DecodedFact::Channel(_)
         | DecodedFact::Transaction(_)
         | DecodedFact::NativeMovement(_) => return false,
     };
 
-    supported && matches!(status, EntityStatus::Pending | EntityStatus::Failed)
+    (supported || record.source_version.protocol == clams_source::SourceProtocol::LightningCsv)
+        && matches!(status, EntityStatus::Pending | EntityStatus::Failed)
 }
 
 pub(super) fn canonical_journal_origin(

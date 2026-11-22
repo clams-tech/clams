@@ -48,27 +48,11 @@ impl Engine {
                     continue;
                 }
                 let id = descriptor.connection.id;
-                let settings = descriptor
-                    .configuration
-                    .as_ref()
-                    .and_then(|record| record.configuration.settings.as_ref());
-                let network = match settings {
-                    Some(ConnectionSettings::Lnd(settings)) => settings.network.to_string(),
-                    Some(ConnectionSettings::CoreLn(settings)) => settings.network.to_string(),
-                    Some(ConnectionSettings::LiquidDescriptor(_)) => {
-                        match self
-                            .read()
-                            .and_then(|read| read.view().liquid_genesis(id))
-                            .map_err(ProjectionError::SourceStorage)?
-                        {
-                            Some(genesis) => genesis.to_string(),
-                            None => continue,
-                        }
-                    }
-                    _ => String::new(),
+                let Some(network) = self.movement_network(&descriptor)? else {
+                    continue;
                 };
                 let source = match descriptor.connection.kind {
-                    ConnectionKind::Lnd | ConnectionKind::CoreLn => {
+                    ConnectionKind::Lnd | ConnectionKind::CoreLn | ConnectionKind::Custom => {
                         RecordMovementSource::LightningNode { network: &network }
                     }
                     ConnectionKind::Nwc => RecordMovementSource::Nwc,
@@ -81,7 +65,6 @@ impl Engine {
                     | ConnectionKind::Address
                     | ConnectionKind::River
                     | ConnectionKind::Phoenix
-                    | ConnectionKind::Custom
                     | ConnectionKind::Plugin => continue,
                 };
                 let refresh = build.movement_refresh(id);
@@ -108,6 +91,34 @@ impl Engine {
                 return Ok(());
             }
         }
+    }
+
+    fn movement_network(
+        &self,
+        descriptor: &super::ConnectionDescriptor,
+    ) -> Result<Option<String>, ProjectionError> {
+        let id = descriptor.connection.id;
+        let settings = descriptor
+            .configuration
+            .as_ref()
+            .and_then(|record| record.configuration.settings.as_ref());
+        let network = match settings {
+            Some(ConnectionSettings::Lnd(settings)) => settings.network.to_string(),
+            Some(ConnectionSettings::CoreLn(settings)) => settings.network.to_string(),
+            Some(ConnectionSettings::LiquidDescriptor(_)) => {
+                return self
+                    .read()
+                    .and_then(|read| read.view().liquid_genesis(id))
+                    .map(|genesis| genesis.map(|value| value.to_string()))
+                    .map_err(ProjectionError::SourceStorage);
+            }
+            _ if descriptor.connection.kind == ConnectionKind::Custom => {
+                return super::lightning_csv::projection_network(&self.store, id)
+                    .map(|network| network.map(|value| value.to_string()));
+            }
+            _ => String::new(),
+        };
+        Ok(Some(network))
     }
 
     fn invoice_key_overrides(

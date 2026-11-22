@@ -39,7 +39,7 @@ pub struct ChainHeader {
     pub hash: [u8; 32],
     #[doc = "Block time in Unix seconds."]
     pub time: u32,
-    #[doc = "The 80-byte header, absent when the provider supplied hash and time directly."]
+    #[doc = "Consensus header bytes, absent when the provider supplied hash and time directly."]
     pub header: Option<Vec<u8>>,
 }
 

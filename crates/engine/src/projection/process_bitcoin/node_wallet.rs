@@ -77,6 +77,24 @@ impl NodeWalletOutcome {
     }
 }
 
+#[doc = "Requires further lifecycle evidence before an ordinary wallet journal can use a mapped channel transaction."]
+pub(super) fn mapped_lifecycle_review(
+    network: &str,
+    txid: &str,
+) -> Result<clams_journal::artifact::UnitIssue, ProjectionError> {
+    let review = NodeReview {
+        code: "mapped_channel_lifecycle_evidence".to_owned(),
+        detail: crate::connections::lightning_csv::LIFECYCLE_REVIEW.to_owned(),
+    };
+    crate::projection::bitcoin::outcomes::unit_issue(
+        network,
+        txid,
+        false,
+        1,
+        issue_detail::encode(&review)?,
+    )
+}
+
 #[doc = r" What the owned nodes report about one transaction."]
 pub(super) enum NodeWalletDecision {
     #[doc = r" No node reports the transaction."]

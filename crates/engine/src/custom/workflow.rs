@@ -37,6 +37,14 @@ impl Engine {
         &mut self,
         request: &StandardCustomImportRequest,
     ) -> Result<StatementImportReceipt, CustomImportError> {
+        let request = self.bind_custom_statement(request)?;
+        self.import_validated_custom_statement(&request)
+    }
+
+    pub(super) fn bind_custom_statement(
+        &self,
+        request: &StandardCustomImportRequest,
+    ) -> Result<CustomImportRequest, CustomImportError> {
         validate_import_bounds(request)?;
         let read = self.read()?;
         let connection = read.connection(request.context.owned_connection)?.ok_or(
@@ -48,6 +56,15 @@ impl Engine {
                 "Custom import requires an active Custom connection",
             ));
         }
+        if self
+            .store
+            .custom_import_network(connection.id)?
+            .is_some_and(|network| network != request.context.network)
+        {
+            return Err(CustomImportError::Invalid(
+                "statement network differs from this connection; import it into a separate connection",
+            ));
+        }
         let mapping = decode_custom_mapping(request.mapping_json.as_bytes())?;
         let mut context = request.context.clone();
         if let Some(quote) = &mapping.quote_asset {
@@ -56,12 +73,12 @@ impl Engine {
                     "Custom mapping declares its quote asset; omit --usd-asset",
                 ));
             }
-            context.trade = Some(bind_quote(&read, quote)?);
+            context.trade = Some(bind_quote(&read, quote, &mapping)?);
         }
         drop(read);
         let policy = CustomStatementPolicy { context, mapping };
         policy.validate()?;
-        self.import_validated_custom_statement(&CustomImportRequest {
+        Ok(CustomImportRequest {
             imported_at_millis: request.imported_at_millis,
             original: request.original.clone(),
             policy,
@@ -73,6 +90,7 @@ impl Engine {
 fn bind_quote(
     read: &EngineRead<'_>,
     quote: &CustomQuoteAsset,
+    mapping: &clams_source::custom::CustomCsvMapping,
 ) -> Result<CustomTradeContext, CustomImportError> {
     let asset = read
         .asset_by_code(&quote.code)?
@@ -80,7 +98,7 @@ fn bind_quote(
         .filter(|asset| {
             asset.class == AssetClass::Fiat
                 && asset.unit.as_str() == quote.code
-                && asset.precision == quote.precision
+                && mapping.accepts_quote_precision(asset.precision)
         })
         .ok_or_else(|| CustomImportError::InvalidQuoteAsset {
             code: quote.code.clone(),

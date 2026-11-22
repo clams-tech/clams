@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     Engine,
-    connections::chain_archive::{ChainArchiveScope, HistoryCoverage, OwnershipRule},
+    connections::chain_archive::{ChainArchiveScope, OwnershipRule},
 };
 use clams_ledger::ConnectionId;
 
@@ -19,7 +19,9 @@ impl Engine {
         &self,
         connection_id: ConnectionId,
     ) -> Result<Option<ChainArchiveScope>, WalletConnectionError> {
-        let Some(stored) = self.store.load_scan_frontier(connection_id)? else {
+        let Some(coverage) =
+            crate::onchain_csv::chain_history_coverage(&self.store, connection_id)?
+        else {
             return Ok(None);
         };
         let read = self.read()?;
@@ -32,7 +34,7 @@ impl Engine {
             connection_id,
             wallet.network,
             OwnershipRule::ScriptsWithHistory,
-            HistoryCoverage::of(stored.frontier.coverage),
+            coverage,
         )))
     }
 }

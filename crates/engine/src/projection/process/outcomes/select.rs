@@ -1,5 +1,7 @@
 #![doc = r" Which sources a journal process has, with the status and coverage their configuration and sync state give."]
 
+mod lightning;
+
 use crate::projection::process::{
     JournalSource, JournalSourceCoverage, JournalSourceOutcome, JournalSourcePending,
     JournalSourceStatus, ProcessArchivedPlan, connection_outcome,
@@ -115,6 +117,14 @@ impl Selection {
         descriptor: &crate::connections::ConnectionDescriptor,
     ) -> Result<(), ProjectionError> {
         let (kind, id) = (descriptor.connection.kind, descriptor.connection.id);
+        if kind == ConnectionKind::Custom
+            && descriptor.connection.state == ConnectionState::Active
+            && let Some(row) = lightning::csv(engine, read, descriptor)?
+        {
+            self.statement_connections.push(id);
+            self.rows.push(row);
+            return Ok(());
+        }
         if posts_statements(descriptor) {
             self.statement_connections.push(id);
             return Ok(());
@@ -174,8 +184,8 @@ fn eligible(
             wallet(engine, kind, id)
         }
         ConnectionKind::LiquidDescriptor if settings.is_some() => liquid(read, id),
-        ConnectionKind::CoreLn => core_ln(engine, read, id, settings),
-        ConnectionKind::Lnd => lnd(engine, read, id, settings),
+        ConnectionKind::CoreLn => lightning::core_ln(engine, read, id, settings),
+        ConnectionKind::Lnd => lightning::lnd(engine, read, id, settings),
         ConnectionKind::Nwc => nwc(engine, id, settings),
         ConnectionKind::Phoenixd => phoenixd(engine, id, settings),
         ConnectionKind::Plugin => plugin(engine, id, settings),
@@ -193,7 +203,7 @@ pub(in crate::projection::process) fn wallet_state(
     kind: ConnectionKind,
     id: ConnectionId,
 ) -> Result<Option<ConnectionSyncState>, ProjectionError> {
-    Ok(engine
+    let state = engine
         .store
         .load_scan_frontier(id)
         .map_err(ProjectionError::SourceStorage)?
@@ -203,7 +213,15 @@ pub(in crate::projection::process) fn wallet_state(
         })
         .filter(|state| {
             kind != ConnectionKind::Address || *state == ConnectionSyncState::TraversedPartial
-        }))
+        });
+    if state.is_some() {
+        return Ok(state);
+    }
+    Ok(
+        crate::onchain_csv::has_statement_transactions(&engine.store, id)
+            .map_err(ProjectionError::SourceStorage)?
+            .then_some(ConnectionSyncState::Running),
+    )
 }
 
 fn wallet(
@@ -246,51 +264,6 @@ fn liquid(read: &EngineRead<'_>, id: ConnectionId) -> Result<Option<Row>, Projec
             row.outcome.coverage = JournalSourceCoverage::Complete;
             row.liquid = Some(resolved);
         }
-    }
-    Ok(Some(row))
-}
-
-fn core_ln(
-    engine: &Engine,
-    read: &EngineRead<'_>,
-    id: ConnectionId,
-    settings: Option<&ConnectionSettings>,
-) -> Result<Option<Row>, ProjectionError> {
-    let Some(ConnectionSettings::CoreLn(_)) = settings else {
-        return Ok(None);
-    };
-    let Some(plan) =
-        crate::connections::node_connection::archive_plan::archive_plan(engine, read, id)?
-    else {
-        return Ok(None);
-    };
-    let mut row = Row::new(plan.source, id, JournalSourceCoverage::Complete);
-    row.records = Records::Archive(Box::new(plan));
-    row.bitcoin = Some(Bitcoin::CoreLnNative);
-    Ok(Some(row))
-}
-
-fn lnd(
-    engine: &Engine,
-    read: &EngineRead<'_>,
-    id: ConnectionId,
-    settings: Option<&ConnectionSettings>,
-) -> Result<Option<Row>, ProjectionError> {
-    let Some(ConnectionSettings::Lnd(_)) = settings else {
-        return Ok(None);
-    };
-    let Some(plan) =
-        crate::connections::node_connection::archive_plan::archive_plan(engine, read, id)?
-    else {
-        return Ok(None);
-    };
-    let mut row = Row::new(plan.source, id, JournalSourceCoverage::Complete);
-    row.records = Records::Archive(Box::new(plan));
-    if let Some(source) = Source::capture_lnd(engine, id)? {
-        if !source.scope.transaction_history_complete {
-            row.outcome.coverage = JournalSourceCoverage::Partial;
-        }
-        row.bitcoin = Some(Bitcoin::Source(Box::new(source)));
     }
     Ok(Some(row))
 }
@@ -381,6 +354,10 @@ pub(crate) fn connection_coverage(
     else {
         return Ok(JournalSourceCoverage::None);
     };
+    if descriptor.connection.kind == ConnectionKind::Custom {
+        return Ok(lightning::csv(read.engine(), read, &descriptor)?
+            .map_or(JournalSourceCoverage::None, |row| row.outcome.coverage));
+    }
     let Some(configuration) = descriptor.configuration.as_ref() else {
         return Ok(JournalSourceCoverage::None);
     };

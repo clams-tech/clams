@@ -89,7 +89,7 @@ fn build(connection: ConnectionId, payment: &PhoenixdPayment) -> Result<Built, S
             )));
         };
         let fact = PaymentFact {
-            payment_index: 1,
+            payment_index: Some(1),
             payment_hash: hash,
             payment_address: None,
             group_id: None,

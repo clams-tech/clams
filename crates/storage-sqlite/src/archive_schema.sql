@@ -19,6 +19,7 @@ CREATE TABLE chain_prevouts (
     txid BLOB NOT NULL CHECK (length(txid) = 32),
     vout INTEGER NOT NULL CHECK (vout >= 0),
     value BLOB NOT NULL CHECK (length(value) = 8),
+    wallet_opened INTEGER NOT NULL DEFAULT 0 CHECK (wallet_opened IN (0,1)),
     native_asset BLOB CHECK (native_asset IS NULL OR length(native_asset) = 32),
     script BLOB NOT NULL,
     PRIMARY KEY (network, txid, vout)
@@ -29,8 +30,13 @@ CREATE TABLE connection_transactions (
     txid BLOB NOT NULL CHECK (length(txid) = 32),
     height INTEGER NOT NULL CHECK (height >= 0),
     revision INTEGER NOT NULL CHECK (revision > 0),
+    statement_hash BLOB CHECK (statement_hash IS NULL OR length(statement_hash) = 32),
+    statement_time INTEGER CHECK (statement_time IS NULL OR statement_time >= 0),
+    CHECK ((statement_hash IS NULL) = (statement_time IS NULL)),
     PRIMARY KEY (connection_id, txid)
 ) STRICT, WITHOUT ROWID;
+
+CREATE INDEX statement_transactions_by_height ON connection_transactions(height, connection_id) WHERE statement_hash IS NOT NULL;
 
 CREATE INDEX connection_transactions_by_height
     ON connection_transactions(connection_id, height, txid);

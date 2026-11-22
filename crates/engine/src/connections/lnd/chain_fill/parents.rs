@@ -17,7 +17,8 @@ fn decode(bytes: &[u8]) -> Result<Transaction, ChainFillError> {
     Ok(deserialize(bytes).map_err(ElectrumSyncError::from)?)
 }
 
-fn fetch_parents(
+#[doc = "Fetches the consensus bytes of the requested parent transactions."]
+pub(crate) fn fetch_parents(
     client: &OnchainClient,
     max_response_bytes: usize,
     txids: &[Txid],

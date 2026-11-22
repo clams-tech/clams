@@ -2,7 +2,7 @@
 use super::{
     Amount, ChannelFact, DatasetKind, DecodedFact, DecodedRecord, ExactAmount, Map, NormalizeError,
     SourceProtocol, SourceRecordId, Value, hex, invalid, invalid_caused, optional_hash_field,
-    optional_text, optional_u32, optional_u64, protocol_label,
+    optional_text, optional_u32, optional_u64,
 };
 use crate::Cause;
 
@@ -79,7 +79,7 @@ pub(crate) fn channel_record_id(
 ) -> Result<SourceRecordId, NormalizeError> {
     Ok(SourceRecordId::new(&format!(
         "{}-channel:{}:{funding_output_index}",
-        protocol_label(protocol),
+        protocol.as_str(),
         hex(&funding_txid)
     ))?)
 }

@@ -8,5 +8,5 @@ mod trade;
 mod transfer;
 mod types;
 
-pub use decode::decode_account_activity;
+pub use decode::{account_activity_mapping, decode_account_activity, decode_mapped_activity};
 pub use types::*;

@@ -44,7 +44,16 @@ pub(super) fn archive_status(
     let (connection, record) = require_liquid(descriptor)?;
     settings(&record)?;
     let state = read.view().liquid_archive_state(connection_id)?;
-    let archive = state.filter(|state| state.tip_height.is_some() || state.complete);
+    let archive = match state {
+        Some(state) if state.tip_height.is_none() && !state.complete => {
+            let has_history = !read
+                .view()
+                .liquid_archive_history(connection_id, None, 1)?
+                .is_empty();
+            has_history.then_some(state)
+        }
+        state => state,
+    };
     let status = LiquidDescriptorSyncStatus {
         connection_generation: connection.generation,
         configuration_revision: record.revision,

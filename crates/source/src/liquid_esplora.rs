@@ -48,6 +48,8 @@ pub enum Response {
         #[doc = r" Confirmed transaction count."]
         tx_count: u64,
     },
+    #[doc = "Confirmation observation for a selected transaction."]
+    TransactionStatus(TransactionStatus),
     #[doc = r" Full native Elements transaction, preserving witness."]
     Transaction(Transaction),
 }
@@ -111,6 +113,7 @@ impl std::fmt::Debug for Response {
             Self::ScriptStats { .. } => "ScriptStats",
             Self::BlockHash(_) => "BlockHash",
             Self::ScriptHistory(_) => "ScriptHistory",
+            Self::TransactionStatus(_) => "TransactionStatus",
             Self::Transaction(_) => "Transaction",
         };
         f.debug_struct(kind).finish_non_exhaustive()

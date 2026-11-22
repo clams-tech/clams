@@ -18,6 +18,8 @@ pub enum JournalSource {
     CoreLn,
     #[doc = r" LND sync."]
     Lnd,
+    #[doc = "Mapped Lightning node CSV records."]
+    LightningCsv,
     #[doc = r" Nostr Wallet Connect current-view sync."]
     Nwc,
     #[doc = r" Liquid descriptor sync and resolved confidential evidence."]

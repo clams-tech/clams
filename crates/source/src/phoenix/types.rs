@@ -1,7 +1,7 @@
 #![doc = "Phoenix statement, row and limit types."]
 use crate::Cause;
 use crate::Timestamp;
-use crate::csv_statement::{CsvBounds, CsvFault};
+use crate::csv_mapping::{CsvLimits, CsvMappingDecodeError};
 use crate::rfc3339::TimestampTextError;
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +21,8 @@ pub struct PhoenixLimits {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PhoenixStatement {
+    #[doc = "Zero-based layout selected by the CSV header."]
+    pub layout_index: usize,
     #[doc = r" Original file length."]
     pub byte_length: u64,
     #[doc = r" Every data record in source order, including review records."]
@@ -31,6 +33,9 @@ pub struct PhoenixStatement {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PhoenixRow {
+    #[doc = "Mapped UUID text when it differs from the original decoded cell."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapped_id: Option<String>,
     #[doc = r" Original record location and content hash."]
     pub provenance: PhoenixRowProvenance,
     #[doc = r" Exact decoded values for known columns, including malformed values."]
@@ -234,6 +239,9 @@ pub enum PhoenixDecodeError {
         "Phoenix wallet-payment CSV has invalid headers; export the payments CSV from Phoenix or phoenixd without editing its header row. Nothing was imported"
     )]
     Headers,
+    #[doc = "Local mapping rules are invalid or select more than one matching layout."]
+    #[error(transparent)]
+    Mapping(CsvMappingDecodeError),
     #[doc = r" Input is invalid UTF-8 or malformed CSV."]
     #[error(
         "Phoenix CSV syntax is invalid: {0}; re-export the file as UTF-8 CSV. Nothing was imported"
@@ -247,21 +255,26 @@ impl From<uuid::Error> for PhoenixReviewReason {
     }
 }
 
-impl From<CsvFault> for PhoenixDecodeError {
-    fn from(fault: CsvFault) -> Self {
-        match fault {
-            CsvFault::Syntax(cause) => Self::Syntax(cause),
-            CsvFault::Limit(name, cause) => Self::Limit(name, cause),
+impl From<CsvMappingDecodeError> for PhoenixDecodeError {
+    fn from(error: CsvMappingDecodeError) -> Self {
+        match error {
+            CsvMappingDecodeError::Headers => Self::Headers,
+            CsvMappingDecodeError::Syntax(cause) => Self::Syntax(cause),
+            CsvMappingDecodeError::Limit(name, cause) => Self::Limit(name, cause),
+            CsvMappingDecodeError::Mapping(_)
+            | CsvMappingDecodeError::AmbiguousHeaders
+            | CsvMappingDecodeError::Json(..)
+            | CsvMappingDecodeError::Transform { .. } => Self::Mapping(error),
         }
     }
 }
 
-impl From<PhoenixLimits> for CsvBounds {
+impl From<PhoenixLimits> for CsvLimits {
     fn from(limits: PhoenixLimits) -> Self {
         Self {
-            bytes: limits.max_bytes,
-            columns: limits.max_columns,
-            field_bytes: limits.max_field_bytes,
+            max_bytes: limits.max_bytes,
+            max_columns: limits.max_columns,
+            max_field_bytes: limits.max_field_bytes,
         }
     }
 }

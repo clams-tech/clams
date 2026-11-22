@@ -2,9 +2,8 @@
 use super::row::{Fields, parse_decimal};
 use super::{RiverMoney, RiverReviewReason, RiverTrade, RiverTradeSide};
 use crate::Timestamp;
-use chrono::NaiveDateTime;
-
-const DATE_FORMAT: &str = "%b %d, %Y %I:%M:%S %p";
+use crate::csv_mapping::grouped_decimal;
+use crate::rfc3339;
 
 impl Fields<'_> {
     pub(super) fn sale_reference(&self) -> String {
@@ -22,8 +21,8 @@ impl Fields<'_> {
             .ok_or_else(|| RiverReviewReason::InvalidAmount("Amount Sold".into()))?;
         let proceeds = self
             .get("Sale Proceeds")
-            .and_then(|value| value.strip_prefix('$'))
-            .and_then(|value| parse_decimal(&value.replace(',', ""), 2))
+            .and_then(|value| grouped_decimal(value, "$"))
+            .and_then(|value| parse_decimal(&value, 2))
             .filter(|value| *value > 0)
             .ok_or_else(|| RiverReviewReason::InvalidAmount("Sale Proceeds".into()))?;
         Ok(RiverTrade {
@@ -40,10 +39,9 @@ impl Fields<'_> {
     }
 
     fn sale_timestamp(&self) -> Result<Timestamp, RiverReviewReason> {
-        let parsed = NaiveDateTime::parse_from_str(
+        let parsed = rfc3339::parse_english_datetime(
             self.get("Date Sold")
                 .ok_or(RiverReviewReason::InvalidTimestamp)?,
-            DATE_FORMAT,
         )?
         .and_utc();
         Ok(Timestamp::new(

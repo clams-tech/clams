@@ -348,7 +348,7 @@ fn write_chain_part(
             &format!(
                 "INSERT INTO movements(connection_id, movement_id, origin_kind, origin_override, \
                  occurred_at) \
-                 SELECT ct.connection_id, {id}, {CHAIN_ORIGIN}, NULLIF(ct.txid, {id}), COALESCE(h.time, 0) \
+                 SELECT ct.connection_id, {id}, {CHAIN_ORIGIN}, NULLIF(ct.txid, {id}), COALESCE(h.time, ct.statement_time, 0) \
                  FROM connection_transactions ct \
                  LEFT JOIN {headers} h ON h.network = ?3 AND h.height = ct.height \
                  WHERE ct.connection_id = ?1 AND ct.revision > ?2"

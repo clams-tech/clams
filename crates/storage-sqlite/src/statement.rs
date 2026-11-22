@@ -128,6 +128,12 @@ pub(crate) fn store_event(
     record: &StatementEventRecord,
 ) -> Result<(), StorageError> {
     crate::api::statement::validate_event_record(record)?;
+    let encoded = encode(record)?;
+    if encoded.len() > clams_journal::statement::MAX_STATEMENT_BYTES {
+        return Err(StorageError::InvalidInput(
+            "statement event exceeds its archive byte bound".into(),
+        ));
+    }
     connection
         .execute(
             "INSERT INTO statement_events VALUES(?1,?2,?3,?4)",
@@ -135,7 +141,7 @@ pub(crate) fn store_event(
                 record.event.id,
                 record.revision.0,
                 record.event.archive_id,
-                encode(record)?
+                encoded
             ],
         )
         .map_err(sql)?;

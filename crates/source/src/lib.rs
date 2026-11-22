@@ -6,6 +6,7 @@ mod cause;
 pub mod cln_commando;
 pub mod cln_rest;
 pub mod closing;
+pub mod csv_mapping;
 mod csv_statement;
 pub mod custom;
 pub mod electrum;
@@ -16,6 +17,7 @@ pub mod hex_json;
 mod host_endpoint;
 mod identity;
 mod json_fault;
+pub mod lightning_csv;
 #[cfg(feature = "liquid")]
 mod liquid_consensus;
 #[cfg(feature = "liquid")]

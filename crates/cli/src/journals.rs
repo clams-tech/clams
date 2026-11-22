@@ -110,6 +110,7 @@ const fn source_name(source: JournalSource) -> &'static str {
         JournalSource::Wallet => "Bitcoin wallet",
         JournalSource::Address => "Bitcoin address",
         JournalSource::CoreLn => "Core Lightning",
+        JournalSource::LightningCsv => "Lightning CSV",
         JournalSource::Lnd => "LND",
         JournalSource::Nwc => "NWC",
         JournalSource::Liquid => "Liquid",

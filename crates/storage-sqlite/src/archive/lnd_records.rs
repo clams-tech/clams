@@ -173,9 +173,32 @@ pub struct LndPayment {
     pub record: LndRecordBytes,
 }
 
-#[doc = "One settled forward keyed by the connection and the provider id."]
+#[doc = "Settlement state reported by a forwarding source."]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LndForwardState {
+    #[doc = "The HTLC has yet to resolve."]
+    Pending,
+    #[doc = "The amounts were forwarded."]
+    Settled,
+    #[doc = "The forwarding attempt failed."]
+    Failed,
+}
+
+impl LndForwardState {
+    pub(super) const fn code(self) -> i64 {
+        match self {
+            Self::Pending => 0,
+            Self::Settled => 1,
+            Self::Failed => 2,
+        }
+    }
+}
+
+#[doc = "One forward keyed by the connection and the provider id."]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LndForward {
+    #[doc = "Whether the reported forward settled."]
+    pub state: LndForwardState,
     #[doc = "Stable provider identity, one to 128 bytes."]
     pub provider_id: Vec<u8>,
     #[doc = "Incoming channel id."]

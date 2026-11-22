@@ -1,5 +1,6 @@
 #![doc = "Bounded CSV statement reading shared by statement-file sources."]
 use crate::Cause;
+use crate::csv_mapping::CsvDialect;
 use csv::{ReaderBuilder, StringRecord};
 
 #[doc = r" Byte, row, column and field bounds shared by the CSV statement decoders."]
@@ -27,9 +28,8 @@ pub(crate) struct CsvRecord {
     pub byte_end: u64,
 }
 
-#[doc = r" Headers, data records and the byte length of one CSV file."]
+#[doc = r" Data records and the byte length of one CSV file."]
 pub(crate) struct CsvDocument {
-    pub headers: StringRecord,
     pub records: Vec<CsvRecord>,
     pub byte_length: u64,
 }
@@ -42,22 +42,34 @@ pub(crate) const fn check_bytes(bytes: &[u8], bounds: &CsvBounds) -> Result<(), 
     Ok(())
 }
 
-#[doc = r" Reads one bounded CSV file; `check_headers` validates the header row before any data record is read."]
-pub(crate) fn read_csv<E: From<CsvFault>>(
+#[doc = "Compiles a header layout before reading the statement data records."]
+pub(crate) fn read_csv_with_layout<E: From<CsvFault>, T>(
     bytes: &[u8],
     bounds: &CsvBounds,
-    check_headers: impl FnOnce(&StringRecord) -> Result<(), E>,
-) -> Result<CsvDocument, E> {
+    dialect: CsvDialect,
+    compile_layout: impl FnOnce(&StringRecord) -> Result<T, E>,
+) -> Result<(CsvDocument, T), E> {
     std::str::from_utf8(bytes).map_err(|error| CsvFault::Syntax(Cause::from(error)))?;
-    validate_quotes(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))?;
-
-    let mut reader = ReaderBuilder::new().flexible(true).from_reader(bytes);
+    let delimiter = dialect.delimiter.byte();
+    let mut builder = ReaderBuilder::new();
+    builder.flexible(true).delimiter(delimiter);
+    if let Some(quote) = dialect.quote.byte() {
+        validate_quotes(
+            bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes),
+            delimiter,
+            quote,
+        )?;
+        builder.quote(quote);
+    } else {
+        builder.quoting(false);
+    }
+    let mut reader = builder.from_reader(bytes);
     let headers = reader
         .headers()
         .map_err(|error| CsvFault::Syntax(Cause::from(error)))?
         .clone();
     check_record_bounds(&headers, bounds)?;
-    check_headers(&headers)?;
+    let layout = compile_layout(&headers)?;
 
     let mut records = Vec::new();
     let mut record = StringRecord::new();
@@ -66,11 +78,11 @@ pub(crate) fn read_csv<E: From<CsvFault>>(
         .map_err(|error| CsvFault::Syntax(Cause::from(error)))?
     {
         check_record_bounds(&record, bounds)?;
-        let byte_start = record
+        let start = record
             .position()
             .ok_or(CsvFault::Syntax(Cause::Rejected))?
             .byte();
-        let byte_end = reader.position().byte();
+        let (byte_start, byte_end) = record_span(bytes, start, reader.position().byte())?;
         let row_number = u64::try_from(records.len())
             .map_err(|error| CsvFault::Limit("rows", Cause::from(error)))?
             .checked_add(1)
@@ -82,12 +94,40 @@ pub(crate) fn read_csv<E: From<CsvFault>>(
             byte_end,
         });
     }
-    Ok(CsvDocument {
-        headers,
-        records,
-        byte_length: u64::try_from(bytes.len())
-            .map_err(|error| CsvFault::Limit("bytes", Cause::from(error)))?,
-    })
+    let byte_length =
+        u64::try_from(bytes.len()).map_err(|error| CsvFault::Limit("bytes", Cause::from(error)))?;
+    Ok((
+        CsvDocument {
+            records,
+            byte_length,
+        },
+        layout,
+    ))
+}
+
+fn record_span(bytes: &[u8], start: u64, end: u64) -> Result<(u64, u64), CsvFault> {
+    let start_index =
+        usize::try_from(start).map_err(|error| CsvFault::Limit("bytes", Cause::from(error)))?;
+    let end_index =
+        usize::try_from(end).map_err(|error| CsvFault::Limit("bytes", Cause::from(error)))?;
+    let span = bytes
+        .get(start_index..end_index)
+        .ok_or(CsvFault::Syntax(Cause::Rejected))?;
+    let leading = span
+        .iter()
+        .take_while(|byte| matches!(byte, b'\r' | b'\n'))
+        .count();
+    let count =
+        u64::try_from(leading).map_err(|error| CsvFault::Limit("bytes", Cause::from(error)))?;
+    let byte_start = start
+        .checked_add(count)
+        .ok_or(CsvFault::Limit("bytes", Cause::Rejected))?;
+    let remaining_terminator =
+        u64::from(span.ends_with(b"\r") && bytes.get(end_index) == Some(&b'\n'));
+    let byte_end = end
+        .checked_add(remaining_terminator)
+        .ok_or(CsvFault::Limit("bytes", Cause::Rejected))?;
+    Ok((byte_start, byte_end))
 }
 
 fn check_record_bounds(record: &StringRecord, bounds: &CsvBounds) -> Result<(), CsvFault> {
@@ -101,7 +141,7 @@ fn check_record_bounds(record: &StringRecord, bounds: &CsvBounds) -> Result<(), 
 }
 
 #[doc = r" The csv crate intentionally tolerates malformed quotes; reject them before interpreting fields."]
-fn validate_quotes(bytes: &[u8]) -> Result<(), CsvFault> {
+fn validate_quotes(bytes: &[u8], delimiter: u8, quote: u8) -> Result<(), CsvFault> {
     enum State {
         Start,
         Plain,
@@ -109,12 +149,15 @@ fn validate_quotes(bytes: &[u8]) -> Result<(), CsvFault> {
         EndQuote,
     }
     let mut state = State::Start;
-    for byte in bytes {
+    for &byte in bytes {
         state = match (&state, byte) {
-            (State::Quoted, b'"') => State::EndQuote,
-            (State::Start | State::EndQuote, b'"') | (State::Quoted, _) => State::Quoted,
-            (_, b',' | b'\r' | b'\n') => State::Start,
-            (State::EndQuote, _) | (State::Plain, b'"') => {
+            (State::Quoted, byte) if byte == quote => State::EndQuote,
+            (State::Start | State::EndQuote, byte) if byte == quote => State::Quoted,
+            (State::Quoted, _) => State::Quoted,
+            (_, b'\r' | b'\n') => State::Start,
+            (_, byte) if byte == delimiter => State::Start,
+            (State::EndQuote, _) => return Err(CsvFault::Syntax(Cause::Rejected)),
+            (State::Plain, byte) if byte == quote => {
                 return Err(CsvFault::Syntax(Cause::Rejected));
             }
             _ => State::Plain,

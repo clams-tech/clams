@@ -2,7 +2,7 @@
 
 use super::{
     ArtifactError, BTreeMap, BTreeSet, Connection, JournalEnvelope, JournalGroup, JournalId,
-    SQLITE_VARIABLE_CHUNK, adapter, params_from_iter,
+    SQLITE_VARIABLE_CHUNK, adapter, params_from_iter, placeholders,
 };
 
 #[doc = r" Loads a selected set with immutable kind and origin from the current journals, preserving"]
@@ -30,10 +30,7 @@ pub(super) fn load_envelope_keys(
 ) -> Result<Vec<JournalEnvelope>, ArtifactError> {
     let mut by_key = BTreeMap::new();
     for chunk in keys.chunks(SQLITE_VARIABLE_CHUNK) {
-        let placeholders = (1..=chunk.len())
-            .map(|index| format!("?{index}"))
-            .collect::<Vec<_>>()
-            .join(",");
+        let placeholders = placeholders(chunk.len());
         let sql = format!(
             "SELECT j.journal_key,j.journal_id,j.timestamp_seconds,j.timestamp_nanos,j.kind,j.canonical_entity_id,j.canonical_kind,l.line_id,p.account_id,i.connection_id,i.kind,i.provider_key,p.asset_id,p.side,p.amount_mantissa,p.precision,p.role FROM journals j JOIN postings p ON p.journal_key=j.journal_key JOIN instruments i ON i.instrument_key=p.instrument_key JOIN posting_lines l ON l.line_key=p.line_key WHERE j.journal_key IN ({placeholders}) ORDER BY j.journal_key,l.line_id"
         );
@@ -115,10 +112,7 @@ fn select_journals(
     let mut selected = BTreeMap::new();
     let values = unique.into_iter().collect::<Vec<_>>();
     for chunk in values.chunks(SQLITE_VARIABLE_CHUNK) {
-        let placeholders = (1..=chunk.len())
-            .map(|index| format!("?{index}"))
-            .collect::<Vec<_>>()
-            .join(",");
+        let placeholders = placeholders(chunk.len());
         let mut statement = connection
             .prepare(&format!(
                 "SELECT journal_key,journal_id FROM journals WHERE journal_id IN ({placeholders})"

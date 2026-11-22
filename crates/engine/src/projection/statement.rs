@@ -123,7 +123,11 @@ fn plan_event(
             connection_id: None,
             detail: serde_json::to_vec(&reason)?,
         });
-    } else if let Some(journal) = archives.get(&event.event.archive_id)?.plan(&event.event)? {
+    } else if !matches!(
+        event.event.disposition,
+        StatementDisposition::Onchain(_) | StatementDisposition::LiquidChain(_)
+    ) && let Some(journal) = archives.get(&event.event.archive_id)?.plan(&event.event)?
+    {
         sorter(journal, None)?;
     }
     Ok(())
@@ -137,7 +141,9 @@ fn review_reason(event: &StatementEventRecord) -> Result<Option<String>, Project
         )),
         StatementDisposition::Endpoint(_)
         | StatementDisposition::Trade(_)
-        | StatementDisposition::Movement(_) => Ok(None),
+        | StatementDisposition::Movement(_)
+        | StatementDisposition::Onchain(_)
+        | StatementDisposition::LiquidChain(_) => Ok(None),
     }
 }
 
@@ -146,5 +152,9 @@ pub(crate) fn policy_network(
     source: &str,
     binding: &str,
 ) -> Result<Option<String>, ProjectionError> {
+    if source == crate::onchain_csv::SOURCE {
+        let binding: crate::onchain_csv::Policy = serde_json::from_str(binding)?;
+        return Ok(Some(binding.context.network.to_string()));
+    }
     Ok(policy::optional(source, binding)?.map(|policy| policy.network()))
 }

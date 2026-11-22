@@ -15,7 +15,7 @@ pub(super) fn fields() -> Vec<Field> {
             field(&format!("{prefix}.txid"), "string", true, TXID),
             field(&format!("{prefix}.evidence"), EVIDENCE, true, "Identify this application by two strings, the observing source and its record identifier. Use these two keys for every evidence reference."),
             field(&format!("{prefix}.original"), "object", true, PAYLOAD),
-            field(&format!("{prefix}.observed_transaction"), EVIDENCE, true, "Identify the exact retained transaction observation by its archive source and record."),
+            field(&format!("{prefix}.observed_transaction"), EVIDENCE, true, "Identify the exact retained transaction observation. For a Bitcoin wallet CSV transaction, use source chain-wallet-feed:<wallet UUID> and record chain-archive:<wallet UUID>:tx:<txid>."),
             field(&format!("{prefix}.active_spend"), "object", false, "Supply only when independent current-chain evidence selects this transaction among candidate spends."),
         ]);
         fields.extend(active_spend(prefix));
@@ -147,7 +147,7 @@ fn closing() -> Vec<Field> {
             "bitcoin.closing.application.funding_transaction",
             EVIDENCE,
             true,
-            "Identify the archived parent funding transaction. Both transaction references must refer to archive evidence from outside the policy.",
+            "Identify the archived parent funding transaction. Use the same wallet-feed evidence format as observed_transaction with the funding txid. Both references must point to archived transactions.",
         ),
         field("bitcoin.closing.application.parties", "array", true, PARTY),
         field(

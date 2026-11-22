@@ -51,7 +51,7 @@ fn check(manifest: Manifest, wasm: Option<&[u8]>) -> Result<(), PluginStoreError
         (PluginKind::Connector, Some(wasm), _) => load(manifest, wasm).map(drop),
         (PluginKind::Report, Some(wasm), _) => load_report(manifest, wasm).map(drop),
         (PluginKind::CsvTemplate, None, Some(mapping)) => {
-            clams_source::custom::decode_custom_mapping(mapping.as_bytes())
+            clams_source::csv_mapping::decode_statement_mapping(mapping.as_bytes())
                 .map(drop)
                 .map_err(|source| PluginStoreError::CsvMapping {
                     plugin: manifest.id().clone(),

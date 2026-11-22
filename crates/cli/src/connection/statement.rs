@@ -14,6 +14,8 @@ use std::fmt::Write as _;
 const fn disposition_label(disposition: StatementEventDisposition) -> &'static str {
     match disposition {
         StatementEventDisposition::Endpoint => "endpoint",
+        StatementEventDisposition::LiquidChain => "liquid",
+        StatementEventDisposition::Onchain => "onchain",
         StatementEventDisposition::Trade => "trade",
         StatementEventDisposition::Movement => "movement",
         StatementEventDisposition::Review => "review",
@@ -52,9 +54,14 @@ pub(super) fn import_output(
     imported_at_millis: i64,
     receipt: &StatementImportReceipt,
 ) -> CliResult<Output> {
+    let coverage = if matches!(source, "mapped-onchain" | "mapped-liquid") {
+        "unasserted"
+    } else {
+        "complete"
+    };
     let mut message = if receipt.imported {
         format!(
-            "Imported {} {family} events with {} review rows; history coverage is complete",
+            "Imported {} {family} events with {} review rows; history coverage is {coverage}",
             receipt.event_ids.len(),
             receipt.review_rows
         )
@@ -73,7 +80,7 @@ pub(super) fn import_output(
         json!({
             "schema": "clams.connection-import.v1",
             "source": source,
-            "history_coverage": "complete",
+            "history_coverage": coverage,
             "archive_id": receipt.archive_id,
             "imported": receipt.imported,
             "revision": receipt.revision,
@@ -107,7 +114,7 @@ pub(super) fn read_bounded(path: &std::path::Path) -> CliResult<Vec<u8>> {
     let original = crate::presentation::read_up_to(path, maximum.saturating_add(1))?;
     if original.len() > MAX_STATEMENT_ORIGINAL_BYTES {
         return Err(format!(
-            "Statement CSV exceeds the {MAX_STATEMENT_ORIGINAL_BYTES}-byte input limit"
+            "Statement input exceeds the {MAX_STATEMENT_ORIGINAL_BYTES}-byte input limit"
         )
         .into());
     }

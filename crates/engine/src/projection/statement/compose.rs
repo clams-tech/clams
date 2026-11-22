@@ -179,6 +179,8 @@ fn trade_family(
             ))
         }
         StatementDisposition::Endpoint(TransferEndpoint::Lightning(_))
+        | StatementDisposition::Onchain(_)
+        | StatementDisposition::LiquidChain(_)
         | StatementDisposition::Review { .. }
         | StatementDisposition::Unavailable { .. } => Err(invalid(family.other_family)),
     }
@@ -206,6 +208,8 @@ fn phoenix(
         StatementDisposition::Endpoint(TransferEndpoint::Managed(_))
         | StatementDisposition::Trade(_)
         | StatementDisposition::Movement(_)
+        | StatementDisposition::Onchain(_)
+        | StatementDisposition::LiquidChain(_)
         | StatementDisposition::Review { .. }
         | StatementDisposition::Unavailable { .. } => Err(invalid(
             "Phoenix disposition belongs to another statement family",

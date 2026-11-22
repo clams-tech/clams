@@ -106,7 +106,7 @@ pub(crate) fn as_payment(
         .checked_sub(principal.into_amount())
         .map_err(|error| error.to_string())?;
     Ok(Some(clams_source::PaymentFact {
-        payment_index: fact.created_index,
+        payment_index: Some(fact.created_index),
         payment_hash: fact.payment_hash,
         payment_address: None,
         group_id: Some(fact.group_id),

@@ -30,6 +30,9 @@ pub fn decode_response(
         },
         Request::TipHeight => Response::TipHeight(esplora_json::tip_height(bytes)?),
         Request::BlockHash { .. } => Response::BlockHash(esplora_json::hash(bytes)?),
+        Request::TransactionStatus { .. } => Response::TransactionStatus(transaction_status(
+            &esplora_json::status(&esplora_json::object(bytes)?)?,
+        )),
         Request::Transaction { .. } => {
             let tx = liquid_consensus::transaction(bytes, limits.max_transaction_bytes)
                 .map_err(map_consensus_error)?;

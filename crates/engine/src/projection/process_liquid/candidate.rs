@@ -56,8 +56,9 @@ impl Accounting<'_> {
         let header = self
             .read
             .view()
-            .liquid_archive_header(&self.network.to_string(), row.height)
+            .liquid_archive_confirmations(self.connection, &self.network.to_string(), &[row.txid])
             .map_err(ProjectionError::SourceStorage)?
+            .remove(&row.txid)
             .ok_or(invalid("Liquid transaction confirmation is missing"))?;
         let time = DateTime::from_timestamp(i64::from(header.time), 0)
             .ok_or(invalid("Liquid confirmation time is out of range"))?;
@@ -131,8 +132,12 @@ impl Accounting<'_> {
     }
 
     fn owner(&self, output: &TxOut) -> LiquidOwnership {
+        self.script_owner(output.script_pubkey.as_bytes())
+    }
+
+    fn script_owner(&self, script: &[u8]) -> LiquidOwnership {
         self.owned
-            .get(output.script_pubkey.as_bytes())
+            .get(script)
             .map_or(LiquidOwnership::External, |wallet| {
                 LiquidOwnership::Owned(*wallet)
             })
@@ -146,23 +151,39 @@ impl Accounting<'_> {
         if let (Some(asset), Some(atoms)) = (output.asset.explicit(), output.value.explicit()) {
             return Ok(Some(OutputValue::new(asset, atoms)));
         }
-        let opened = self
-            .read
+        let Some(value) = self
+            .opened(outpoint)?
+            .as_ref()
+            .map(output_value)
+            .transpose()?
+        else {
+            return Ok(None);
+        };
+        if output
+            .asset
+            .explicit()
+            .is_some_and(|asset| asset != value.asset())
+        {
+            return Ok(None);
+        }
+        Ok(Some(OutputValue::new(
+            output.asset.explicit().unwrap_or(value.asset()),
+            output.value.explicit().unwrap_or(value.atoms()),
+        )))
+    }
+
+    fn opened(
+        &self,
+        outpoint: OutPoint,
+    ) -> Result<Option<clams_storage_sqlite::LiquidOpenedOutput>, ProjectionError> {
+        self.read
             .view()
             .liquid_opened_output(
                 &self.network.to_string(),
                 bitcoin::Txid::from_byte_array(outpoint.txid.to_byte_array()),
                 outpoint.vout,
             )
-            .map_err(ProjectionError::SourceStorage)?;
-        opened
-            .map(|value| {
-                let asset = elements::AssetId::from_slice(&value.asset).map_err(
-                    ProjectionError::invalid_because("Liquid archived asset identity is invalid"),
-                )?;
-                Ok(OutputValue::new(asset, value.value))
-            })
-            .transpose()
+            .map_err(ProjectionError::SourceStorage)
     }
 
     fn input(
@@ -186,7 +207,13 @@ impl Accounting<'_> {
             ),
             None if input.is_pegin => (LiquidOwnership::External, None),
             None if input.is_coinbase() => (LiquidOwnership::External, None),
-            None => (LiquidOwnership::Unknown, None),
+            None => match self.opened(input.previous_output)? {
+                Some(opened) => (
+                    self.script_owner(&opened.script),
+                    Some(output_value(&opened)?),
+                ),
+                None => (LiquidOwnership::Unknown, None),
+            },
         };
         let issued = if input.has_issuance() {
             let (asset, token) = input.issuance_ids();
@@ -249,4 +276,13 @@ impl Accounting<'_> {
             detail,
         )?))
     }
+}
+
+fn output_value(
+    value: &clams_storage_sqlite::LiquidOpenedOutput,
+) -> Result<OutputValue, ProjectionError> {
+    let asset = elements::AssetId::from_slice(&value.asset).map_err(
+        ProjectionError::invalid_because("Liquid archived asset identity is invalid"),
+    )?;
+    Ok(OutputValue::new(asset, value.value))
 }

@@ -19,7 +19,7 @@ pub(crate) struct ConfigArgs {
     #[doc = "Command whose input you want to prepare, e.g. connection add xpub."]
     #[arg(required = true, num_args = 1.., value_name = "COMMAND")]
     path: Vec<String>,
-    #[doc = "For journals issues resolve, select spend-set or allocation."]
+    #[doc = "For custom imports, select exchange, kraken, phoenix, river, lightning, onchain or liquid. For issue resolution, select spend-set or allocation."]
     #[arg(long)]
     input: Option<String>,
     #[doc = "Write just the example JSON to stdout."]
@@ -54,9 +54,9 @@ pub(crate) fn supports(path: &[&str]) -> bool {
 pub(crate) fn run(args: &ConfigArgs) -> CliResult<Output> {
     let path: Vec<_> = args.path.iter().map(String::as_str).collect();
     let topic = topic(&path).ok_or("no configuration reference for this command; run clams-cli config --help for the supported paths")?;
-    if args.input.is_some() && !matches!(topic, Topic::Issue) {
+    if args.input.is_some() && !matches!(topic, Topic::Issue | Topic::Mapping) {
         return Err(
-            "--input selects a journals issues resolve file; omit it for this command".into(),
+            "--input selects a custom import mapping or journals issues resolve file; omit it for this command".into(),
         );
     }
     let guide = guide(topic, args.input.as_deref())?;
@@ -90,7 +90,7 @@ fn guide(topic: Topic<'_>, input: Option<&str>) -> CliResult<Reference> {
         Topic::Connection(kind) => reference::connection(kind).map_err(crate::failure::context(
             "unknown configuration kind; run clams-cli connection add --help",
         ))?,
-        Topic::Mapping => reference::custom(),
+        Topic::Mapping => reference::mapping(input)?,
         Topic::Policy => policy::connection(),
         Topic::Issue => policy::issue(input)?,
         Topic::Asset => policy::asset(),
@@ -101,6 +101,13 @@ fn render(guide: &Reference) -> CliResult<String> {
     let mut text = guide.description.clone();
     if let Some(csv) = guide.example_csv {
         write!(text, "\n\nExample CSV\n{csv}")?;
+    }
+    if let Some(input) = &guide.example_json_input {
+        write!(
+            text,
+            "\n\nExample JSON input\n{}",
+            serde_json::to_string_pretty(input)?
+        )?;
     }
     if !guide.example_configuration.is_null() {
         write!(

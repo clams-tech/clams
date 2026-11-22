@@ -40,6 +40,11 @@ pub enum BitcoinNormalizationIssue {
         #[doc = r" Missing previous output."]
         outpoint: OutPoint,
     },
+    #[doc = "The amount or locking script of a spent output is unresolved."]
+    AmbiguousPreviousOutput {
+        #[doc = "The unresolved previous output."]
+        outpoint: OutPoint,
+    },
     #[doc = r" A supplied previous transaction does not contain the referenced output."]
     PreviousOutputIndexOutOfBounds {
         #[doc = r" Referenced previous output."]
@@ -84,6 +89,10 @@ impl std::fmt::Display for BitcoinNormalizationIssue {
             Self::MissingPreviousOutput { outpoint } => {
                 write!(formatter, "previous output {outpoint} was not supplied")
             }
+            Self::AmbiguousPreviousOutput { outpoint } => write!(
+                formatter,
+                "previous output {outpoint} has no unique amount and locking script; supply its creating transaction or correct the spent output"
+            ),
             Self::PreviousOutputIndexOutOfBounds {
                 outpoint,
                 output_count,

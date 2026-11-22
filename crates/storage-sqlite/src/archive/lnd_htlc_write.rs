@@ -3,7 +3,8 @@
 use crate::api::StorageError;
 use rusqlite::{Transaction, params};
 
-use super::chain_write::run;
+use super::LndRecordKind;
+use super::chain_write::{remove_row, run};
 use super::lnd_records::LndHtlc;
 use crate::write::to_sql_u64;
 
@@ -24,13 +25,41 @@ impl HtlcKind {
         }
     }
 
-    #[doc = r" The table that holds the records this kind of HTLC belongs to."]
-    pub(super) const fn table(self) -> &'static str {
+    #[doc = r" The record family this kind of HTLC belongs to."]
+    pub(super) const fn record_kind(self) -> LndRecordKind {
         match self {
-            Self::Invoice => "ln_invoices",
-            Self::Payment => "ln_payments",
+            Self::Invoice => LndRecordKind::Invoices,
+            Self::Payment => LndRecordKind::Payments,
         }
     }
+}
+
+#[doc = "Withdraws one record and any per-channel HTLC rows that belong to it."]
+pub(super) fn remove_record(
+    transaction: &Transaction<'_>,
+    kind: LndRecordKind,
+    connection: [u8; 16],
+    provider_id: &[u8],
+) -> Result<usize, StorageError> {
+    let (table, _, _) = super::lnd_records_read::record_table(kind);
+    let removed = remove_row(transaction, table, connection, provider_id)?;
+    let parent = match kind {
+        LndRecordKind::Invoices => HtlcKind::Invoice,
+        LndRecordKind::Payments => HtlcKind::Payment,
+        LndRecordKind::Forwards
+        | LndRecordKind::AllChannels
+        | LndRecordKind::Channels(_)
+        | LndRecordKind::ChannelMoves
+        | LndRecordKind::ChainMoves
+        | LndRecordKind::WalletOutputs => return Ok(removed),
+    };
+    replace_htlcs(
+        transaction,
+        (&connection, parent),
+        provider_id,
+        &[],
+        removed,
+    )
 }
 
 #[doc = r" Replaces the HTLC rows of one record when its own row `changed`, and returns `changed`."]

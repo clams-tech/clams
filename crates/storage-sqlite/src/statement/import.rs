@@ -4,11 +4,14 @@ use super::apply::apply_event;
 use super::{event_at, sql};
 use crate::api::StorageError;
 use crate::api::statement::{ImportStatementRequest, StatementImportCommit};
-use crate::archive::CheckpointTransaction;
+use crate::archive::{
+    ChainCheckpoint, CheckpointTransaction, LiquidCheckpoint, validate_chain_checkpoint,
+    validate_liquid_checkpoint, write_liquid_records, write_statement_chain_records,
+};
 use clams_journal::statement::{StatementDisposition, StatementEventOutcome};
 use clams_ledger::ConnectionId;
 use clams_ledger::Revision;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 
 #[derive(serde::Deserialize)]
 struct PolicyNetwork {
@@ -29,6 +32,43 @@ impl crate::SqliteStorage {
         &mut self,
         request: &ImportStatementRequest,
     ) -> Result<StatementImportCommit, StorageError> {
+        self.apply_statement(request, None)
+    }
+
+    #[doc = "Retains the statement and its native chain facts under one revision."]
+    #[doc = "# Errors"]
+    #[doc = "Rejects stale root state, mismatched wallet or network, or invalid checkpoint inputs."]
+    pub fn import_onchain_statement(
+        &mut self,
+        request: &ImportStatementRequest,
+        chain: &ChainCheckpoint,
+        expected: Revision,
+    ) -> Result<StatementImportCommit, StorageError> {
+        validate_chain_checkpoint(chain)?;
+        self.apply_statement(request, Some((NativeCheckpoint::Bitcoin(chain), expected)))
+    }
+
+    #[doc = "Atomically retains a Liquid statement and its validated native checkpoint."]
+    #[doc = "# Errors"]
+    #[doc = "Rejects stale root state or incompatible wallet, network or chain facts."]
+    pub fn import_liquid_statement(
+        &mut self,
+        request: &ImportStatementRequest,
+        checkpoint: &LiquidCheckpoint,
+        expected: Revision,
+    ) -> Result<StatementImportCommit, StorageError> {
+        validate_liquid_checkpoint(checkpoint)?;
+        self.apply_statement(
+            request,
+            Some((NativeCheckpoint::Liquid(checkpoint), expected)),
+        )
+    }
+
+    fn apply_statement(
+        &mut self,
+        request: &ImportStatementRequest,
+        chain: Option<(NativeCheckpoint<'_>, Revision)>,
+    ) -> Result<StatementImportCommit, StorageError> {
         request.validate()?;
         let wallet = request
             .archive
@@ -38,7 +78,11 @@ impl crate::SqliteStorage {
         let mut writer =
             CheckpointTransaction::begin(&mut self.connection, "importing statement", wallet)?;
         let transaction = writer.transaction();
-        guard_network(transaction, wallet, request.network)?;
+        if let Some((checkpoint, expected)) = chain {
+            checkpoint.guard(transaction, request, wallet, expected)?;
+        } else if let Some(network) = request.network {
+            guard_network(transaction, wallet, &network.to_string())?;
+        }
         let corrected = request
             .events
             .iter()
@@ -65,7 +109,18 @@ impl crate::SqliteStorage {
             store_file(transaction, request, revision)?;
         }
         let (outcomes, _scopes) = apply_events(transaction, request, revision)?;
-        writer.record_rows(request.rows.len().saturating_add(request.events.len()));
+        let archive_rows = if let Some((checkpoint, _)) = chain {
+            checkpoint.write(transaction)?
+        } else {
+            0
+        };
+        writer.record_rows(
+            request
+                .rows
+                .len()
+                .saturating_add(request.events.len())
+                .saturating_add(archive_rows),
+        );
         let committed = writer.commit()?;
         Ok(StatementImportCommit {
             revision: committed,
@@ -73,6 +128,103 @@ impl crate::SqliteStorage {
             outcomes,
         })
     }
+}
+
+#[derive(Clone, Copy)]
+enum NativeCheckpoint<'a> {
+    Bitcoin(&'a ChainCheckpoint),
+    Liquid(&'a LiquidCheckpoint),
+}
+
+impl NativeCheckpoint<'_> {
+    fn guard(
+        self,
+        connection: &Transaction<'_>,
+        request: &ImportStatementRequest,
+        wallet: ConnectionId,
+        expected: Revision,
+    ) -> Result<(), StorageError> {
+        let actual = crate::read_root(connection)?.data_revision;
+        if actual != expected {
+            return Err(StorageError::InvalidInput(
+                "root data changed during onchain import; retry the import".into(),
+            ));
+        }
+        let network = match self {
+            Self::Bitcoin(checkpoint) => guard_bitcoin(request, wallet, checkpoint)?,
+            Self::Liquid(checkpoint) => guard_liquid(request, wallet, checkpoint)?,
+        };
+        guard_network(connection, wallet, &network)
+    }
+
+    fn write(self, transaction: &Transaction<'_>) -> Result<usize, StorageError> {
+        match self {
+            Self::Bitcoin(checkpoint) => write_statement_chain_records(transaction, checkpoint),
+            Self::Liquid(checkpoint) => write_liquid_records(
+                transaction,
+                checkpoint,
+                crate::archive::HeaderSource::Statement,
+            ),
+        }
+    }
+}
+
+fn guard_bitcoin(
+    request: &ImportStatementRequest,
+    wallet: ConnectionId,
+    checkpoint: &ChainCheckpoint,
+) -> Result<String, StorageError> {
+    if checkpoint.connection_id != wallet || Some(checkpoint.network) != request.network {
+        return Err(StorageError::InvalidInput(
+            "onchain statement and chain checkpoint must use the same wallet and network".into(),
+        ));
+    }
+    if !checkpoint.prevouts.is_empty()
+        || !checkpoint.cursors.is_empty()
+        || !checkpoint.removed_transactions.is_empty()
+        || checkpoint.frontier.is_some()
+        || checkpoint.completion.is_some()
+        || checkpoint.full_pass.is_some()
+    {
+        return Err(StorageError::InvalidInput(
+            "onchain statement may only attach chain facts and wallet scripts".into(),
+        ));
+    }
+    Ok(checkpoint.network.to_string())
+}
+
+fn guard_liquid(
+    request: &ImportStatementRequest,
+    wallet: ConnectionId,
+    checkpoint: &LiquidCheckpoint,
+) -> Result<String, StorageError> {
+    let binding: PolicyNetwork = serde_json::from_str(&request.archive.policy_binding).map_err(
+        StorageError::invalid_because("invalid Liquid statement network"),
+    )?;
+    let genesis = checkpoint.network.parse::<elements::BlockHash>().map_err(
+        StorageError::invalid_because("invalid Liquid checkpoint genesis hash"),
+    )?;
+    if checkpoint.connection_id != wallet
+        || request.network.is_some()
+        || binding.context.network != checkpoint.network
+        || genesis.to_string() != checkpoint.network
+    {
+        return Err(StorageError::InvalidInput(
+            "Liquid statement and chain checkpoint must use the same wallet and genesis hash"
+                .into(),
+        ));
+    }
+    if !checkpoint.cursors.is_empty()
+        || !checkpoint.removed_transactions.is_empty()
+        || checkpoint.frontier.is_some()
+        || checkpoint.completion.is_some()
+        || checkpoint.full_pass.is_some()
+    {
+        return Err(StorageError::InvalidInput(
+            "Liquid statement may only attach chain facts and wallet scripts".into(),
+        ));
+    }
+    Ok(checkpoint.network.clone())
 }
 
 fn store_file(
@@ -144,14 +296,22 @@ fn apply_events(
 }
 
 fn guard_network(
-    connection: &Connection,
+    connection: &Transaction<'_>,
     wallet: ConnectionId,
-    network: Option<bitcoin::Network>,
+    network: &str,
 ) -> Result<(), StorageError> {
-    use rusqlite::OptionalExtension as _;
-    let Some(network) = network else {
+    let stores_network: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM connections WHERE id=?1 AND kind IN ('custom','address','xpub','descriptor','liquid-descriptor'))",
+            params![crate::codec::connection_blob(wallet)],
+            |row| row.get(0),
+        )
+        .map_err(sql)?;
+    if stores_network {
+        crate::archive::guard_import_network(connection, wallet, network)?;
+        crate::archive::write_network(connection, wallet, network)?;
         return Ok(());
-    };
+    }
     let binding: Option<String> = connection.query_row(
         "SELECT policy_binding FROM statement_files WHERE wallet_id=?1 ORDER BY revision,id LIMIT 1",
         [wallet.to_string()], |row| row.get(0),
@@ -161,7 +321,7 @@ fn guard_network(
     };
     let previous: PolicyNetwork = serde_json::from_str(&binding)
         .map_err(|error| StorageError::backend("reading retained statement network", error))?;
-    if previous.context.network != network.to_string() {
+    if previous.context.network != network {
         return Err(StorageError::InvalidInput(
             "statement network differs from this connection; import it into a separate connection"
                 .to_owned(),

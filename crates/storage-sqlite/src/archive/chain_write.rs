@@ -18,6 +18,8 @@ use super::{
 use crate::codec::{connection_blob, map_sql_error};
 use crate::write::to_sql_u64;
 
+use super::HeaderSource;
+
 pub(super) fn run(
     transaction: &Transaction<'_>,
     operation: &'static str,
@@ -55,17 +57,18 @@ pub(super) fn record_removals(
     .map(drop)
 }
 
-#[doc = "Deletes the rows of `table` in one scope (`column = scope`) whose `provider_id` is not in `keep`,"]
+#[doc = "Deletes rows of the selected record family whose `provider_id` is absent from `keep`,"]
 #[doc = "so a complete current-state snapshot removes only what the source stopped reporting."]
 pub(super) fn remove_unlisted(
     transaction: &Transaction<'_>,
-    (table, column): (&'static str, &'static str),
-    (connection, scope): ([u8; 16], i64),
+    kind: super::LndRecordKind,
+    connection: [u8; 16],
     keep: &HashSet<Vec<u8>>,
 ) -> Result<usize, StorageError> {
+    let (table, column, scope) = super::lnd_records_read::record_table(kind);
     let stored = transaction
         .prepare_cached(&format!(
-            "SELECT provider_id FROM {table} WHERE connection_id = ?1 AND {column} = ?2"
+            "SELECT provider_id FROM {table} WHERE connection_id = ?1 AND (?2 IS NULL OR {column} = ?2)"
         ))
         .and_then(|mut statement| {
             statement
@@ -76,7 +79,7 @@ pub(super) fn remove_unlisted(
     stored
         .into_iter()
         .filter(|id| !keep.contains(id))
-        .map(|id| remove_row(transaction, table, connection, &id))
+        .map(|id| super::lnd_htlc_write::remove_record(transaction, kind, connection, &id))
         .sum()
 }
 
@@ -103,7 +106,7 @@ pub(super) fn write_all(
     transaction: &Transaction<'_>,
     checkpoint: &ChainCheckpoint,
 ) -> Result<usize, StorageError> {
-    let records = write_records(transaction, checkpoint)?;
+    let records = write_records(transaction, checkpoint, HeaderSource::Sync)?;
     let cursors = write_cursors(transaction, checkpoint.connection_id, &checkpoint.cursors)?;
     let removed = remove_unreturned(
         transaction,
@@ -130,8 +133,8 @@ pub(super) fn write_cursors(
 pub(super) fn write_records(
     transaction: &Transaction<'_>,
     checkpoint: &ChainCheckpoint,
+    source: HeaderSource,
 ) -> Result<usize, StorageError> {
-    let chain = write_chain_facts(transaction, checkpoint)?;
     let connection = write_connection_part(
         transaction,
         checkpoint.connection_id,
@@ -146,7 +149,16 @@ pub(super) fn write_records(
             full_pass: checkpoint.full_pass,
         },
     )?;
+    let chain = write_chain_facts(transaction, checkpoint, source)?;
     Ok(chain.saturating_add(connection))
+}
+
+#[doc = "Retains statement transaction membership and marks it changed for incremental journal processing."]
+pub(crate) fn write_statement_records(
+    transaction: &Transaction<'_>,
+    checkpoint: &ChainCheckpoint,
+) -> Result<usize, StorageError> {
+    write_records(transaction, checkpoint, HeaderSource::Statement)
 }
 
 #[doc = "The connection-keyed facts of a checkpoint, shared by every archive kind."]
@@ -183,6 +195,7 @@ pub(super) fn write_connection_part(
 fn write_chain_facts(
     transaction: &Transaction<'_>,
     checkpoint: &ChainCheckpoint,
+    source: HeaderSource,
 ) -> Result<usize, StorageError> {
     let network = checkpoint.network.to_string();
     let transactions = each(&checkpoint.transactions, |item| {
@@ -193,16 +206,15 @@ fn write_chain_facts(
             params![network, item.txid.to_byte_array(), item.bytes],
         )
     })?;
-    let headers = each(&checkpoint.headers, |item| {
-        run(
-            transaction,
-            "storing chain header",
-            "INSERT INTO chain_headers(network, height, hash, time, header) VALUES(?1, ?2, ?3, ?4, ?5) \
-             ON CONFLICT(network, height) DO UPDATE SET hash = excluded.hash, time = excluded.time, header = excluded.header \
-             WHERE hash IS NOT excluded.hash OR time IS NOT excluded.time OR header IS NOT excluded.header",
-            params![network, item.height, item.hash, item.time, item.header],
-        )
-    })?;
+    let headers = super::header_write::write(
+        transaction,
+        "chain_headers",
+        &network,
+        checkpoint.connection_id,
+        source,
+        &checkpoint.connection_transactions,
+        &checkpoint.headers,
+    )?;
     let prevouts = each(&checkpoint.prevouts, |item| {
         run(
             transaction,
@@ -265,7 +277,9 @@ fn write_connection_facts(
             transaction,
             "attaching connection transaction",
             "INSERT INTO connection_transactions(connection_id, txid, height, revision) VALUES(?1, ?2, ?3, (SELECT data_revision + 1 FROM root_state WHERE singleton = 1)) \
-             ON CONFLICT(connection_id, txid) DO UPDATE SET height = excluded.height, revision = excluded.revision \
+             ON CONFLICT(connection_id, txid) DO UPDATE SET height = excluded.height, revision = excluded.revision, \
+             statement_hash = CASE WHEN height = excluded.height THEN statement_hash END, \
+             statement_time = CASE WHEN height = excluded.height THEN statement_time END \
              WHERE height IS NOT excluded.height OR ?4 OR connection_transactions.revision <= ?5",
             params![
                 connection,

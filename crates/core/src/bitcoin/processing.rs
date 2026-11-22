@@ -105,6 +105,8 @@ pub enum BitcoinObservationAudit {
 pub enum BitcoinGroupReview {
     #[doc = r" At least one observation could not be transaction-bound; see observation audits."]
     IncompleteEvidence,
+    #[doc = "The supplied spent outputs leave the values or locking scripts of these inputs ambiguous."]
+    AmbiguousPreviousOutputs(Vec<bitcoin::OutPoint>),
     #[doc = r" Sources disagree about the transaction's facts."]
     Reconciliation(ReconcileError),
     #[doc = r" Spend lookups are incomplete or contain competing transactions."]
@@ -292,7 +294,7 @@ fn prepare_group(
     }
     if normalized.has_incomplete {
         return Ok(BitcoinGroupPreparationDisposition::NeedsReview(
-            BitcoinGroupReview::IncompleteEvidence,
+            normalization::incomplete_review(&audit.observations),
         ));
     }
     let resolved = match reconcile_observations(&normalized.observations) {

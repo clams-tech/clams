@@ -155,15 +155,15 @@ impl<'a> PrevoutInventory<'a> {
     #[doc = r" Resolves a previous output and merges the evidence of every source."]
     #[doc = r""]
     #[doc = r" A full transaction is consensus data, so its output wins over a spent-output"]
-    #[doc = r" record for the same outpoint. Between spent-output records alone, the"]
-    #[doc = r" first output in canonical order is used. Distinct witness variants with"]
+    #[doc = r" record for the same outpoint. Without a full transaction the spent-output"]
+    #[doc = r" records must identify a single amount and script. Distinct witness variants with"]
     #[doc = r" the same transaction ID remain in [`Self::records`]; they create identical"]
     #[doc = r" outputs."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r""]
     #[doc = r" Returns [`PrevoutError`] when the previous output is absent or when a full"]
-    #[doc = r" transaction lacks the output index."]
+    #[doc = r" transaction lacks the output index, or the spent output is ambiguous."]
     pub fn resolve(&self, outpoint: OutPoint) -> Result<ResolvedPrevout<'_>, PrevoutError> {
         let full = self.full_output(outpoint)?;
         let Some(spent) = self.by_outpoint.get(&outpoint) else {
@@ -177,6 +177,9 @@ impl<'a> PrevoutInventory<'a> {
         evidence.dedup();
         let output = match full {
             Some(full) => full.output,
+            None if spent.candidates.len() > 1 => {
+                return Err(PrevoutError::AmbiguousOutput { outpoint, evidence });
+            }
             None => spent
                 .candidates
                 .keys()

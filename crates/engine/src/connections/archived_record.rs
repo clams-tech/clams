@@ -50,6 +50,7 @@ impl ArchivedRecord {
         let mut version = self.normalization_version;
         version.decoder = decoder_version;
         NormalizationContext {
+            protocol: self.source_version.protocol,
             participant: self.participant.clone(),
             network: self.network,
             version,

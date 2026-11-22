@@ -95,6 +95,20 @@ pub(crate) enum OnchainClient {
     BitcoinRpc(clams_bitcoind::Client),
 }
 
+impl OnchainClient {
+    #[doc = "Applies the book's saved proxy to an already prepared client."]
+    pub(crate) fn with_proxy(
+        self,
+        proxy: Option<&clams_source::proxy::TorProxy>,
+    ) -> Result<Self, OnchainSourceError> {
+        Ok(match self {
+            Self::Electrum(client) => Self::Electrum(client.with_proxy(proxy)),
+            Self::Esplora(client) => Self::Esplora(client.with_proxy(proxy)?),
+            Self::BitcoinRpc(client) => Self::BitcoinRpc(client.with_proxy(proxy)?),
+        })
+    }
+}
+
 #[doc = " Opens a client for source-backed operations with the source's own per-request timeout"]
 #[doc = " and the caller's response bound."]
 #[doc = " Callers must fence the source revision around the operation."]

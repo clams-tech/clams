@@ -5,6 +5,7 @@ use clams_journal::statement::{
     StatementArchive, StatementDisposition, StatementEventRecord, StatementSourceRow,
 };
 use clams_ledger::ConnectionId;
+use clams_ledger::Revision;
 use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::api::statement::{
     ImportStatementRequest, StatementEventChange, StatementImportCommit,
@@ -40,6 +41,7 @@ impl FileIdentity<'_> {
 
 #[doc = r" Everything one statement import commits."]
 pub(crate) struct ImportPlan {
+    pub(crate) layout_index: usize,
     pub(crate) archive: StatementArchive,
     pub(crate) original: Vec<u8>,
     pub(crate) rows: Vec<StatementSourceRow>,
@@ -93,13 +95,47 @@ pub(crate) fn commit(
     store: &mut clams_storage_sqlite::SqliteStorage,
     plan: ImportPlan,
 ) -> Result<StatementImportReceipt, StorageError> {
+    commit_plan(store, plan, None)
+}
+
+#[doc = "Commits one onchain statement and the native rows it authorizes."]
+pub(crate) fn commit_onchain(
+    store: &mut clams_storage_sqlite::SqliteStorage,
+    plan: ImportPlan,
+    chain: &clams_storage_sqlite::ChainCheckpoint,
+    expected: clams_ledger::Revision,
+) -> Result<StatementImportReceipt, StorageError> {
+    commit_plan(store, plan, Some(Native::Bitcoin(chain, expected)))
+}
+
+#[doc = "Commits one Liquid statement and the native rows it authorizes."]
+pub(crate) fn commit_liquid(
+    store: &mut clams_storage_sqlite::SqliteStorage,
+    plan: ImportPlan,
+    chain: &clams_storage_sqlite::LiquidCheckpoint,
+    expected: Revision,
+) -> Result<StatementImportReceipt, StorageError> {
+    commit_plan(store, plan, Some(Native::Liquid(chain, expected)))
+}
+
+#[derive(Clone, Copy)]
+enum Native<'chain> {
+    Bitcoin(&'chain clams_storage_sqlite::ChainCheckpoint, Revision),
+    Liquid(&'chain clams_storage_sqlite::LiquidCheckpoint, Revision),
+}
+
+fn commit_plan(
+    store: &mut clams_storage_sqlite::SqliteStorage,
+    plan: ImportPlan,
+    chain: Option<Native<'_>>,
+) -> Result<StatementImportReceipt, StorageError> {
     let archive_id = plan.archive.id.clone();
     let requested: Vec<String> = plan
         .events
         .iter()
         .map(|change| change.event.id.clone())
         .collect();
-    let committed = store.import_statement(&ImportStatementRequest {
+    let request = ImportStatementRequest {
         network: crate::projection::policy_network(
             &plan.archive.source,
             &plan.archive.policy_binding,
@@ -116,7 +152,16 @@ pub(crate) fn commit(
         rows: plan.rows,
         events: plan.events,
         now_millis: plan.now_millis,
-    })?;
+    };
+    let committed = match chain {
+        Some(Native::Bitcoin(checkpoint, expected)) => {
+            store.import_onchain_statement(&request, checkpoint, expected)?
+        }
+        Some(Native::Liquid(checkpoint, expected)) => {
+            store.import_liquid_statement(&request, checkpoint, expected)?
+        }
+        None => store.import_statement(&request)?,
+    };
     receipt(&store.read_view()?, archive_id, &requested, &committed)
 }
 
@@ -182,6 +227,8 @@ const fn disposition(value: &StatementDisposition) -> StatementEventDisposition 
         StatementDisposition::Endpoint(_) => StatementEventDisposition::Endpoint,
         StatementDisposition::Trade(_) => StatementEventDisposition::Trade,
         StatementDisposition::Movement(_) => StatementEventDisposition::Movement,
+        StatementDisposition::Onchain(_) => StatementEventDisposition::Onchain,
+        StatementDisposition::LiquidChain(_) => StatementEventDisposition::LiquidChain,
         StatementDisposition::Review { .. } => StatementEventDisposition::Review,
         StatementDisposition::Unavailable { .. } => StatementEventDisposition::Unavailable,
     }

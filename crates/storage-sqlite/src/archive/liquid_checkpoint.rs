@@ -27,6 +27,8 @@ pub struct LiquidOpenedOutput {
     pub txid: Txid,
     #[doc = "Output index."]
     pub vout: u32,
+    #[doc = "Whether consensus or wallet viewing material supplied this opening."]
+    pub wallet_opened: bool,
     #[doc = "Native asset identity bytes."]
     pub asset: [u8; 32],
     #[doc = "Exact atomic quantity."]
@@ -35,18 +37,7 @@ pub struct LiquidOpenedOutput {
     pub script: Vec<u8>,
 }
 
-#[doc = "Block coordinates for one Liquid height some connection touched."]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LiquidHeader {
-    #[doc = "Block height."]
-    pub height: u32,
-    #[doc = "Block hash as read from the header or the provider."]
-    pub hash: [u8; 32],
-    #[doc = "Block time in Unix seconds."]
-    pub time: u32,
-    #[doc = "Elements header bytes, absent when the provider supplied hash and time directly."]
-    pub header: Option<Vec<u8>>,
-}
+pub use super::chain_checkpoint::ChainHeader as LiquidHeader;
 
 #[doc = "Everything one round of Liquid chain work commits at once."]
 #[derive(Clone, Debug, Eq, PartialEq)]

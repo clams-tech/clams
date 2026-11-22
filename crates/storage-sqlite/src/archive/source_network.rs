@@ -1,5 +1,4 @@
-#![doc = r" The network a connection's source reported, kept in `connections.network`: an NWC wallet's"]
-#![doc = r" Bitcoin network label, or a Liquid source's genesis block hash."]
+#![doc = "Reads and writes the source or import network bound to a connection."]
 
 use crate::SqliteReadView;
 use crate::api::StorageError;
@@ -24,6 +23,21 @@ pub(crate) fn stored_network(
         .optional()
         .map(Option::flatten)
         .map_err(|error| map_sql_error("reading the connection's source network", error))
+}
+
+#[doc = "Rejects a Custom import on a different network from the connection's first import."]
+pub(crate) fn guard_import_network(
+    db: &rusqlite::Connection,
+    wallet: ConnectionId,
+    network: &str,
+) -> Result<(), StorageError> {
+    if stored_network(db, wallet)?.is_some_and(|bound| bound != network) {
+        return Err(StorageError::InvalidInput(
+            "statement network differs from this connection; import it into a separate connection"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 #[doc = r" Stores the network the source just reported, overwriting an earlier answer."]

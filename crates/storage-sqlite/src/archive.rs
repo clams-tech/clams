@@ -7,6 +7,8 @@ mod chain_read;
 pub(crate) use chain_read::chain_bytes;
 mod chain_validation;
 mod chain_write;
+pub(crate) use chain_validation::validate as validate_chain_checkpoint;
+pub(crate) use chain_write::write_statement_records as write_statement_chain_records;
 mod checkpoint_transaction;
 mod cln_checkpoint;
 mod cln_cursor;
@@ -15,17 +17,22 @@ mod cln_records;
 mod cln_write;
 pub(crate) use checkpoint_transaction::CheckpointTransaction;
 pub use checkpoint_transaction::CheckpointWrite;
+pub use lightning_csv::LightningCsvRecords;
 mod connection_policy;
 mod cursor;
 mod dirty;
 mod full_pass;
 mod header_read;
+mod header_write;
+pub(crate) use header_write::HeaderSource;
 mod keyed_page;
+mod lightning_csv;
 mod limits;
 mod liquid_checkpoint;
 mod liquid_outputs;
 pub(crate) mod liquid_read;
 mod liquid_write;
+pub(crate) use liquid_write::{validate_liquid_checkpoint, write_liquid_records};
 mod lnd_chain_rows_read;
 mod lnd_channel_flows;
 mod lnd_checkpoint;
@@ -84,9 +91,10 @@ pub use lnd_cursor::{
 };
 pub use lnd_read::LndResume;
 pub use lnd_records::{
-    LndChannel, LndChannelSnapshot, LndChannelState, LndForward, LndHtlc, LndInputAssertion,
-    LndInvoice, LndInvoiceState, LndOutputAssertion, LndPayment, LndPaymentState, LndRecordBytes,
-    LndRecordEncoding, LndWalletRow, MAX_LND_PROVIDER_ID_BYTES, MAX_LND_RECORD_BYTES,
+    LndChannel, LndChannelSnapshot, LndChannelState, LndForward, LndForwardState, LndHtlc,
+    LndInputAssertion, LndInvoice, LndInvoiceState, LndOutputAssertion, LndPayment,
+    LndPaymentState, LndRecordBytes, LndRecordEncoding, LndWalletRow, MAX_LND_PROVIDER_ID_BYTES,
+    MAX_LND_RECORD_BYTES,
 };
 pub(crate) use lnd_records_read::decode_record;
 pub use lnd_records_read::{LndRecordKind, StoredLndRecord};
@@ -111,4 +119,4 @@ pub use record_movements::{
     LN_INVOICE_ORIGIN, LN_PAYMENT_ORIGIN, NWC_TRANSACTION_ORIGIN, PHOENIXD_PAYMENT_ORIGIN,
     PaymentHashKeys, RecordKeyOverride, RecordMovementSource,
 };
-pub(crate) use source_network::stored_network;
+pub(crate) use source_network::{guard_import_network, stored_network, write_network};

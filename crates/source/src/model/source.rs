@@ -13,6 +13,8 @@ pub enum SourceProtocol {
     Nwc,
     #[doc = r" ACINQ Phoenixd native read API; current payment rows are review-only."]
     Phoenixd,
+    #[doc = r" Mapped Lightning node CSV exports."]
+    LightningCsv,
 }
 
 #[doc = r" A logical source dataset."]
@@ -67,6 +69,7 @@ impl SourceProtocol {
             Self::Lnd => "lnd",
             Self::Nwc => "nwc",
             Self::Phoenixd => "phoenixd",
+            Self::LightningCsv => "lightning_csv",
         }
     }
 }

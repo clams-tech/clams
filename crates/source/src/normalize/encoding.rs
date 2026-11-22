@@ -21,15 +21,6 @@ pub(super) fn encode_component(value: &str) -> String {
     URL_SAFE_NO_PAD.encode(value.as_bytes())
 }
 
-pub(super) const fn protocol_label(protocol: SourceProtocol) -> &'static str {
-    match protocol {
-        SourceProtocol::Cln => "cln",
-        SourceProtocol::Lnd => "lnd",
-        SourceProtocol::Nwc => "nwc",
-        SourceProtocol::Phoenixd => "phoenixd",
-    }
-}
-
 pub(super) fn check_decoded_cardinality(
     object: &Map<String, Value>,
     limits: SourceLimits,

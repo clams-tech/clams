@@ -36,19 +36,9 @@ pub(super) fn open_source_client(
         open_onchain_source_client(source, maximum_response_bytes)
     }
     .or(Err(ConnectionSyncError::InvalidConfiguration))?;
-    Ok(match client {
-        OnchainClient::Electrum(client) => OnchainClient::Electrum(client.with_proxy(proxy)),
-        OnchainClient::Esplora(client) => OnchainClient::Esplora(
-            client
-                .with_proxy(proxy)
-                .or(Err(ConnectionSyncError::InvalidConfiguration))?,
-        ),
-        OnchainClient::BitcoinRpc(client) => OnchainClient::BitcoinRpc(
-            client
-                .with_proxy(proxy)
-                .or(Err(ConnectionSyncError::InvalidConfiguration))?,
-        ),
-    })
+    client
+        .with_proxy(proxy)
+        .or(Err(ConnectionSyncError::InvalidConfiguration))
 }
 
 #[doc = "Largest chain-source response a Lightning node fill accepts."]

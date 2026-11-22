@@ -1,7 +1,8 @@
 #![doc = "Custom statement and mapping errors."]
-use super::types::CustomReviewReason;
+use super::CustomReviewReason;
 use crate::Cause;
 use crate::TimestampError;
+use crate::csv_mapping::CsvMappingDecodeError;
 use crate::csv_statement::CsvFault;
 use crate::rfc3339::TimestampTextError;
 #[doc = r" Invalid mapping input or structure."]
@@ -32,14 +33,37 @@ pub enum CustomDecodeError {
         "Custom CSV has invalid headers; make every column the mapping names present exactly once in the header row. Nothing was imported"
     )]
     Headers,
+    #[doc = "More than one layout matches the original header."]
+    #[error(
+        "Custom CSV headers match multiple layouts; make the layouts distinct. Nothing was imported"
+    )]
+    AmbiguousHeaders,
+    #[doc = "A selected value fails its explicit transformation."]
+    #[error(transparent)]
+    Transform(CsvMappingDecodeError),
     #[doc = r" A valid header had no data rows; this does not prove empty history."]
     #[error("Custom CSV has no data rows; add the rows to import. Nothing was imported")]
     EmptyStatement,
-    #[doc = r" Input is invalid UTF-8 or malformed fixed-dialect CSV."]
+    #[doc = "Input is invalid UTF-8 or malformed for the selected CSV dialect."]
     #[error(
         "Custom CSV syntax is invalid: {0}; re-export the file as UTF-8 CSV. Nothing was imported"
     )]
     Syntax(Cause),
+}
+
+impl From<CsvMappingDecodeError> for CustomDecodeError {
+    fn from(error: CsvMappingDecodeError) -> Self {
+        match error {
+            CsvMappingDecodeError::Mapping(error) => Self::Mapping(error),
+            CsvMappingDecodeError::Headers => Self::Headers,
+            CsvMappingDecodeError::AmbiguousHeaders => Self::AmbiguousHeaders,
+            CsvMappingDecodeError::Json(..) | CsvMappingDecodeError::Transform { .. } => {
+                Self::Transform(error)
+            }
+            CsvMappingDecodeError::Limit(name, cause) => Self::Limit(name, cause),
+            CsvMappingDecodeError::Syntax(cause) => Self::Syntax(cause),
+        }
+    }
 }
 
 impl From<CsvFault> for CustomDecodeError {

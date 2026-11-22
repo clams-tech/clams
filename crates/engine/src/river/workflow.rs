@@ -43,6 +43,45 @@ impl Engine {
         &mut self,
         request: &StandardRiverImportRequest,
     ) -> Result<StatementImportReceipt, RiverImportError> {
+        let bound = self.bind_river_statement(request, None)?;
+        self.import_river_statement(&bound)
+    }
+
+    #[doc = "Imports a Custom registration with explicit River account-activity field semantics."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects invalid registration, mapping, rows or correction authority."]
+    pub fn import_mapped_river_statement(
+        &mut self,
+        request: &StandardRiverImportRequest,
+        mapping: &clams_source::csv_mapping::CsvMapping,
+    ) -> Result<StatementImportReceipt, RiverImportError> {
+        let bound = self.bind_river_statement(request, Some(mapping))?;
+        self.import_river_statement(&bound)
+    }
+
+    #[doc = "Shows the mapped exchange facts and accounting dispositions for each source row."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects invalid registration, mapping or interpretation before any commit."]
+    pub fn preview_mapped_river_statement(
+        &self,
+        request: &StandardRiverImportRequest,
+        mapping: &clams_source::csv_mapping::CsvMapping,
+    ) -> Result<crate::StatementPreview, RiverImportError> {
+        let bound = self.bind_river_statement(request, Some(mapping))?;
+        let binding = bound.policy_binding()?;
+        let identity = bound.file_identity(&binding);
+        Ok(bound
+            .prepare_import(&identity, &identity.archive_id())?
+            .preview()?)
+    }
+
+    fn bind_river_statement(
+        &self,
+        request: &StandardRiverImportRequest,
+        mapping: Option<&clams_source::csv_mapping::CsvMapping>,
+    ) -> Result<RiverImportRequest, RiverImportError> {
         validate_import_bounds(request)?;
         let read = self.read()?;
         let connection =
@@ -50,16 +89,22 @@ impl Engine {
                 .ok_or(RiverImportError::Invalid(
                     "River connection is not registered",
                 ))?;
-        if connection.kind != ConnectionKind::River || connection.state != ConnectionState::Active {
+        let kind = if mapping.is_some() {
+            ConnectionKind::Custom
+        } else {
+            ConnectionKind::River
+        };
+        if connection.kind != kind || connection.state != ConnectionState::Active {
             return Err(RiverImportError::Invalid(
-                "River import requires an active River connection",
+                "River export requires an active River connection, or a Custom connection with an explicit mapping",
             ));
         }
         drop(read);
         let policy = RiverStatementPolicy {
+            mapping: mapping.cloned(),
             context: request.context.clone(),
         };
-        self.import_river_statement(&RiverImportRequest {
+        Ok(RiverImportRequest {
             imported_at_millis: request.imported_at_millis,
             original: request.original.clone(),
             policy,

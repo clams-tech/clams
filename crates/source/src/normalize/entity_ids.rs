@@ -15,16 +15,28 @@ pub fn canonical_entity_id(
     record: &DecodedRecord,
 ) -> Result<CanonicalEntityId, IdentityError> {
     let participant = encode_component(context.participant.as_str());
+    let indexed_source = |index: u64| {
+        if context.protocol == super::SourceProtocol::LightningCsv {
+            encode_component(record.source_id.as_str())
+        } else {
+            index.to_string()
+        }
+    };
     let identity = match &record.fact {
-        DecodedFact::Payment(value) => format!(
-            "ce:v1:{}:lightning-payment:{participant}:lnd-payment-index:{}",
-            context.network.label(),
-            value.payment_index
-        ),
+        DecodedFact::Payment(value) => {
+            let source = value.payment_index.map_or_else(
+                || encode_component(record.source_id.as_str()),
+                |index| format!("lnd-payment-index:{index}"),
+            );
+            format!(
+                "ce:v1:{}:lightning-payment:{participant}:{source}",
+                context.network.label()
+            )
+        }
         DecodedFact::PaymentPart(value) => format!(
             "ce:v1:{}:lightning-payment-part:{participant}:{}",
             context.network.label(),
-            value.created_index
+            indexed_source(value.created_index)
         ),
         DecodedFact::Invoice(_) => format!(
             "ce:v1:{}:lightning-invoice:{participant}:{}",
@@ -43,7 +55,7 @@ pub fn canonical_entity_id(
                 crate::movements::MovementKind::Channel => "channel",
                 crate::movements::MovementKind::Chain => "chain",
             },
-            value.created_index()
+            indexed_source(value.created_index())
         ),
         DecodedFact::Channel(value) => {
             let (txid, output_index) =

@@ -108,6 +108,7 @@ impl Converter {
             _ => None,
         };
         LndForward {
+            state: clams_storage_sqlite::LndForwardState::Settled,
             provider_id: format!("cln-forward-index:{}", row.created_index).into_bytes(),
             in_channel: fact
                 .as_ref()

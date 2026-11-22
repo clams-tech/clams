@@ -12,6 +12,7 @@ use crate::projection::process::{JournalSourceOutcome, JournalSourceStatus};
 pub(super) fn contexts(
     sources: &[JournalSourceOutcome],
     eligible: &BTreeMap<String, Vec<clams_bitcoin::archive::ArchiveSourceWallet>>,
+    mapped: impl Iterator<Item = (ConnectionId, String)>,
 ) -> Vec<SourceContext> {
     let mut contexts: BTreeMap<ConnectionId, SourceContext> = BTreeMap::new();
     for (network, wallets) in eligible {
@@ -43,6 +44,16 @@ pub(super) fn contexts(
                 })
                 .included = true;
         }
+    }
+    for (connection_id, network) in mapped {
+        contexts.insert(
+            connection_id,
+            SourceContext {
+                connection_id,
+                network: Some(network),
+                included: true,
+            },
+        );
     }
     contexts.into_values().collect()
 }

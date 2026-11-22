@@ -211,6 +211,41 @@ impl<'a> EsploraRpc<'a> {
         wave_map(scripts, |script| self.history(script))
     }
 
+    pub(super) fn confirmations(
+        &self,
+        txids: &[Txid],
+    ) -> Result<std::collections::BTreeMap<Txid, LiquidHeader>, LiquidSyncError> {
+        let rows = wave_map(txids, |txid| {
+            let request = Request::TransactionStatus {
+                txid: elements_txid(*txid),
+            };
+            let response = self.client.fetch_liquid(&request)?;
+            match response.status {
+                404 => return Ok(None),
+                200 => {}
+                status => return Err(LiquidSyncError::Status { status }),
+            }
+            let Response::TransactionStatus(status) =
+                decode_response(&request, &response.body, self.limits)?.response
+            else {
+                return Err(LiquidSyncError::Rejected);
+            };
+            if !status.confirmed {
+                return Ok(None);
+            }
+            let (Some(height), Some(hash), Some(time)) =
+                (status.block_height, status.block_hash, status.block_time)
+            else {
+                return Err(LiquidSyncError::Rejected);
+            };
+            Ok(Some((
+                *txid,
+                coordinates(height, hash.to_byte_array(), u32::try_from(time)?),
+            )))
+        })?;
+        Ok(rows.into_iter().flatten().collect())
+    }
+
     #[doc = "Fetches the consensus bytes of each txid once, concurrently."]
     pub(super) fn transactions(
         &self,

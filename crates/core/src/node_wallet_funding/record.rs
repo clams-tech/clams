@@ -1,10 +1,7 @@
 #![doc = "Identity and contribution records for node-wallet funding."]
 use bitcoin::Network;
 use clams_journal::channel::ChannelId;
-use clams_source::{
-    SourceProtocol,
-    funding::{FundingOpener, NativeFundingPush, NativeFundingRecord},
-};
+use clams_source::funding::{FundingOpener, NativeFundingPush, NativeFundingRecord};
 
 use super::types::{
     NodeWalletFundingError, NodeWalletFundingIdentity as Identity,
@@ -22,19 +19,10 @@ pub(super) fn identity(
         funding_outpoint: outpoint,
         channel_id: ChannelId::new(&format!(
             "{}:{}:{outpoint}",
-            channel_namespace(record.protocol()),
+            record.protocol().as_str(),
             network
         ))?,
     })
-}
-
-const fn channel_namespace(protocol: SourceProtocol) -> &'static str {
-    match protocol {
-        SourceProtocol::Cln => "cln",
-        SourceProtocol::Lnd => "lnd",
-        SourceProtocol::Nwc => "nwc",
-        SourceProtocol::Phoenixd => "phoenixd",
-    }
 }
 
 #[doc = r" Whether the single-funder contributions come from the open movement."]

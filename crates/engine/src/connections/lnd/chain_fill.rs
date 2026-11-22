@@ -13,6 +13,7 @@ use clams_storage_sqlite::{
 use thiserror::Error;
 
 pub(crate) use named::{lifecycle_transactions, named_transactions};
+pub(crate) use parents::fetch_parents;
 
 use crate::Engine;
 use crate::connections::{
@@ -61,7 +62,8 @@ pub struct LndChainFill {
     pub committed: u64,
 }
 
-fn lookup(
+#[doc = "Looks up the requested transactions through the explicitly selected native provider."]
+pub(crate) fn lookup(
     client: &OnchainClient,
     max_response_bytes: usize,
     txids: &[Txid],

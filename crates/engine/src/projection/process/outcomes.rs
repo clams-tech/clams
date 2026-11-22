@@ -22,6 +22,24 @@ impl Selection {
     pub(super) fn outcomes(&self) -> Vec<JournalSourceOutcome> {
         self.rows.iter().map(|row| row.outcome.clone()).collect()
     }
+
+    #[doc = "The networks whose on-chain lifecycle evidence comes from mapped node rows."]
+    pub(super) fn mapped_lightning_networks(
+        &self,
+    ) -> impl Iterator<Item = (clams_ledger::ConnectionId, String)> + '_ {
+        self.rows.iter().filter_map(|row| match &row.records {
+            select::Records::Archive(plan)
+                if matches!(plan.archive, super::ArchivedRecords::LightningCsv) =>
+            {
+                Some((plan.connection_id, plan.options.network.to_string()))
+            }
+            select::Records::None
+            | select::Records::Archive(_)
+            | select::Records::Nwc
+            | select::Records::Phoenixd
+            | select::Records::Plugin => None,
+        })
+    }
 }
 
 #[doc = r" Selects every source without counting anything."]

@@ -25,28 +25,36 @@ pub fn decode_cln_movement_record(
 ) -> Result<NativeMovementRecord, Error> {
     validate_payload(payload, max_bytes)?;
     let fields = crate::native_json::object(&payload.bytes).map_err(Error::InvalidJson)?;
-    let created_index = required_integer(&fields, "created_index", NativeAmountText::Plain)?;
+    decode_fields(&fields, kind)
+}
+
+#[doc = "Interprets already decoded native movement fields under the selected dataset contract."]
+pub(crate) fn decode_fields(
+    fields: &Map<String, Value>,
+    kind: MovementKind,
+) -> Result<NativeMovementRecord, Error> {
+    let created_index = required_integer(fields, "created_index", NativeAmountText::Plain)?;
     if created_index == 0 {
         return Err(Error::InvalidField("created_index", Cause::Rejected));
     }
-    let (credit_msat, debit_msat) = one_sided_amounts(&fields)?;
+    let (credit_msat, debit_msat) = one_sided_amounts(fields)?;
     let chain = match kind {
         MovementKind::Channel => None,
-        MovementKind::Chain => Some(chain(&fields)?),
+        MovementKind::Chain => Some(chain(fields)?),
     };
     Ok(NativeMovementRecord {
         kind,
         created_index,
-        account: account(required_string(&fields, "account_id")?),
+        account: account(required_string(fields, "account_id")?),
         credit_msat,
         debit_msat,
-        timestamp: required_integer(&fields, "timestamp", NativeAmountText::Plain)?,
-        primary_tag: required_string(&fields, "primary_tag")?.to_owned(),
-        extra_tags: tags(&fields, kind)?,
-        fees_msat: integer(&fields, "fees_msat", NativeAmountText::Msat)?,
-        payment_hash: parsed(&fields, "payment_hash")?,
-        group_id: integer(&fields, "group_id", NativeAmountText::Plain)?,
-        part_id: integer(&fields, "part_id", NativeAmountText::Plain)?,
+        timestamp: required_integer(fields, "timestamp", NativeAmountText::Plain)?,
+        primary_tag: required_string(fields, "primary_tag")?.to_owned(),
+        extra_tags: tags(fields, kind)?,
+        fees_msat: integer(fields, "fees_msat", NativeAmountText::Msat)?,
+        payment_hash: parsed(fields, "payment_hash")?,
+        group_id: integer(fields, "group_id", NativeAmountText::Plain)?,
+        part_id: integer(fields, "part_id", NativeAmountText::Plain)?,
         chain,
     })
 }

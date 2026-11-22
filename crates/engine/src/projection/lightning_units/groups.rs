@@ -14,7 +14,7 @@ use clams_storage_sqlite::{
     LN_INVOICE_ORIGIN, LN_PAYMENT_ORIGIN, LinkedMovement, LinkedMovementCursor, MovementLinkKind,
     NWC_TRANSACTION_ORIGIN, PHOENIXD_PAYMENT_ORIGIN,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const PAGE: usize = 4_096;
 
@@ -145,15 +145,20 @@ fn emit(
             loaded.push((member, load(engine, member, movement, prefetched)?));
         }
     }
+    let mut payers = BTreeSet::new();
     let mut partitions: BTreeMap<&str, Vec<ArchivedSettlementRecord>> = BTreeMap::new();
     for (member, seen) in &mut loaded {
         if let Some(record) = seen.settled.take() {
+            if matches!(record.fact, ArchivedSettlementFact::Payment(_)) {
+                payers.insert(member.connection_id);
+            }
             partitions
                 .entry(&member.partition)
                 .or_default()
                 .push(record);
         }
     }
+    loaded.retain(|(member, seen)| seen.part.is_none() || !payers.contains(&member.connection_id));
     join_part(&mut loaded, &mut partitions);
     for (partition, mut records) in partitions {
         records.sort_by(|left, right| {

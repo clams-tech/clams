@@ -11,6 +11,7 @@ use super::{
 use crate::projection::PushJournal;
 use clams_bitcoin::archive::BitcoinArchiveScope;
 use clams_journal::rules::AccountRules;
+use std::collections::BTreeSet;
 
 struct Planning<'a> {
     network: &'a str,
@@ -21,6 +22,7 @@ struct Planning<'a> {
     group: &'a [Source],
     asset: clams_ledger::AssetId,
     archived: &'a super::node_wallet::ArchivedCloses,
+    mapped_lifecycle: BTreeSet<String>,
     claims: super::node_wallet::Claims,
     issues: Issues,
     sorter: &'a mut PushJournal<'a>,
@@ -89,6 +91,11 @@ impl Planning<'_> {
             self.issues.push(&next.group, settled.issues);
             return Ok(());
         }
+        if self.mapped_lifecycle.contains(&next.txid) {
+            let issue = super::node_wallet::mapped_lifecycle_review(self.network, &next.txid)?;
+            self.issues.push(&next.group, vec![issue]);
+            return Ok(());
+        }
         match outcomes::plan_ordinary(
             self.network,
             &next.group,
@@ -149,6 +156,13 @@ pub(super) fn run(
         group,
         asset,
         archived,
+        mapped_lifecycle: engine
+            .store
+            .lightning_csv_lifecycle_transactions(network_name)
+            .map_err(ProjectionError::SourceStorage)?
+            .into_iter()
+            .map(|txid| txid.to_string())
+            .collect(),
         claims: super::node_wallet::Claims::default(),
         issues: Issues::new(group),
         sorter,

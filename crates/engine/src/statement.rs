@@ -1,6 +1,9 @@
 #![doc = r" Source-neutral statement import outcomes and retained evidence reads."]
+pub(crate) mod chain_row;
 pub(crate) mod import;
 mod original;
+mod preview;
+pub use preview::{PreviewEvent, StatementPreview, StatementPreviewRow};
 mod reads;
 mod support;
 pub(crate) use original::Original;
@@ -71,6 +74,10 @@ pub enum StatementEventDisposition {
     Trade,
     #[doc = r" A validated single-asset managed cash movement or adjustment."]
     Movement,
+    #[doc = "A confirmed Bitcoin transaction retained by the native chain archive."]
+    Onchain,
+    #[doc = "A confirmed transaction retained by the native Liquid chain archive."]
+    LiquidChain,
     #[doc = r" An outcome requiring explicit review."]
     Review,
     #[doc = r" Source facts explicitly recorded as unavailable."]

@@ -1,5 +1,6 @@
 #![doc = r" Pure Custom CSV statement composition. One immutable `stream_id` binds a source-ID selector, a timestamp selector and exact predicate patterns; each row must match exactly one pattern and the mapping never infers missing semantics."]
 
+mod movement;
 mod serde_text;
 mod trade;
 mod transfer;
@@ -8,7 +9,8 @@ use bitcoin::Network;
 use clams_journal::{
     trade::{ManagedTrade, ManagedTradeError},
     transfer::{
-        MAX_TRANSFER_ID_BYTES, ManagedTransferEndpoint, ManagedTransferError, TransferDirection,
+        MAX_TRANSFER_ID_BYTES, ManagedMovement, ManagedTransferEndpoint, ManagedTransferError,
+        TransferDirection,
     },
 };
 use clams_ledger::{AssetId, ConnectionId, DateTime, JournalId, MAX_PRECISION, Utc};
@@ -31,7 +33,7 @@ pub struct CustomStatementContext {
     #[doc = r" Explicit Bitcoin network accepted by the managed endpoint."]
     #[serde(with = "serde_text")]
     pub network: Network,
-    #[doc = r" Optional fiat quote asset binding required only by mapped trades."]
+    #[doc = "Optional fiat asset binding used by mapped trades and fiat balance movements."]
     pub trade: Option<CustomTradeContext>,
 }
 
@@ -49,10 +51,14 @@ pub struct CustomTradeContext {
 #[doc = r" One row's accounting eligibility."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CustomRowComposition {
+    #[doc = "The source rule excludes this row or another row carries the completed fill."]
+    Skipped,
     #[doc = r" Validated managed transfer endpoint."]
     Endpoint(ManagedTransferEndpoint),
     #[doc = r" Validated completed managed trade."]
     Trade(ManagedTrade),
+    #[doc = "Validated standalone movement of managed fiat or Bitcoin."]
+    Movement(ManagedMovement),
     #[doc = r" Retained row cannot safely become accounting activity."]
     Review(CustomCompositionReview),
 }
@@ -64,7 +70,7 @@ pub enum CustomCompositionReview {
     Source(CustomReviewReason),
     #[doc = r" Directly constructed facts do not carry a valid canonical Custom identity."]
     InvalidSourceId,
-    #[doc = r" A trade row has no explicit USD binding."]
+    #[doc = "A trade or fiat movement lacks an explicit quote asset binding."]
     MissingUsdBinding,
     #[doc = r" Directly constructed trade legs do not represent the bound asset pair."]
     InvalidAssetBinding,
@@ -85,7 +91,7 @@ pub enum CustomCompositionError {
     #[doc = r" Persistence must supply a positive retained source revision."]
     #[error("Custom source revision must be positive")]
     InvalidRevision,
-    #[doc = r" The managed endpoint rejected supplied facts."]
+    #[doc = "The managed endpoint or standalone movement rejected supplied facts."]
     #[error(transparent)]
     Endpoint(#[from] ManagedTransferError),
     #[doc = r" The managed trade rejected supplied facts."]
@@ -130,6 +136,14 @@ pub fn compose_custom_row(
         return Err(CustomCompositionError::InvalidRevision);
     }
     let event = match &row.outcome {
+        CustomRowOutcome::Skipped | CustomRowOutcome::IncludedInTrade => {
+            return Ok(CustomRowComposition::Skipped);
+        }
+        CustomRowOutcome::TradeLeg(_) => {
+            return Ok(review(CustomCompositionReview::Source(
+                clams_source::custom::CustomReviewReason::IncompleteTradePair,
+            )));
+        }
         CustomRowOutcome::Review(reason) => {
             return Ok(review(CustomCompositionReview::Source(reason.clone())));
         }
@@ -143,6 +157,9 @@ pub fn compose_custom_row(
         return Ok(review(CustomCompositionReview::InvalidSourceId));
     };
     match event {
+        CustomEvent::ManagedMovement(value) => {
+            movement::compose(value, source_id, context, revision)
+        }
         CustomEvent::ManagedDeposit(value) => transfer::compose(
             value,
             TransferDirection::Deposit,

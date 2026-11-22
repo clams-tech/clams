@@ -117,8 +117,8 @@ pub(super) fn replace_wallet_outputs(
     let keep = outputs.iter().map(output_id).collect();
     let removed = remove_unlisted(
         transaction,
-        ("ln_chain_moves", "kind"),
-        (connection, WALLET_OUTPUT_KIND),
+        super::LndRecordKind::WalletOutputs,
+        connection,
         &keep,
     )?;
     Ok(removed.saturating_add(stored))

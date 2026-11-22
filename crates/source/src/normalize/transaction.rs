@@ -3,7 +3,7 @@ use super::{
     Amount, BTreeSet, DatasetKind, DecodedFact, DecodedRecord, ExactAmount, Map, NormalizeError,
     OnchainInputFact, OnchainOutputFact, OnchainTransactionFact, SourceProtocol, SourceRecordId,
     Value, hex, invalid, invalid_caused, optional_hash_field, optional_msat_field, optional_text,
-    optional_timestamp, optional_u64, parse_hash, protocol_label,
+    optional_timestamp, optional_u64, parse_hash,
 };
 use crate::Cause;
 use crate::{OriginalPayload, RecordEncoding};
@@ -27,7 +27,10 @@ fn decode_transaction_with_txid(
     let dataset = DatasetKind::Transactions;
     let block_height_field = match protocol {
         SourceProtocol::Lnd => "block_height",
-        SourceProtocol::Cln | SourceProtocol::Nwc | SourceProtocol::Phoenixd => "blockheight",
+        SourceProtocol::Cln
+        | SourceProtocol::Nwc
+        | SourceProtocol::Phoenixd
+        | SourceProtocol::LightningCsv => "blockheight",
     };
     let block_height = optional_u64(object, block_height_field, protocol, dataset)?
         .map(|value| {
@@ -90,7 +93,7 @@ fn decode_transaction_with_txid(
     Ok(DecodedRecord {
         source_id: SourceRecordId::new(&format!(
             "{}-transaction:{}",
-            protocol_label(protocol),
+            protocol.as_str(),
             hex(&txid)
         ))?,
         source_order: None,
@@ -174,7 +177,10 @@ fn transaction_rows<'a>(
 ) -> Result<Option<&'a Vec<Value>>, NormalizeError> {
     let key = match protocol {
         SourceProtocol::Lnd => keys.0,
-        SourceProtocol::Cln | SourceProtocol::Nwc | SourceProtocol::Phoenixd => keys.1,
+        SourceProtocol::Cln
+        | SourceProtocol::Nwc
+        | SourceProtocol::Phoenixd
+        | SourceProtocol::LightningCsv => keys.1,
     };
     object
         .get(key)

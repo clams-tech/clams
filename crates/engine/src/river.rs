@@ -13,7 +13,9 @@ use clams_journal::statement::{
     MAX_STATEMENT_EVENT_ID_BYTES, MAX_STATEMENT_ORIGINAL_BYTES, StatementDisposition,
     StatementEvent, StatementSourceRow,
 };
-use clams_source::river::{RiverLimits, RiverRow, decode_account_activity};
+use clams_source::river::{
+    RiverLimits, RiverRow, account_activity_mapping, decode_mapped_activity,
+};
 use clams_storage_sqlite::api::statement::StatementEventChange;
 use std::collections::BTreeMap;
 
@@ -37,44 +39,68 @@ impl Engine {
                 "River archive exceeds input bound",
             ));
         }
-        let policy_binding = serde_json::to_string(&request.policy)?;
-        if policy_binding.len() > crate::statement::MAX_POLICY_BYTES {
-            return Err(RiverImportError::Invalid(
-                "River policy exceeds archive bound",
-            ));
-        }
-        let identity = FileIdentity {
-            source: RIVER_SOURCE,
-            wallet: request.policy.context.owned_connection,
-            policy_binding: &policy_binding,
-            original: &request.original,
-        };
+        let policy_binding = request.policy_binding()?;
+        let identity = request.file_identity(&policy_binding);
         let archive_id = identity.archive_id();
         if request.corrections.is_empty()
             && let Some(receipt) = import::already_imported(&self.store, &archive_id)?
         {
             return Ok(receipt);
         }
-        let statement = decode_account_activity(
-            &request.original,
+        let plan = request.prepare_import(&identity, &archive_id)?;
+        Ok(import::commit(&mut self.store, plan)?)
+    }
+}
+
+impl RiverImportRequest {
+    fn policy_binding(&self) -> Result<String, RiverImportError> {
+        let binding = serde_json::to_string(&self.policy)?;
+        if binding.len() > crate::statement::MAX_POLICY_BYTES {
+            return Err(RiverImportError::Invalid(
+                "River policy exceeds archive bound",
+            ));
+        }
+        Ok(binding)
+    }
+
+    fn file_identity<'a>(&'a self, policy_binding: &'a str) -> FileIdentity<'a> {
+        FileIdentity {
+            source: RIVER_SOURCE,
+            wallet: self.policy.context.owned_connection,
+            policy_binding,
+            original: &self.original,
+        }
+    }
+
+    fn prepare_import(
+        &self,
+        identity: &FileIdentity<'_>,
+        archive_id: &str,
+    ) -> Result<ImportPlan, RiverImportError> {
+        let builtin;
+        let mapping = if let Some(mapping) = &self.policy.mapping {
+            mapping
+        } else {
+            builtin = account_activity_mapping();
+            &builtin
+        };
+        let statement = decode_mapped_activity(
+            &self.original,
             RiverLimits {
                 max_bytes: MAX_STATEMENT_ORIGINAL_BYTES,
                 max_field_bytes: 4096,
                 max_columns: 64,
             },
+            mapping,
         )?;
-        let events = prepare_events(request, &archive_id, &statement.rows)?;
-        let rows = source_rows(request, &archive_id, &statement.rows)?;
-        Ok(import::commit(
-            &mut self.store,
-            ImportPlan {
-                archive: import::archive(&identity, request.imported_at_millis),
-                original: request.original.clone(),
-                rows,
-                events,
-                now_millis: request.imported_at_millis,
-            },
-        )?)
+        Ok(ImportPlan {
+            layout_index: statement.layout_index,
+            archive: import::archive(identity, self.imported_at_millis),
+            original: self.original.clone(),
+            rows: source_rows(self, archive_id, &statement.rows)?,
+            events: prepare_events(self, archive_id, &statement.rows)?,
+            now_millis: self.imported_at_millis,
+        })
     }
 }
 

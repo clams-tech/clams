@@ -1,0 +1,14 @@
+{
+  "format": "lightning",
+  "layouts": [{
+    "json_records": "/records",
+    "columns": {
+      "kind": {"literal": "invoice"},
+      "status": {"column": "status", "values": {"paid": "settled"}},
+      "id": {"column": "hash"},
+      "payment_hash": {"column": "hash"},
+      "amount_msat": {"column": "/received/msat"},
+      "settled_at": {"column": "/received/time_ms", "transform": "unix_milliseconds"}
+    }
+  }]
+}

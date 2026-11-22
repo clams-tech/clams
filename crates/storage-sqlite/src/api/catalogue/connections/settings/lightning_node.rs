@@ -38,6 +38,9 @@ impl LightningNodeSourceNamespace {
             clams_source::SourceProtocol::Nwc => Err(invalid(
                 "NWC service/client namespaces are not Lightning node namespaces",
             )),
+            clams_source::SourceProtocol::LightningCsv => Err(invalid(
+                "mapped Lightning CSV namespaces are bound to their Custom connection",
+            )),
         }
     }
 
@@ -93,16 +96,9 @@ pub(super) fn node_source_scope(
     network: bitcoin::Network,
     node_id: &impl std::fmt::Display,
 ) -> Result<crate::api::IngestSourceScope, StorageError> {
-    let network = match network {
-        bitcoin::Network::Bitcoin => clams_source::BitcoinNetwork::Bitcoin,
-        bitcoin::Network::Testnet => clams_source::BitcoinNetwork::Testnet,
-        bitcoin::Network::Testnet4 => clams_source::BitcoinNetwork::Testnet4,
-        bitcoin::Network::Signet => clams_source::BitcoinNetwork::Signet,
-        bitcoin::Network::Regtest => clams_source::BitcoinNetwork::Regtest,
-    };
     let participant = clams_source::ParticipantId::new(&node_id.to_string()).map_err(
         StorageError::invalid_because(format!("invalid {label} participant")),
     )?;
-    crate::api::IngestSourceScope::try_new(version, network, &participant)
+    crate::api::IngestSourceScope::try_new(version, network.into(), &participant)
 }
 

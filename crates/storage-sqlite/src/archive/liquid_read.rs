@@ -1,5 +1,7 @@
 #![doc = r" Reads of the Liquid archive: watched scripts, known transactions and history."]
 
+mod selected;
+
 use std::collections::BTreeSet;
 
 use crate::api::StorageError;
@@ -280,37 +282,6 @@ impl crate::SqliteReadView {
                 |row| row.get(0),
             )
             .map_err(|error| map_sql_error("counting Liquid history", error))
-    }
-
-    #[doc = "Reads attached confirmations for a bounded selected set of transaction identities."]
-    #[doc = "# Errors"]
-    #[doc = "Rejects oversized input and returns database errors."]
-    pub fn liquid_archive_selected(
-        &self,
-        connection: clams_ledger::ConnectionId,
-        txids: &[[u8; 32]],
-    ) -> Result<Vec<LiquidHistoryRow>, StorageError> {
-        lookup_bound(txids.len())?;
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT height FROM connection_transactions WHERE connection_id=?1 AND txid=?2",
-            )
-            .map_err(|error| map_sql_error("selecting Liquid history", error))?;
-        let mut rows = Vec::new();
-        for txid in txids {
-            if let Some(height) = statement
-                .query_row(params![connection_blob(connection), txid], |row| row.get(0))
-                .optional()
-                .map_err(|error| map_sql_error("selecting Liquid confirmation", error))?
-            {
-                rows.push(LiquidHistoryRow {
-                    txid: *txid,
-                    height,
-                });
-            }
-        }
-        Ok(rows)
     }
 
     #[doc = "Lists active Liquid connections with this transaction, in identity order."]

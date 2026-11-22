@@ -47,7 +47,7 @@ pub(super) fn fill(
     for row in &mut rows {
         count_row(engine, read, row, &issues, &bitcoin)?;
     }
-    let sets = engine
+    let mut sets = engine
         .store
         .journals_by_connections()
         .map_err(ProjectionError::SourceStorage)?;
@@ -55,7 +55,21 @@ pub(super) fn fill(
         .values()
         .try_fold(0_u64, |total, count| total.checked_add(*count))
         .ok_or(OVERFLOW)?;
-    attribute_journals(&statement_connections, &mut rows, &sets)?;
+    if rows
+        .iter()
+        .any(|row| row.outcome.source == JournalSource::LightningCsv)
+    {
+        let statements = engine
+            .store
+            .statement_journals_by_connections()
+            .map_err(ProjectionError::SourceStorage)?;
+        for (connections, count) in &statements {
+            let total = sets.get_mut(connections).ok_or(OVERFLOW)?;
+            *total = total.checked_sub(*count).ok_or(OVERFLOW)?;
+        }
+        attribute_journals(&statement_connections, &mut rows, &statements, true)?;
+    }
+    attribute_journals(&statement_connections, &mut rows, &sets, false)?;
     let mut outcomes: Vec<_> = rows.into_iter().map(|row| row.outcome).collect();
     let attributed = outcomes
         .iter()
@@ -184,6 +198,7 @@ fn attribute_journals(
     statement_connections: &[ConnectionId],
     rows: &mut [Row],
     sets: &BTreeMap<Vec<ConnectionId>, u64>,
+    statement_units: bool,
 ) -> Result<(), ProjectionError> {
     let mut index: BTreeMap<ConnectionId, usize> = statement_connections
         .iter()
@@ -191,7 +206,11 @@ fn attribute_journals(
         .collect();
     for (position, row) in rows.iter().enumerate() {
         if let Some(connection) = row.outcome.connection_id {
-            index.entry(connection).or_insert(position);
+            if !statement_units && row.outcome.source == JournalSource::LightningCsv {
+                index.insert(connection, position);
+            } else {
+                index.entry(connection).or_insert(position);
+            }
         }
     }
     for (connections, count) in sets {

@@ -5,9 +5,9 @@ use bitcoin::hashes::Hash as _;
 use clams_ledger::ConnectionId;
 use rusqlite::{Transaction, params};
 
-use super::lnd_htlc_write::{HtlcKind, replace_htlcs};
+use super::lnd_htlc_write::{HtlcKind, remove_record, replace_htlcs};
 use super::{
-    chain_write::{each, remove_row, remove_unlisted, run},
+    chain_write::{each, remove_unlisted, run},
     lnd_records::{
         LndChannel, LndChannelSnapshot, LndForward, LndHtlc, LndInputAssertion, LndInvoice,
         LndOutputAssertion, LndPayment, LndRecordBytes, LndWalletRow,
@@ -45,8 +45,7 @@ fn write_record(
             changed,
         )
     } else {
-        let removed = remove_row(transaction, kind.table(), connection, provider_id)?;
-        replace_htlcs(transaction, (&connection, kind), provider_id, &[], removed)
+        remove_record(transaction, kind.record_kind(), connection, provider_id)
     }
 }
 
@@ -165,14 +164,15 @@ pub(super) fn write_forwards(
             transaction,
             "storing LND forward",
             "INSERT INTO ln_forwards(connection_id, provider_id, state, in_channel, out_channel, in_msat, out_msat, fee_msat, received_at, resolved_at, provider_index, record, revision) \
-             VALUES(?1, ?2, 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, (SELECT data_revision + 1 FROM root_state WHERE singleton = 1)) \
-             ON CONFLICT(connection_id, provider_id) DO UPDATE SET in_channel = excluded.in_channel, out_channel = excluded.out_channel, \
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, (SELECT data_revision + 1 FROM root_state WHERE singleton = 1)) \
+             ON CONFLICT(connection_id, provider_id) DO UPDATE SET state = excluded.state, in_channel = excluded.in_channel, out_channel = excluded.out_channel, \
              in_msat = excluded.in_msat, out_msat = excluded.out_msat, fee_msat = excluded.fee_msat, received_at = excluded.received_at, \
              resolved_at = excluded.resolved_at, provider_index = excluded.provider_index, record = excluded.record, revision = excluded.revision \
-              WHERE in_channel IS NOT excluded.in_channel OR out_channel IS NOT excluded.out_channel OR in_msat IS NOT excluded.in_msat OR out_msat IS NOT excluded.out_msat OR fee_msat IS NOT excluded.fee_msat OR received_at IS NOT excluded.received_at OR resolved_at IS NOT excluded.resolved_at OR provider_index IS NOT excluded.provider_index OR record IS NOT excluded.record OR ln_forwards.revision <= ?12",
+              WHERE state IS NOT excluded.state OR in_channel IS NOT excluded.in_channel OR out_channel IS NOT excluded.out_channel OR in_msat IS NOT excluded.in_msat OR out_msat IS NOT excluded.out_msat OR fee_msat IS NOT excluded.fee_msat OR received_at IS NOT excluded.received_at OR resolved_at IS NOT excluded.resolved_at OR provider_index IS NOT excluded.provider_index OR record IS NOT excluded.record OR ln_forwards.revision <= ?13",
             params![
                 connection,
                 item.provider_id,
+                item.state.code(),
                 item.in_channel,
                 item.out_channel,
                 to_sql_u64(item.in_msat, "forward incoming amount")?,
@@ -210,14 +210,14 @@ pub(super) fn replace_channels(
         .collect();
     let removed = remove_unlisted(
         transaction,
-        ("ln_channels", "state"),
-        (connection, snapshot.state.code()),
+        super::LndRecordKind::Channels(snapshot.state),
+        connection,
         &keep,
     )?;
     Ok(removed.saturating_add(stored))
 }
 
-fn write_channel(
+pub(super) fn write_channel(
     transaction: &Transaction<'_>,
     (connection, restamp): (&[u8; 16], i64),
     state: i64,

@@ -8,6 +8,10 @@ pub(super) fn prevout_issue(error: PrevoutError) -> (BitcoinNormalizationIssue, 
             BitcoinNormalizationIssue::MissingPreviousOutput { outpoint },
             Vec::new(),
         ),
+        PrevoutError::AmbiguousOutput { outpoint, evidence } => (
+            BitcoinNormalizationIssue::AmbiguousPreviousOutput { outpoint },
+            evidence,
+        ),
         PrevoutError::OutputIndexOutOfBounds {
             outpoint,
             output_count,

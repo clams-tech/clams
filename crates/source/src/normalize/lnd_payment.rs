@@ -65,7 +65,7 @@ pub(super) fn validate_lnd_payment_native(
         source_order: Some(SourceOrdering::Monotonic(payment_index)),
         source_event_time: completed_at.or(Some(created_at)),
         fact: DecodedFact::Payment(PaymentFact {
-            payment_index,
+            payment_index: Some(payment_index),
             payment_hash,
             payment_address: semantics.payment_address,
             group_id: None,

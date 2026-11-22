@@ -43,11 +43,11 @@ impl CustomStatementPolicy {
         self.context.validate()?;
         self.mapping.validate()?;
         if let Some(quote) = &self.mapping.quote_asset
-            && self
-                .context
-                .trade
-                .as_ref()
-                .is_none_or(|binding| binding.quote_precision != quote.precision)
+            && self.context.trade.as_ref().is_none_or(|binding| {
+                !self
+                    .mapping
+                    .accepts_quote_precision(binding.quote_precision)
+            })
         {
             return Err(CustomImportError::InvalidQuoteAsset {
                 code: quote.code.clone(),

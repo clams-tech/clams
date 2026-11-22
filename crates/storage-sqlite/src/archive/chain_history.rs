@@ -31,7 +31,7 @@ impl SqliteStorage {
         let mut statement = self
             .connection
             .prepare_cached(
-                "SELECT ct.txid, ct.height, h.hash, h.time, t.tx \
+                "SELECT ct.txid, ct.height, COALESCE(h.hash, ct.statement_hash), COALESCE(h.time, ct.statement_time), t.tx \
                  FROM connection_transactions ct \
                  LEFT JOIN chain_transactions t ON t.network = ?2 AND t.txid = ct.txid \
                  LEFT JOIN chain_headers h ON h.network = ?2 AND h.height = ct.height \
@@ -82,7 +82,7 @@ impl SqliteStorage {
         let mut statement = self
             .connection
             .prepare_cached(
-                "SELECT ct.txid, ct.height, h.hash, h.time, t.tx, ct.revision \
+                "SELECT ct.txid, ct.height, COALESCE(h.hash, ct.statement_hash), COALESCE(h.time, ct.statement_time), t.tx, ct.revision \
                  FROM connection_transactions ct \
                  LEFT JOIN chain_transactions t ON t.network = ?2 AND t.txid = ct.txid \
                  LEFT JOIN chain_headers h ON h.network = ?2 AND h.height = ct.height \
@@ -127,7 +127,7 @@ impl SqliteStorage {
         let mut statement = self
             .connection
             .prepare_cached(
-                "SELECT ct.txid, ct.height, h.hash, h.time, t.tx \
+                "SELECT ct.txid, ct.height, COALESCE(h.hash, ct.statement_hash), COALESCE(h.time, ct.statement_time), t.tx \
                  FROM connection_transactions ct \
                  LEFT JOIN chain_transactions t ON t.network = ?2 AND t.txid = ct.txid \
                  LEFT JOIN chain_headers h ON h.network = ?2 AND h.height = ct.height \

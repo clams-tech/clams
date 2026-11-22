@@ -81,4 +81,6 @@ pub(crate) enum ArchivedRecords {
     Lnd(crate::connections::lnd::archive::ArchiveInput),
     #[doc = r" A completed Core Lightning sync."]
     CoreLn(crate::connections::core_ln::archive::ArchiveInput),
+    #[doc = "An offline Lightning CSV archive."]
+    LightningCsv,
 }

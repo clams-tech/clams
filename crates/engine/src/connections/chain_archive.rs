@@ -1,6 +1,8 @@
 #![doc = "Feeds the Bitcoin journal pipeline from the compact chain archive."]
 mod movements;
 mod ownership;
+mod prevouts;
+pub(crate) use prevouts::spent_record;
 mod records;
 mod scope;
 mod status;

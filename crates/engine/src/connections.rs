@@ -51,6 +51,7 @@ pub use native_progress::NativeSyncProgress;
 pub(crate) mod onchain_source;
 pub use onchain_source::{DefaultOnchainSourceError, OnchainSourceCandidate, onchain_tls_ca};
 
+pub(crate) mod lightning_csv;
 pub(crate) mod lnd;
 pub use lnd::{
     ConfigureLndConnectionRequest, LncPairingCredentials, LndBakeMacaroonCommand, LndChainFill,
@@ -72,8 +73,10 @@ pub mod chain_sync;
 pub mod electrum_sync;
 pub mod esplora_sync;
 pub mod liquid_sync;
+pub(crate) use address::configured_address_scripts;
 pub use address::{AddressConnectionError, ConfigureAddressConnectionRequest};
 mod liquid_descriptor;
+pub(crate) use liquid_descriptor::viewing_members;
 pub use liquid_descriptor::{
     ConfigureLiquidDescriptorConnectionRequest, LiquidDescriptorConnectionError,
     LiquidDescriptorSyncStatus,

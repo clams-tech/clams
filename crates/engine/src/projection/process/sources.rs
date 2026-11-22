@@ -118,7 +118,7 @@ impl State<'_> {
         let kind = descriptor.connection.kind;
         let id = descriptor.connection.id;
         let Some(configuration) = descriptor.configuration.as_ref() else {
-            return Ok(());
+            return self.lightning_member(descriptor);
         };
         let configured = configuration.configuration.settings.is_some();
         self.include_eligible_bitcoin_wallet(descriptor)?;
@@ -140,7 +140,7 @@ impl State<'_> {
                     kind,
                 )?);
         }
-        self.lightning_member(kind, configuration.configuration.settings.as_ref(), id)?;
+        self.lightning_member(descriptor)?;
         Ok(())
     }
 

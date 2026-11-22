@@ -39,24 +39,60 @@ impl Engine {
         request: &CustomImportRequest,
     ) -> Result<StatementImportReceipt, CustomImportError> {
         let policy_binding = prepare::policy_binding(&request.policy)?;
-        let identity = FileIdentity {
-            source: CUSTOM_SOURCE,
-            wallet: request.policy.context.owned_connection,
-            policy_binding: &policy_binding,
-            original: &request.original,
-        };
+        let identity = request.file_identity(&policy_binding);
         let archive_id = identity.archive_id();
         if request.corrections.is_empty()
             && let Some(receipt) = import::already_imported(&self.store, &archive_id)?
         {
             return Ok(receipt);
         }
-        let statement = decode_custom_statement(
-            &request.original,
-            &request.policy.mapping,
-            CustomLimits::STANDARD,
-        )?;
-        let events = prepare::events(request, &archive_id, &statement.rows, &policy_binding)?;
+        let plan = request.prepare_import(&identity, &archive_id)?;
+        Ok(import::commit(&mut self.store, plan)?)
+    }
+}
+
+impl Engine {
+    #[doc = "Shows every selected row and its composed event without modifying the book."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns the same binding, decoding and preparation failures as import."]
+    pub fn preview_standard_custom_statement(
+        &self,
+        request: &StandardCustomImportRequest,
+    ) -> Result<crate::StatementPreview, CustomImportError> {
+        let request = self.bind_custom_statement(request)?;
+        let binding = prepare::policy_binding(&request.policy)?;
+        let identity = request.file_identity(&binding);
+        Ok(request
+            .prepare_import(&identity, &identity.archive_id())?
+            .preview()?)
+    }
+}
+
+impl CustomImportRequest {
+    fn file_identity<'a>(&'a self, policy_binding: &'a str) -> FileIdentity<'a> {
+        FileIdentity {
+            source: CUSTOM_SOURCE,
+            wallet: self.policy.context.owned_connection,
+            policy_binding,
+            original: &self.original,
+        }
+    }
+
+    fn prepare_import(
+        &self,
+        identity: &FileIdentity<'_>,
+        archive_id: &str,
+    ) -> Result<ImportPlan, CustomImportError> {
+        let mut mapping = std::borrow::Cow::Borrowed(&self.policy.mapping);
+        if let (Some(quote), Some(binding)) = (&mapping.quote_asset, &self.policy.context.trade)
+            && quote.precision != binding.quote_precision
+            && let Some(quote) = &mut mapping.to_mut().quote_asset
+        {
+            quote.precision = binding.quote_precision;
+        }
+        let statement = decode_custom_statement(&self.original, &mapping, CustomLimits::STANDARD)?;
+        let events = prepare::events(self, archive_id, &statement.rows, identity.policy_binding)?;
         let rows = statement
             .rows
             .iter()
@@ -71,15 +107,13 @@ impl Engine {
                 import::source_row(&Original::Custom(Box::new(row.clone())), ambiguous)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(import::commit(
-            &mut self.store,
-            ImportPlan {
-                archive: import::archive(&identity, request.imported_at_millis),
-                original: request.original.clone(),
-                rows,
-                events,
-                now_millis: request.imported_at_millis,
-            },
-        )?)
+        Ok(ImportPlan {
+            layout_index: statement.layout_index,
+            archive: import::archive(identity, self.imported_at_millis),
+            original: self.original.clone(),
+            rows,
+            events,
+            now_millis: self.imported_at_millis,
+        })
     }
 }

@@ -4,7 +4,7 @@ use clams_journal::{
     JournalOrigin, JournalOriginError,
     channel::{ChannelId, ChannelIdError},
 };
-use clams_source::{BitcoinNetwork, EntityKind, IdentityError, onchain_transaction_id};
+use clams_source::{EntityKind, IdentityError, onchain_transaction_id};
 
 #[doc = r" Builds the canonical whole-transaction journal origin for one Bitcoin transaction."]
 #[doc = r""]
@@ -17,16 +17,9 @@ pub(crate) fn transaction_origin<E>(
 where
     E: From<IdentityError> + From<JournalOriginError>,
 {
-    let network = match network {
-        bitcoin::Network::Bitcoin => BitcoinNetwork::Bitcoin,
-        bitcoin::Network::Testnet => BitcoinNetwork::Testnet,
-        bitcoin::Network::Signet => BitcoinNetwork::Signet,
-        bitcoin::Network::Regtest => BitcoinNetwork::Regtest,
-        bitcoin::Network::Testnet4 => BitcoinNetwork::Testnet4,
-    };
     let mut bytes = txid.to_byte_array();
     bytes.reverse();
-    let entity = onchain_transaction_id(network, bytes)?;
+    let entity = onchain_transaction_id(network.into(), bytes)?;
     Ok(JournalOrigin::new(
         entity.as_str(),
         EntityKind::OnchainTransaction.as_str(),

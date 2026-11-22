@@ -1,7 +1,7 @@
 #![doc = "Identification of source records."]
 use super::{
     DatasetKind, Map, NormalizeError, SourceLimits, SourceProtocol, SourceRecordId, Value, hex,
-    invalid, lnd_forward_identity, optional_hash_field, optional_u64, protocol_label, u64_field,
+    invalid, lnd_forward_identity, optional_hash_field, optional_u64, u64_field,
 };
 
 #[doc = r" Recovers the stable source identity of one retained provider row, decoding it fully when it decodes"]
@@ -65,6 +65,11 @@ pub(super) fn identify_record(
         SourceProtocol::Cln => identify_cln_record(dataset, object),
         SourceProtocol::Lnd => identify_lnd_record(dataset, object, bytes, limits),
         SourceProtocol::Nwc => Err(super::nwc_payment::unsupported_unbound()),
+        SourceProtocol::LightningCsv => Err(NormalizeError::UnsupportedRecord {
+            protocol,
+            dataset,
+            detail: "mapped Lightning CSV records require a mapping",
+        }),
         SourceProtocol::Phoenixd => Err(NormalizeError::UnsupportedRecord {
             protocol,
             dataset,
@@ -125,7 +130,7 @@ fn identify_cln_record(
                 .ok_or_else(|| invalid(SourceProtocol::Cln, dataset, "missing txid/tx_hash"))?;
             SourceRecordId::new(&format!(
                 "{}-transaction:{}",
-                protocol_label(SourceProtocol::Cln),
+                SourceProtocol::Cln.as_str(),
                 hex(&txid)
             ))?
         }

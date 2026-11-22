@@ -45,7 +45,10 @@ pub(crate) fn connection_network(
     reported: Option<String>,
 ) -> Option<String> {
     use crate::api::catalogue::ConnectionSettings;
-    Some(match settings? {
+    let Some(settings) = settings else {
+        return reported;
+    };
+    Some(match settings {
         ConnectionSettings::Nwc(_) => reported?,
         ConnectionSettings::CoreLn(value) => value.network.to_string(),
         ConnectionSettings::Lnd(value) => value.network.to_string(),

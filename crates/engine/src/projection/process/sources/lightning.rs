@@ -32,10 +32,14 @@ impl State<'_> {
     #[doc = r" Selects the connection for planning when its archive holds records."]
     pub(super) fn lightning_member(
         &mut self,
-        kind: ConnectionKind,
-        settings: Option<&ConnectionSettings>,
-        id: ConnectionId,
+        descriptor: &crate::connections::ConnectionDescriptor,
     ) -> Result<(), ProjectionError> {
+        let id = descriptor.connection.id;
+        let kind = descriptor.connection.kind;
+        let settings = descriptor
+            .configuration
+            .as_ref()
+            .and_then(|record| record.configuration.settings.as_ref());
         if let Some(accounts) = crate::connection_policy::accounts::stored(self.input.read, id)
             .map_err(ProjectionError::SourceStorage)?
         {
@@ -56,6 +60,11 @@ impl State<'_> {
             (ConnectionKind::Phoenixd, Some(ConnectionSettings::Phoenixd(settings))) => {
                 return self.phoenixd_member(id, settings);
             }
+            (ConnectionKind::Custom, _) => crate::connections::lightning_csv::archive::plan(
+                self.input.engine,
+                self.input.read,
+                descriptor,
+            )?,
             _ => None,
         };
         if let Some(plan) = plan {

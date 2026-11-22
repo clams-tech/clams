@@ -51,6 +51,10 @@ pub enum StatementDisposition {
     Trade(ManagedTrade),
     #[doc = r" Validated single-asset managed movement or adjustment, never a transfer endpoint."]
     Movement(ManagedMovement),
+    #[doc = "A confirmed Bitcoin transaction retained by the native chain archive."]
+    Onchain(StatementBitcoinTransaction),
+    #[doc = "A confirmed Liquid transaction retained by the native Liquid chain archive."]
+    LiquidChain(String),
     #[doc = r" Retained row requiring review."]
     Review {
         #[doc = r" Bounded explanation."]
@@ -62,6 +66,26 @@ pub enum StatementDisposition {
         reason: String,
     },
 }
+#[doc = "The native archive transaction and its statement-authorized input facts."]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatementBitcoinTransaction {
+    #[doc = "Transaction recorded by the statement."]
+    pub txid: bitcoin::Txid,
+    #[doc = "Every non-coinbase previous output in transaction input order."]
+    pub inputs: Vec<StatementBitcoinInput>,
+}
+
+#[doc = "One exact previous output accepted as evidence for a statement transaction."]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatementBitcoinInput {
+    #[doc = "Output spent by the transaction."]
+    pub outpoint: bitcoin::OutPoint,
+    #[doc = "Its value and script."]
+    pub output: bitcoin::TxOut,
+}
+
 #[doc = r" One interpretation with original row provenance."]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]

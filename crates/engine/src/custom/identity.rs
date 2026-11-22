@@ -25,7 +25,8 @@ pub(crate) fn event_id(wallet: ConnectionId, archive_id: &str, row: &CustomRow) 
 pub(crate) fn source_event_id(wallet: ConnectionId, row: &CustomRow) -> Option<String> {
     let is_occurrence = matches!(
         row.outcome,
-        CustomRowOutcome::Review(CustomReviewReason::DuplicateSourceOccurrence(_))
+        CustomRowOutcome::Skipped
+            | CustomRowOutcome::Review(CustomReviewReason::DuplicateSourceOccurrence(_))
     );
     if !is_occurrence && let Some(source_id) = canonical_source_id(row) {
         return Some(format!("{wallet}:{source_id}"));

@@ -10,8 +10,7 @@ use clams_ledger::{
 };
 use rusqlite::{Connection, params_from_iter};
 
-#[doc = "The most journal keys bound in one statement, below SQLite's default variable limit."]
-pub(super) const SQLITE_VARIABLE_CHUNK: usize = 900;
+use crate::codec::{SQLITE_VARIABLE_CHUNK, placeholders};
 
 mod lookup;
 pub(crate) use lookup::get_many_envelopes;

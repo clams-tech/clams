@@ -15,6 +15,29 @@ pub(super) struct NormalizedGroup {
     pub(super) has_failures: bool,
 }
 
+pub(super) fn incomplete_review(audit: &[BitcoinObservationAudit]) -> super::BitcoinGroupReview {
+    for observation in audit {
+        if let BitcoinObservationAudit::Incomplete { issues, .. } = observation {
+            let ambiguous: Vec<_> = issues
+                .iter()
+                .filter_map(|issue| {
+                    if let super::BitcoinNormalizationIssue::AmbiguousPreviousOutput { outpoint } =
+                        issue
+                    {
+                        Some(*outpoint)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if !ambiguous.is_empty() {
+                return super::BitcoinGroupReview::AmbiguousPreviousOutputs(ambiguous);
+            }
+        }
+    }
+    super::BitcoinGroupReview::IncompleteEvidence
+}
+
 pub(super) fn normalize_group(
     request: BitcoinGroupRequest<'_>,
     requests: &[&BitcoinNormalizationRequest<'_>],

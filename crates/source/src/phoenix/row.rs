@@ -2,23 +2,20 @@
 use super::{
     PhoenixDirection, PhoenixKind, PhoenixPayment, PhoenixReviewReason, PhoenixRowEvidence,
 };
+use crate::csv_mapping::CsvRow;
 use crate::{native_json, rfc3339};
 use clams_ledger::Uuid;
-use csv::StringRecord;
 
-pub(super) struct Fields<'a> {
-    pub headers: &'a StringRecord,
-    pub record: &'a StringRecord,
-}
+pub(super) struct Fields<'row>(pub(super) CsvRow<'row>);
 
 impl Fields<'_> {
     fn raw(&self, name: &str) -> Option<&str> {
-        let index = self.headers.iter().position(|value| value == name)?;
-        self.record.get(index)
+        self.0.raw_field(name)
     }
 
     fn required(&self, name: &'static str) -> Result<&str, PhoenixReviewReason> {
-        self.raw(name)
+        self.0
+            .field(name)
             .filter(|value| !value.is_empty())
             .ok_or_else(|| PhoenixReviewReason::MissingField(name.to_owned()))
     }
@@ -41,7 +38,8 @@ impl Fields<'_> {
             .ok_or(PhoenixReviewReason::InvalidServiceFee)?;
         let payment_hash = if kind.is_lightning() {
             let hash = self
-                .raw("payment_hash")
+                .0
+                .field("payment_hash")
                 .filter(|value| is_lower_hex_32(value))
                 .ok_or(PhoenixReviewReason::InvalidPaymentHash)?;
             Some(hash.to_owned())
@@ -60,7 +58,8 @@ impl Fields<'_> {
             service_fee_msat: service_fee,
             payment_hash,
             tx_id: self
-                .raw("tx_id")
+                .0
+                .field("tx_id")
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned),
         })

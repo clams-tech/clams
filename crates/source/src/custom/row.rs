@@ -5,40 +5,41 @@ use super::{
     CustomRowEvidence, CustomRowOutcome, CustomSelectedAmount, CustomSelectedValue, CustomTrade,
     CustomTransfer, value,
 };
-use csv::StringRecord;
+use crate::csv_mapping::CsvRow;
 
-pub(super) struct Fields<'a> {
-    pub headers: &'a StringRecord,
-    pub record: &'a StringRecord,
-}
+pub(super) struct Fields<'row>(pub(super) CsvRow<'row>);
 
 impl Fields<'_> {
     pub(super) fn decode(
         &self,
         mapping: &CustomCsvMapping,
+        columns: &[&str],
     ) -> (Option<String>, CustomRowEvidence, CustomRowOutcome) {
-        let raw_source_id = self.raw(&mapping.source_id.column);
-        let source = value::source_id(raw_source_id, &mapping.stream_id, &mapping.source_id);
+        let source_column = &mapping.source_id.column;
+        let source = value::source_id(
+            self.0.field(source_column),
+            &mapping.stream_id,
+            &mapping.source_id,
+        );
         let (source_id, source_review) = match source {
             Ok(source_id) => (Some(source_id), None),
             Err(reason) => (None, Some(reason)),
         };
-        let raw_timestamp = self.raw(&mapping.timestamp.selector.column);
-        let timestamp = value::timestamp(raw_timestamp, &mapping.timestamp);
+        let timestamp_column = &mapping.timestamp.selector.column;
+        let timestamp = value::timestamp(self.0.field(timestamp_column), &mapping.timestamp);
         let matches = mapping
             .patterns
             .iter()
             .filter(|pattern| self.matches(pattern))
             .collect::<Vec<_>>();
         let evidence = CustomRowEvidence {
-            raw_source_id: raw_source_id.map(str::to_owned),
-            raw_timestamp: raw_timestamp.map(str::to_owned),
-            referenced_columns: mapping
-                .referenced_columns()
-                .into_iter()
+            raw_source_id: self.0.raw_field(source_column).map(str::to_owned),
+            raw_timestamp: self.0.raw_field(timestamp_column).map(str::to_owned),
+            referenced_columns: columns
+                .iter()
                 .map(|column| CustomReferencedColumn {
-                    column: column.to_owned(),
-                    raw_value: self.raw(column).map(str::to_owned),
+                    column: (*column).to_owned(),
+                    raw_value: self.0.raw_field(column).map(str::to_owned),
                 })
                 .collect(),
             amounts: matches
@@ -47,8 +48,11 @@ impl Fields<'_> {
                 .map_or_else(Vec::new, |pattern| self.selected_amounts(&pattern.event)),
             matched_patterns: matches.iter().map(|pattern| pattern.name.clone()).collect(),
         };
-        let outcome = if self.headers.len() == self.record.len() {
+        let outcome = if self.0.has_expected_field_count() {
             match (source_review, timestamp, matches.as_slice()) {
+                (_, _, [pattern]) if pattern.event == CustomEventMapping::Ignore => {
+                    CustomRowOutcome::Skipped
+                }
                 (Some(reason), _, _) | (_, Err(reason), _) => CustomRowOutcome::Review(reason),
                 (_, _, []) => CustomRowOutcome::Review(CustomReviewReason::UnmatchedPattern),
                 (_, Ok(timestamp), [pattern]) => self.event(
@@ -66,20 +70,23 @@ impl Fields<'_> {
         (source_id, evidence, outcome)
     }
 
-    fn raw(&self, column: &str) -> Option<&str> {
-        let index = self.headers.iter().position(|value| value == column)?;
-        self.record.get(index)
-    }
-
     fn matches(&self, pattern: &CustomPattern) -> bool {
         pattern
             .all_of
             .iter()
-            .all(|predicate| self.raw(&predicate.column) == Some(predicate.equals.as_str()))
+            .all(|predicate| self.0.field(&predicate.column) == Some(predicate.equals.as_str()))
     }
 
     fn selected_amounts(&self, event: &CustomEventMapping) -> Vec<CustomSelectedAmount> {
         match event {
+            CustomEventMapping::Ignore => Vec::new(),
+            CustomEventMapping::ManagedMovement { amount, .. } => {
+                vec![self.selected(CustomAmountRole::Movement, amount)]
+            }
+            CustomEventMapping::PairedTradeLeg { amount, fee } => vec![
+                self.selected(self.leg_role(amount), amount),
+                self.selected(CustomAmountRole::Fee, fee),
+            ],
             CustomEventMapping::ManagedDeposit {
                 gross_principal,
                 fee,
@@ -116,7 +123,7 @@ impl Fields<'_> {
     ) -> CustomSelectedAmount {
         let value = match &mapping.selector {
             CustomAmountSelector::Column(selector) => {
-                CustomSelectedValue::Column(self.raw(&selector.column).map(str::to_owned))
+                CustomSelectedValue::Column(self.0.raw_field(&selector.column).map(str::to_owned))
             }
             CustomAmountSelector::LiteralZero => CustomSelectedValue::LiteralZero,
         };
@@ -130,6 +137,40 @@ impl Fields<'_> {
         quote_precision: Option<u8>,
     ) -> CustomRowOutcome {
         let result = match &pattern.event {
+            CustomEventMapping::Ignore => return CustomRowOutcome::Skipped,
+            CustomEventMapping::ManagedMovement { movement, amount } => value::amount(
+                self.amount_text(amount),
+                amount,
+                CustomAmountRole::Movement,
+                quote_precision,
+            )
+            .map(|amount| {
+                CustomEvent::ManagedMovement(super::CustomMovement {
+                    timestamp,
+                    kind: *movement,
+                    amount,
+                })
+            }),
+            CustomEventMapping::PairedTradeLeg { amount, fee } => {
+                let role = self.leg_role(amount);
+                let quantity =
+                    value::amount(self.amount_text(amount), amount, role, quote_precision);
+                let charge = value::amount(
+                    self.amount_text(fee),
+                    fee,
+                    CustomAmountRole::Fee,
+                    quote_precision,
+                );
+                return match (quantity, charge) {
+                    (Ok(quantity), Ok(fee)) => CustomRowOutcome::TradeLeg(super::TradeLeg {
+                        timestamp,
+                        role,
+                        quantity,
+                        fee,
+                    }),
+                    (Err(reason), _) | (_, Err(reason)) => CustomRowOutcome::Review(reason),
+                };
+            }
             CustomEventMapping::ManagedDeposit {
                 gross_principal,
                 fee,
@@ -167,8 +208,8 @@ impl Fields<'_> {
         fee: &CustomAmountMapping,
         construct: fn(CustomTransfer) -> CustomEvent,
     ) -> Result<CustomEvent, CustomReviewReason> {
-        let principal = value::amount(self.amount_raw(principal), principal, role, None)?;
-        let fee = value::amount(self.amount_raw(fee), fee, CustomAmountRole::Fee, None)?;
+        let principal = value::amount(self.amount_text(principal), principal, role, None)?;
+        let fee = value::amount(self.amount_text(fee), fee, CustomAmountRole::Fee, None)?;
         let (CustomMoney::BtcMsat(principal_msat), CustomMoney::BtcMsat(fee_msat)) =
             (principal, fee)
         else {
@@ -192,19 +233,19 @@ impl Fields<'_> {
         Ok(CustomEvent::ManagedTrade(CustomTrade {
             timestamp,
             gross_sold: value::amount(
-                self.amount_raw(gross_sold),
+                self.amount_text(gross_sold),
                 gross_sold,
                 CustomAmountRole::GrossSold,
                 quote_precision,
             )?,
             gross_bought: value::amount(
-                self.amount_raw(gross_bought),
+                self.amount_text(gross_bought),
                 gross_bought,
                 CustomAmountRole::GrossBought,
                 quote_precision,
             )?,
             fee: value::amount(
-                self.amount_raw(fee),
+                self.amount_text(fee),
                 fee,
                 CustomAmountRole::Fee,
                 quote_precision,
@@ -212,9 +253,20 @@ impl Fields<'_> {
         }))
     }
 
-    fn amount_raw(&self, mapping: &CustomAmountMapping) -> Option<&str> {
+    fn leg_role(&self, amount: &CustomAmountMapping) -> CustomAmountRole {
+        if self
+            .amount_text(amount)
+            .is_some_and(|s| s.trim_start().starts_with('-'))
+        {
+            CustomAmountRole::GrossSold
+        } else {
+            CustomAmountRole::GrossBought
+        }
+    }
+
+    fn amount_text(&self, mapping: &CustomAmountMapping) -> Option<&str> {
         match &mapping.selector {
-            CustomAmountSelector::Column(selector) => self.raw(&selector.column),
+            CustomAmountSelector::Column(selector) => self.0.field(&selector.column),
             CustomAmountSelector::LiteralZero => None,
         }
     }

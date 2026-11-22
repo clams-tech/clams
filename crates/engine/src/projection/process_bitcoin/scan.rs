@@ -25,6 +25,7 @@ pub(super) struct ArchivedTransaction {
 #[doc = r" One archived transaction with the archive records every source holds for it."]
 struct Archived {
     transaction: Transaction,
+    statement_inputs: Vec<(usize, Vec<clams_journal::statement::StatementBitcoinInput>)>,
     height: u32,
     records: Vec<(usize, Vec<BitcoinArchiveRecord>)>,
 }

@@ -5,6 +5,7 @@ use bitcoin::Network;
 use clams_ledger::ConnectionId;
 
 use super::{
+    HeaderSource,
     chain_checkpoint::{ChainCheckpoint, MAX_CHECKPOINT_ITEMS, SourceCursor},
     chain_validation::validate as validate_chain,
     chain_write::{write_cursors, write_records},
@@ -119,7 +120,7 @@ fn write_rows(
     let connection_id = checkpoint.chain.connection_id;
     let restamp = restamp_through(checkpoint.chain.full_pass)?;
     let mut rows = [
-        write_records(transaction, &checkpoint.chain)?,
+        write_records(transaction, &checkpoint.chain, HeaderSource::Sync)?,
         write_invoices(transaction, connection_id, &checkpoint.invoices, restamp)?,
         write_payments(transaction, connection_id, &checkpoint.payments, restamp)?,
         write_forwards(transaction, connection_id, &checkpoint.forwards, restamp)?,

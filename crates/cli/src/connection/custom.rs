@@ -1,10 +1,13 @@
 #![doc = r" Import of mapped Custom statements."]
 
+mod mapped;
+
 use clams_core::custom::{CustomStatementContext, CustomTradeContext};
 use clams_engine::{
     CustomImportError, StandardCustomImportRequest, connections::UnregisteredBitcoinAsset,
 };
 use clams_ledger::AssetId;
+use clams_source::csv_mapping::{StatementMapping, decode_statement_mapping};
 use clams_source::custom::{CustomCsvMapping, CustomMappingError, MAX_CUSTOM_MAPPING_BYTES};
 
 use super::{config_file, now_millis, selector, statement};
@@ -29,36 +32,89 @@ pub(super) fn import(args: &CustomImportArgs) -> CliResult<Output> {
         .map(|value| statement::correction(value))
         .collect::<Result<Vec<_>, _>>()?;
     let mapping_json = mapping(args)?;
-    let original = statement::read_bounded(&args.input)?;
+    let format = decode_statement_mapping(mapping_json.as_bytes())
+        .map_err(|error| import_error(CustomImportError::Mapping(error), &mapping_json))?;
+    if args.hydrate.is_some()
+        && !matches!(
+            format,
+            StatementMapping::Onchain(_) | StatementMapping::Liquid(_)
+        )
+    {
+        return Err("--hydrate applies to an onchain or liquid mapping".into());
+    }
+    if trade.is_some()
+        && !matches!(
+            format,
+            StatementMapping::Custom(_) | StatementMapping::River(_)
+        )
+    {
+        return Err("--usd-asset applies to managed exchanges only".into());
+    }
     let imported_at_millis = now_millis()?;
     let mut engine = crate::book::open()?;
-    let bitcoin_asset = engine
-        .read()?
-        .native_bitcoin_asset()?
-        .ok_or(UnregisteredBitcoinAsset)?;
-    if trade
-        .as_ref()
-        .is_some_and(|binding| binding.quote_asset == bitcoin_asset)
-    {
-        return Err("--usd-asset must differ from the built-in BTC asset".into());
+    let owner = selector::resolve_connection(&engine, &args.connection)?;
+    let bind_bitcoin = |engine: &clams_engine::Engine| -> CliResult<StandardCustomImportRequest> {
+        let bitcoin_asset = engine
+            .read()?
+            .native_bitcoin_asset()?
+            .ok_or(UnregisteredBitcoinAsset)?;
+        if trade
+            .as_ref()
+            .is_some_and(|binding| binding.quote_asset == bitcoin_asset)
+        {
+            return Err("--usd-asset must differ from the built-in BTC asset".into());
+        }
+        Ok(StandardCustomImportRequest {
+            imported_at_millis,
+            original: statement::read_bounded(&args.input)?,
+            context: CustomStatementContext {
+                owned_connection: owner,
+                bitcoin_asset,
+                network: args
+                    .network
+                    .ok_or("supply --network for a Bitcoin or Lightning import")?,
+                trade,
+            },
+            mapping_json,
+            corrections: corrections.clone(),
+        })
+    };
+    match format {
+        StatementMapping::Custom(_) => {
+            let request = bind_bitcoin(&engine)?;
+            if args.preview {
+                return mapped::preview(engine.preview_standard_custom_statement(&request)?);
+            }
+            let receipt = engine
+                .import_standard_custom_statement(&request)
+                .map_err(|error| import_error(error, &request.mapping_json))?;
+            statement::import_output("Custom", "custom-csv", imported_at_millis, &receipt)
+        }
+        StatementMapping::River(columns) => {
+            let request = bind_bitcoin(&engine)?;
+            mapped::river(&mut engine, request, &columns, args.preview)
+        }
+        StatementMapping::Phoenix(columns) => {
+            let request = bind_bitcoin(&engine)?;
+            mapped::phoenix(&mut engine, request, &columns, args.preview)
+        }
+        StatementMapping::Lightning(columns) => {
+            let request = bind_bitcoin(&engine)?;
+            mapped::lightning(&mut engine, &request, &columns, args.preview)
+        }
+        StatementMapping::Onchain(columns) => {
+            let request = bind_bitcoin(&engine)?;
+            mapped::onchain(&mut engine, &request, &columns, args)
+        }
+        StatementMapping::Liquid(columns) => mapped::liquid(
+            &mut engine,
+            args,
+            owner,
+            &columns,
+            &corrections,
+            imported_at_millis,
+        ),
     }
-    let context = CustomStatementContext {
-        owned_connection: selector::resolve_connection(&engine, &args.connection)?,
-        bitcoin_asset,
-        network: args.network,
-        trade,
-    };
-    let request = StandardCustomImportRequest {
-        imported_at_millis,
-        original,
-        context,
-        mapping_json,
-        corrections,
-    };
-    let receipt = engine
-        .import_standard_custom_statement(&request)
-        .map_err(|error| import_error(error, &request.mapping_json))?;
-    statement::import_output("Custom", "custom-csv", imported_at_millis, &receipt)
 }
 
 fn mapping(args: &CustomImportArgs) -> CliResult<String> {
@@ -90,6 +146,8 @@ fn import_error(error: CustomImportError, mapping: &str) -> Box<dyn std::error::
         return error.into();
     };
     if matches!(fault, CustomMappingError::Syntax(_))
+        && let Ok(document) = serde_json::from_str::<serde_json::Value>(mapping)
+        && document.get("format").is_none()
         && let Err(detail) = crate::config::decode::<CustomCsvMapping>(
             mapping.as_bytes(),
             "custom CSV mapping",

@@ -43,6 +43,20 @@ pub(super) fn apply_event(
             "statement wallet and activity disagree".into(),
         ));
     }
+    if let StatementDisposition::Onchain(transaction) = &change.event.disposition
+        && change.event.id != format!("{}:{}", archive.wallet_id, transaction.txid)
+    {
+        return Err(StorageError::InvalidInput(
+            "statement event must use its wallet and Bitcoin transaction identity".into(),
+        ));
+    }
+    if let StatementDisposition::LiquidChain(txid) = &change.event.disposition
+        && change.event.id != format!("{}:liquid:{txid}", archive.wallet_id)
+    {
+        return Err(StorageError::InvalidInput(
+            "statement event must use its wallet and Liquid transaction identity".into(),
+        ));
+    }
     let existing = event_at(connection, &change.event.id)?;
     if let Some(previous) = &existing {
         let old = metadata(connection, &previous.event.archive_id, cache)?;
@@ -86,7 +100,10 @@ fn disposition_wallet(disposition: &StatementDisposition) -> Option<&str> {
         StatementDisposition::Endpoint(endpoint) => Some(endpoint.wallet_id()),
         StatementDisposition::Trade(trade) => Some(trade.facts().wallet_id.as_str()),
         StatementDisposition::Movement(movement) => Some(movement.facts().wallet_id.as_str()),
-        StatementDisposition::Review { .. } | StatementDisposition::Unavailable { .. } => None,
+        StatementDisposition::Onchain(_)
+        | StatementDisposition::LiquidChain(_)
+        | StatementDisposition::Review { .. }
+        | StatementDisposition::Unavailable { .. } => None,
     }
 }
 fn cas(change: &StatementEventChange, existing: Option<&StatementEventRecord>) -> StorageError {

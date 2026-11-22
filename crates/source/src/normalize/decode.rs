@@ -35,6 +35,11 @@ pub(super) fn decode_object(
 ) -> Result<DecodedRecord, NormalizeError> {
     match protocol {
         SourceProtocol::Nwc => Err(super::nwc_payment::unsupported_unbound()),
+        SourceProtocol::LightningCsv => Err(NormalizeError::UnsupportedRecord {
+            protocol,
+            dataset,
+            detail: "mapped Lightning CSV records require a mapping",
+        }),
         SourceProtocol::Phoenixd => Err(NormalizeError::UnsupportedRecord {
             protocol,
             dataset,

@@ -14,16 +14,17 @@ pub(super) fn write(
         super::chain_write::run(
             transaction,
             "storing opened Liquid output",
-            "INSERT INTO chain_prevouts(network,txid,vout,value,native_asset,script) VALUES(?1,?2,?3,?4,?5,?6) \
-             ON CONFLICT(network,txid,vout) DO UPDATE SET value=excluded.value,native_asset=excluded.native_asset,script=excluded.script \
-             WHERE value IS NOT excluded.value OR native_asset IS NOT excluded.native_asset OR script IS NOT excluded.script",
+            "INSERT INTO chain_prevouts(network,txid,vout,value,native_asset,script,wallet_opened) VALUES(?1,?2,?3,?4,?5,?6,?7) \
+             ON CONFLICT(network,txid,vout) DO UPDATE SET value=excluded.value,native_asset=excluded.native_asset,script=excluded.script,wallet_opened=excluded.wallet_opened \
+             WHERE excluded.wallet_opened >= wallet_opened AND (value IS NOT excluded.value OR native_asset IS NOT excluded.native_asset OR script IS NOT excluded.script OR wallet_opened != excluded.wallet_opened)",
             params![
                 network,
                 output.txid.to_byte_array(),
                 output.vout,
                 output.value.to_be_bytes(),
                 output.asset,
-                output.script
+                output.script,
+                output.wallet_opened
             ],
         )
     })
@@ -36,11 +37,12 @@ pub(super) fn read(
     vout: u32,
 ) -> Result<Option<LiquidOpenedOutput>, StorageError> {
     connection.query_row(
-        "SELECT native_asset,value,script FROM chain_prevouts WHERE network=?1 AND txid=?2 AND vout=?3 AND native_asset IS NOT NULL",
+        "SELECT native_asset,value,script,wallet_opened FROM chain_prevouts WHERE network=?1 AND txid=?2 AND vout=?3 AND native_asset IS NOT NULL",
         params![network,txid.to_byte_array(),vout],
         |row| Ok(LiquidOpenedOutput {
             txid,
             vout,
+            wallet_opened: row.get(3)?,
             asset: row.get(0)?,
             value: u64::from_be_bytes(row.get(1)?),
             script: row.get(2)?,

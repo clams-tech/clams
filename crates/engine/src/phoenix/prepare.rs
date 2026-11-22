@@ -2,18 +2,24 @@
 
 use super::{PhoenixImportError, PhoenixImportRequest, identity};
 use crate::cause::because;
+use crate::statement::Original;
+use crate::statement::import::{self, FileIdentity, ImportPlan};
 use crate::statement::{
     MAX_POLICY_BYTES, encode_bounded, next_revision, pending_corrections, require_all_applied,
 };
 use clams_core::phoenix::{PhoenixRowComposition, compose_phoenix_row};
-use clams_journal::statement::{StatementDisposition, StatementEvent};
-use clams_source::phoenix::PhoenixRow;
+use clams_journal::statement::{
+    MAX_STATEMENT_ORIGINAL_BYTES, StatementDisposition, StatementEvent,
+};
+use clams_source::phoenix::{
+    PhoenixLimits, PhoenixRow, decode_payment_history, decode_payment_history_with_mapping,
+};
 use clams_storage_sqlite::api::statement::StatementEventChange;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) const MAX_PHOENIX_FIELD_BYTES: usize = 512;
-pub(super) const MAX_PHOENIX_COLUMNS: usize = 64;
+const MAX_PHOENIX_FIELD_BYTES: usize = 512;
+const MAX_PHOENIX_COLUMNS: usize = 64;
 const IDENTITY_CONFLICT: &str =
     "Phoenix source UUID has conflicting row evidence, payment kind, or network";
 
@@ -23,7 +29,43 @@ pub(super) fn policy_binding(
     encode_policy_bounded(policy, "Phoenix policy exceeds archive bound")
 }
 
-pub(super) fn events(
+pub(super) fn plan(
+    request: &PhoenixImportRequest,
+    file: &FileIdentity<'_>,
+    archive_id: &str,
+) -> Result<ImportPlan, PhoenixImportError> {
+    let limits = PhoenixLimits {
+        max_bytes: MAX_STATEMENT_ORIGINAL_BYTES,
+        max_field_bytes: MAX_PHOENIX_FIELD_BYTES,
+        max_columns: MAX_PHOENIX_COLUMNS,
+    };
+    let statement = if let Some(mapping) = &request.policy.mapping {
+        decode_payment_history_with_mapping(&request.original, mapping, limits)?
+    } else {
+        decode_payment_history(&request.original, limits)?
+    };
+    let in_file = identity::conflicts(&request.policy.context, &statement.rows)?;
+    let events = events(request, archive_id, &statement.rows, &in_file)?;
+    let rows = statement
+        .rows
+        .into_iter()
+        .map(|row| {
+            let ambiguous = identity::event_id(&request.policy.context, &row)
+                .is_some_and(|id| in_file.contains(&id));
+            import::source_row(&Original::Phoenix(Box::new(row)), ambiguous)
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(ImportPlan {
+        layout_index: statement.layout_index,
+        archive: import::archive(file, request.imported_at_millis),
+        original: request.original.clone(),
+        rows,
+        events,
+        now_millis: request.imported_at_millis,
+    })
+}
+
+fn events(
     request: &PhoenixImportRequest,
     archive_id: &str,
     rows: &[PhoenixRow],

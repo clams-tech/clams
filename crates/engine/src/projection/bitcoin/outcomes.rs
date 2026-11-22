@@ -28,17 +28,10 @@ pub(crate) fn origin(
     network: bitcoin::Network,
     txid: &str,
 ) -> Result<JournalOrigin, ProjectionError> {
-    let network = match network {
-        bitcoin::Network::Bitcoin => clams_source::BitcoinNetwork::Bitcoin,
-        bitcoin::Network::Testnet => clams_source::BitcoinNetwork::Testnet,
-        bitcoin::Network::Signet => clams_source::BitcoinNetwork::Signet,
-        bitcoin::Network::Regtest => clams_source::BitcoinNetwork::Regtest,
-        bitcoin::Network::Testnet4 => clams_source::BitcoinNetwork::Testnet4,
-    };
     let bytes = <[u8; 32]>::from_hex(txid).map_err(ProjectionError::invalid_because(
         "invalid canonical Bitcoin transaction identity",
     ))?;
-    let entity = clams_source::onchain_transaction_id(network, bytes).map_err(
+    let entity = clams_source::onchain_transaction_id(network.into(), bytes).map_err(
         ProjectionError::invalid_because("invalid canonical Bitcoin source identity"),
     )?;
     JournalOrigin::new(

@@ -6,6 +6,7 @@ use clams_ledger::Revision;
 use rusqlite::{Transaction, params};
 
 use super::{
+    HeaderSource,
     chain_validation::{check_count, validate_connection_part},
     chain_write::{ConnectionFacts, each, run, write_connection_part},
     checkpoint_transaction::CheckpointTransaction,
@@ -52,7 +53,10 @@ fn validate_header(header: &LiquidHeader) -> Result<(), StorageError> {
     )
 }
 
-fn validate(checkpoint: &LiquidCheckpoint) -> Result<(), StorageError> {
+#[doc = "Checks native Liquid input and checkpoint bounds before any durable write."]
+pub(crate) fn validate_liquid_checkpoint(
+    checkpoint: &LiquidCheckpoint,
+) -> Result<(), StorageError> {
     check_count("checkpoint transactions", checkpoint.transactions.len())?;
     check_count("checkpoint headers", checkpoint.headers.len())?;
     check_count("checkpoint opened outputs", checkpoint.opened_outputs.len())?;
@@ -74,6 +78,7 @@ fn validate(checkpoint: &LiquidCheckpoint) -> Result<(), StorageError> {
 fn write_chain_facts(
     transaction: &Transaction<'_>,
     checkpoint: &LiquidCheckpoint,
+    source: HeaderSource,
 ) -> Result<usize, StorageError> {
     let transactions = each(&checkpoint.transactions, |item| {
         run(
@@ -83,22 +88,15 @@ fn write_chain_facts(
             params![checkpoint.network, item.txid.to_byte_array(), item.bytes],
         )
     })?;
-    let headers = each(&checkpoint.headers, |item| {
-        run(
-            transaction,
-            "storing Liquid header",
-            "INSERT INTO liquid_headers(network, height, hash, time, header) VALUES(?1, ?2, ?3, ?4, ?5) \
-             ON CONFLICT(network, height) DO UPDATE SET hash = excluded.hash, time = excluded.time, header = excluded.header \
-             WHERE hash IS NOT excluded.hash OR time IS NOT excluded.time OR header IS NOT excluded.header",
-            params![
-                checkpoint.network,
-                item.height,
-                item.hash,
-                item.time,
-                item.header
-            ],
-        )
-    })?;
+    let headers = super::header_write::write(
+        transaction,
+        "liquid_headers",
+        &checkpoint.network,
+        checkpoint.connection_id,
+        source,
+        &checkpoint.connection_transactions,
+        &checkpoint.headers,
+    )?;
     Ok(transactions.saturating_add(headers))
 }
 
@@ -118,47 +116,49 @@ impl SqliteStorage {
         &mut self,
         checkpoint: &LiquidCheckpoint,
     ) -> Result<Revision, StorageError> {
-        validate(checkpoint)?;
+        validate_liquid_checkpoint(checkpoint)?;
         let mut writer = CheckpointTransaction::begin(
             &mut self.connection,
             "writing Liquid checkpoint",
             checkpoint.connection_id,
         )?;
-        let chain = write_chain_facts(writer.transaction(), checkpoint)?;
-        let opened = super::liquid_outputs::write(
-            writer.transaction(),
-            &checkpoint.network,
-            &checkpoint.opened_outputs,
-        )?;
-        let connection = write_connection_part(
-            writer.transaction(),
-            checkpoint.connection_id,
-            &facts(checkpoint),
-        )?;
-        if opened != 0 {
-            super::liquid_outputs::stamp_shared(writer.transaction(), checkpoint)?;
-        }
-        let removed = super::full_pass::remove_unreturned(
-            writer.transaction(),
-            crate::codec::connection_blob(checkpoint.connection_id),
-            checkpoint.full_pass,
-        )?;
-        let network = super::source_network::write_network(
-            writer.transaction(),
-            checkpoint.connection_id,
-            &checkpoint.network,
-        )?;
-        let asset = checkpoint
-            .policy_asset
-            .as_ref()
-            .map_or(Ok(0), |definition| {
-                crate::catalogue::register_policy_asset(writer.transaction(), definition)
-            })?;
-        writer.record_rows(
-            [chain, connection, opened, removed, network, asset]
-                .into_iter()
-                .fold(0, usize::saturating_add),
-        );
+        let rows = write_liquid_records(writer.transaction(), checkpoint, HeaderSource::Sync)?;
+        writer.record_rows(rows);
         writer.commit()
     }
+}
+
+#[doc = "Writes the validated facts of a Liquid checkpoint within its caller's open transaction."]
+pub(crate) fn write_liquid_records(
+    transaction: &Transaction<'_>,
+    checkpoint: &LiquidCheckpoint,
+    source: HeaderSource,
+) -> Result<usize, StorageError> {
+    let opened =
+        super::liquid_outputs::write(transaction, &checkpoint.network, &checkpoint.opened_outputs)?;
+    let connection =
+        write_connection_part(transaction, checkpoint.connection_id, &facts(checkpoint))?;
+    let chain = write_chain_facts(transaction, checkpoint, source)?;
+    if opened != 0 {
+        super::liquid_outputs::stamp_shared(transaction, checkpoint)?;
+    }
+    let removed = super::full_pass::remove_unreturned(
+        transaction,
+        crate::codec::connection_blob(checkpoint.connection_id),
+        checkpoint.full_pass,
+    )?;
+    let network = super::source_network::write_network(
+        transaction,
+        checkpoint.connection_id,
+        &checkpoint.network,
+    )?;
+    let asset = checkpoint
+        .policy_asset
+        .as_ref()
+        .map_or(Ok(0), |definition| {
+            crate::catalogue::register_policy_asset(transaction, definition)
+        })?;
+    Ok([chain, connection, opened, removed, network, asset]
+        .into_iter()
+        .fold(0, usize::saturating_add))
 }

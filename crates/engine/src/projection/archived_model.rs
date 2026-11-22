@@ -42,6 +42,8 @@ pub(crate) enum ScopedArchiveProfile {
     #[doc = r" LND invoices, outgoing payments and forwards retained as exact gRPC"]
     #[doc = r" protobuf rows under the distinct gRPC source identity."]
     LndGrpcCurrentState,
+    #[doc = "Mapped Lightning CSV settlements and partial channel evidence."]
+    LightningCsv,
 }
 
 impl ScopedArchiveProfile {
@@ -50,6 +52,14 @@ impl ScopedArchiveProfile {
             Self::CoreLnUpdatedHistory => {
                 &clams_source::settlement_datasets::CORE_LN_SETTLEMENT_DATASETS
             }
+            Self::LightningCsv => &[
+                DatasetKind::Invoices,
+                DatasetKind::Payments,
+                DatasetKind::Forwards,
+                DatasetKind::Channels,
+                DatasetKind::ChannelMovements,
+                DatasetKind::ChainMovements,
+            ],
             Self::LndCurrentState | Self::LndGrpcCurrentState => {
                 &clams_source::settlement_datasets::LND_SETTLEMENT_DATASETS
             }

@@ -15,8 +15,9 @@ pub struct SourceLimits {
 #[doc = r" A decoded outgoing Lightning payment."]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PaymentFact {
-    #[doc = r" Positive native LND payment identity and creation index."]
-    pub payment_index: u64,
+    #[doc = r" Positive native LND payment index. An unindexed imported payment uses its source record identity."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_index: Option<u64>,
     #[doc = r" Payment hash bytes."]
     pub payment_hash: [u8; 32],
     #[doc = r" Optional basic-MPP payment address retained as correlation evidence."]

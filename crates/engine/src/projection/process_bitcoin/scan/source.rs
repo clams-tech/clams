@@ -47,7 +47,8 @@ impl Rows {
 
 pub(super) struct SourceScan<'a> {
     pub(super) rows: Rows,
-    connection_id: ConnectionId,
+    pub(super) connection_id: ConnectionId,
+    pub(super) statement_history: bool,
     pub(super) network: Network,
     pub(super) owned: HashMap<Vec<u8>, Vec<(u32, u32)>>,
     pub(super) coverage: Option<BitcoinArchiveRecord>,
@@ -106,6 +107,7 @@ impl<'a> SourceScan<'a> {
         Ok(Self {
             rows: Rows::Native { source },
             connection_id,
+            statement_history: false,
             network,
             owned: HashMap::new(),
             coverage: None,
@@ -133,6 +135,7 @@ impl<'a> SourceScan<'a> {
         Ok(Self {
             rows: Rows::Lnd(lnd),
             connection_id,
+            statement_history: false,
             network,
             owned: HashMap::new(),
             coverage: Some(coverage),
@@ -164,6 +167,9 @@ impl<'a> SourceScan<'a> {
             .ok_or(invalid("Bitcoin record count overflow"))?;
         Ok(Self {
             connection_id: scope.connection_id,
+            statement_history: store
+                .statement_history_exists(scope.connection_id)
+                .map_err(ProjectionError::SourceStorage)?,
             network: scope.network,
             rows: Rows::Chain { scope, archive_id },
             owned,

@@ -3,6 +3,7 @@ mod decode;
 use crate::Cause;
 use bitcoin::{OutPoint, Txid, hashes::sha256, secp256k1::PublicKey};
 pub use decode::decode_cln_movement_record;
+pub(crate) use decode::decode_fields;
 use serde::{Deserialize, Serialize};
 
 #[doc = r" Maximum bytes in a native account or tag."]

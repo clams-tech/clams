@@ -3,6 +3,7 @@
 use crate::api::StorageError;
 
 use super::{
+    HeaderSource,
     chain_validation::validate as validate_chain,
     chain_write::{write_cursors, write_records},
     checkpoint_transaction::{CheckpointTransaction, CheckpointWrite},
@@ -41,7 +42,7 @@ impl SqliteStorage {
         )?;
         let transaction = writer.transaction();
         let restamp = restamp_through(checkpoint.chain.full_pass)?;
-        let chain = write_records(transaction, &checkpoint.chain)?;
+        let chain = write_records(transaction, &checkpoint.chain, HeaderSource::Sync)?;
         let invoices = write_invoices(transaction, connection_id, &checkpoint.invoices, restamp)?;
         let payments = write_payments(transaction, connection_id, &checkpoint.payments, restamp)?;
         let forwards = write_forwards(transaction, connection_id, &checkpoint.forwards, restamp)?;

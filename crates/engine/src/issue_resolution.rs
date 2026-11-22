@@ -93,6 +93,7 @@ fn remedies(detail: &IssueDetail) -> Vec<&'static str> {
             }
             ConclusionReason::Group(
                 GroupReview::IncompleteEvidence
+                | GroupReview::AmbiguousPreviousOutputs(_)
                 | GroupReview::Reconciliation(_)
                 | GroupReview::ConflictingConfirmationRetraction { .. },
             )

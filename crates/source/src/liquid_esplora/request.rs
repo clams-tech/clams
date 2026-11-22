@@ -29,6 +29,11 @@ pub enum Request {
         #[doc = r" Script lookup identifier."]
         script_hash: ScriptHash,
     },
+    #[doc = "Confirmation coordinates for one Elements transaction."]
+    TransactionStatus {
+        #[doc = "Requested native transaction identifier."]
+        txid: Txid,
+    },
     #[doc = r" Binary Elements consensus transaction, including witness."]
     Transaction {
         #[doc = r" Expected native Elements transaction identifier."]
@@ -61,6 +66,7 @@ impl Request {
                     None => base,
                 }
             }
+            Self::TransactionStatus { txid } => format!("/tx/{txid}/status"),
             Self::Transaction { txid } => format!("/tx/{txid}/raw"),
         }
     }
@@ -74,6 +80,7 @@ impl fmt::Debug for Request {
             Self::ScriptStats { .. } => "ScriptStats",
             Self::BlockHash { .. } => "BlockHash",
             Self::ScriptHistory { .. } => "ScriptHistory",
+            Self::TransactionStatus { .. } => "TransactionStatus",
             Self::Transaction { .. } => "Transaction",
         };
         f.debug_struct(kind).finish_non_exhaustive()

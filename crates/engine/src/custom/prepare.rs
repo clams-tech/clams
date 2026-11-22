@@ -27,20 +27,23 @@ pub(super) fn events(
     let mut events = BTreeMap::new();
     for row in rows {
         let id = identity::event_id(request.policy.context.owned_connection, archive_id, row);
-        let expected_revision = corrections.remove(id.as_str());
+        let expected_revision = corrections.get(id.as_str()).copied();
         let disposition = match compose_custom_row(
             row,
             &request.policy.context,
             next_revision(expected_revision)?,
         )? {
+            CustomRowComposition::Skipped => continue,
             CustomRowComposition::Endpoint(endpoint) => {
                 StatementDisposition::Endpoint(endpoint.into())
             }
             CustomRowComposition::Trade(trade) => StatementDisposition::Trade(trade),
+            CustomRowComposition::Movement(movement) => StatementDisposition::Movement(movement),
             CustomRowComposition::Review(reason) => StatementDisposition::Review {
                 reason: serde_json::to_string(&reason)?,
             },
         };
+        corrections.remove(id.as_str());
         let change = StatementEventChange {
             expected_revision,
             event: StatementEvent {
@@ -58,10 +61,5 @@ pub(super) fn events(
         }
     }
     require_all_applied(&corrections)?;
-    if events.is_empty() {
-        return Err(CustomImportError::Invalid(
-            "Custom statement has no data rows",
-        ));
-    }
     Ok(events.into_values().collect())
 }

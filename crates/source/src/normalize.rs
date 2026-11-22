@@ -53,7 +53,7 @@ use decode::validate_decoder_version;
 pub use decode::{decode_record, decode_record_versioned};
 use encoding::{
     check_decoded_cardinality, decoder_description, encode_component, enforce_limit, hex, invalid,
-    invalid_caused, json_object, parse_hash, protocol_label,
+    invalid_caused, json_object, parse_hash,
 };
 pub use entity_ids::{canonical_entity_id, onchain_transaction_id};
 pub use errors::NormalizeError;

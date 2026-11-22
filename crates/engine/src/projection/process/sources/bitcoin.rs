@@ -18,8 +18,11 @@ impl State<'_> {
                 });
             }
         }
-        let contexts =
-            super::context::contexts(&self.selection.outcomes(), &self.eligible_bitcoin_wallets);
+        let contexts = super::context::contexts(
+            &self.selection.outcomes(),
+            &self.eligible_bitcoin_wallets,
+            self.selection.mapped_lightning_networks(),
+        );
         let mut dirty = match self.scope.take() {
             Some(scope) => scope.units(self.input.engine, &contexts)?,
             None => None,

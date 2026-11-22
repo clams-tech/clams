@@ -185,3 +185,52 @@ fn decode_row(row: &rusqlite::Row<'_>) -> Result<StatementEventRecord, StorageEr
     )?;
     Ok(record)
 }
+
+impl crate::SqliteStorage {
+    #[doc = "Loads accepted Bitcoin statement inputs for the selected transactions of one wallet in bounded SQL batches."]
+    #[doc = "# Errors"]
+    #[doc = "Returns database and malformed-state errors."]
+    pub fn statement_bitcoin_transactions(
+        &self,
+        wallet: clams_ledger::ConnectionId,
+        txids: &[bitcoin::Txid],
+    ) -> Result<Vec<clams_journal::statement::StatementBitcoinTransaction>, StorageError> {
+        let mut transactions = Vec::new();
+        for batch in txids.chunks(crate::codec::SQLITE_VARIABLE_CHUNK) {
+            let keys = crate::codec::placeholders(batch.len());
+            let mut query = self.connection.prepare_cached(&format!(
+                "SELECT e.id,e.revision,e.archive_id,e.record FROM statement_heads h JOIN statement_events e ON e.id=h.id AND e.revision=h.revision WHERE h.id IN ({keys})"
+            )).map_err(sql)?;
+            let ids = batch.iter().map(|id| format!("{wallet}:{id}"));
+            let mut rows = query.query(rusqlite::params_from_iter(ids)).map_err(sql)?;
+            while let Some(row) = rows.next().map_err(sql)? {
+                if let clams_journal::statement::StatementDisposition::Onchain(facts) =
+                    decode_row(row)?.event.disposition
+                {
+                    transactions.push(facts);
+                }
+            }
+        }
+        Ok(transactions)
+    }
+
+    #[doc = "Reads the accepted Bitcoin statement facts for a connection transaction."]
+    #[doc = "# Errors"]
+    #[doc = "Returns database and malformed-state errors."]
+    pub fn statement_bitcoin_transaction(
+        &self,
+        wallet: clams_ledger::ConnectionId,
+        txid: bitcoin::Txid,
+    ) -> Result<Option<clams_journal::statement::StatementBitcoinTransaction>, StorageError> {
+        use clams_journal::statement::StatementDisposition;
+        Ok(
+            event_at(&self.connection, &format!("{wallet}:{txid}"))?.and_then(|record| {
+                if let StatementDisposition::Onchain(transaction) = record.event.disposition {
+                    Some(transaction)
+                } else {
+                    None
+                }
+            }),
+        )
+    }
+}

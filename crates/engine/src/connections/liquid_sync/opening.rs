@@ -32,7 +32,13 @@ impl Session<'_> {
         for (txid, bytes) in transactions {
             let transaction: Transaction = elements::encode::deserialize(&bytes)?;
             for (vout, output) in transaction.output.iter().enumerate() {
-                if let Some(value) = self.open_output(txid, u32::try_from(vout)?, output)? {
+                if let Some(value) = open_output(
+                    self.scripts,
+                    self.viewing,
+                    txid,
+                    u32::try_from(vout)?,
+                    output,
+                )? {
                     opened.push(value);
                 }
             }
@@ -55,26 +61,26 @@ impl Session<'_> {
         }
         Ok(())
     }
+}
 
-    fn open_output(
-        &self,
-        txid: Txid,
-        vout: u32,
-        output: &TxOut,
-    ) -> Result<Option<LiquidOpenedOutput>, LiquidSyncError> {
-        let Some(script) = self
-            .scripts
-            .iter()
-            .find(|script| script.script == output.script_pubkey.as_bytes())
-        else {
-            return Ok(None);
-        };
-        let value = if let (Some(asset), Some(value)) =
-            (output.asset.explicit(), output.value.explicit())
-        {
+pub(crate) fn open_output(
+    scripts: &[super::LiquidScript],
+    viewing: &[clams_liquid_wallet::Slip77Descriptor],
+    txid: Txid,
+    vout: u32,
+    output: &TxOut,
+) -> Result<Option<LiquidOpenedOutput>, LiquidSyncError> {
+    let Some(script) = scripts
+        .iter()
+        .find(|script| script.script == output.script_pubkey.as_bytes())
+    else {
+        return Ok(None);
+    };
+    let value =
+        if let (Some(asset), Some(value)) = (output.asset.explicit(), output.value.explicit()) {
             Some((asset, value))
         } else {
-            let Some(viewing) = self.viewing.get(usize::try_from(script.member)?) else {
+            let Some(viewing) = viewing.get(usize::try_from(script.member)?) else {
                 return Ok(None);
             };
             match viewing.unblind_output(script.index, output) {
@@ -88,12 +94,12 @@ impl Session<'_> {
                 Err(error) => return Err(LiquidSyncError::Opening(error)),
             }
         };
-        Ok(value.map(|(asset, value)| LiquidOpenedOutput {
-            txid,
-            vout,
-            asset: asset.into_inner().to_byte_array(),
-            value,
-            script: output.script_pubkey.as_bytes().to_vec(),
-        }))
-    }
+    Ok(value.map(|(asset, value)| LiquidOpenedOutput {
+        txid,
+        vout,
+        wallet_opened: true,
+        asset: asset.into_inner().to_byte_array(),
+        value,
+        script: output.script_pubkey.as_bytes().to_vec(),
+    }))
 }

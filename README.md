@@ -32,6 +32,12 @@ clams-cli --help
 
 Your books live in `~/.clams/data` unless you pass `--root` or set `CLAMS_ROOT`.
 
+## Import a wallet, exchange or node export
+
+A Custom connection can read CSV or JSON through a mapping you write or share.
+The [mapping author guide](docs/custom-import-mappings.md) walks through an
+exchange deposit and a Lightning invoice, from sample data to a verified import.
+
 ## Verify a release
 
 Every release is built from its tag by the workflow in
@@ -58,7 +64,7 @@ target/release/clams-cli --help
 
 ## Plugins
 
-Clams runs two kinds of plugins, both WebAssembly components in a sandbox:
+Clams runs connector and report plugins as WebAssembly components in a sandbox:
 
 - **Connector plugins** sync bank and card accounts. They can contact only the
   HTTPS origins you approve when you install them.
@@ -67,7 +73,9 @@ Clams runs two kinds of plugins, both WebAssembly components in a sandbox:
   import nothing, so they cannot contact any host or read anything but the
   report Clams hands them.
 
-Install either kind from the Clams registry by name, from any publisher's URL,
+You can also install a data-only [mapping template](docs/custom-import-mappings.md#share-your-mapping) for Custom imports.
+
+Install a WebAssembly plugin from the Clams registry by name, from any publisher's URL,
 or from a local file:
 
 ```sh

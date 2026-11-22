@@ -3,11 +3,13 @@
 use super::{
     PhoenixImportError, PhoenixImportRequest, PhoenixStatementPolicy, PhoenixStatementProducer,
 };
-use crate::{Engine, StatementEventCorrection, StatementImportReceipt};
+use crate::statement::import::FileIdentity;
+use crate::{Engine, StatementEventCorrection, StatementImportReceipt, StatementPreview};
 use clams_core::phoenix::PhoenixStatementContext;
 use clams_journal::statement::{MAX_STATEMENT_EVENT_ID_BYTES, MAX_STATEMENT_ORIGINAL_BYTES};
-use clams_storage_sqlite::api::ConnectionState;
+use clams_source::csv_mapping::CsvMapping;
 use clams_storage_sqlite::api::catalogue::ConnectionSettings;
+use clams_storage_sqlite::api::{ConnectionKind, ConnectionState};
 
 #[doc = r" One fresh import attempt whose account rules come from the connection policy."]
 #[derive(Debug, Clone)]
@@ -38,14 +40,58 @@ impl Engine {
         &mut self,
         request: &StandardPhoenixImportRequest,
     ) -> Result<StatementImportReceipt, PhoenixImportError> {
+        let request = self.phoenix_request(request, None)?;
+        self.import_validated_phoenix_statement(&request)
+    }
+
+    #[doc = "Imports a Phoenix-compatible wallet export for an active Custom connection."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects inactive or missing connections, invalid mappings or rows, and storage failures."]
+    pub fn import_mapped_phoenix_statement(
+        &mut self,
+        request: &StandardPhoenixImportRequest,
+        mapping: &CsvMapping,
+    ) -> Result<StatementImportReceipt, PhoenixImportError> {
+        let request = self.phoenix_request(request, Some(mapping))?;
+        self.import_validated_phoenix_statement(&request)
+    }
+
+    #[doc = "Previews Phoenix-compatible source records and event dispositions without writing a statement."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects the same input, mapping, and connection failures as mapped import."]
+    pub fn preview_mapped_phoenix_statement(
+        &self,
+        request: &StandardPhoenixImportRequest,
+        mapping: &CsvMapping,
+    ) -> Result<StatementPreview, PhoenixImportError> {
+        let request = self.phoenix_request(request, Some(mapping))?;
+        let policy_binding = super::prepare::policy_binding(&request.policy)?;
+        let file = FileIdentity {
+            source: request.policy.producer.source(),
+            wallet: request.policy.context.owned_connection,
+            policy_binding: &policy_binding,
+            original: &request.original,
+        };
+        Ok(super::prepare::plan(&request, &file, &file.archive_id())?.preview()?)
+    }
+
+    fn phoenix_request(
+        &self,
+        request: &StandardPhoenixImportRequest,
+        mapping: Option<&CsvMapping>,
+    ) -> Result<PhoenixImportRequest, PhoenixImportError> {
         validate_import_bounds(request)?;
         let read = self.read()?;
         let connection = read.connection(request.context.owned_connection)?.ok_or(
             PhoenixImportError::Invalid("payment-history connection is not registered"),
         )?;
-        if connection.kind != request.producer.connection_kind()
-            || connection.state != ConnectionState::Active
-        {
+        let kind = match mapping {
+            Some(_) => ConnectionKind::Custom,
+            None => request.producer.connection_kind(),
+        };
+        if connection.kind != kind || connection.state != ConnectionState::Active {
             return Err(PhoenixImportError::Invalid(
                 "payment-history import requires an active connection matching the selected producer",
             ));
@@ -60,14 +106,14 @@ impl Engine {
             return Err(PhoenixImportError::ConnectionUsesNativeSync);
         }
         drop(read);
-        let policy = PhoenixStatementPolicy {
-            producer: request.producer,
-            context: request.context.clone(),
-        };
-        self.import_validated_phoenix_statement(&PhoenixImportRequest {
+        Ok(PhoenixImportRequest {
             imported_at_millis: request.imported_at_millis,
             original: request.original.clone(),
-            policy,
+            policy: PhoenixStatementPolicy {
+                producer: request.producer,
+                context: request.context.clone(),
+                mapping: mapping.cloned(),
+            },
             corrections: request.corrections.clone(),
         })
     }

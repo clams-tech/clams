@@ -149,6 +149,7 @@ impl Converter {
             None
         };
         LndForward {
+            state: clams_storage_sqlite::LndForwardState::Settled,
             provider_id: format!("lnd-forward-timestamp-ns:{}", row.key).into_bytes(),
             in_channel: fact
                 .as_ref()

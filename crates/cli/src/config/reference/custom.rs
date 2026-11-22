@@ -31,7 +31,12 @@ pub(in crate::config) fn custom() -> Reference {
         ),
         choice(
             "timestamp.encoding",
-            &["rfc3339", "unix_seconds", "unix_milliseconds"],
+            &[
+                "rfc3339",
+                "unix_seconds",
+                "unix_milliseconds",
+                "utc_date_time",
+            ],
             "Match the encoding of the timestamp column. RFC 3339 requires an explicit offset, such as Z.",
         ),
     ];
@@ -52,15 +57,17 @@ pub(in crate::config) fn custom() -> Reference {
             "quote_asset.precision",
             "integer",
             "quote_asset is present",
-            "Exact catalogue precision in currency units.",
+            "Decimal places in the export. A book with fewer decimal places accepts exactly representable quote amounts. quote_minor requires the exact catalogue precision.",
         ),
     ]);
+    fields.extend(super::mapped::layout_fields(false));
     fields.extend(pattern_fields());
     column_fields(&mut fields, "source_id");
     column_fields(&mut fields, "timestamp.selector");
     for role in [
         "gross_principal",
         "principal_excluding_fee",
+        "amount",
         "gross_sold",
         "gross_bought",
         "fee",
@@ -70,7 +77,7 @@ pub(in crate::config) fn custom() -> Reference {
     Reference {
         example_csv: Some("Id,Timestamp,Amount,Fee\npayment-1,2025-01-01T00:00:00Z,0.010,0\n"),
         ..reference(
-            "This mapping reads a deposit-only CSV with BTC amounts and a separate fee column. Column names match the CSV header exactly. Required nested fields apply within the selected event and selector variants. Save the mapping to a file and pass --mapping FILE when importing.",
+            "This mapping reads a deposit-only CSV with BTC amounts and a separate fee column. Column names match the CSV header exactly. Required nested fields apply within the selected event and selector variants. Use --preview to inspect mapped rows before writing. To print the bundled layouts or a node or chain example, use --input kraken, phoenix, river, lightning, onchain or liquid with --example.",
             fields,
             example(),
         )
@@ -117,8 +124,27 @@ fn pattern_fields() -> Vec<Field> {
         ),
         choice(
             "patterns[].event.kind",
-            &["managed_deposit", "managed_withdrawal", "managed_trade"],
-            "Select gross BTC receipts, fee-exclusive BTC withdrawals or completed BTC/fiat trades.",
+            &[
+                "managed_deposit",
+                "managed_withdrawal",
+                "managed_trade",
+                "managed_movement",
+                "paired_trade_leg",
+                "ignore",
+            ],
+            "For two-row trades, use paired_trade_leg with a signed amount and its same-asset fee. Map source_id to the shared fill reference. A complete pair has one debit, one credit and at most one nonzero fee. ignore skips a matched non-economic row.",
+        ),
+        conditional(
+            "patterns[].event.movement",
+            "string",
+            "kind is managed_movement",
+            "Use deposit or withdrawal for standalone fee-free fiat, or mining_payout or interest_payout for a fee-free BTC credit.",
+        ),
+        conditional(
+            "patterns[].event.amount",
+            "amount",
+            "kind is managed_movement or paired_trade_leg",
+            "Exact principal in the configured quote currency for a fiat movement or in BTC for a payout. Use the signed representation only for paired trade legs.",
         ),
         conditional(
             "patterns[].event.gross_principal",
@@ -144,10 +170,10 @@ fn pattern_fields() -> Vec<Field> {
             "kind is managed_trade",
             "Positive gross amount bought. One trade leg uses a BTC unit and the other uses the quote currency.",
         ),
-        field(
+        conditional(
             "patterns[].event.fee",
             "amount",
-            true,
+            "kind is managed_deposit, managed_withdrawal, managed_trade or paired_trade_leg",
             "Total fee in a traded unit, or BTC for deposits and withdrawals. Deposits with a positive fee remain for review, as do rows with an empty fee cell. Use literal_zero only for a known zero fee.",
         ),
     ]
@@ -177,7 +203,7 @@ fn amount_fields(fields: &mut Vec<Field>, role: &str) {
         description,
     ));
     column_fields(fields, &format!("{path}.selector.column"));
-    fields.push(choice(&format!("{path}.sign"), &["unsigned", "negative"], "Match the text in the cell. unsigned accepts digits without a sign prefix. negative requires a leading minus and rejects negative zero."));
+    fields.push(choice(&format!("{path}.sign"), &["unsigned", "negative", "signed"], "Match the text in the cell. unsigned accepts digits without a sign prefix. negative requires a leading minus and rejects negative zero. signed is for the amount of a paired trade leg."));
     fields.push(choice(&format!("{path}.unit"), &["btc", "sat", "msat", "usd", "usd_cent", "quote", "quote_minor"], "Choose the denomination in the CSV. BTC accepts up to 11 decimal places, sat 3 and USD 2. quote uses quote_asset.precision. msat, usd_cent and quote_minor use integers."));
 }
 

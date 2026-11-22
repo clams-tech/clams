@@ -2,6 +2,7 @@
 
 use crate::StatementEventCorrection;
 use clams_core::phoenix::PhoenixStatementContext;
+use clams_source::csv_mapping::CsvMapping;
 use serde::{Deserialize, Serialize};
 
 #[doc = r" Explicit authority for the exact wallet-payment CSV producer."]
@@ -28,6 +29,9 @@ pub struct PhoenixStatementPolicy {
     pub producer: PhoenixStatementProducer,
     #[doc = r" Caller-established ownership, asset, network and source binding."]
     pub context: PhoenixStatementContext,
+    #[doc = "Explicit local column mapping, absent for the bundled producer export."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping: Option<CsvMapping>,
 }
 
 #[doc = r" One bounded import of an exact export file, committed once under its content identity."]

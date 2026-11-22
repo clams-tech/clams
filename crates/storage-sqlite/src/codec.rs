@@ -125,3 +125,13 @@ pub(crate) fn with_limit<'a>(
     parameters.push(limit);
     parameters
 }
+
+#[doc = "Maximum keys bound per query, below SQLite's default variable limit."]
+pub(crate) const SQLITE_VARIABLE_CHUNK: usize = 900;
+
+#[doc = "Comma-separated anonymous SQL parameters for a nonempty batch of keys."]
+pub(crate) fn placeholders(count: usize) -> String {
+    std::iter::repeat_n("?", count)
+        .collect::<Vec<_>>()
+        .join(",")
+}

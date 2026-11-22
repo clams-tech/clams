@@ -12,6 +12,10 @@ pub(crate) enum Original {
     Phoenix(Box<clams_source::phoenix::PhoenixRow>),
     #[doc = r" A mapped Custom CSV row."]
     Custom(Box<clams_source::custom::CustomRow>),
+    #[doc = "A mapped Bitcoin CSV row with source coordinates and transaction identity."]
+    Onchain(super::chain_row::OriginalRow),
+    #[doc = "A mapped Liquid CSV row and the original coordinates of its evidence."]
+    Liquid(super::chain_row::OriginalRow),
 }
 
 impl Original {
@@ -20,6 +24,7 @@ impl Original {
             Self::River(row) => row.provenance.row_number,
             Self::Phoenix(row) => row.provenance.row_number,
             Self::Custom(row) => row.provenance.row_number,
+            Self::Onchain(row) | Self::Liquid(row) => row.row_number,
         }
     }
 }

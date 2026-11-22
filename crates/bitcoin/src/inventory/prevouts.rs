@@ -16,6 +16,16 @@ pub enum PrevoutError {
         #[doc = r" Missing previous output."]
         outpoint: OutPoint,
     },
+    #[doc = "The retained observations do not determine the amount and script of this output."]
+    #[error(
+        "previous output {outpoint} is ambiguous; supply its creating transaction or correct the spent output"
+    )]
+    AmbiguousOutput {
+        #[doc = "The unresolved previous output."]
+        outpoint: OutPoint,
+        #[doc = "The source observations for this output."]
+        evidence: Vec<EvidenceRef>,
+    },
     #[doc = r" The transaction exists but does not contain the requested output index."]
     #[error("previous output {outpoint} is outside transaction output count {output_count}")]
     OutputIndexOutOfBounds {

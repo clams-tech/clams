@@ -1,6 +1,8 @@
 #![doc = "Describes the files accepted by connection registration and statement import."]
 
 mod custom;
+mod mapped;
+pub(super) use mapped::mapping;
 mod examples;
 mod nodes;
 mod wallets;
@@ -17,6 +19,8 @@ pub(super) struct Reference {
     pub(super) description: String,
     pub(super) fields: Vec<Field>,
     pub(super) example_configuration: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) example_json_input: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) example_csv: Option<&'static str>,
 }
@@ -73,6 +77,7 @@ pub(super) fn reference(description: &str, fields: Vec<Field>, example: Value) -
         description: description.to_owned(),
         fields,
         example_configuration: example,
+        example_json_input: None,
         example_csv: None,
     }
 }

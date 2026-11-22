@@ -17,6 +17,7 @@ pub(super) struct Keys {
     pub(super) scripts: BTreeSet<Vec<u8>>,
     pub(super) outpoints: BTreeSet<OutPoint>,
     pub(super) spent: BTreeSet<OutPoint>,
+    imported_prevouts: Vec<BitcoinArchiveRecord>,
     parents: Vec<Txid>,
 }
 
@@ -28,6 +29,7 @@ impl Keys {
             scripts: BTreeSet::new(),
             outpoints: BTreeSet::new(),
             spent: BTreeSet::new(),
+            imported_prevouts: Vec::new(),
             parents: Vec::new(),
         }
     }
@@ -36,7 +38,7 @@ impl Keys {
 impl Scan<'_> {
     pub(super) fn build(&self, txid: Txid) -> Result<ArchivedTransaction, ProjectionError> {
         let archived = self.archived(&txid)?;
-        let keys = self.keys(txid, archived);
+        let keys = self.keys(txid, archived)?;
         self.group(txid, &keys, spend_candidates(txid, archived))
     }
 
@@ -56,7 +58,7 @@ impl Scan<'_> {
             return Ok(());
         }
         let archived = self.archived(&txid)?;
-        let keys = self.keys(txid, archived);
+        let keys = self.keys(txid, archived)?;
         self.reload_referenced(&keys)
     }
 
@@ -68,6 +70,7 @@ impl Scan<'_> {
     ) -> Result<ArchivedTransaction, ProjectionError> {
         let reached = self.reach(keys)?;
         let mut records = vec![BitcoinArchiveRecord::Scope(self.scope.clone())];
+        records.extend(keys.imported_prevouts.iter().cloned());
         for (position, source) in self.sources.iter().enumerate() {
             records.extend(self.ownership(position, keys)?);
             records.extend(self.transactions(position, txid, (keys, &reached.txids))?);
@@ -91,12 +94,13 @@ impl Scan<'_> {
         ))
     }
 
-    fn keys(&self, txid: Txid, archived: &Archived) -> Keys {
+    fn keys(&self, txid: Txid, archived: &Archived) -> Result<Keys, ProjectionError> {
         let mut keys = Keys {
             txids: BTreeSet::from([txid]),
             scripts: BTreeSet::new(),
             outpoints: BTreeSet::new(),
             spent: BTreeSet::new(),
+            imported_prevouts: Vec::new(),
             parents: Vec::new(),
         };
         for (vout, output) in (0_u32..).zip(&archived.transaction.output) {
@@ -125,7 +129,51 @@ impl Scan<'_> {
             }
         }
         keys.parents.sort_by_key(|id| id.to_byte_array());
-        keys
+        keys.imported_prevouts = self.statement_prevouts(txid, archived, &mut keys.scripts)?;
+        Ok(keys)
+    }
+
+    fn statement_prevouts(
+        &self,
+        txid: Txid,
+        archived: &Archived,
+        scripts: &mut BTreeSet<Vec<u8>>,
+    ) -> Result<Vec<BitcoinArchiveRecord>, ProjectionError> {
+        let mut records = Vec::new();
+        for (position, inputs) in &archived.statement_inputs {
+            let source = self
+                .sources
+                .get(*position)
+                .ok_or(invalid("scan source index is out of range"))?;
+            let Rows::Chain { scope, archive_id } = &source.rows else {
+                continue;
+            };
+            let mut outputs = Vec::new();
+            for input in inputs {
+                let point = input.outpoint;
+                let output = self
+                    .retained
+                    .get(&point.txid)
+                    .and_then(|parent| output_at(&parent.transaction, point.vout))
+                    .unwrap_or(&input.output);
+                let script_pubkey = output.script_pubkey.to_bytes();
+                scripts.insert(script_pubkey.clone());
+                outputs.push(clams_bitcoin::archive::ArchiveSpentOutput {
+                    outpoint: ArchiveOutPoint {
+                        txid: point.txid.to_string(),
+                        vout: point.vout,
+                    },
+                    value_sats: output.value.to_sat(),
+                    script_pubkey,
+                });
+            }
+            if !outputs.is_empty() {
+                records.push(crate::connections::chain_archive::spent_record(
+                    scope, archive_id, txid, outputs,
+                )?);
+            }
+        }
+        Ok(records)
     }
 
     fn ownership(
@@ -228,6 +276,7 @@ impl Scan<'_> {
                 .entry(id)
                 .or_insert_with(|| Archived {
                     transaction: decoded,
+                    statement_inputs: Vec::new(),
                     height: entry.height,
                     records: Vec::new(),
                 })

@@ -50,7 +50,8 @@ fn seeds(
 #[doc = r" invoices and forwards name to the funding they post to, so a row that arrives or changes later can"]
 #[doc = r" move such a record onto a channel. A record already posted to a channel is not redone when the node's"]
 #[doc = r" channel identifiers later change, so a channel row restamped by a balance change redoes only the"]
-#[doc = r" node's unattributed records."]
+#[doc = r" node's unattributed records. A mapped channel's identifiers can change in a corrected export, so"]
+#[doc = r" its connection's existing Lightning record journals also need reclassification."]
 fn unattributed_record_units(
     engine: &Engine,
     reached: &[clams_storage_sqlite::ChangedMovement],
@@ -62,14 +63,22 @@ fn unattributed_record_units(
         .collect();
     let mut units = Vec::new();
     for node in nodes {
-        units.extend(
+        let retained = if storage(engine.read().and_then(|read| read.connection(node)))?
+            .is_some_and(|connection| {
+                connection.kind == clams_storage_sqlite::api::ConnectionKind::Custom
+            }) {
+            storage(engine.store.journal_units_of_connection(node))?
+        } else {
             storage(
                 engine
                     .store
                     .journal_units_of_instrument(Instrument::unattributed(node)),
             )?
-            .into_iter()
-            .filter(|(kind, _)| *kind == UNIT_KIND_LIGHTNING_RECORD),
+        };
+        units.extend(
+            retained
+                .into_iter()
+                .filter(|(kind, _)| *kind == UNIT_KIND_LIGHTNING_RECORD),
         );
     }
     Ok(units)

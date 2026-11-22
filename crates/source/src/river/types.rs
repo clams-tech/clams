@@ -1,7 +1,7 @@
 #![doc = "River statement, row and limit types."]
 use crate::Cause;
 use crate::Timestamp;
-use crate::csv_statement::{CsvBounds, CsvFault};
+use crate::csv_mapping::CsvMappingDecodeError;
 use serde::{Deserialize, Serialize};
 
 #[doc = r" Caller-selected bounds; exceeding any bound rejects the entire file."]
@@ -20,6 +20,8 @@ pub struct RiverLimits {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RiverStatement {
+    #[doc = "Zero-based layout selected by the CSV header."]
+    pub layout_index: usize,
     #[doc = r" Original file length."]
     pub byte_length: u64,
     #[doc = r" Every data record in source order, including review records."]
@@ -147,6 +149,12 @@ pub enum RiverReviewReason {
 #[doc = r" Whole-file failures: no partial statement is returned."]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RiverDecodeError {
+    #[doc = "A source cell could not be transformed to its canonical value."]
+    #[error(transparent)]
+    Transform(CsvMappingDecodeError),
+    #[doc = "The selected CSV mapping could not be compiled."]
+    #[error(transparent)]
+    Mapping(crate::custom::CustomMappingError),
     #[doc = r" A caller-selected bound was exceeded."]
     #[error("River CSV exceeds {0} limit: {1}")]
     Limit(&'static str, Cause),
@@ -205,21 +213,17 @@ pub struct RiverTrade {
     pub transaction_id: Option<String>,
 }
 
-impl From<CsvFault> for RiverDecodeError {
-    fn from(fault: CsvFault) -> Self {
+impl From<CsvMappingDecodeError> for RiverDecodeError {
+    fn from(fault: CsvMappingDecodeError) -> Self {
         match fault {
-            CsvFault::Syntax(cause) => Self::Syntax(cause),
-            CsvFault::Limit(name, cause) => Self::Limit(name, cause),
-        }
-    }
-}
-
-impl From<RiverLimits> for CsvBounds {
-    fn from(limits: RiverLimits) -> Self {
-        Self {
-            bytes: limits.max_bytes,
-            columns: limits.max_columns,
-            field_bytes: limits.max_field_bytes,
+            CsvMappingDecodeError::Syntax(cause) => Self::Syntax(cause),
+            CsvMappingDecodeError::Limit(name, cause) => Self::Limit(name, cause),
+            CsvMappingDecodeError::Headers | CsvMappingDecodeError::AmbiguousHeaders => {
+                Self::Headers
+            }
+            CsvMappingDecodeError::Mapping(error) => Self::Mapping(error),
+            transform @ (CsvMappingDecodeError::Transform { .. }
+            | CsvMappingDecodeError::Json(..)) => Self::Transform(transform),
         }
     }
 }

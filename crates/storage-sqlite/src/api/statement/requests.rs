@@ -129,12 +129,18 @@ pub(super) fn event_valid(event: &StatementEvent) -> Result<(), StorageError> {
                 StatementDisposition::Endpoint(_)
                     | StatementDisposition::Trade(_)
                     | StatementDisposition::Movement(_)
+                    | StatementDisposition::Onchain(_)
+                    | StatementDisposition::LiquidChain(_)
             ))
     {
         return Err(StorageError::InvalidInput(
             "invalid statement row number".into(),
         ));
     }
+    disposition_valid(event)
+}
+
+fn disposition_valid(event: &StatementEvent) -> Result<(), StorageError> {
     match &event.disposition {
         StatementDisposition::Endpoint(endpoint) => {
             if endpoint_key(endpoint)? != event.id {
@@ -159,6 +165,19 @@ pub(super) fn event_valid(event: &StatementEvent) -> Result<(), StorageError> {
             {
                 return Err(StorageError::InvalidInput(
                     "statement event must use canonical movement identity".into(),
+                ));
+            }
+        }
+        StatementDisposition::Onchain(_) => (),
+        StatementDisposition::LiquidChain(txid) => {
+            let id = txid
+                .parse::<elements::Txid>()
+                .map_err(StorageError::invalid_because(
+                    "invalid Liquid statement transaction ID",
+                ))?;
+            if id.to_string() != *txid {
+                return Err(StorageError::InvalidInput(
+                    "Liquid statement transaction ID must use canonical hexadecimal".into(),
                 ));
             }
         }

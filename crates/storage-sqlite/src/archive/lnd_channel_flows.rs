@@ -30,8 +30,8 @@ pub struct LndClosedChannelFlows {
 const CLOSED_FLOWS: &str = "SELECT c.funding_txid, c.funding_vout, c.push_sat, \
      (SELECT COALESCE(SUM(h.amount_msat), 0) FROM ln_htlcs h WHERE h.connection_id = c.connection_id AND h.channel_id = c.channel_id AND h.kind = ?3), \
      (SELECT COALESCE(SUM(h.amount_msat), 0) FROM ln_htlcs h WHERE h.connection_id = c.connection_id AND h.channel_id = c.channel_id AND h.kind = ?4), \
-     (SELECT COALESCE(SUM(f.in_msat), 0) FROM ln_forwards f WHERE f.connection_id = c.connection_id AND f.in_channel = c.channel_id), \
-     (SELECT COALESCE(SUM(f.out_msat), 0) FROM ln_forwards f WHERE f.connection_id = c.connection_id AND f.out_channel = c.channel_id) \
+     (SELECT COALESCE(SUM(f.in_msat), 0) FROM ln_forwards f WHERE f.connection_id = c.connection_id AND f.in_channel = c.channel_id AND f.state = 1), \
+     (SELECT COALESCE(SUM(f.out_msat), 0) FROM ln_forwards f WHERE f.connection_id = c.connection_id AND f.out_channel = c.channel_id AND f.state = 1) \
      FROM ln_channels c WHERE c.connection_id = ?1 AND c.state = ?2 AND c.channel_id IS NOT NULL AND c.funding_txid IS NOT NULL \
      ORDER BY c.provider_id";
 

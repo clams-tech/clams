@@ -46,6 +46,7 @@ pub(super) fn timestamp(
     }
     match mapping.encoding {
         CustomTimestampEncoding::Rfc3339 => Ok(rfc3339::parse_utc(value)?),
+        CustomTimestampEncoding::UtcDateTime => utc_datetime(value),
         CustomTimestampEncoding::UnixSeconds => {
             let seconds =
                 native_json::parse_ascii_i64(value).ok_or(CustomReviewReason::InvalidTimestamp)?;
@@ -62,6 +63,14 @@ pub(super) fn timestamp(
     }
 }
 
+fn utc_datetime(value: &str) -> Result<Timestamp, CustomReviewReason> {
+    let parsed = rfc3339::parse_naive(value)?.and_utc();
+    Ok(Timestamp::new(
+        parsed.timestamp(),
+        parsed.timestamp_subsec_nanos(),
+    )?)
+}
+
 pub(super) fn amount(
     raw: Option<&str>,
     mapping: &CustomAmountMapping,
@@ -76,7 +85,7 @@ pub(super) fn amount(
                 return Err(CustomReviewReason::MissingAmount(role));
             }
             precision(mapping.unit, quote_precision)
-                .and_then(|scale| parse_units(value, mapping.sign, scale))
+                .and_then(|scale| parse_units(value, mapping, scale))
                 .ok_or(CustomReviewReason::InvalidAmount(role))?
         }
     };
@@ -92,16 +101,29 @@ pub(super) fn amount(
     })
 }
 
-fn parse_units(value: &str, sign: CustomAmountSign, precision: u8) -> Option<u64> {
-    let magnitude = match sign {
+fn parse_units(value: &str, mapping: &CustomAmountMapping, precision: u8) -> Option<u64> {
+    let magnitude = match mapping.sign {
         CustomAmountSign::Unsigned if !matches!(value.as_bytes().first(), Some(b'+' | b'-')) => {
             value
         }
+        CustomAmountSign::Signed => value.strip_prefix(['-', '+']).unwrap_or(value),
         CustomAmountSign::Negative => value.strip_prefix('-')?,
         CustomAmountSign::Unsigned => return None,
     };
+    let magnitude = if mapping.unit == CustomAmountUnit::Quote
+        && let Some((whole, fraction)) = magnitude.split_once('.')
+        && !fraction.is_empty()
+    {
+        if fraction.bytes().all(|digit| digit == b'0') {
+            whole
+        } else {
+            magnitude.trim_end_matches('0')
+        }
+    } else {
+        magnitude
+    };
     let units = native_json::parse_ascii_decimal(magnitude, u32::from(precision))?;
-    if sign == CustomAmountSign::Negative && units == 0 {
+    if mapping.sign == CustomAmountSign::Negative && units == 0 {
         return None;
     }
     Some(units)

@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 pub struct RiverStatementPolicy {
     #[doc = r" Caller-established ownership, Bitcoin identity and activity network."]
     pub context: RiverStatementContext,
+    #[doc = "The explicitly selected community field mapping, when supplied."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping: Option<clams_source::csv_mapping::CsvMapping>,
 }
 
 #[doc = r" One bounded import of an exact Account Activity file, committed once under its content identity."]

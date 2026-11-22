@@ -4,11 +4,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::api::StorageError;
 use clams_ledger::ConnectionId;
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, params, params_from_iter};
 
-use super::reader::SQLITE_VARIABLE_CHUNK;
 use super::{UNIT_KIND_BITCOIN_TX, UNIT_KIND_STATEMENT_EVENT};
 use crate::SqliteStorage;
+use crate::codec::{SQLITE_VARIABLE_CHUNK, placeholders};
 use crate::codec::{decode_connection, map_sql_error};
 use crate::journal_members::POSTED_CONNECTIONS;
 
@@ -82,14 +82,7 @@ impl SqliteStorage {
         }
         journal.settle(&self.connection, &mut counts, &mut shared)?;
         count_departures(&self.connection, &mut counts, &shared)?;
-        for (connections, count) in counts {
-            let connections = connections
-                .iter()
-                .map(|bytes| decode_connection(bytes))
-                .collect::<Result<Vec<_>, _>>()?;
-            sets.insert(connections, count);
-        }
-        Ok(sets)
+        decoded_counts(counts)
     }
 
     fn instrument_connections(&self) -> Result<HashMap<i64, [u8; 16]>, StorageError> {
@@ -118,6 +111,22 @@ impl SqliteStorage {
             .map_err(sql)?
             .collect::<Result<_, _>>()
             .map_err(sql)
+    }
+
+    #[doc = "Counts statement journals by their posting connections in the same departure order as all journals."]
+    #[doc = "# Errors"]
+    #[doc = "Returns database and malformed connection errors."]
+    pub fn statement_journals_by_connections(
+        &self,
+    ) -> Result<BTreeMap<Vec<ConnectionId>, u64>, StorageError> {
+        let mut counts = HashMap::new();
+        ordered_counts(
+            &self.connection,
+            &mut counts,
+            "SELECT journal_key FROM journals WHERE unit_kind=?",
+            params![UNIT_KIND_STATEMENT_EVENT],
+        )?;
+        decoded_counts(counts)
     }
 
     #[doc = "How many current statement events the root holds."]
@@ -211,17 +220,27 @@ fn count_departures(
     if keys.is_empty() {
         return Ok(());
     }
+    ordered_counts(
+        connection,
+        counts,
+        &placeholders(keys.len()),
+        params_from_iter(keys),
+    )
+}
+
+fn ordered_counts(
+    connection: &Connection,
+    counts: &mut HashMap<Vec<[u8; 16]>, u64>,
+    selection: &str,
+    parameters: impl rusqlite::Params,
+) -> Result<(), StorageError> {
     let sql = |error| map_sql_error("ordering the connections of shared journals", error);
-    let placeholders = (1..=keys.len())
-        .map(|index| format!("?{index}"))
-        .collect::<Vec<_>>()
-        .join(",");
     let mut select = connection
         .prepare_cached(&format!(
-            "SELECT p.journal_key, i.connection_id FROM postings p CROSS JOIN instruments i ON i.instrument_key=p.instrument_key CROSS JOIN posting_lines l ON l.line_key=p.line_key WHERE p.journal_key IN ({placeholders}) ORDER BY p.journal_key, p.side DESC, p.precision, p.amount_mantissa DESC, l.line_id"
+            "SELECT p.journal_key, i.connection_id FROM postings p CROSS JOIN instruments i ON i.instrument_key=p.instrument_key CROSS JOIN posting_lines l ON l.line_key=p.line_key WHERE p.journal_key IN ({selection}) ORDER BY p.journal_key, p.side DESC, p.precision, p.amount_mantissa DESC, l.line_id"
         ))
         .map_err(sql)?;
-    let mut rows = select.query(params_from_iter(keys)).map_err(sql)?;
+    let mut rows = select.query(parameters).map_err(sql)?;
     let mut current = Vec::<[u8; 16]>::new();
     let mut open = None;
     while let Some(row) = rows.next().map_err(sql)? {
@@ -264,4 +283,18 @@ fn tally(counts: &mut HashMap<Vec<[u8; 16]>, u64>, connections: &mut Vec<[u8; 16
         counts.insert(connections.clone(), 1);
     }
     connections.clear();
+}
+
+fn decoded_counts(
+    counts: HashMap<Vec<[u8; 16]>, u64>,
+) -> Result<BTreeMap<Vec<ConnectionId>, u64>, StorageError> {
+    let mut sets = BTreeMap::new();
+    for (connections, count) in counts {
+        let connections = connections
+            .iter()
+            .map(|bytes| decode_connection(bytes))
+            .collect::<Result<Vec<_>, _>>()?;
+        sets.insert(connections, count);
+    }
+    Ok(sets)
 }

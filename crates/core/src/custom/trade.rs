@@ -27,7 +27,7 @@ pub(super) fn compose(
     let Some(settled_at) = timestamp(value.timestamp) else {
         return Ok(review(Review::InvalidTimestamp));
     };
-    let quantity = |money| quantity(money, context, binding);
+    let quantity = |money| quantity(money, context);
     let trade = ManagedTrade::try_from(ManagedTradeInput {
         source_id: source_id.to_owned(),
         wallet_id: context.owned_connection.to_string(),
@@ -77,7 +77,7 @@ fn valid_amounts(value: &CustomTrade) -> bool {
     sold.is_some() && bought.is_some()
 }
 
-const fn units(value: CustomMoney) -> u64 {
+pub(super) const fn units(value: CustomMoney) -> u64 {
     match value {
         CustomMoney::BtcMsat(units)
         | CustomMoney::UsdCents(units)
@@ -89,10 +89,9 @@ fn same_asset(left: CustomMoney, right: CustomMoney) -> bool {
     std::mem::discriminant(&left) == std::mem::discriminant(&right)
 }
 
-fn quantity(
+pub(super) fn quantity(
     money: CustomMoney,
     context: &CustomStatementContext,
-    binding: &CustomTradeContext,
 ) -> Result<TradeQuantity, CustomCompositionError> {
     match money {
         CustomMoney::BtcMsat(value) => Ok(TradeQuantity {
@@ -100,12 +99,18 @@ fn quantity(
             amount: Amount::from_msats(value).to_string(),
             precision: 3,
         }),
-        CustomMoney::UsdCents(value) | CustomMoney::QuoteMinor(value) => Ok(TradeQuantity {
-            asset_id: binding.quote_asset.to_string(),
-            amount: quote_decimal(value, binding.quote_precision)
-                .ok_or(CustomCompositionError::InvalidContext)?,
-            precision: binding.quote_precision,
-        }),
+        CustomMoney::UsdCents(value) | CustomMoney::QuoteMinor(value) => {
+            let binding = context
+                .trade
+                .as_ref()
+                .ok_or(CustomCompositionError::InvalidContext)?;
+            Ok(TradeQuantity {
+                asset_id: binding.quote_asset.to_string(),
+                amount: quote_decimal(value, binding.quote_precision)
+                    .ok_or(CustomCompositionError::InvalidContext)?,
+                precision: binding.quote_precision,
+            })
+        }
     }
 }
 

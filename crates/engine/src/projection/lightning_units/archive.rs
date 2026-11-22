@@ -3,6 +3,7 @@
 use super::Sink;
 use crate::Engine;
 use crate::connections::archived_record::{ArchivedRecord, Decoded, Rows};
+use crate::connections::lightning_csv::archive as csv;
 use crate::projection::archive_materialization::{Authorities, Seen, see};
 use crate::projection::process::{ArchivedRecords, ProcessArchivedPlan};
 use crate::projection::{CancellationToken, ProjectionError, observation_included};
@@ -44,6 +45,7 @@ fn visit(
 ) -> Result<(), ProjectionError> {
     let decoder_version = plan.options.decoder_version;
     match &plan.archive {
+        ArchivedRecords::LightningCsv => csv::visit(engine, plan, dataset, rows, visit),
         ArchivedRecords::Lnd(input) => crate::connections::lnd::archive::visit_archived_records(
             &lnd_source(engine, plan, input),
             dataset,
@@ -71,6 +73,7 @@ fn archived_many(
 ) -> Result<Vec<Option<(ArchivedRecord, Decoded)>>, ProjectionError> {
     let decoder_version = plan.options.decoder_version;
     match &plan.archive {
+        ArchivedRecords::LightningCsv => csv::records(engine, plan, dataset, provider_ids),
         ArchivedRecords::Lnd(input) => crate::connections::lnd::archive::archived_records(
             &lnd_source(engine, plan, input),
             dataset,
@@ -92,6 +95,7 @@ fn dataset_count(
     dataset: DatasetKind,
 ) -> Result<u64, ProjectionError> {
     match &plan.archive {
+        ArchivedRecords::LightningCsv => csv::count(engine, plan.connection_id, dataset),
         ArchivedRecords::Lnd(input) => crate::connections::lnd::archive::record_count(
             &lnd_source(engine, plan, input),
             dataset,
@@ -103,12 +107,12 @@ fn dataset_count(
     }
 }
 
-#[doc = r" Whether observations of `dataset` can be projected: movement datasets are observed beside the"]
-#[doc = r" node, never owned records."]
+#[doc = "Whether a dataset directly posts Lightning settlement activity."]
+#[doc = "Channel rows and movements supply evidence to the transaction or settlement that uses them."]
 const fn is_owned(dataset: DatasetKind) -> bool {
     !matches!(
         dataset,
-        DatasetKind::ChannelMovements | DatasetKind::ChainMovements
+        DatasetKind::Channels | DatasetKind::ChannelMovements | DatasetKind::ChainMovements
     )
 }
 

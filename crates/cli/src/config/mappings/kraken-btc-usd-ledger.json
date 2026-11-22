@@ -1,0 +1,122 @@
+{
+  "format": "exchange",
+  "stream_id": "kraken-spot",
+  "source_id": {
+    "column": "refid",
+    "handling": "exact"
+  },
+  "timestamp": {
+    "selector": {
+      "column": "time",
+      "handling": "exact"
+    },
+    "encoding": "utc_date_time"
+  },
+  "quote_asset": {
+    "code": "USD",
+    "precision": 4
+  },
+  "patterns": [
+    {
+      "name": "XXBT spot trade leg",
+      "all_of": [
+        {
+          "column": "type",
+          "equals": "trade"
+        },
+        {
+          "column": "asset",
+          "equals": "XXBT"
+        }
+      ],
+      "event": {
+        "kind": "paired_trade_leg",
+        "amount": {
+          "selector": {
+            "column": {
+              "column": "amount",
+              "handling": "exact"
+            }
+          },
+          "unit": "btc",
+          "sign": "signed"
+        },
+        "fee": {
+          "selector": {
+            "column": {
+              "column": "fee",
+              "handling": "exact"
+            }
+          },
+          "unit": "btc",
+          "sign": "unsigned"
+        }
+      }
+    },
+    {
+      "name": "ZUSD spot trade leg",
+      "all_of": [
+        {
+          "column": "type",
+          "equals": "trade"
+        },
+        {
+          "column": "asset",
+          "equals": "ZUSD"
+        }
+      ],
+      "event": {
+        "kind": "paired_trade_leg",
+        "amount": {
+          "selector": {
+            "column": {
+              "column": "amount",
+              "handling": "exact"
+            }
+          },
+          "unit": "quote",
+          "sign": "signed"
+        },
+        "fee": {
+          "selector": {
+            "column": {
+              "column": "fee",
+              "handling": "exact"
+            }
+          },
+          "unit": "quote",
+          "sign": "unsigned"
+        }
+      }
+    }
+  ],
+  "layouts": [
+    {
+      "columns": {
+        "refid": {
+          "column": "refid"
+        },
+        "time": {
+          "column": "time"
+        },
+        "type": {
+          "column": "type"
+        },
+        "asset": {
+          "column": "asset",
+          "values": {
+            "BTC": "XXBT",
+            "XBT": "XXBT",
+            "USD": "ZUSD"
+          }
+        },
+        "amount": {
+          "column": "amount"
+        },
+        "fee": {
+          "column": "fee"
+        }
+      }
+    }
+  ]
+}

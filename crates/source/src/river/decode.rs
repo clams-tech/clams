@@ -3,9 +3,7 @@ use super::{
     RiverDecodeError, RiverLimits, RiverReviewReason, RiverRow, RiverRowOutcome,
     RiverRowProvenance, RiverStatement, row::Fields,
 };
-use crate::csv_statement::{CsvBounds, check_bytes, read_csv};
-use csv::StringRecord;
-use std::collections::BTreeSet;
+use crate::csv_mapping::{CsvLayout, CsvLimits, CsvMapping, decode_csv_rows};
 
 #[doc = r" Decodes one immutable Account Activity or realized-sales file, retaining every data record."]
 #[doc = r""]
@@ -24,22 +22,78 @@ pub fn decode_account_activity(
     bytes: &[u8],
     limits: RiverLimits,
 ) -> Result<RiverStatement, RiverDecodeError> {
-    let bounds = CsvBounds::from(limits);
-    check_bytes(bytes, &bounds)?;
-    let document = read_csv(bytes, &bounds, validate_headers)?;
-    let realized_sales = !document
-        .headers
-        .iter()
-        .any(|name| name == "Transaction Type");
+    decode_mapped_activity(bytes, limits, &account_activity_mapping())
+}
+
+#[doc = "The column layouts used for River exports, including the unsupported compact report."]
+#[must_use]
+pub fn account_activity_mapping() -> CsvMapping {
+    let account = CsvLayout::identity(
+        &["Date", "Reference Code", "Transaction Type"],
+        &[
+            "Sent Amount",
+            "Sent Currency",
+            "Received Amount",
+            "Received Currency",
+            "Fee Amount",
+            "Fee Currency",
+            "Method",
+            "Source",
+            "Destination",
+            "Transaction ID",
+            "Status",
+        ],
+    );
+    let mut compact = CsvLayout::identity(&COMPACT_ACTIVITY_HEADERS, &[]);
+    compact.excludes.push("Transaction Type".into());
+    let mut sales = CsvLayout::identity(&REALIZED_SALES_HEADERS, &[]);
+    sales.excludes.push("Transaction Type".into());
+    CsvMapping {
+        layouts: vec![account, compact, sales],
+    }
+}
+
+#[doc = "Reads an export mapped to River account-activity or realized-sales field semantics."]
+#[doc = ""]
+#[doc = "# Errors"]
+#[doc = "Rejects invalid or ambiguous headers, unsupported export types, malformed CSV and exceeded limits."]
+pub fn decode_mapped_activity(
+    bytes: &[u8],
+    limits: RiverLimits,
+    mapping: &CsvMapping,
+) -> Result<RiverStatement, RiverDecodeError> {
+    let document = decode_csv_rows(
+        bytes,
+        mapping,
+        CsvLimits {
+            max_bytes: limits.max_bytes,
+            max_columns: limits.max_columns,
+            max_field_bytes: limits.max_field_bytes,
+        },
+    )?;
+    let columns = &mapping
+        .layouts
+        .get(document.layout_index())
+        .ok_or(RiverDecodeError::Headers)?
+        .columns;
+    let has = |names: &[&str]| names.iter().all(|name| columns.contains_key(*name));
+    let realized_sales = if has(&["Transaction Type", "Date", "Reference Code"]) {
+        false
+    } else if has(&COMPACT_ACTIVITY_HEADERS) {
+        return Err(RiverDecodeError::BitcoinActivity);
+    } else if has(&REALIZED_SALES_HEADERS) {
+        true
+    } else {
+        return Err(RiverDecodeError::Headers);
+    };
     let rows = document
-        .records
-        .iter()
-        .map(|csv_record| {
-            let fields = Fields {
-                headers: &document.headers,
-                record: &csv_record.record,
-            };
-            let outcome = if document.headers.len() == csv_record.record.len() {
+        .rows()
+        .map(|record| {
+            let count_matches = record.has_expected_field_count();
+            let (row_number, byte_start, byte_end) =
+                (record.row_number, record.byte_start, record.byte_end);
+            let fields = Fields(record);
+            let outcome = if count_matches {
                 match fields.outcome(realized_sales) {
                     Ok(value) => value,
                     Err(reason) => RiverRowOutcome::Review(reason),
@@ -49,9 +103,9 @@ pub fn decode_account_activity(
             };
             RiverRow {
                 provenance: RiverRowProvenance {
-                    row_number: csv_record.row_number,
-                    byte_start: csv_record.byte_start,
-                    byte_end: csv_record.byte_end,
+                    row_number,
+                    byte_start,
+                    byte_end,
                 },
                 reference_code: fields.reference(realized_sales),
                 outcome,
@@ -59,6 +113,7 @@ pub fn decode_account_activity(
         })
         .collect();
     Ok(RiverStatement {
+        layout_index: document.layout_index(),
         byte_length: document.byte_length,
         rows,
     })
@@ -83,25 +138,3 @@ const REALIZED_SALES_HEADERS: [&str; 6] = [
     "Cost Basis",
     "Gain/Loss",
 ];
-
-fn validate_headers(headers: &StringRecord) -> Result<(), RiverDecodeError> {
-    let unique: BTreeSet<_> = headers.iter().collect();
-    if unique.len() != headers.len() || headers.iter().any(str::is_empty) {
-        return Err(RiverDecodeError::Headers);
-    }
-    let has_all = |names: &[&str]| names.iter().all(|name| unique.contains(name));
-    if unique.contains("Transaction Type") {
-        return if has_all(&["Date", "Reference Code"]) {
-            Ok(())
-        } else {
-            Err(RiverDecodeError::Headers)
-        };
-    }
-    if has_all(&COMPACT_ACTIVITY_HEADERS) {
-        return Err(RiverDecodeError::BitcoinActivity);
-    }
-    if has_all(&REALIZED_SALES_HEADERS) {
-        return Ok(());
-    }
-    Err(RiverDecodeError::Headers)
-}

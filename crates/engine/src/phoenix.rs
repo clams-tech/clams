@@ -8,11 +8,8 @@ mod workflow;
 pub use model::*;
 pub use workflow::StandardPhoenixImportRequest;
 
-use crate::statement::Original;
-use crate::statement::import::{self, FileIdentity, ImportPlan};
+use crate::statement::import::{self, FileIdentity};
 use crate::{Engine, StatementImportReceipt};
-use clams_journal::statement::MAX_STATEMENT_ORIGINAL_BYTES;
-use clams_source::phoenix::{PhoenixLimits, decode_payment_history};
 
 #[doc = r" Immutable source-family identifier for Phoenix wallet-payment exports."]
 pub const PHOENIX_PAYMENT_HISTORY_SOURCE: &str = "phoenix-payment-history-v1";
@@ -69,34 +66,7 @@ impl Engine {
         {
             return Ok(receipt);
         }
-        let statement = decode_payment_history(
-            &request.original,
-            PhoenixLimits {
-                max_bytes: MAX_STATEMENT_ORIGINAL_BYTES,
-                max_field_bytes: prepare::MAX_PHOENIX_FIELD_BYTES,
-                max_columns: prepare::MAX_PHOENIX_COLUMNS,
-            },
-        )?;
-        let in_file = identity::conflicts(&request.policy.context, &statement.rows)?;
-        let events = prepare::events(request, &archive_id, &statement.rows, &in_file)?;
-        let rows = statement
-            .rows
-            .iter()
-            .map(|row| {
-                let ambiguous = identity::event_id(&request.policy.context, row)
-                    .is_some_and(|id| in_file.contains(&id));
-                import::source_row(&Original::Phoenix(Box::new(row.clone())), ambiguous)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(import::commit(
-            &mut self.store,
-            ImportPlan {
-                archive: import::archive(&identity, request.imported_at_millis),
-                original: request.original.clone(),
-                rows,
-                events,
-                now_millis: request.imported_at_millis,
-            },
-        )?)
+        let plan = prepare::plan(request, &identity, &archive_id)?;
+        Ok(import::commit(&mut self.store, plan)?)
     }
 }

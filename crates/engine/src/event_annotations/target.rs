@@ -61,5 +61,9 @@ fn source_event_id(wallet: ConnectionId, original: &Original) -> Option<String> 
             .map(|native| clams_source::phoenix::statement_event_id(wallet, native)),
         Original::Custom(row) => crate::custom::identity::source_event_id(wallet, row),
         Original::River(row) => crate::river::identity::source_event_id(wallet, row),
+        Original::Onchain(row) => row.txid.map(|txid| format!("{wallet}:{txid}")),
+        Original::Liquid(row) => row
+            .txid
+            .map(|txid| crate::liquid_csv::event_id(wallet, txid)),
     }
 }

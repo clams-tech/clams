@@ -31,6 +31,18 @@ pub enum BitcoinNetwork {
     Regtest,
 }
 
+impl From<bitcoin::Network> for BitcoinNetwork {
+    fn from(network: bitcoin::Network) -> Self {
+        match network {
+            bitcoin::Network::Bitcoin => Self::Bitcoin,
+            bitcoin::Network::Testnet => Self::Testnet,
+            bitcoin::Network::Testnet4 => Self::Testnet4,
+            bitcoin::Network::Signet => Self::Signet,
+            bitcoin::Network::Regtest => Self::Regtest,
+        }
+    }
+}
+
 impl BitcoinNetwork {
     #[doc = r" Returns the stable snake-case label, the same text serde writes."]
     #[must_use]
@@ -48,6 +60,8 @@ impl BitcoinNetwork {
 #[doc = r" Explicit facts required to derive a record's canonical identity."]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NormalizationContext {
+    #[doc = "Protocol that defines the record identity within this participant."]
+    pub protocol: super::SourceProtocol,
     #[doc = r" Stable Lightning participant identity."]
     pub participant: ParticipantId,
     #[doc = r" Bitcoin network namespace."]

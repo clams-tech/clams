@@ -24,18 +24,43 @@ impl Scan<'_> {
             return Ok(false);
         };
         let mut block = BTreeMap::<[u8; 32], Txid>::new();
+        let mut imported = BTreeMap::<usize, Vec<Txid>>::new();
         for (position, entry) in taken {
+            if self
+                .sources
+                .get(position)
+                .is_some_and(|source| source.statement_history)
+            {
+                imported.entry(position).or_default().push(entry.txid);
+            }
             let (decoded, rows) = self.decode_row(position, &entry)?;
             block.insert(entry.txid.to_byte_array(), entry.txid);
             self.retained
                 .entry(entry.txid)
                 .or_insert_with(|| Archived {
                     transaction: decoded,
+                    statement_inputs: Vec::new(),
                     height,
                     records: Vec::new(),
                 })
                 .records
                 .push((position, rows));
+        }
+        for (position, ids) in imported {
+            let source = self
+                .sources
+                .get(position)
+                .ok_or(invalid("scan source index is out of range"))?;
+            for statement in source
+                .store
+                .statement_bitcoin_transactions(source.connection_id, &ids)
+                .map_err(ProjectionError::SourceStorage)?
+            {
+                let archived = self.retained.get_mut(&statement.txid).ok_or(invalid(
+                    "statement inputs name a transaction outside the selected block",
+                ))?;
+                archived.statement_inputs.push((position, statement.inputs));
+            }
         }
         self.queue = self.parent_first(block.into_values())?.into();
         Ok(true)

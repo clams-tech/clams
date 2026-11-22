@@ -81,3 +81,25 @@ impl Engine {
         })
     }
 }
+
+#[doc = "The indexed script keys of a configured Address connection before discovery."]
+pub(crate) fn configured_address_scripts(
+    settings: &clams_storage_sqlite::api::catalogue::AddressConnectionConfiguration,
+) -> Result<Vec<clams_storage_sqlite::WatchedScript>, AddressConnectionError> {
+    use clams_source::electrum::ScriptHash;
+    let (_, scripts, _) = normalize(settings)?;
+    scripts
+        .into_iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let script_hash = *ScriptHash::from_script(&entry.script).as_bytes();
+            Ok(clams_storage_sqlite::WatchedScript {
+                member: 0,
+                index: u32::try_from(index).map_err(AddressConnectionError::rejected)?,
+                script_hash,
+                script: entry.script.into_bytes(),
+                status: None,
+            })
+        })
+        .collect()
+}
