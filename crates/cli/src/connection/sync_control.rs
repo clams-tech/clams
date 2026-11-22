@@ -10,6 +10,11 @@ mod progress;
 
 pub(super) use progress::SyncProgress;
 
+#[doc = r" The human next step after a sync that reached a provider, since reports read journals"]
+#[doc = r" built by `journals process`, not the archive."]
+pub(super) const JOURNALS_NEXT: &str =
+    "Next: run clams-cli journals process to update journals before reading reports.";
+
 #[doc = r" Values supplied by the owning sync driver to render one invocation's outcome."]
 pub(super) struct SyncOutput {
     pub message: String,
@@ -30,6 +35,11 @@ pub(super) fn sync_output(request: SyncOutput) -> CliResult<Output> {
         status,
         stop,
     } = request;
+    let message = if progress == SyncProgress::StoppedBeforeStart {
+        message
+    } else {
+        format!("{message}\n{JOURNALS_NEXT}")
+    };
     let mut value = json!({
         "schema": "clams.connection-sync-kind.v1",
         "connection_id": connection.to_string(),

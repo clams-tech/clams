@@ -9,7 +9,10 @@ use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, error::Error};
 
 use super::FamilySyncResult;
-use crate::storage::{CliResult, Output, record_output};
+use crate::{
+    connection::sync_control::JOURNALS_NEXT,
+    storage::{CliResult, Output, record_output},
+};
 
 #[doc = r" The versioned JSON schema name of a selection sync summary and of every failed sync body."]
 const SCHEMA: &str = "clams.connection-sync.v1";
@@ -53,6 +56,10 @@ pub(super) fn every_summary(
             source_labels.get(&row.connection_id).map(String::as_str),
         ));
     }
+    if summary.rows.iter().any(|row| reached_provider(row.status)) {
+        message.push('\n');
+        message.push_str(JOURNALS_NEXT);
+    }
     let mut value = serde_json::to_value(summary)?;
     let object = value.as_object_mut().ok_or(ConnectionSyncError::Internal)?;
     object.insert("schema".to_owned(), json!(SCHEMA));
@@ -67,6 +74,17 @@ pub(super) fn every_summary(
         }
     };
     Ok(result)
+}
+
+#[doc = r" Whether a row's sync contacted its provider and so may have archived new facts."]
+const fn reached_provider(status: ConnectionSyncStatus) -> bool {
+    matches!(
+        status,
+        ConnectionSyncStatus::Completed
+            | ConnectionSyncStatus::AdvancedPartial
+            | ConnectionSyncStatus::NeedsReview
+            | ConnectionSyncStatus::Limited
+    )
 }
 
 fn row_outcome(row: &ConnectionSyncRow, source_label: Option<&str>) -> String {
