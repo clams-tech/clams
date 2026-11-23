@@ -21,6 +21,10 @@ pub const MAX_DESCRIPTOR_BYTES: usize = 16 * 1024;
 pub const MAX_DERIVATIONS: u32 = 1_000;
 pub(super) const MAX_UNHARDENED_INDEX: u32 = 1 << 31;
 
+static SECP: std::sync::LazyLock<
+    miniscript_elements::secp256k1_zkp::Secp256k1<miniscript_elements::secp256k1_zkp::All>,
+> = std::sync::LazyLock::new(miniscript_elements::secp256k1_zkp::Secp256k1::new);
+
 type NativeDescriptor = ConfidentialDescriptor<DescriptorPublicKey>;
 
 #[doc = r" A validated half-open derivation range."]
@@ -199,7 +203,7 @@ impl Slip77Descriptor {
         let native_script = miniscript_elements::Script::from(script.as_bytes().to_vec());
         let native_private_key = slip77_private_key(&self.master_key, &native_script)?;
         let native_public_key = miniscript_elements::secp256k1_zkp::PublicKey::from_secret_key(
-            &miniscript_elements::secp256k1_zkp::Secp256k1::new(),
+            &SECP,
             &native_private_key,
         );
         PublicKey::from_slice(&native_public_key.serialize())

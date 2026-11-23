@@ -1,14 +1,15 @@
 #![doc = "Joins selected lot operations to their producing journals and live source annotations."]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use clams_ledger::{AssetId, EntrySide, JournalId};
+use clams_ledger::{AssetId, ConnectionId, EntrySide, JournalId};
 use clams_lots::{acquisition_journal_id, journal_evidence_id};
 use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::api::journal::{JournalConnectionMetadata, JournalEvent};
 
 use super::{RealizedGainsRow, RealizedGainsSource, ValuedDisposal};
 use crate::lots::designations::DesignatedTimes;
+use crate::lots::folded::JournalSourceFacts;
 use crate::lots::{LotsError, LotsRequest};
 use crate::{EngineRead, effective_journal};
 
@@ -32,11 +33,50 @@ fn journal_ids(disposals: &[ValuedDisposal]) -> Result<BTreeSet<JournalId>, Lots
     Ok(ids)
 }
 
+fn resolve_connections(
+    ids: &[ConnectionId],
+    connections: &BTreeMap<ConnectionId, JournalConnectionMetadata>,
+) -> Result<Vec<JournalConnectionMetadata>, LotsError> {
+    ids.iter()
+        .map(|id| {
+            connections.get(id).cloned().ok_or_else(|| {
+                StorageError::Corruption(format!(
+                    "lot source connection {id} has no retained display metadata"
+                ))
+                .into()
+            })
+        })
+        .collect()
+}
+
+fn from_facts(
+    id: &JournalId,
+    facts: &JournalSourceFacts,
+    connections: &BTreeMap<ConnectionId, JournalConnectionMetadata>,
+) -> Result<JournalSources, LotsError> {
+    let debit = resolve_connections(&facts.debit_connections, connections)?;
+    let credit = resolve_connections(&facts.credit_connections, connections)?;
+    Ok(JournalSources {
+        acquisition: RealizedGainsSource::new(
+            id.clone(),
+            facts.event_id.clone(),
+            facts.note.clone(),
+            debit,
+        ),
+        disposal: RealizedGainsSource::new(
+            id.clone(),
+            facts.event_id.clone(),
+            facts.note.clone(),
+            credit,
+        ),
+    })
+}
+
 fn source(
     event: &JournalEvent,
     request: &LotsRequest,
     side: EntrySide,
-    connections: &BTreeMap<clams_ledger::ConnectionId, JournalConnectionMetadata>,
+    connections: &BTreeMap<ConnectionId, JournalConnectionMetadata>,
     assets: &BTreeSet<AssetId>,
 ) -> Result<RealizedGainsSource, LotsError> {
     let journal = effective_journal(event)?.ok_or_else(|| {
@@ -51,22 +91,14 @@ fn source(
                 && request.owned_accounts.contains(&posting.account_id())
         })
         .map(clams_ledger::Posting::connection_id)
-        .collect::<BTreeSet<_>>();
-    let connections = ids
+        .collect::<BTreeSet<_>>()
         .into_iter()
-        .map(|id| {
-            connections.get(&id).cloned().ok_or_else(|| {
-                StorageError::Corruption(format!(
-                    "lot source connection {id} has no retained display metadata"
-                ))
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Vec<_>>();
     Ok(RealizedGainsSource::new(
         journal.id().clone(),
         event.metadata.event_id.clone(),
         event.metadata.note.clone(),
-        connections,
+        resolve_connections(&ids, connections)?,
     ))
 }
 
@@ -76,18 +108,28 @@ pub(super) fn rows(
     schedule: &clams_lots::PolicySchedule,
     disposals: &[ValuedDisposal],
     assets: &BTreeSet<AssetId>,
+    captured: &HashMap<JournalId, JournalSourceFacts>,
     designated: &DesignatedTimes,
 ) -> Result<Vec<RealizedGainsRow>, LotsError> {
-    let ids = journal_ids(disposals)?.into_iter().collect::<Vec<_>>();
+    let ids = journal_ids(disposals)?;
     let reader = read.journals(request.read_limits)?;
     let connections = reader
         .generation_connection_metadata()?
         .into_iter()
         .map(|connection| (connection.id, connection))
         .collect::<BTreeMap<_, _>>();
-    let mut sources = BTreeMap::new();
+    let mut sources = HashMap::with_capacity(ids.len());
+    let mut missing = Vec::new();
+    for id in ids {
+        if let Some(facts) = captured.get(&id) {
+            let built = from_facts(&id, facts, &connections)?;
+            sources.insert(id, built);
+        } else {
+            missing.push(id);
+        }
+    }
     let batch_size = usize::try_from(request.read_limits.max_journals).unwrap_or(usize::MAX);
-    for batch in ids.chunks(batch_size) {
+    for batch in missing.chunks(batch_size.max(1)) {
         for item in reader.get_many(batch)? {
             let event = item.event.ok_or_else(|| {
                 StorageError::Corruption(format!(
@@ -108,7 +150,7 @@ pub(super) fn rows(
 }
 
 fn lookup<'sources>(
-    sources: &'sources BTreeMap<JournalId, JournalSources>,
+    sources: &'sources HashMap<JournalId, JournalSources>,
     id: &str,
 ) -> Result<&'sources JournalSources, LotsError> {
     sources.get(&id.parse::<JournalId>()?).ok_or_else(|| {
@@ -119,7 +161,7 @@ fn lookup<'sources>(
 fn enrich(
     disposals: &[ValuedDisposal],
     schedule: &clams_lots::PolicySchedule,
-    sources: &BTreeMap<JournalId, JournalSources>,
+    sources: &HashMap<JournalId, JournalSources>,
     designated: &DesignatedTimes,
 ) -> Result<Vec<RealizedGainsRow>, LotsError> {
     let mut rows = Vec::new();

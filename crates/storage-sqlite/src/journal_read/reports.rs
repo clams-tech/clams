@@ -66,20 +66,20 @@ impl SqliteJournalRead<'_> {
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let metadata = self.metadata_many(&self.details(&ids)?)?;
         let accepted = self.accept_report_prefix(&candidates)?;
         let accepted_ids = ids.get(..accepted).ok_or_else(|| {
             StorageError::Corruption("journal report accepted range is invalid".to_owned())
         })?;
-        let journals = self.groups(accepted_ids)?;
         let details = self.details(accepted_ids)?;
+        let metadata = self.metadata_many(&details)?;
+        let journals = self.groups(accepted_ids)?;
         let mut linked = self.linked_accounts(accepted_ids)?;
         let mut items = Vec::with_capacity(accepted);
         for (((candidate, journal), metadata), detail) in candidates
             .iter()
             .take(accepted)
             .zip(journals)
-            .zip(metadata.into_iter().take(accepted))
+            .zip(metadata)
             .zip(details)
         {
             let journal = journal.ok_or_else(|| {

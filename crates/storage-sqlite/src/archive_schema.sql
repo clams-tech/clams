@@ -54,9 +54,6 @@ CREATE TABLE watched_scripts (
     PRIMARY KEY (connection_id, member, idx)
 ) STRICT, WITHOUT ROWID;
 
-CREATE INDEX watched_scripts_by_script_hash
-    ON watched_scripts(script_hash);
-
 CREATE TABLE scan_frontier (
     connection_id BLOB PRIMARY KEY REFERENCES connections(id),
     tip_height INTEGER CHECK (tip_height IS NULL OR tip_height >= 0),
@@ -99,6 +96,7 @@ CREATE TABLE ln_invoices (
 ) STRICT;
 CREATE INDEX ln_invoices_by_revision ON ln_invoices(connection_id, revision);
 CREATE INDEX ln_invoices_open ON ln_invoices(connection_id, provider_index) WHERE state IN (0, 3) AND provider_index IS NOT NULL;
+CREATE INDEX ln_invoices_unhashed ON ln_invoices(connection_id, provider_id) WHERE payment_hash IS NULL;
 
 CREATE TABLE ln_payments (
     connection_id BLOB NOT NULL REFERENCES connections(id),
@@ -119,6 +117,7 @@ CREATE TABLE ln_payments (
 ) STRICT;
 CREATE INDEX ln_payments_by_revision ON ln_payments(connection_id, revision);
 CREATE INDEX ln_payments_in_flight ON ln_payments(connection_id, provider_index) WHERE state IN (0) AND provider_index IS NOT NULL;
+CREATE INDEX ln_payments_unhashed ON ln_payments(connection_id, provider_id) WHERE payment_hash IS NULL;
 
 CREATE TABLE ln_htlcs (
     connection_id BLOB NOT NULL REFERENCES connections(id),
@@ -131,6 +130,7 @@ CREATE TABLE ln_htlcs (
     PRIMARY KEY (connection_id, kind, provider_id, position)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX ln_htlcs_by_channel ON ln_htlcs(connection_id, channel_id, revision);
+CREATE INDEX ln_htlcs_by_revision ON ln_htlcs(connection_id, revision);
 
 CREATE TABLE ln_forwards (
     connection_id BLOB NOT NULL REFERENCES connections(id),
@@ -340,6 +340,7 @@ CREATE TABLE plugin_records (
            (trade_charge_id IS NOT NULL) = (trade_charge_precision IS NOT NULL))
 ) STRICT;
 CREATE INDEX plugin_records_trades ON plugin_records(connection_id, provider_id) WHERE trade_settled_at IS NOT NULL;
+CREATE INDEX plugin_records_by_revision ON plugin_records(connection_id, revision);
 
 CREATE TABLE managed_activities (
     connection_id BLOB NOT NULL,

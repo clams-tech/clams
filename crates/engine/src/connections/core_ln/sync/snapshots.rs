@@ -83,10 +83,13 @@ impl CoreLnSyncSession {
         execution: &mut crate::connections::SyncExecution<'_>,
         request: &Request,
     ) -> Result<Option<Decoded>, CoreLnConnectionError> {
-        Ok(match self.answer(execution, request)? {
-            Answer::Decoded(decoded) => Some(decoded),
-            Answer::Retry => None,
-        })
+        match self.answer(execution, request)? {
+            Answer::Decoded(decoded) => Ok(Some(decoded)),
+            Answer::Retry => Ok(None),
+            Answer::TooLarge => Err(CoreLnConnectionError::ResponseTooLarge {
+                request: request.method(),
+            }),
+        }
     }
 
     pub(super) fn snapshots(

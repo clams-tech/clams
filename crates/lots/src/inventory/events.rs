@@ -26,10 +26,12 @@ impl Inventory {
             .custody_quantity(&custody_id)
             .checked_add(acquisition.quantity())?;
         let key = acquisition.key().clone();
-        let quantity = acquisition.quantity();
-        let lot = OpenLot::try_new(acquisition, quantity)?;
-        self.pool.add(lot)?;
-        self.ids.insert(key.id().clone());
+        if self.track_lots {
+            let quantity = acquisition.quantity();
+            let lot = OpenLot::try_new(acquisition, quantity)?;
+            self.pool.add(lot)?;
+            self.ids.insert(key.id().clone());
+        }
         self.positions.insert(custody_id, balance);
         self.cursor = Some(key);
         Ok(())

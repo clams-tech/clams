@@ -1,4 +1,4 @@
-#![doc = "Scans journals once, projecting each network's movements and calendar samples."]
+#![doc = "Scans postings once into calendar cutoff buckets, projecting each network's history without decoding journals."]
 
 use super::{
     BalanceHistoryReadError, BalanceHistoryReceipt, NetworkBalanceHistory,
@@ -7,19 +7,17 @@ use super::{
 use crate::{
     CancellationToken, EngineJournalRead,
     balance_sheet::{evidence, networks::partition},
-    effective_journal,
 };
-use chrono::{DateTime, TimeDelta, Utc};
 use clams_chart::ChartOfAccounts;
 use clams_ledger::{
-    ConnectionId, JournalGroup,
+    ConnectionId, JournalId,
     balances::{BalanceBasis, BalanceKey, BalanceMovement, JournalCoverage},
 };
 use clams_reports::{
     account_balances::{AccountBalanceMetadata, PostingSelection},
     balance_history::{BalanceHistoryProjector, BalanceHistorySample},
 };
-use clams_storage_sqlite::api::journal::JournalReportQuery;
+use clams_storage_sqlite::api::journal::{JournalMovement, JournalWindow};
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 struct NetworkHistory<'a> {
@@ -58,59 +56,43 @@ pub(super) fn calculate(
             history(prepared, chart, metadata, evidence.coverage)?,
         );
     }
-    let mut query = query(prepared);
-    let mut cutoffs = prepared.schedule.cutoffs();
-    let mut scanned = 0_u64;
-    let mut excluded = 0_u64;
-    loop {
+    let cutoffs = prepared.schedule.cutoffs();
+    let window = JournalWindow {
+        time_from: None,
+        time_to: prepared.request.to,
+    };
+    let counts = reader.window_counts(&window)?;
+    let buckets = reader.window_buckets(cutoffs)?;
+    for (index, (cutoff, bucket)) in cutoffs.iter().zip(buckets).enumerate() {
         check_cancelled(cancellation)?;
-        let page = reader.report_page(&query)?;
-        for event in page.items {
-            check_cancelled(cancellation)?;
-            scanned = increment(scanned)?;
-            sample_before(
-                &mut networks,
-                &mut cutoffs,
-                Some(event.journal.timestamp()),
-                cancellation,
-            )?;
-            let Some(journal) = effective_journal(&event)? else {
-                excluded = increment(excluded)?;
-                continue;
-            };
-            let selected = movements(&journal, prepared.request.postings, chart);
+        let selected = bucket_movements(bucket, prepared.request.postings, chart);
+        if !selected.is_empty() {
+            let bucket_id =
+                JournalId::new(&format!("balance-history:bucket:{index}")).map_err(|error| {
+                    clams_storage_sqlite::api::StorageError::Corruption(format!(
+                        "invalid balance-history bucket id: {error}"
+                    ))
+                })?;
             for part in partition(&authority, selected, BalanceBasis::Inception) {
                 let network = match networks.entry(part.network.clone()) {
                     Entry::Occupied(entry) => entry.into_mut(),
                     Entry::Vacant(entry) => {
                         let mut network = history(prepared, chart, metadata, evidence.coverage)?;
-                        let sampled = prepared
-                            .schedule
-                            .cutoffs()
-                            .len()
-                            .checked_sub(cutoffs.len())
-                            .ok_or(clams_reports::balance_history::BalanceHistoryError::Ledger(
-                                clams_ledger::balances::BalanceError::CountOverflow,
-                            ))?;
-                        for cutoff in prepared.schedule.cutoffs().iter().take(sampled) {
-                            network.samples.push(network.projector.sample(*cutoff)?);
+                        for earlier in cutoffs.iter().take(index) {
+                            network.samples.push(network.projector.sample(*earlier)?);
                         }
                         entry.insert(network)
                     }
                 };
-                network.projector.push_movements(
-                    journal.timestamp(),
-                    journal.id(),
-                    &part.movements,
-                )?;
+                network
+                    .projector
+                    .push_movements(*cutoff, &bucket_id, &part.movements)?;
             }
         }
-        query.after = page.next;
-        if query.after.is_none() {
-            break;
+        for history in networks.values_mut() {
+            history.samples.push(history.projector.sample(*cutoff)?);
         }
     }
-    sample_before(&mut networks, &mut cutoffs, None, cancellation)?;
     let networks = networks
         .into_iter()
         .map(|(network, history)| {
@@ -126,21 +108,11 @@ pub(super) fn calculate(
         networks,
         generation: prepared.generation.clone(),
         root_revision: prepared.read.root_info()?.data_revision,
-        scanned_journals: scanned,
-        excluded_journals: excluded,
+        scanned_journals: counts.journals,
+        excluded_journals: counts.excluded,
         issue_evidence_complete: evidence.complete,
         issues: evidence.issues,
     })
-}
-
-fn query(prepared: &PreparedBalanceHistoryRead<'_, '_>) -> JournalReportQuery {
-    JournalReportQuery {
-        time_to: prepared
-            .request
-            .to
-            .checked_add_signed(TimeDelta::nanoseconds(1)),
-        ..Default::default()
-    }
 }
 
 fn history<'a>(
@@ -161,50 +133,18 @@ fn history<'a>(
     })
 }
 
-fn sample_before(
-    networks: &mut BTreeMap<String, NetworkHistory<'_>>,
-    cutoffs: &mut &[DateTime<Utc>],
-    before: Option<DateTime<Utc>>,
-    cancellation: &CancellationToken,
-) -> Result<(), BalanceHistoryReadError> {
-    while let Some((cutoff, rest)) = cutoffs.split_first() {
-        if before.is_some_and(|time| *cutoff >= time) {
-            break;
-        }
-        check_cancelled(cancellation)?;
-        for history in networks.values_mut() {
-            history.samples.push(history.projector.sample(*cutoff)?);
-        }
-        *cutoffs = rest;
-    }
-    Ok(())
-}
-
-fn movements(
-    journal: &JournalGroup,
+fn bucket_movements(
+    movements: Vec<JournalMovement>,
     postings: PostingSelection,
     chart: &ChartOfAccounts,
 ) -> Vec<BalanceMovement> {
-    journal
-        .postings()
-        .iter()
-        .map(|posting| BalanceMovement {
-            key: BalanceKey::new(
-                posting.account_id(),
-                posting.asset_id(),
-                posting.instrument(),
-            ),
-            side: posting.side(),
-            amount: posting.amount(),
+    movements
+        .into_iter()
+        .map(|movement| BalanceMovement {
+            key: BalanceKey::new(movement.account_id, movement.asset_id, movement.instrument),
+            side: movement.side,
+            amount: movement.amount,
         })
         .filter(|movement| postings.includes(chart, movement.key))
         .collect()
-}
-
-fn increment(count: u64) -> Result<u64, clams_storage_sqlite::api::StorageError> {
-    count.checked_add(1).ok_or_else(|| {
-        clams_storage_sqlite::api::StorageError::InvalidInput(
-            "balance history journal count overflow".to_owned(),
-        )
-    })
 }

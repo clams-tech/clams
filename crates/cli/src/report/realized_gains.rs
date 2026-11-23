@@ -6,9 +6,7 @@ mod render;
 use clams_engine::{RealizedGainsCsvRequest, RealizedGainsRequest};
 use clams_reports::realized_gains::{GainsLimits, GainsRange};
 use clams_storage_sqlite::api::journal::JournalReadLimits;
-use serde_json::json;
 
-use super::bounded::bounded_render;
 use super::journal_entries::parse_bound;
 use super::output_file::Destination;
 use crate::{args::report::RealizedGainsArgs, storage::CliResult};
@@ -65,11 +63,7 @@ pub(super) fn run(args: &RealizedGainsArgs, json_output: bool) -> CliResult<Stri
         );
     }
     if json_output {
-        let networks = receipts
-            .iter()
-            .map(render::receipt_json)
-            .collect::<Result<Vec<_>, _>>()?;
-        bounded_render(&json!({"schema": "clams.realized-gains.v1", "networks": networks}))
+        render::bounded_document(&receipts)
     } else {
         super::document::text(document::TITLE, document::sections(&receipts)?)
     }

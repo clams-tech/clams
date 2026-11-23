@@ -80,6 +80,9 @@ impl WatchIdentity {
     }
 }
 
+static VERIFY_SECP: std::sync::LazyLock<Secp256k1<bitcoin::secp256k1::VerifyOnly>> =
+    std::sync::LazyLock::new(Secp256k1::verification_only);
+
 impl WalletMember {
     #[doc = r" Returns the comparable identity of the scripts this member watches."]
     #[doc = r""]
@@ -99,7 +102,6 @@ impl WalletMember {
         &self,
         descriptor: &Descriptor<DescriptorPublicKey>,
     ) -> Result<WatchIdentity, DefinitionError> {
-        let secp = Secp256k1::verification_only();
         let sampled = if descriptor.has_wildcard() {
             CHAIN_SAMPLE_INDEXES
         } else {
@@ -108,7 +110,7 @@ impl WalletMember {
         let scripts = (0..sampled)
             .map(|index| {
                 descriptor
-                    .derived_descriptor(&secp, index)
+                    .derived_descriptor(&VERIFY_SECP, index)
                     .map(|concrete| concrete.script_pubkey())
                     .map_err(|source| DefinitionError::Derivation {
                         member_id: self.id,

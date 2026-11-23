@@ -31,9 +31,9 @@ use clams_ledger::Revision;
 use clams_storage_sqlite::api::catalogue::ConnectionSettings;
 
 #[doc = r" Records requested from one LND settlement history page."]
-pub(crate) const PAGE_SIZE: u16 = 100;
+pub(crate) const PAGE_SIZE: u16 = clams_source::lnd_rest::MAX_PAGE_RECORDS;
 #[doc = r" Records requested from one LND wallet transaction page; pages overlap by one row."]
-pub(crate) const TRANSACTION_PAGE_SIZE: u16 = 100;
+pub(crate) const TRANSACTION_PAGE_SIZE: u16 = clams_source::lnd_rest::MAX_PAGE_RECORDS;
 #[doc = r" Rows decoded from the unpaginated open-channel response."]
 pub(crate) const MAX_OPEN_CHANNELS: u16 = clams_source::lnd_rest::MAX_PAGE_RECORDS;
 #[doc = r" Rows decoded from the unpaginated closed-channel response."]

@@ -1,5 +1,7 @@
 #![doc = r" Exact posting movements and journal counts of a time window, summed in one scan without decoding journals."]
 
+mod buckets;
+
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use clams_ledger::{Amount, Decimal, EntrySide, Instrument};
@@ -50,7 +52,7 @@ impl SqliteJournalRead<'_> {
             )?,
             excluded: count(
                 format!(
-                    "SELECT COUNT(*) FROM main.event_metadata m JOIN journals j ON j.canonical_entity_id=m.event_id WHERE m.excluded=1 AND {clause}"
+                    "SELECT COUNT(*) FROM main.event_metadata m CROSS JOIN journals j ON j.canonical_entity_id=m.event_id WHERE m.excluded=1 AND {clause}"
                 ),
                 "counting the excluded journals of a window",
             )?,
@@ -71,19 +73,17 @@ impl SqliteJournalRead<'_> {
     ) -> Result<Vec<JournalMovement>, StorageError> {
         let excluded = self.excluded_journal_keys()?;
         let adjustments = self.adjusted_accounts()?;
-        let (source, values) = if self.window_holds_every_journal(window)? {
-            ("postings p".to_owned(), Vec::new())
-        } else {
-            let (clause, values) = window_clause(window);
-            let join = if window.time_from.is_some() {
-                "journals j CROSS JOIN postings p ON p.journal_key=j.journal_key"
-            } else {
-                "postings p CROSS JOIN journals j ON j.journal_key=p.journal_key"
-            };
-            (format!("{join} WHERE {clause}"), values)
-        };
+        if self.window_holds_every_journal(window)? {
+            return self.scan_all_postings(&excluded, &adjustments);
+        }
+        if window.time_from.is_none() {
+            let mut single = self.window_buckets(&[window.time_to])?;
+            return Ok(single.pop().unwrap_or_default());
+        }
+        let (clause, values) = window_clause(window);
         let sql = format!(
-            "SELECT p.journal_key,p.line_key,p.account_id,p.asset_id,p.instrument_key,p.side,p.precision,p.amount_mantissa FROM {source}"
+            "SELECT p.journal_key,p.line_key,p.account_id,p.asset_id,p.instrument_key,p.side,p.precision,p.amount_mantissa \
+             FROM journals j CROSS JOIN postings p ON p.journal_key=j.journal_key WHERE {clause}"
         );
         let operation = "summing the postings of a window";
         let mut statement = self
@@ -105,33 +105,40 @@ impl SqliteJournalRead<'_> {
             if excluded.contains(&journal_key) {
                 continue;
             }
-            let mut account = blob16(row.get_ref(2), "posting account")?;
-            if let Some(lines) = adjustments.get(&journal_key) {
-                let line: i64 = row
-                    .get(1)
-                    .map_err(|error| map_sql_error(operation, error))?;
-                if let Some((_, adjusted)) = lines.iter().find(|(id, _)| *id == line) {
-                    account = *adjusted;
-                }
+            let (key, mantissa) = decode_posting_row(row, journal_key, &adjustments)?;
+            add(&mut sums, key, mantissa)?;
+        }
+        movements(sums, &self.instruments()?)
+    }
+
+    fn scan_all_postings(
+        &self,
+        excluded: &HashSet<i64>,
+        adjustments: &Adjustments,
+    ) -> Result<Vec<JournalMovement>, StorageError> {
+        let operation = "summing the postings of a window";
+        let mut statement = self
+            .view
+            .connection
+            .prepare_cached(
+                "SELECT p.journal_key,p.line_key,p.account_id,p.asset_id,p.instrument_key,p.side,p.precision,p.amount_mantissa FROM postings p",
+            )
+            .map_err(|error| map_sql_error(operation, error))?;
+        let mut rows = statement
+            .query([])
+            .map_err(|error| map_sql_error(operation, error))?;
+        let mut sums = HashMap::<Key, i128>::new();
+        while let Some(row) = rows
+            .next()
+            .map_err(|error| map_sql_error(operation, error))?
+        {
+            let journal_key: i64 = row
+                .get(0)
+                .map_err(|error| map_sql_error(operation, error))?;
+            if !excluded.is_empty() && excluded.contains(&journal_key) {
+                continue;
             }
-            let side: i64 = row
-                .get(5)
-                .map_err(|error| map_sql_error(operation, error))?;
-            let precision: i64 = row
-                .get(6)
-                .map_err(|error| map_sql_error(operation, error))?;
-            let key = Key {
-                account,
-                asset: blob16(row.get_ref(3), "posting asset")?,
-                instrument: row
-                    .get(4)
-                    .map_err(|error| map_sql_error(operation, error))?,
-                credit: side == 1,
-                precision: u8::try_from(precision).map_err(|error| {
-                    StorageError::Corruption(format!("posting precision is invalid: {error}"))
-                })?,
-            };
-            let mantissa = i128::from_be_bytes(blob16(row.get_ref(7), "posting amount")?);
+            let (key, mantissa) = decode_posting_row(row, journal_key, adjustments)?;
             add(&mut sums, key, mantissa)?;
         }
         movements(sums, &self.instruments()?)
@@ -164,7 +171,7 @@ impl SqliteJournalRead<'_> {
         let mut statement = self
             .view
             .connection
-            .prepare("SELECT j.journal_key FROM main.event_metadata m JOIN journals j ON j.canonical_entity_id=m.event_id WHERE m.excluded=1")
+            .prepare_cached("SELECT j.journal_key FROM main.event_metadata m CROSS JOIN journals j ON j.canonical_entity_id=m.event_id WHERE m.excluded=1")
             .map_err(|error| map_sql_error(operation, error))?;
         statement
             .query_map([], |row| row.get(0))
@@ -216,6 +223,44 @@ fn window_clause(window: &JournalWindow) -> (String, Vec<Value>) {
         clause.push_str(" AND (j.timestamp_seconds,j.timestamp_nanos)>=(?3,?4)");
     }
     (clause, values)
+}
+
+fn decode_posting_row(
+    row: &rusqlite::Row<'_>,
+    journal_key: i64,
+    adjustments: &Adjustments,
+) -> Result<(Key, i128), StorageError> {
+    let operation = "summing postings into history buckets";
+    let mut account = blob16(row.get_ref(2), "posting account")?;
+    if !adjustments.is_empty()
+        && let Some(lines) = adjustments.get(&journal_key)
+    {
+        let line: i64 = row
+            .get(1)
+            .map_err(|error| map_sql_error(operation, error))?;
+        if let Some((_, adjusted)) = lines.iter().find(|(id, _)| *id == line) {
+            account = *adjusted;
+        }
+    }
+    let side: i64 = row
+        .get(5)
+        .map_err(|error| map_sql_error(operation, error))?;
+    let precision: i64 = row
+        .get(6)
+        .map_err(|error| map_sql_error(operation, error))?;
+    let key = Key {
+        account,
+        asset: blob16(row.get_ref(3), "posting asset")?,
+        instrument: row
+            .get(4)
+            .map_err(|error| map_sql_error(operation, error))?,
+        credit: side == 1,
+        precision: u8::try_from(precision).map_err(|error| {
+            StorageError::Corruption(format!("posting precision is invalid: {error}"))
+        })?,
+    };
+    let mantissa = i128::from_be_bytes(blob16(row.get_ref(7), "posting amount")?);
+    Ok((key, mantissa))
 }
 
 fn blob16(value: rusqlite::Result<ValueRef<'_>>, field: &str) -> Result<[u8; 16], StorageError> {

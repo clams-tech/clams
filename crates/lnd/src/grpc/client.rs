@@ -166,14 +166,18 @@ impl GrpcClient {
         if Instant::now() >= deadline {
             return Err(GrpcError::Timeout);
         }
-        let uri: tonic::codegen::http::Uri = self.address.parse().map_err(Failure::Uri)?;
-        let authority = uri.authority().ok_or(GrpcError::InvalidEndpoint)?;
-        let host = authority.host();
-        let port = authority
-            .port_u16()
-            .filter(|port| *port != 0)
-            .ok_or(GrpcError::InvalidEndpoint)?;
-        let addresses = clams_dns::resolve_all(host, port, deadline).map_err(map_dns_error)?;
+        let addresses = if self.kept_channel().is_some() {
+            Vec::new()
+        } else {
+            let uri: tonic::codegen::http::Uri = self.address.parse().map_err(Failure::Uri)?;
+            let authority = uri.authority().ok_or(GrpcError::InvalidEndpoint)?;
+            let host = authority.host();
+            let port = authority
+                .port_u16()
+                .filter(|port| *port != 0)
+                .ok_or(GrpcError::InvalidEndpoint)?;
+            clams_dns::resolve_all(host, port, deadline).map_err(map_dns_error)?
+        };
         if Instant::now() >= deadline {
             return Err(GrpcError::Timeout);
         }
@@ -248,19 +252,22 @@ impl GrpcClient {
         remaining: std::time::Duration,
     ) -> Result<Channel, GrpcError> {
         let uri: tonic::codegen::http::Uri = self.address.parse().map_err(Failure::Uri)?;
-        let host = uri.authority().ok_or(GrpcError::InvalidEndpoint)?.host();
+        let authority = uri.authority().ok_or(GrpcError::InvalidEndpoint)?;
+        let host = authority.host();
+        let addresses = if prepared.addresses.is_empty() {
+            let port = authority
+                .port_u16()
+                .filter(|port| *port != 0)
+                .ok_or(GrpcError::InvalidEndpoint)?;
+            clams_dns::resolve_all(host, port, prepared.deadline).map_err(map_dns_error)?
+        } else {
+            prepared.addresses.clone()
+        };
         let verifier = match &self.trust {
             GrpcTrust::WebPki => None,
             GrpcTrust::Pinned(verifier) => Some(Arc::clone(verifier)),
         };
-        Ok(super::connector::connect(
-            &self.address,
-            host,
-            prepared.addresses.clone(),
-            remaining,
-            verifier,
-        )
-        .await?)
+        Ok(super::connector::connect(&self.address, host, addresses, remaining, verifier).await?)
     }
 
     #[doc = " A clone of the kept channel; a poisoned slot keeps nothing."]

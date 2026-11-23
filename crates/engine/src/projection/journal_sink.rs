@@ -1,13 +1,13 @@
 #![doc = r" Where planned journals go: straight into the journal tables of the process transaction."]
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use clams_journal::JournalEnvelope;
 use clams_journal::artifact::DirtyUnits;
 use clams_ledger::{ConnectionId, Instrument, InstrumentKind};
 
 use super::ProjectionError;
-use clams_storage_sqlite::SqliteStore;
+use clams_storage_sqlite::{JournalWriteCache, SqliteStore};
 
 type JournalPlacement = (JournalEnvelope, Option<(i64, Vec<u8>)>);
 
@@ -19,9 +19,8 @@ type JournalPlacement = (JournalEnvelope, Option<(i64, Vec<u8>)>);
 pub(crate) struct DirectJournals<'a> {
     store: &'a SqliteStore,
     held: Option<Vec<JournalPlacement>>,
-    #[doc = r" Posting line keys already stored in this build. A line is entered only after it already existed,"]
-    #[doc = r" so shared lines are remembered and lines that occur once are not."]
-    lines: HashMap<String, i64>,
+    #[doc = r" Posting line, instrument and statement-presence caches shared across this build."]
+    cache: JournalWriteCache,
     #[doc = r" Lightning node connections, whose onchain wallet is their `node_wallet` instrument."]
     nodes: BTreeSet<ConnectionId>,
 }
@@ -58,7 +57,7 @@ impl<'a> DirectJournals<'a> {
         Ok(Self {
             store,
             held: None,
-            lines: HashMap::new(),
+            cache: JournalWriteCache::default(),
             nodes: nodes(store)?,
         })
     }
@@ -68,7 +67,7 @@ impl<'a> DirectJournals<'a> {
         Ok(Self {
             store,
             held: Some(Vec::new()),
-            lines: HashMap::new(),
+            cache: JournalWriteCache::default(),
             nodes: nodes(store)?,
         })
     }
@@ -84,11 +83,11 @@ impl<'a> DirectJournals<'a> {
             return Ok(());
         }
         self.store
-            .place_journal_lines(
+            .place_journal_cached(
                 &journal,
                 unit.as_ref().map(|(kind, key)| (*kind, key.as_slice())),
                 None,
-                &mut self.lines,
+                &mut self.cache,
             )
             .map_err(ProjectionError::SourceStorage)?;
         Ok(())
@@ -105,16 +104,15 @@ impl<'a> DirectJournals<'a> {
                 .delete_dirty_journals(dirty)
                 .map_err(ProjectionError::SourceStorage)?;
             for (journal, unit) in held {
-                let placed = self
+                let _: bool = self
                     .store
-                    .place_journal_lines(
+                    .place_journal_cached(
                         &journal,
                         unit.as_ref().map(|(kind, key)| (*kind, key.as_slice())),
                         Some(dirty),
-                        &mut self.lines,
+                        &mut self.cache,
                     )
                     .map_err(ProjectionError::SourceStorage)?;
-                if placed {}
             }
         }
         if full {

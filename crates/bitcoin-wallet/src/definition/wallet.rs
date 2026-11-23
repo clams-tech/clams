@@ -14,6 +14,8 @@ use bitcoin::{Address, Network};
 use miniscript::Descriptor;
 use miniscript::descriptor::DescriptorPublicKey;
 
+static ALL_SECP: std::sync::LazyLock<Secp256k1<All>> = std::sync::LazyLock::new(Secp256k1::new);
+
 #[doc = r" A network-specific, sorted and deduplicated collection of wallet members."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WalletDefinition {
@@ -44,10 +46,9 @@ impl WalletDefinition {
             });
         }
 
-        let secp = Secp256k1::new();
         let mut members = Vec::new();
         for (position, encoded) in descriptors.iter().enumerate() {
-            let descriptor = parse_public_descriptor(&secp, position, encoded, limits)?;
+            let descriptor = parse_public_descriptor(&ALL_SECP, position, encoded, limits)?;
             validate_descriptor_network_and_derivation(network, position, &descriptor)?;
             let expanded =
                 expand_descriptor_members(network, position, descriptor, members.len(), limits)?;

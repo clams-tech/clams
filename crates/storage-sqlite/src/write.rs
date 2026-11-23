@@ -19,6 +19,7 @@ mod lot_designations;
 mod metadata;
 mod metadata_adjustments;
 mod place_journals;
+pub use place_journals::JournalWriteCache;
 mod process_transaction;
 mod replace_units;
 mod settings;

@@ -79,6 +79,7 @@ pub use journal_read::{ActivitySpan, JournalChannelFacts, LightningChannel, Sqli
 #[doc = r" Current root-database schema version used by the `SQLite` adapter."]
 pub const SQLITE_SCHEMA_VERSION: u32 = schema::SQLITE_SCHEMA_VERSION;
 pub use read::SqliteReadView;
+pub use write::JournalWriteCache;
 #[doc = r" Conventional concrete `SQLite` adapter name."]
 pub type SqliteStore = SqliteStorage;
 
@@ -97,7 +98,7 @@ impl Default for SqliteConfig {
     fn default() -> Self {
         Self {
             busy_timeout: Duration::from_secs(5),
-            wal_autocheckpoint_pages: 1_000,
+            wal_autocheckpoint_pages: 4_096,
             cache_kib: 64 * 1024,
         }
     }
@@ -287,31 +288,42 @@ fn configure_durability(connection: &Connection, config: SqliteConfig) -> Result
 }
 
 pub(crate) fn read_root(connection: &Connection) -> Result<RootInfo, StorageError> {
-    let root = connection
-        .query_row(
+    let mut statement = connection
+        .prepare_cached(
             "SELECT root_id, format_version, instance_epoch, data_revision, journal_metadata_revision, chart_revision, reporting_currency FROM root_state WHERE singleton = 1",
-            [],
-            |row| {
-                let root_bytes: Vec<u8> = row.get(0)?;
-                let root_id = Uuid::from_slice(&root_bytes).map_err(|error| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        16,
-                        rusqlite::types::Type::Blob,
-                        Box::new(error),
-                    )
-                })?;
-                Ok(RootInfo {
-                    reporting_currency: row.get::<_, Option<String>>(6)?.map(|value| value.parse()).transpose().map_err(|error| rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(error)))?,
-                    root_id,
-                    engine: EngineKind::Sqlite,
-                    format_version: row.get(1)?,
-                    instance_epoch: clams_ledger::Generation(row.get(2)?),
-                    data_revision: clams_ledger::Revision(row.get(3)?),
-                    journal_metadata_revision: clams_ledger::Revision(row.get(4)?),
-                    chart_revision: clams_ledger::Revision(row.get(5)?),
-                })
-            },
         )
+        .map_err(|error| codec::map_sql_error("reading root state", error))?;
+    let root = statement
+        .query_row([], |row| {
+            let root_bytes: Vec<u8> = row.get(0)?;
+            let root_id = Uuid::from_slice(&root_bytes).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    16,
+                    rusqlite::types::Type::Blob,
+                    Box::new(error),
+                )
+            })?;
+            Ok(RootInfo {
+                reporting_currency: row
+                    .get::<_, Option<String>>(6)?
+                    .map(|value| value.parse())
+                    .transpose()
+                    .map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            6,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                    })?,
+                root_id,
+                engine: EngineKind::Sqlite,
+                format_version: row.get(1)?,
+                instance_epoch: clams_ledger::Generation(row.get(2)?),
+                data_revision: clams_ledger::Revision(row.get(3)?),
+                journal_metadata_revision: clams_ledger::Revision(row.get(4)?),
+                chart_revision: clams_ledger::Revision(row.get(5)?),
+            })
+        })
         .map_err(|error| codec::map_sql_error("reading root state", error))?;
     if root.format_version == ROOT_FORMAT_VERSION {
         Ok(root)

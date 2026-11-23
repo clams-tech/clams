@@ -10,6 +10,9 @@ pub const MAX_RANGEPROOF_BYTES: usize = 5_134;
 #[doc = r" Native secp256k1-zkp maximum serialized 256-input surjection-proof size."]
 pub const MAX_SURJECTION_PROOF_BYTES: usize = 8_258;
 
+static SECP: std::sync::LazyLock<elements::secp256k1_zkp::Secp256k1<elements::secp256k1_zkp::All>> =
+    std::sync::LazyLock::new(elements::secp256k1_zkp::Secp256k1::new);
+
 impl Slip77Descriptor {
     #[doc = r" Opens an output at an explicitly authorized descriptor index."]
     #[doc = r""]
@@ -33,7 +36,7 @@ impl Slip77Descriptor {
             .private_key_for(&script)
             .map_err(UnblindError::BlindingKeyDerivation)?;
         output
-            .unblind(&elements::secp256k1_zkp::Secp256k1::new(), private_key)
+            .unblind(&SECP, private_key)
             .map_err(|error| map_native_error(&error, output))
     }
 }

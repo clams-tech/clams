@@ -1,7 +1,7 @@
 #![doc = "Tracks how far a sync is in refreshing invoices the archive still holds open."]
 
 use super::decode::Decoded;
-use super::indexed::{Page, settled};
+use super::indexed::settled;
 use super::{Flow, Stage};
 use crate::Engine;
 use crate::cause::because;
@@ -53,11 +53,13 @@ impl LndSyncSession {
             && !pending.open.is_empty()
             && checkpoint.invoices.len() < RECORDS_PER_CHECKPOINT
         {
-            let request = Request::ListInvoices(
-                InvoicePageRequest::pending(pending.offset, self.progress.page_limit)
-                    .map_err(because(LndConnectionError::InvalidConfiguration))?,
-            );
-            let Page::Rows(Decoded::Rows { rows, next }) = self.page(execution, &request)? else {
+            let Some(Decoded::Rows { rows, next }) = self.paged(execution, |limit| {
+                Ok(Request::ListInvoices(
+                    InvoicePageRequest::pending(pending.offset, limit)
+                        .map_err(because(LndConnectionError::InvalidConfiguration))?,
+                ))
+            })?
+            else {
                 retry = true;
                 break;
             };
@@ -80,7 +82,7 @@ impl LndSyncSession {
                 InvoicePageRequest::new(index.saturating_sub(1), 1)
                     .map_err(because(LndConnectionError::InvalidConfiguration))?,
             );
-            let Page::Rows(Decoded::Rows { rows, .. }) = self.page(execution, &request)? else {
+            let Some(Decoded::Rows { rows, .. }) = self.strict_page(execution, &request)? else {
                 retry = true;
                 break;
             };

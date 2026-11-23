@@ -121,7 +121,7 @@ impl Inventory {
         &self,
         plan: &TransferPlan,
         phase: TransferPhase,
-    ) -> Result<Option<(Disposal, crate::pool::PreparedConsumption)>, LotError> {
+    ) -> Result<Option<(Disposal, Option<crate::pool::PreparedConsumption>)>, LotError> {
         let endpoint = match phase {
             TransferPhase::Departure => plan.departure(),
             TransferPhase::Arrival => plan.arrival(),
@@ -136,23 +136,36 @@ impl Inventory {
             endpoint.custody_id().clone(),
             endpoint.fee(),
         )?;
-        Ok(Some((disposal, self.pool.prepare(endpoint.fee())?)))
+        let prepared = if self.track_lots {
+            Some(self.pool.prepare(endpoint.fee())?)
+        } else {
+            None
+        };
+        Ok(Some((disposal, prepared)))
     }
 
     pub(super) fn commit_fee(
         &mut self,
-        prepared: Option<(Disposal, crate::pool::PreparedConsumption)>,
+        prepared: Option<(Disposal, Option<crate::pool::PreparedConsumption>)>,
     ) -> Option<DisposalOutcome> {
-        prepared.map(|(disposal, mut consumption)| {
-            let selections = std::mem::take(&mut consumption.selections);
-            let totals = consumption.selected_totals.clone();
-            self.commit_consumption(consumption);
-            DisposalOutcome {
+        prepared.map(|(disposal, consumption)| match consumption {
+            Some(mut consumption) => {
+                let selections = std::mem::take(&mut consumption.selections);
+                let totals = consumption.selected_totals.clone();
+                self.commit_consumption(consumption);
+                DisposalOutcome {
+                    scope: self.scope.clone(),
+                    disposal,
+                    selections,
+                    totals,
+                }
+            }
+            None => DisposalOutcome {
                 scope: self.scope.clone(),
                 disposal,
-                selections,
-                totals,
-            }
+                selections: Vec::new(),
+                totals: crate::pool::empty_totals(self.scope.zero_basis()),
+            },
         })
     }
 }

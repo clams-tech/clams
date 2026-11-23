@@ -1,75 +1,23 @@
 #![doc = "CSV rendering of realized gains rows."]
 
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
 use chrono::{DateTime, SecondsFormat, Utc};
+use clams_ledger::ConnectionId;
 use clams_lots::Basis;
 use clams_reports::realized_gains::{DisposalLeg, ProceedsValue, SignedGain};
+use clams_storage_sqlite::api::journal::JournalConnectionMetadata;
 
 use super::row::RealizedGainsRow;
 use super::types::{DisposalRate, RealizedGainsError, RealizedGainsReceipt};
 
-fn time(value: DateTime<Utc>) -> String {
-    value.to_rfc3339_opts(SecondsFormat::AutoSi, true)
-}
-
-fn known(value: &Basis) -> String {
-    match value {
-        Basis::Known(amount) => amount.to_string(),
-        Basis::Unknown { .. } => String::new(),
-    }
-}
-
-fn proceeds_text(value: &ProceedsValue) -> String {
-    value
-        .known()
-        .map_or_else(String::new, |amount| amount.to_string())
-}
-
-fn proceeds_reference(value: &ProceedsValue) -> String {
-    match value {
-        ProceedsValue::Known(_) => String::new(),
-        ProceedsValue::Unknown { reference } => reference.as_str().to_owned(),
-    }
-}
-
-fn unknown_reference(value: &Basis) -> String {
-    match value {
-        Basis::Known(_) => String::new(),
-        Basis::Unknown { reference } => reference.as_str().to_owned(),
-    }
-}
-
-fn gain(value: Option<SignedGain>) -> String {
-    match value {
-        Some(SignedGain::Gain(amount)) => amount.to_string(),
-        Some(SignedGain::Loss(amount)) => format!("-{amount}"),
-        None => String::new(),
-    }
-}
+type ConnectionsCache = HashMap<Vec<ConnectionId>, String>;
 
 const fn leg(value: DisposalLeg) -> &'static str {
     match value {
         DisposalLeg::Principal => "principal",
         DisposalLeg::Fee => "fee",
-    }
-}
-
-fn rate_columns(rate: &DisposalRate) -> [String; 5] {
-    match rate {
-        DisposalRate::Applied { hour, rate } | DisposalRate::Stale { hour, rate, .. } => [
-            hour.unix_seconds().to_string(),
-            rate.at().unix_seconds().to_string(),
-            rate.price().to_string(),
-            rate.source().as_str().to_owned(),
-            rate.granularity().as_str().to_owned(),
-        ],
-        DisposalRate::Journal => Default::default(),
-        DisposalRate::Missing { hour } => [
-            hour.unix_seconds().to_string(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-        ],
     }
 }
 
@@ -123,10 +71,15 @@ pub(super) fn header(fiat: &str) -> Vec<String> {
     .collect()
 }
 
-fn connections_json(
-    connections: &[clams_storage_sqlite::api::journal::JournalConnectionMetadata],
+fn connections_json_cached(
+    cache: &mut ConnectionsCache,
+    connections: &[JournalConnectionMetadata],
 ) -> String {
-    serde_json::Value::Array(
+    let key: Vec<ConnectionId> = connections.iter().map(|connection| connection.id).collect();
+    if let Some(cached) = cache.get(&key) {
+        return cached.clone();
+    }
+    let rendered = serde_json::Value::Array(
         connections
             .iter()
             .map(|connection| {
@@ -137,92 +90,177 @@ fn connections_json(
             })
             .collect(),
     )
-    .to_string()
+    .to_string();
+    cache.insert(key, rendered.clone());
+    rendered
 }
 
-#[doc = r" Acquisition event, time, evidence, lot, journal, note and connections; all empty for a"]
-#[doc = r" pooled row and the source columns empty when earlier funding is unknown."]
-fn acquisition_columns(row: &RealizedGainsRow) -> [String; 7] {
+fn write_fmt<W: std::io::Write>(
+    csv: &mut csv::Writer<W>,
+    buf: &mut String,
+    value: impl std::fmt::Display,
+) -> Result<(), csv::Error> {
+    buf.clear();
+    write!(buf, "{value}").map_err(|error| csv::Error::from(std::io::Error::other(error)))?;
+    csv.write_field(buf.as_str())
+}
+
+fn write_time<W: std::io::Write>(
+    csv: &mut csv::Writer<W>,
+    buf: &mut String,
+    value: DateTime<Utc>,
+) -> Result<(), csv::Error> {
+    buf.clear();
+    write!(
+        buf,
+        "{}",
+        value.to_rfc3339_opts(SecondsFormat::AutoSi, true)
+    )
+    .map_err(|error| csv::Error::from(std::io::Error::other(error)))?;
+    csv.write_field(buf.as_str())
+}
+
+pub(super) fn write_row<W: std::io::Write>(
+    csv: &mut csv::Writer<W>,
+    buf: &mut String,
+    cache: &mut ConnectionsCache,
+    row: &RealizedGainsRow,
+    network: &str,
+) -> Result<(), csv::Error> {
+    csv.write_field(row.disposal_source.event_id().as_str())?;
+    write_time(csv, buf, row.disposal_at)?;
+    csv.write_field(&row.disposal_evidence)?;
+    csv.write_field(leg(row.leg))?;
+    write_acquisition_prefix(csv, buf, row)?;
+    write_fmt(csv, buf, row.quantity)?;
+    write_values(csv, buf, row)?;
+    csv.write_field(row.status.as_str())?;
+    write_rate_fields(csv, buf, &row.rate)?;
+    write_row_suffix(csv, buf, cache, row, network)?;
+    csv.write_record(std::iter::empty::<&[u8]>())
+}
+
+fn write_values<W: std::io::Write>(
+    csv: &mut csv::Writer<W>,
+    buf: &mut String,
+    row: &RealizedGainsRow,
+) -> Result<(), csv::Error> {
+    match &row.cost_basis {
+        Basis::Known(amount) => write_fmt(csv, buf, amount)?,
+        Basis::Unknown { .. } => csv.write_field("")?,
+    }
+    match row.proceeds.known() {
+        Some(amount) => write_fmt(csv, buf, amount)?,
+        None => csv.write_field("")?,
+    }
+    match row.gain {
+        Some(SignedGain::Gain(amount)) => write_fmt(csv, buf, amount),
+        Some(SignedGain::Loss(amount)) => {
+            buf.clear();
+            write!(buf, "-{amount}")
+                .map_err(|error| csv::Error::from(std::io::Error::other(error)))?;
+            csv.write_field(buf.as_str())
+        }
+        None => csv.write_field(""),
+    }
+}
+
+fn write_acquisition_prefix<W: std::io::Write>(
+    csv: &mut csv::Writer<W>,
+    buf: &mut String,
+    row: &RealizedGainsRow,
+) -> Result<(), csv::Error> {
     let Some(acquisition) = &row.acquisition else {
-        return [
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            "null".to_owned(),
-        ];
+        csv.write_field("")?;
+        csv.write_field("")?;
+        return csv.write_field("");
     };
-    let source = acquisition.source.as_ref();
-    [
-        source.map_or_else(String::new, |source| source.event_id().to_string()),
-        time(acquisition.at),
-        acquisition.evidence.clone(),
-        acquisition.lot_id.clone(),
-        source.map_or_else(String::new, |source| source.journal_id().to_string()),
-        source
-            .and_then(|source| source.note().map(str::to_owned))
-            .unwrap_or_default(),
-        source.map_or_else(
-            || "null".to_owned(),
-            |source| connections_json(source.connections()),
-        ),
-    ]
+    csv.write_field(
+        acquisition
+            .source
+            .as_ref()
+            .map_or("", |source| source.event_id().as_str()),
+    )?;
+    write_time(csv, buf, acquisition.at)?;
+    csv.write_field(&acquisition.evidence)
 }
 
-pub(super) fn record(row: &RealizedGainsRow, network: &str) -> Vec<String> {
-    let [disposal_hour, rate_hour, price, source, granularity] = rate_columns(&row.rate);
-    let [
-        acquisition_event,
-        acquisition_at,
-        acquisition_evidence,
-        acquisition_lot,
-        acquisition_journal,
-        acquisition_note,
-        acquisition_connections,
-    ] = acquisition_columns(row);
-    vec![
-        row.disposal_source.event_id().to_string(),
-        time(row.disposal_at),
-        row.disposal_evidence.clone(),
-        leg(row.leg).to_owned(),
-        acquisition_event,
-        acquisition_at,
-        acquisition_evidence,
-        row.quantity.to_string(),
-        known(&row.cost_basis),
-        proceeds_text(&row.proceeds),
-        gain(row.gain),
-        row.status.as_str().to_owned(),
-        disposal_hour,
-        rate_hour,
-        price,
-        source,
-        granularity,
-        unknown_reference(&row.cost_basis),
-        proceeds_reference(&row.proceeds),
-        row.method.as_str().to_owned(),
-        row.settlement.as_str().to_owned(),
-        row.matched_by.as_text(),
-        row.basis_adjustment
-            .map_or_else(String::new, |amount| amount.to_string()),
-        row.disallowed_loss
-            .map_or_else(String::new, |amount| amount.to_string()),
-        row.designated_at.map_or_else(String::new, time),
-        network.to_owned(),
-        row.disposal_lot_id.clone(),
-        acquisition_lot,
-        row.disposal_source.journal_id().to_string(),
-        acquisition_journal,
-        row.disposal_source
-            .note()
-            .map(str::to_owned)
-            .unwrap_or_default(),
-        acquisition_note,
-        connections_json(row.disposal_source.connections()),
-        acquisition_connections,
-    ]
+fn write_rate_fields<W: std::io::Write>(
+    csv: &mut csv::Writer<W>,
+    buf: &mut String,
+    rate: &DisposalRate,
+) -> Result<(), csv::Error> {
+    match rate {
+        DisposalRate::Applied { hour, rate } | DisposalRate::Stale { hour, rate, .. } => {
+            write_fmt(csv, buf, hour.unix_seconds())?;
+            write_fmt(csv, buf, rate.at().unix_seconds())?;
+            write_fmt(csv, buf, rate.price())?;
+            csv.write_field(rate.source().as_str())?;
+            csv.write_field(rate.granularity().as_str())
+        }
+        DisposalRate::Journal => {
+            for _ in 0..5 {
+                csv.write_field("")?;
+            }
+            Ok(())
+        }
+        DisposalRate::Missing { hour } => {
+            write_fmt(csv, buf, hour.unix_seconds())?;
+            for _ in 0..4 {
+                csv.write_field("")?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn write_row_suffix<W: std::io::Write>(
+    csv: &mut csv::Writer<W>,
+    buf: &mut String,
+    cache: &mut ConnectionsCache,
+    row: &RealizedGainsRow,
+    network: &str,
+) -> Result<(), csv::Error> {
+    csv.write_field(match &row.cost_basis {
+        Basis::Known(_) => "",
+        Basis::Unknown { reference } => reference.as_str(),
+    })?;
+    csv.write_field(match &row.proceeds {
+        ProceedsValue::Known(_) => "",
+        ProceedsValue::Unknown { reference } => reference.as_str(),
+    })?;
+    csv.write_field(row.method.as_str())?;
+    csv.write_field(row.settlement.as_str())?;
+    csv.write_field(row.matched_by.as_text())?;
+    match row.basis_adjustment {
+        Some(amount) => write_fmt(csv, buf, amount)?,
+        None => csv.write_field("")?,
+    }
+    match row.disallowed_loss {
+        Some(amount) => write_fmt(csv, buf, amount)?,
+        None => csv.write_field("")?,
+    }
+    match row.designated_at {
+        Some(at) => write_time(csv, buf, at)?,
+        None => csv.write_field("")?,
+    }
+    csv.write_field(network)?;
+    csv.write_field(&row.disposal_lot_id)?;
+    let acq = row.acquisition.as_ref();
+    let acq_src = acq.and_then(|value| value.source.as_ref());
+    csv.write_field(acq.map_or("", |value| value.lot_id.as_str()))?;
+    csv.write_field(row.disposal_source.journal_id().as_str())?;
+    csv.write_field(acq_src.map_or("", |source| source.journal_id().as_str()))?;
+    csv.write_field(row.disposal_source.note().unwrap_or(""))?;
+    csv.write_field(acq_src.and_then(|source| source.note()).unwrap_or(""))?;
+    let disp_conns = connections_json_cached(cache, row.disposal_source.connections());
+    csv.write_field(&disp_conns)?;
+    if let Some(source) = acq_src {
+        let acq_conns = connections_json_cached(cache, source.connections());
+        csv.write_field(&acq_conns)
+    } else {
+        csv.write_field("null")
+    }
 }
 
 impl RealizedGainsReceipt {
@@ -243,13 +281,16 @@ pub(super) fn write_receipts(
     fiat: &str,
     receipts: &[RealizedGainsReceipt],
 ) -> Result<(), RealizedGainsError> {
+    let buffered = std::io::BufWriter::with_capacity(64 * 1024, writer);
     let mut csv = csv::WriterBuilder::new()
         .terminator(csv::Terminator::CRLF)
-        .from_writer(writer);
+        .from_writer(buffered);
     csv.write_record(header(fiat))?;
+    let mut buf = String::with_capacity(64);
+    let mut cache = ConnectionsCache::new();
     for receipt in receipts {
         for row in receipt.rows() {
-            csv.write_record(record(row, &receipt.network))?;
+            write_row(&mut csv, &mut buf, &mut cache, row, &receipt.network)?;
         }
     }
     csv.flush().map_err(csv::Error::from)?;

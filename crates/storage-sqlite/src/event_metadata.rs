@@ -108,17 +108,28 @@ pub(crate) fn batch_records(
     let mut unique = ids.iter().map(EventId::as_str).collect::<Vec<_>>();
     unique.sort_unstable();
     unique.dedup();
-    let placeholders = (1..=unique.len())
-        .map(|index| format!("?{index}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    let values = unique
-        .iter()
-        .map(|value| Value::Text((*value).to_owned()))
-        .collect::<Vec<_>>();
-    let mut records = read_headers(connection, &placeholders, &values)?;
-    load_tags(connection, &placeholders, &values, &mut records)?;
-    load_adjustments(connection, &placeholders, &values, &mut records)?;
+    let mut records = BTreeMap::new();
+    for chunk in unique.chunks(crate::codec::SQLITE_VARIABLE_CHUNK) {
+        let placeholders = numbered_placeholders(chunk.len());
+        let values = chunk
+            .iter()
+            .map(|value| Value::Text((*value).to_owned()))
+            .collect::<Vec<_>>();
+        records.extend(read_headers(connection, &placeholders, &values)?);
+    }
+    if records.is_empty() {
+        return Ok(vec![None; ids.len()]);
+    }
+    let found: Vec<String> = records.keys().cloned().collect();
+    for chunk in found.chunks(crate::codec::SQLITE_VARIABLE_CHUNK) {
+        let placeholders = numbered_placeholders(chunk.len());
+        let values = chunk
+            .iter()
+            .map(|value| Value::Text(value.clone()))
+            .collect::<Vec<_>>();
+        load_tags(connection, &placeholders, &values, &mut records)?;
+        load_adjustments(connection, &placeholders, &values, &mut records)?;
+    }
     for record in records.values() {
         record.validate()?;
     }
@@ -126,6 +137,13 @@ pub(crate) fn batch_records(
         .iter()
         .map(|id| records.get(id.as_str()).cloned())
         .collect())
+}
+
+fn numbered_placeholders(count: usize) -> String {
+    (1..=count)
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn load_tags(

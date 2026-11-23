@@ -51,24 +51,6 @@ impl CostRank {
     }
 }
 
-#[doc = r" A lot's tax class at one disposal price, in the order tax-optimized selection consumes them."]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TaxClass {
-    ShortLoss,
-    LongLoss,
-    LongGain,
-    ShortGain,
-    UnknownBasis,
-}
-
-const TAX_ORDER: [TaxClass; 5] = [
-    TaxClass::ShortLoss,
-    TaxClass::LongLoss,
-    TaxClass::LongGain,
-    TaxClass::ShortGain,
-    TaxClass::UnknownBasis,
-];
-
 impl Ord for CostRank {
     fn cmp(&self, other: &Self) -> Ordering {
         self.highest_first
@@ -103,6 +85,12 @@ impl PartialOrd for CostRank {
 #[doc = r" Exactly compares `left.0 / left.1` with `right.0 / right.1` for positive"]
 #[doc = r" denominators using the continued-fraction expansion, so it never overflows."]
 fn compare_ratios(mut left: (u128, NonZeroU128), mut right: (u128, NonZeroU128)) -> Ordering {
+    if let (Some(lhs), Some(rhs)) = (
+        left.0.checked_mul(right.1.get()),
+        right.0.checked_mul(left.1.get()),
+    ) {
+        return lhs.cmp(&rhs);
+    }
     let mut flipped = false;
     loop {
         let whole = (left.0 / left.1).cmp(&(right.0 / right.1));
@@ -214,27 +202,32 @@ impl Pool {
         price: (u128, NonZeroU128),
         long_term: impl Fn(&OpenLot) -> bool,
     ) -> Result<Vec<Take<'_>>, LotError> {
-        let class = |lot: &OpenLot| {
-            let Some(cost) = unit_cost(lot) else {
-                return TaxClass::UnknownBasis;
+        let mut short_loss = Vec::new();
+        let mut long_loss = Vec::new();
+        let mut long_gain = Vec::new();
+        let mut short_gain = Vec::new();
+        let mut unknown_basis = Vec::new();
+        for (key, lot) in self.selection_order() {
+            let bucket = match unit_cost(lot) {
+                None => &mut unknown_basis,
+                Some(cost) => match (
+                    compare_ratios(cost, price) == Ordering::Greater,
+                    long_term(lot),
+                ) {
+                    (true, false) => &mut short_loss,
+                    (true, true) => &mut long_loss,
+                    (false, true) => &mut long_gain,
+                    (false, false) => &mut short_gain,
+                },
             };
-            let loss = compare_ratios(cost, price) == Ordering::Greater;
-            match (loss, long_term(lot)) {
-                (true, false) => TaxClass::ShortLoss,
-                (true, true) => TaxClass::LongLoss,
-                (false, true) => TaxClass::LongGain,
-                (false, false) => TaxClass::ShortGain,
-            }
-        };
+            bucket.push((key, lot));
+        }
         let mut remaining = quantity;
         let mut takes = Vec::new();
-        for wanted in TAX_ORDER {
-            for (key, lot) in self.selection_order() {
+        for bucket in [short_loss, long_loss, long_gain, short_gain, unknown_basis] {
+            for (key, lot) in bucket {
                 if remaining.value().is_zero() {
                     return Ok(takes);
-                }
-                if class(lot) != wanted {
-                    continue;
                 }
                 self.push_take(&mut takes, &mut remaining, key, lot)?;
             }

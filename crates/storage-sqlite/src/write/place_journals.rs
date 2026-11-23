@@ -1,14 +1,27 @@
 #![doc = "Places planned journals and unit issues directly into the journal tables inside the process transaction."]
 
+use std::collections::HashMap;
+
 use crate::api::StorageError;
 use clams_journal::JournalEnvelope;
 use clams_journal::artifact::{DirtyUnits, UnitIssue};
 use clams_journal::frame::encoded_journal_frame_len;
+use clams_ledger::Instrument;
 
-use super::replace_units::{Unit, artifact, dirty, insert_journal, replace_unit_issues, unit_of};
+use super::replace_units::{
+    Unit, artifact, dirty, has_statement_heads, insert_journal, replace_unit_issues, unit_of,
+};
 use crate::SqliteStorage;
 use crate::codec::map_sql_error;
 use crate::journal::FRAME_LIMITS;
+
+#[doc = "Reusable lookup caches held across one journal build."]
+#[derive(Default)]
+pub struct JournalWriteCache {
+    lines: HashMap<String, i64>,
+    instruments: HashMap<Instrument, i64>,
+    has_statements: Option<bool>,
+}
 
 const JOURNAL_INDEXES: &str = include_str!("../journals_indexes.sql");
 
@@ -67,6 +80,7 @@ impl SqliteStorage {
             .connection
             .pragma_update(None, "cache_size", cache)
             .and_then(|()| self.connection.pragma_update(None, "threads", 0))
+            .and_then(|()| self.connection.execute_batch("PRAGMA optimize"))
             .map_err(|error| map_sql_error("restoring the index build settings", error));
         built.and(restored)
     }
@@ -101,7 +115,7 @@ impl SqliteStorage {
         envelope: &JournalEnvelope,
         dirty: Option<&DirtyUnits>,
     ) -> Result<bool, StorageError> {
-        self.place_journal_lines(envelope, None, dirty, &mut std::collections::HashMap::new())
+        self.place_journal_cached(envelope, None, dirty, &mut JournalWriteCache::default())
     }
 
     #[doc = "Inserts one planned journal, reusing posting line keys remembered in `lines`."]
@@ -118,21 +132,57 @@ impl SqliteStorage {
         envelope: &JournalEnvelope,
         unit: Option<(i64, &[u8])>,
         dirty: Option<&DirtyUnits>,
-        lines: &mut std::collections::HashMap<String, i64>,
+        lines: &mut HashMap<String, i64>,
+    ) -> Result<bool, StorageError> {
+        let mut cache = JournalWriteCache {
+            lines: std::mem::take(lines),
+            instruments: HashMap::new(),
+            has_statements: None,
+        };
+        let result = self.place_journal_cached(envelope, unit, dirty, &mut cache);
+        *lines = cache.lines;
+        result
+    }
+
+    #[doc = "Inserts one planned journal, reusing posting line, instrument and statement-presence caches across a build."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns an error when the journal exceeds the frame limits or the insert fails."]
+    pub fn place_journal_cached(
+        &self,
+        envelope: &JournalEnvelope,
+        unit: Option<(i64, &[u8])>,
+        dirty: Option<&DirtyUnits>,
+        cache: &mut JournalWriteCache,
     ) -> Result<bool, StorageError> {
         let encoded_bytes =
             encoded_journal_frame_len(envelope, FRAME_LIMITS).map_err(|e| artifact(&e))?;
-        let unit = match unit {
-            Some((kind, key)) => Unit {
+        let unit = if let Some((kind, key)) = unit {
+            Unit {
                 kind,
                 key: key.to_vec(),
-            },
-            None => unit_of(&self.connection, envelope)?,
+            }
+        } else {
+            let has_statements = if let Some(known) = cache.has_statements {
+                known
+            } else {
+                let known = has_statement_heads(&self.connection)?;
+                cache.has_statements = Some(known);
+                known
+            };
+            unit_of(&self.connection, envelope, has_statements)?
         };
         if dirty.is_some_and(|units| !dirty::contains(units, envelope, &unit)) {
             return Ok(false);
         }
-        insert_journal(&self.connection, lines, envelope, encoded_bytes, &unit)?;
+        insert_journal(
+            &self.connection,
+            &mut cache.lines,
+            &mut cache.instruments,
+            envelope,
+            encoded_bytes,
+            &unit,
+        )?;
         Ok(true)
     }
 

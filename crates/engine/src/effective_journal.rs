@@ -1,5 +1,6 @@
 #![doc = r" Report-facing journal view with the per-line account override applied."]
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use clams_ledger::{AccountId, JournalGroup, LineId, Posting};
@@ -17,19 +18,45 @@ use clams_storage_sqlite::api::journal::JournalEvent;
 #[doc = r" Returns invalid metadata, a metadata identity mismatch, or an override naming a"]
 #[doc = r" line the journal does not contain."]
 pub fn effective_journal(event: &JournalEvent) -> Result<Option<JournalGroup>, StorageError> {
-    let journal = adjusted_journal(event)?;
-    Ok((!event.metadata.excluded).then_some(journal))
+    Ok(effective_journal_cow(event)?.map(Cow::into_owned))
+}
+
+#[doc = r" Borrows the journal without cloning when no account override applies, or clones with overrides applied."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Returns invalid metadata, a metadata identity mismatch, or an override naming a"]
+#[doc = r" line the journal does not contain."]
+pub(crate) fn effective_journal_cow(
+    event: &JournalEvent,
+) -> Result<Option<Cow<'_, JournalGroup>>, StorageError> {
+    if event.metadata.excluded {
+        event.metadata.validate()?;
+        if event.metadata.event_id.as_str() != event.origin.canonical_entity_id() {
+            return Err(StorageError::Corruption(
+                "event metadata identity mismatch".to_owned(),
+            ));
+        }
+        return Ok(None);
+    }
+    adjusted_journal_cow(event).map(Some)
 }
 
 #[doc = "Applies account decisions while retaining excluded journals for inspection."]
 #[doc = "# Errors"]
 #[doc = "Rejects invalid metadata, mismatched event identities and adjustments naming absent lines."]
 pub fn adjusted_journal(event: &JournalEvent) -> Result<JournalGroup, StorageError> {
+    adjusted_journal_cow(event).map(Cow::into_owned)
+}
+
+fn adjusted_journal_cow(event: &JournalEvent) -> Result<Cow<'_, JournalGroup>, StorageError> {
     event.metadata.validate()?;
     if event.metadata.event_id.as_str() != event.origin.canonical_entity_id() {
         return Err(StorageError::Corruption(
             "event metadata identity mismatch".to_owned(),
         ));
+    }
+    if event.linked_accounts.is_empty() && event.metadata.account_adjustments.is_empty() {
+        return Ok(Cow::Borrowed(&event.journal));
     }
     with_account_overrides(
         &event.journal,
@@ -47,12 +74,12 @@ pub fn adjusted_journal(event: &JournalEvent) -> Result<JournalGroup, StorageErr
 }
 
 fn with_account_overrides<'a>(
-    source: &JournalGroup,
+    source: &'a JournalGroup,
     overrides: impl Iterator<Item = (&'a LineId, AccountId)>,
-) -> Result<JournalGroup, StorageError> {
+) -> Result<Cow<'a, JournalGroup>, StorageError> {
     let accounts: BTreeMap<&LineId, AccountId> = overrides.collect();
     if accounts.is_empty() {
-        return Ok(source.clone());
+        return Ok(Cow::Borrowed(source));
     }
     if let Some(line) = accounts.keys().find(|line| {
         source
@@ -82,7 +109,9 @@ fn with_account_overrides<'a>(
             )
         })
         .collect();
-    JournalGroup::try_new(source.id().clone(), source.timestamp(), postings).map_err(|error| {
-        StorageError::Corruption(format!("invalid journal with account override: {error}"))
-    })
+    JournalGroup::try_new(source.id().clone(), source.timestamp(), postings)
+        .map(Cow::Owned)
+        .map_err(|error| {
+            StorageError::Corruption(format!("invalid journal with account override: {error}"))
+        })
 }

@@ -133,35 +133,96 @@ pub(super) fn csv_receipt(
     }
 }
 
-pub(super) fn receipt_json(receipt: &RealizedGainsReceipt) -> CliResult<Value> {
-    let range = receipt.report.range();
-    Ok(json!({
-        "network": receipt.network,
-        "status": receipt.status.as_str(),
-        "complete": receipt.status == clams_ledger::ReportStatus::Complete,
-        "banner": banner(receipt),
-        "generation": receipt.generation.generation,
-        "fiat": receipt.fiat.as_str(),
-        "gains_policies": crate::report::gains_policy::schedule_json(&receipt.policy),
-        "provisional_disposals": receipt.provisional_disposals,
-        "disallowed_loss": receipt.disallowed_loss.to_string(),
-        "journal_coverage": receipt.report.coverage().status().as_str(),
-        "period": {
-            "from": range.start().map(|time| time.to_rfc3339()),
-            "to": range.end().map(|time| time.to_rfc3339()),
-        },
-        "rate_gap_disposals": receipt.rate_gap_disposals,
-        "next_command": (receipt.rate_gap_disposals > 0).then(|| crate::rates::sync_command(&receipt.fiat)),
-        "history_gaps": receipt.history_gaps,
-        "totals": totals_json(receipt.report.totals(), receipt.fee_cost)?,
-        "unused_designations": receipt.unused_designations.iter().map(|unused| json!({
-            "disposal_lot_id": unused.disposal_lot_id,
-            "leg": leg_name(unused.leg),
-            "reason": unused.reason.as_str(),
-            "message": unused_reason(receipt, unused.reason),
-        })).collect::<Vec<_>>(),
-        "rows": receipt.rows().iter().map(row_json).collect::<Vec<_>>(),
-    }))
+pub(super) fn bounded_document(receipts: &[RealizedGainsReceipt]) -> CliResult<String> {
+    let headers = receipts
+        .iter()
+        .map(ReceiptHeader::build)
+        .collect::<CliResult<Vec<_>>>()?;
+    let document = StreamingDocument {
+        schema: "clams.realized-gains.v1",
+        networks: headers,
+    };
+    crate::report::bounded::bounded_render(&document)
+}
+
+#[derive(serde::Serialize)]
+struct StreamingDocument<'a> {
+    schema: &'static str,
+    networks: Vec<ReceiptHeader<'a>>,
+}
+
+#[derive(serde::Serialize)]
+struct ReceiptHeader<'a> {
+    network: &'a str,
+    status: &'static str,
+    complete: bool,
+    banner: String,
+    generation: clams_ledger::Generation,
+    fiat: &'a str,
+    gains_policies: Value,
+    provisional_disposals: u64,
+    disallowed_loss: String,
+    journal_coverage: &'static str,
+    period: Value,
+    rate_gap_disposals: u64,
+    next_command: Option<String>,
+    history_gaps: u64,
+    totals: Value,
+    unused_designations: Vec<Value>,
+    rows: StreamingRows<'a>,
+}
+
+impl<'a> ReceiptHeader<'a> {
+    fn build(receipt: &'a RealizedGainsReceipt) -> CliResult<Self> {
+        let range = receipt.report.range();
+        Ok(Self {
+            network: &receipt.network,
+            status: receipt.status.as_str(),
+            complete: receipt.status == clams_ledger::ReportStatus::Complete,
+            banner: banner(receipt),
+            generation: receipt.generation.generation,
+            fiat: receipt.fiat.as_str(),
+            gains_policies: crate::report::gains_policy::schedule_json(&receipt.policy),
+            provisional_disposals: receipt.provisional_disposals,
+            disallowed_loss: receipt.disallowed_loss.to_string(),
+            journal_coverage: receipt.report.coverage().status().as_str(),
+            period: json!({
+                "from": range.start().map(|time| time.to_rfc3339()),
+                "to": range.end().map(|time| time.to_rfc3339()),
+            }),
+            rate_gap_disposals: receipt.rate_gap_disposals,
+            next_command: (receipt.rate_gap_disposals > 0)
+                .then(|| crate::rates::sync_command(&receipt.fiat)),
+            history_gaps: receipt.history_gaps,
+            totals: totals_json(receipt.report.totals(), receipt.fee_cost)?,
+            unused_designations: receipt
+                .unused_designations
+                .iter()
+                .map(|unused| {
+                    json!({
+                        "disposal_lot_id": unused.disposal_lot_id,
+                        "leg": leg_name(unused.leg),
+                        "reason": unused.reason.as_str(),
+                        "message": unused_reason(receipt, unused.reason),
+                    })
+                })
+                .collect(),
+            rows: StreamingRows(receipt.rows()),
+        })
+    }
+}
+
+struct StreamingRows<'a>(&'a [RealizedGainsRow]);
+
+impl serde::Serialize for StreamingRows<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq as _;
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for row in self.0 {
+            seq.serialize_element(&row_json(row))?;
+        }
+        seq.end()
+    }
 }
 
 fn totals_json(totals: &GainsTotals, fee_cost: Amount) -> CliResult<Value> {

@@ -45,6 +45,9 @@ impl Amount {
 }
 
 fn multiply_divide_floor(amount: i128, numerator: i128, denominator: i128) -> Option<i128> {
+    if let Some(product) = amount.checked_mul(numerator) {
+        return product.checked_div(denominator);
+    }
     let mut quotient: i128 = 0;
     let mut remainder: i128 = 0;
     for bit in (0..96_u32).rev() {

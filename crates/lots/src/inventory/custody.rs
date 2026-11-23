@@ -15,21 +15,23 @@ impl Inventory {
         self.validate_event(event.pool(), event.key())?;
         let positions = self.prepare_custody(event.spend())?;
         let fee = event.spend().fee();
-        let prepared = if fee.value().is_zero() {
+        let fee = if fee.value().is_zero() {
             None
         } else {
-            Some((
-                Disposal::try_new(
-                    event.key().clone(),
-                    event.pool().clone(),
-                    event.evidence().clone(),
-                    event.spend().custody_id().clone(),
-                    fee,
-                )?,
-                self.pool.prepare(fee)?,
-            ))
+            let disposal = Disposal::try_new(
+                event.key().clone(),
+                event.pool().clone(),
+                event.evidence().clone(),
+                event.spend().custody_id().clone(),
+                fee,
+            )?;
+            if self.track_lots {
+                let prepared = self.pool.prepare(fee)?;
+                self.commit_fee(Some((disposal, Some(prepared))))
+            } else {
+                self.commit_fee(Some((disposal, None)))
+            }
         };
-        let fee = self.commit_fee(prepared);
         self.commit_custody(positions);
         self.cursor = Some(event.key().clone());
         Ok(CustodyOutcome { event, fee })

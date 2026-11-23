@@ -21,25 +21,28 @@ impl Inventory {
         self.validate_event(event.pool(), event.key())?;
         let positions = self.prepare_custody(event.spend())?;
         let total = event.principal().checked_add(event.spend().fee())?;
-        let prepared = self.pool.prepare(total)?;
-        let (principal_allocation, fee_allocation) = self.allocate_payment(
-            &prepared.selections,
-            event.principal(),
-            total,
-            event.allocation(),
-        )?;
         let mut principal = self.payment_leg(&event, event.principal())?;
-        principal.selections = principal_allocation.selections;
-        principal.totals = principal_allocation.totals;
-        let fee = if event.spend().fee().value().is_zero() {
+        let mut fee = if event.spend().fee().value().is_zero() {
             None
         } else {
-            let mut leg = self.payment_leg(&event, event.spend().fee())?;
-            leg.selections = fee_allocation.selections;
-            leg.totals = fee_allocation.totals;
-            Some(leg)
+            Some(self.payment_leg(&event, event.spend().fee())?)
         };
-        self.commit_consumption(prepared);
+        if self.track_lots {
+            let prepared = self.pool.prepare(total)?;
+            let (principal_allocation, fee_allocation) = self.allocate_payment(
+                &prepared.selections,
+                event.principal(),
+                total,
+                event.allocation(),
+            )?;
+            principal.selections = principal_allocation.selections;
+            principal.totals = principal_allocation.totals;
+            if let Some(leg) = fee.as_mut() {
+                leg.selections = fee_allocation.selections;
+                leg.totals = fee_allocation.totals;
+            }
+            self.commit_consumption(prepared);
+        }
         self.commit_custody(positions);
         self.cursor = Some(event.key().clone());
         Ok(PaymentOutcome {

@@ -26,9 +26,8 @@ use clams_storage_sqlite::api::catalogue::ConnectionSettings;
 
 const NATIVE_WALLET_SOURCE_PREFIX: &str = "clams:core-ln:";
 
-#[doc = r" Records requested per Core Lightning page. Invoice and payment pages are further"]
-#[doc = r" capped at `CORE_LN_TEXT_PAGE_LIMIT` because their rows embed description text."]
-pub(crate) const PAGE_SIZE: u16 = 100;
+#[doc = r" Records requested per Core Lightning page, halved adaptively if a response exceeds the byte cap."]
+pub(crate) const PAGE_SIZE: u16 = clams_source::cln_rest::MAX_PAGE_RECORDS;
 #[doc = r" Rows accepted from the one current peer-channel snapshot."]
 pub(crate) const MAX_PEER_CHANNELS: u16 = clams_source::cln_rest::MAX_PAGE_RECORDS;
 #[doc = r" Exact response bytes retained from one Core Lightning response before decoding."]

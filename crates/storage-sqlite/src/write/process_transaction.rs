@@ -17,14 +17,17 @@ impl SqliteStorage {
             .map_err(|error| map_sql_error("beginning the process transaction", error))
     }
 
-    #[doc = "Commits everything written since `begin_process` at once."]
+    #[doc = "Commits everything written since `begin_process` at once and checkpoints the WAL."]
     #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Fails when the commit fails; the transaction stays open for `rollback_process`."]
     pub fn commit_process(&mut self) -> Result<(), StorageError> {
         self.connection
             .execute_batch("COMMIT")
-            .map_err(|error| map_sql_error("committing the process transaction", error))
+            .map_err(|error| map_sql_error("committing the process transaction", error))?;
+        self.connection
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+            .map_err(|error| map_sql_error("checkpointing the process WAL", error))
     }
 
     #[doc = "Discards everything written since `begin_process`, leaving the previous state intact."]

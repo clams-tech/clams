@@ -28,6 +28,7 @@ pub(super) enum Stage {
 pub(crate) struct Progress {
     pub(super) stage: Stage,
     pub(super) tip: Option<u32>,
+    pub(super) page_limit: u16,
     pub(super) snapshots: Option<ClnCheckpoint>,
     pub(super) wrote: bool,
     pub(super) stats: CoreLnSyncStats,
@@ -57,6 +58,7 @@ impl Progress {
         Self {
             stage: Stage::Info,
             tip: None,
+            page_limit: super::PAGE_SIZE,
             snapshots: None,
             wrote: false,
             stats: CoreLnSyncStats::default(),

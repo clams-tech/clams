@@ -4,7 +4,7 @@ use clams_source::{EntityStatus, ExactAmount, InvoiceFact, PaymentFact, Timestam
 use clams_storage_sqlite::{LndHtlc, LndInvoice, LndInvoiceState, LndPaymentState, LndRecordBytes};
 
 #[doc = "A checkpoint closes once it holds at least this many records, or at the end of the history; page size only sets how many requests that takes."]
-pub(crate) const RECORDS_PER_CHECKPOINT: usize = 1_000;
+pub(crate) const RECORDS_PER_CHECKPOINT: usize = 5_000;
 
 pub(crate) fn msat(amount: ExactAmount) -> Option<u64> {
     let amount = amount.into_amount();

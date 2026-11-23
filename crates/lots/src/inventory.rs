@@ -30,6 +30,7 @@ pub struct Inventory {
     scope: PoolScope,
     origin: InventoryOrigin,
     limits: InventoryLimits,
+    track_lots: bool,
     cursor: Option<EventKey>,
     pool: Pool,
     ids: BTreeSet<EventId>,
@@ -53,6 +54,7 @@ impl Inventory {
             scope,
             origin: InventoryOrigin::Inception { reference },
             limits,
+            track_lots: true,
             cursor: None,
             pool,
             ids: BTreeSet::new(),
@@ -61,6 +63,20 @@ impl Inventory {
             active_event_ids: BTreeSet::new(),
             arrivals: BTreeSet::new(),
         }
+    }
+
+    #[doc = r" Starts a custody-only tracker that validates order, custody balances and transit"]
+    #[doc = r" without maintaining open economic lots, for folds whose events another ledger settles."]
+    #[must_use]
+    pub(crate) fn custody_only(
+        scope: PoolScope,
+        policy: SelectionPolicy,
+        reference: EvidenceRef,
+        limits: InventoryLimits,
+    ) -> Self {
+        let mut inventory = Self::new(scope, policy, reference, limits);
+        inventory.track_lots = false;
+        inventory
     }
 
     #[doc = r" Returns the caller-declared owner pool and asset units."]

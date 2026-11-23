@@ -10,6 +10,12 @@ use elements_miniscript::{Descriptor, ForEachKey as _, elements as miniscript_el
 use crate::descriptor::MAX_UNHARDENED_INDEX;
 use crate::{DerivationRange, DescriptorError, MAX_DESCRIPTOR_BYTES};
 
+static VERIFY_SECP: std::sync::LazyLock<
+    elements_miniscript::bitcoin::secp256k1::Secp256k1<
+        elements_miniscript::bitcoin::secp256k1::VerifyOnly,
+    >,
+> = std::sync::LazyLock::new(elements_miniscript::bitcoin::secp256k1::Secp256k1::verification_only);
+
 type NativeDescriptor = Descriptor<DescriptorPublicKey>;
 
 #[doc = r" Validated public Liquid script definition, without a blinding capability."]
@@ -218,10 +224,7 @@ fn derive_public_key(
             };
             let derived = xpub
                 .xkey
-                .derive_pub(
-                    &elements_miniscript::bitcoin::secp256k1::Secp256k1::verification_only(),
-                    &path,
-                )
+                .derive_pub(&VERIFY_SECP, &path)
                 .map_err(DescriptorError::PublicDerivation)?;
             Ok(elements_miniscript::bitcoin::PublicKey::new(
                 derived.public_key,

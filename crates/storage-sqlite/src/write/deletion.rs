@@ -7,8 +7,9 @@ use super::{
 };
 use crate::api::ConnectionState;
 
-const ARCHIVE_TABLES: [&str; 18] = [
+const ARCHIVE_TABLES: [&str; 19] = [
     "connection_material",
+    "connection_policies",
     "connection_transactions",
     "watched_scripts",
     "scan_frontier_members",

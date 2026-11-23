@@ -38,7 +38,7 @@ impl LndSyncSession {
             .progress
             .mode
             .ok_or(LndConnectionError::InvalidResponse)?;
-        let limit = super::super::TRANSACTION_PAGE_SIZE;
+        let mut limit = super::super::TRANSACTION_PAGE_SIZE;
         let mut offset = 0_u32;
         let mut checkpoint = LndCheckpoint::new(connection_id, self.state.settings.network);
         self.progress.fetched.clear();
@@ -55,8 +55,20 @@ impl LndSyncSession {
                 }
                 .map_err(because(LndConnectionError::InvalidConfiguration))?,
             );
-            let Page::Rows(Decoded::Transactions { rows }) = self.page(execution, &request)? else {
-                return Ok(Flow::Return(LndSyncProgress::RetryableFailure));
+            let rows = match self.page(execution, &request)? {
+                Page::Rows(Decoded::Transactions { rows }) => rows,
+                Page::Rows(_) | Page::Retry => {
+                    return Ok(Flow::Return(LndSyncProgress::RetryableFailure));
+                }
+                Page::TooLarge if mode == TransactionPaginationMode::Indexed && limit > 2 => {
+                    limit = (limit / 2).max(2);
+                    continue;
+                }
+                Page::TooLarge => {
+                    return Err(LndConnectionError::ResponseTooLarge {
+                        request: "GetTransactions",
+                    });
+                }
             };
             let count = rows.len();
             self.absorb_transactions(&rows, &mut checkpoint)?;
@@ -188,7 +200,7 @@ impl LndSyncSession {
         } else {
             Request::ClosedChannels(snapshot)
         };
-        let Page::Rows(Decoded::Channels { rows }) = self.page(execution, &request)? else {
+        let Some(Decoded::Channels { rows }) = self.strict_page(execution, &request)? else {
             return Ok(Flow::Return(LndSyncProgress::RetryableFailure));
         };
         let converter = self.converter();

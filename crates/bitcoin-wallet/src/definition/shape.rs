@@ -32,12 +32,15 @@ pub struct DescriptorShape {
     pub paths: DescriptorPaths,
 }
 
+static ALL_SECP: std::sync::LazyLock<Secp256k1<bitcoin::secp256k1::All>> =
+    std::sync::LazyLock::new(Secp256k1::new);
+
 impl DescriptorShape {
     #[doc = "Reads public keys, checksum and path scope without deriving scripts or assuming a network."]
     #[doc = "# Errors"]
     #[doc = "Rejects invalid descriptors, embedded secrets and inconsistent multipath lengths."]
     pub fn parse(encoded: &str, limits: DefinitionLimits) -> Result<Self, DefinitionError> {
-        let descriptor = parse_public_descriptor(&Secp256k1::new(), 0, encoded, limits)?;
+        let descriptor = parse_public_descriptor(&ALL_SECP, 0, encoded, limits)?;
         let count = descriptor_expansion_count(&descriptor, 0)?;
         let mainnet_key = descriptor.for_any_key(|key| match key {
             DescriptorPublicKey::XPub(key) => key.xkey.network == NetworkKind::Main,

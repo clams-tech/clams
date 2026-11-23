@@ -45,12 +45,16 @@ pub(crate) fn decode_posting(
     row: &rusqlite::Row<'_>,
     offset: usize,
 ) -> Result<Posting, ArtifactError> {
-    let line_id = LineId::new(&row.get::<_, String>(offset).map_err(adapter)?)?;
-    let account_bytes = row.get::<_, Vec<u8>>(column(offset, 1)).map_err(adapter)?;
+    let line_text = row
+        .get_ref(offset)
+        .and_then(|value| value.as_str().map_err(Into::into))
+        .map_err(adapter)?;
+    let line_id = LineId::new(line_text)?;
+    let account_bytes = blob_ref(row, column(offset, 1))?;
     let instrument = decode_instrument(row, column(offset, 2))?;
-    let asset_bytes = row.get::<_, Vec<u8>>(column(offset, 5)).map_err(adapter)?;
-    let account_id = AccountId::try_from(decode_uuid(&account_bytes)?)?;
-    let asset_id = AssetId::try_from(decode_uuid(&asset_bytes)?)?;
+    let asset_bytes = blob_ref(row, column(offset, 5))?;
+    let account_id = AccountId::try_from(decode_uuid(account_bytes)?)?;
+    let asset_id = AssetId::try_from(decode_uuid(asset_bytes)?)?;
     let side = decode_side(row, column(offset, 6))?;
     let amount = decode_amount(row, column(offset, 7))?;
     let role = decode_role(row, column(offset, 9))?;
@@ -61,17 +65,23 @@ pub(crate) fn decode_posting(
 
 #[doc = "Decodes an instrument from its connection column at `index` and kind and provider key after it."]
 fn decode_instrument(row: &rusqlite::Row<'_>, index: usize) -> Result<Instrument, ArtifactError> {
-    let connection_bytes = row.get::<_, Vec<u8>>(index).map_err(adapter)?;
-    let connection_id = ConnectionId::try_from(decode_uuid(&connection_bytes)?)?;
+    let connection_bytes = blob_ref(row, index)?;
+    let connection_id = ConnectionId::try_from(decode_uuid(connection_bytes)?)?;
     let code = u8::try_from(row.get::<_, i64>(column(index, 1)).map_err(adapter)?).map_err(
         ArtifactError::invalid_data_because("invalid instrument kind"),
     )?;
     let kind = InstrumentKind::from_code(code)
         .ok_or(ArtifactError::InvalidData("unknown instrument kind"))?;
-    let provider_key = row.get::<_, Vec<u8>>(column(index, 2)).map_err(adapter)?;
-    Instrument::try_new(connection_id, kind, &provider_key).map_err(
+    let provider_key = blob_ref(row, column(index, 2))?;
+    Instrument::try_new(connection_id, kind, provider_key).map_err(
         ArtifactError::invalid_data_because("invalid instrument provider key"),
     )
+}
+
+fn blob_ref<'row>(row: &'row rusqlite::Row<'_>, index: usize) -> Result<&'row [u8], ArtifactError> {
+    row.get_ref(index)
+        .and_then(|value| value.as_blob().map_err(Into::into))
+        .map_err(adapter)
 }
 pub(super) fn decode_side(
     row: &rusqlite::Row<'_>,
@@ -89,7 +99,7 @@ pub(super) fn decode_amount(
     row: &rusqlite::Row<'_>,
     index: usize,
 ) -> Result<Amount, ArtifactError> {
-    let mantissa = decode_i128(&row.get::<_, Vec<u8>>(index).map_err(adapter)?)?;
+    let mantissa = decode_i128(blob_ref(row, index)?)?;
     let precision = u8::try_from(row.get::<_, i64>(column(index, 1)).map_err(adapter)?)
         .map_err(ArtifactError::amount)?;
     let decimal = Decimal::try_from_i128_with_scale(mantissa, u32::from(precision))

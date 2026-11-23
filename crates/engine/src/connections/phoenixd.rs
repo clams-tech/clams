@@ -27,7 +27,7 @@ use clams_storage_sqlite::api::catalogue::{
 };
 
 #[doc = r" Records requested from one Phoenixd payment-list page."]
-const PAGE_SIZE: u16 = 100;
+const PAGE_SIZE: u16 = clams_source::phoenixd_native::MAX_PAGE_RECORDS;
 #[doc = r" Exact response bytes retained from one Phoenixd response before decoding."]
 const MAX_RESPONSE_BYTES: usize = clams_source::phoenixd_native::MAX_RESPONSE_BYTES;
 #[doc = r" Per-request Phoenixd transport timeout."]

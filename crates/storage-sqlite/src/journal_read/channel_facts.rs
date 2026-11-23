@@ -116,102 +116,106 @@ impl SqliteJournalRead<'_> {
         ids: &[JournalId],
         node: ConnectionId,
     ) -> Result<BTreeMap<JournalId, JournalChannelFacts>, StorageError> {
-        if ids.is_empty() {
-            return Ok(BTreeMap::new());
+        let mut result: BTreeMap<JournalId, JournalChannelFacts> = BTreeMap::new();
+        let node_prefix = format!("{node}:");
+        for chunk in ids.chunks(CHANNEL_FACTS_CHUNK) {
+            self.channel_facts_chunk(chunk, node, &node_prefix, &mut result)?;
         }
-        let (cte, params) = selected(ids, node);
+        Ok(result)
+    }
+
+    fn channel_facts_chunk(
+        &self,
+        ids: &[JournalId],
+        node: ConnectionId,
+        node_prefix: &str,
+        result: &mut BTreeMap<JournalId, JournalChannelFacts>,
+    ) -> Result<(), StorageError> {
+        let (cte, params) = selected(ids, node, node_prefix);
         let sql = format!(
             "{cte} SELECT r.journal_id,h.kind,h.channel_id,h.amount_msat FROM records r \
-            JOIN ln_htlcs h ON h.connection_id=:node AND h.provider_id=r.provider_id AND h.kind=CASE r.kind WHEN 'lightning-invoice' THEN 0 ELSE 1 END \
-            UNION ALL SELECT s.journal_id,0,f.in_channel,f.in_msat FROM selected s JOIN ln_forwards f ON f.connection_id=:node AND s.unit_key=CAST(:node_prefix||CAST(f.provider_id AS TEXT) AS BLOB) \
-            WHERE s.kind='lightning-forward' AND s.unit_kind={} AND f.in_channel IS NOT NULL \
-            UNION ALL SELECT s.journal_id,1,f.out_channel,f.out_msat FROM selected s JOIN ln_forwards f ON f.connection_id=:node AND s.unit_key=CAST(:node_prefix||CAST(f.provider_id AS TEXT) AS BLOB) \
-            WHERE s.kind='lightning-forward' AND s.unit_kind={} AND f.out_channel IS NOT NULL AND f.out_msat IS NOT NULL \
+            CROSS JOIN ln_htlcs h ON h.connection_id=:node AND h.kind=CASE r.kind WHEN 'lightning-invoice' THEN 0 ELSE 1 END AND h.provider_id=r.provider_id \
+            UNION ALL SELECT s.journal_id,0,f.in_channel,f.in_msat FROM selected s CROSS JOIN ln_forwards f ON f.connection_id=:node AND f.provider_id=s.provider_id \
+            WHERE s.kind='lightning-forward' AND s.unit_kind={record} AND s.provider_id IS NOT NULL AND s.unit_key=CAST(:node_prefix||s.provider_id AS BLOB) AND f.in_channel IS NOT NULL \
+            UNION ALL SELECT s.journal_id,1,f.out_channel,f.out_msat FROM selected s CROSS JOIN ln_forwards f ON f.connection_id=:node AND f.provider_id=s.provider_id \
+            WHERE s.kind='lightning-forward' AND s.unit_kind={record} AND s.provider_id IS NOT NULL AND s.unit_key=CAST(:node_prefix||s.provider_id AS BLOB) AND f.out_channel IS NOT NULL AND f.out_msat IS NOT NULL \
             UNION ALL SELECT journal_id,0,channel_id,credit_msat FROM native WHERE kind='lightning-invoice' AND credit_msat>0 \
-            UNION ALL SELECT journal_id,1,channel_id,debit_msat FROM native WHERE kind IN ('lightning-payment','lightning-payment-part') AND debit_msat>0",
-            crate::UNIT_KIND_LIGHTNING_RECORD,
-            crate::UNIT_KIND_LIGHTNING_RECORD
+            UNION ALL SELECT journal_id,1,channel_id,debit_msat FROM native WHERE kind IN ('lightning-payment','lightning-payment-part') AND debit_msat>0 \
+            UNION ALL SELECT journal_id,2,unit_key,0 FROM selected WHERE unit_kind={bitcoin}",
+            record = crate::UNIT_KIND_LIGHTNING_RECORD,
+            bitcoin = crate::UNIT_KIND_BITCOIN_TX
         );
-        let mut result: BTreeMap<JournalId, JournalChannelFacts> = BTreeMap::new();
-        let mut statement = self.view.connection.prepare_cached(&sql).map_err(read)?;
+        let mut statement = self.view.connection.prepare(&sql).map_err(read)?;
         let rows = statement
             .query_map(params_from_iter(params.iter()), |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, i64>(1)?,
-                    LndHtlc {
-                        channel_id: row.get(2)?,
-                        amount_msat: row.get(3)?,
-                    },
+                    row.get::<_, Vec<u8>>(2)?,
+                    row.get::<_, u64>(3)?,
                 ))
             })
             .map_err(read)?;
         for row in rows {
-            let (id, side, leg) = row.map_err(read)?;
+            let (id, side, bytes, amount_msat) = row.map_err(read)?;
             let facts = result.entry(journal_id(&id)?).or_default();
-            if side == 0 {
-                facts.incoming.push(leg);
+            if side == 2 {
+                let text = std::str::from_utf8(&bytes).map_err(StorageError::corrupt_because(
+                    "journal transaction unit is not text",
+                ))?;
+                let txid = text.parse().map_err(StorageError::corrupt_because(
+                    "journal transaction unit is invalid",
+                ))?;
+                facts.transaction = Some(txid);
+            } else if side == 0 {
+                facts.incoming.push(LndHtlc {
+                    channel_id: bytes,
+                    amount_msat,
+                });
             } else {
-                facts.outgoing.push(leg);
+                facts.outgoing.push(LndHtlc {
+                    channel_id: bytes,
+                    amount_msat,
+                });
             }
         }
-        let txids = format!(
-            "{cte} SELECT journal_id,unit_key FROM selected WHERE unit_kind={}",
-            crate::UNIT_KIND_BITCOIN_TX
-        );
-        let mut statement = self.view.connection.prepare_cached(&txids).map_err(read)?;
-        let rows = statement
-            .query_map(params_from_iter(params.iter()), |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
-            })
-            .map_err(read)?;
-        for row in rows {
-            let (id, bytes) = row.map_err(read)?;
-            let text = std::str::from_utf8(&bytes).map_err(StorageError::corrupt_because(
-                "journal transaction unit is not text",
-            ))?;
-            let txid = text.parse().map_err(StorageError::corrupt_because(
-                "journal transaction unit is invalid",
-            ))?;
-            result.entry(journal_id(&id)?).or_default().transaction = Some(txid);
-        }
-        Ok(result)
+        Ok(())
     }
 }
 
-fn selected(ids: &[JournalId], node: ConnectionId) -> (String, Vec<Value>) {
+const CHANNEL_FACTS_CHUNK: usize = 400;
+
+fn selected(ids: &[JournalId], node: ConnectionId, node_prefix: &str) -> (String, Vec<Value>) {
     let values = std::iter::repeat_n("(?,?)", ids.len())
         .collect::<Vec<_>>()
         .join(",");
     let sql = format!(
-        "WITH ids(journal_id,record_key) AS (VALUES {values}), selected AS (SELECT j.journal_id,j.canonical_kind AS kind,j.unit_kind,j.unit_key,ids.record_key FROM journals j JOIN ids ON ids.journal_id=j.journal_id), \
-        records AS (SELECT s.journal_id,s.kind,m.origin_id provider_id FROM selected s JOIN movements m ON m.connection_id=:node AND s.record_key=CAST(:node_prefix||CAST(m.origin_id AS TEXT) AS BLOB) AND m.origin_kind=CASE s.kind WHEN 'lightning-invoice' THEN {invoice} ELSE {payment} END WHERE s.kind IN ('lightning-invoice','lightning-payment','lightning-payment-part')), \
+        "WITH ids(journal_id,provider_id) AS (VALUES {values}), selected AS (SELECT j.journal_id,j.canonical_kind AS kind,j.unit_kind,j.unit_key,ids.provider_id FROM ids CROSS JOIN journals j ON j.journal_id=ids.journal_id), \
+        records AS (SELECT s.journal_id,s.kind,s.provider_id,m.movement_key FROM selected s CROSS JOIN movements m ON m.connection_id=:node AND m.movement_id=CAST(char(CASE s.kind WHEN 'lightning-invoice' THEN {invoice} ELSE {payment} END)||s.provider_id AS BLOB) WHERE s.provider_id IS NOT NULL AND s.kind IN ('lightning-invoice','lightning-payment','lightning-payment-part')), \
         native AS (SELECT DISTINCT r.journal_id,r.kind,c.provider_id,c.channel_id,c.credit_msat,c.debit_msat FROM records r \
-        JOIN movements source ON source.connection_id=:node AND source.origin_id=r.provider_id \
-        AND source.origin_kind=CASE r.kind WHEN 'lightning-invoice' THEN {} ELSE {} END \
-        JOIN movement_link_keys origin ON origin.movement_key=source.movement_key AND origin.key_kind={} \
-        JOIN movement_link_keys k ON k.key=origin.key AND k.key_kind=origin.key_kind \
-        JOIN movements m ON m.movement_key=k.movement_key AND m.connection_id=:node AND m.origin_kind={} \
-        JOIN ln_channel_moves c ON c.connection_id=m.connection_id AND c.provider_id=m.origin_id \
+        CROSS JOIN movement_link_keys origin ON origin.movement_key=r.movement_key AND origin.key_kind={hash_key} \
+        CROSS JOIN movement_link_keys k ON k.key_kind=origin.key_kind AND k.key=origin.key \
+        CROSS JOIN movements m ON m.movement_key=k.movement_key AND m.connection_id=:node AND m.origin_kind={channel_move} \
+        CROSS JOIN ln_channel_moves c ON c.connection_id=m.connection_id AND c.provider_id=m.origin_id \
         LEFT JOIN ln_payments p ON p.connection_id=:node AND p.provider_id=r.provider_id WHERE c.channel_id IS NOT NULL AND (r.kind!='lightning-payment-part' OR (p.group_id=c.group_id AND p.part_id=c.part_id)))",
-        crate::LN_INVOICE_ORIGIN,
-        crate::LN_PAYMENT_ORIGIN,
-        crate::MovementLinkKind::PaymentHash.code(),
-        crate::LN_CHANNEL_MOVE_ORIGIN,
+        hash_key = crate::MovementLinkKind::PaymentHash.code(),
+        channel_move = crate::LN_CHANNEL_MOVE_ORIGIN,
         invoice = crate::LN_INVOICE_ORIGIN,
         payment = crate::LN_PAYMENT_ORIGIN
     );
+    let prefix_bytes = node_prefix.as_bytes();
     let params = ids
         .iter()
         .flat_map(|id| {
-            [
-                Value::Text(id.to_string()),
-                Value::Blob(crate::journal::unit_of_journal("", "", id.as_str()).1),
-            ]
+            let record_key = crate::journal::unit_of_journal("", "", id.as_str()).1;
+            let provider = record_key
+                .strip_prefix(prefix_bytes)
+                .map_or(Value::Null, |rest| Value::Blob(rest.to_vec()));
+            [Value::Text(id.to_string()), provider]
         })
         .chain([
             Value::Blob(connection_blob(node).to_vec()),
-            Value::Text(format!("{node}:")),
+            Value::Text(node_prefix.to_owned()),
         ])
         .collect();
     (sql, params)

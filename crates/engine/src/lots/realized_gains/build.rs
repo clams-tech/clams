@@ -23,13 +23,14 @@ use crate::lots::cutover_allocations::attach;
 use crate::lots::designations::DesignatedTimes;
 use crate::lots::folded::{FoldRun, Replay, snapshot};
 use crate::lots::{LotsError, LotsRequest};
-use crate::rates::RatesError;
+use crate::rates::{RateLookup, RatesError};
 use crate::{CancellationToken, EngineRead};
 
 pub(super) struct Stream<'read, 'engine> {
     pub(super) read: &'read EngineRead<'engine>,
     pub(super) schedule: PolicySchedule,
     pub(super) pair: CurrencyPair,
+    pub(super) cached_rate: Option<(UtcHour, RateLookup)>,
     pub(super) range: GainsRange,
     pub(super) projector: GainsProjector,
     pub(super) disposals: Vec<ValuedDisposal>,
@@ -45,7 +46,7 @@ pub(super) struct Stream<'read, 'engine> {
 
 impl Stream<'_, '_> {
     pub(super) fn value(
-        &self,
+        &mut self,
         disposed: &Disposed,
         run: &FoldRun<'_, '_>,
     ) -> Result<Valuation, RealizedGainsError> {
@@ -62,7 +63,15 @@ impl Stream<'_, '_> {
         }
         let hour = UtcHour::floor_unix_seconds(outcome.disposal.recognized_at().timestamp())
             .map_err(RatesError::from)?;
-        let lookup = self.read.exchange_rate(&self.pair, hour)?;
+        let lookup = if let Some((cached_hour, cached_lookup)) = self.cached_rate.as_ref()
+            && *cached_hour == hour
+        {
+            cached_lookup.clone()
+        } else {
+            let fetched = self.read.exchange_rate(&self.pair, hour)?;
+            self.cached_rate = Some((hour, fetched.clone()));
+            fetched
+        };
         value_disposal(outcome, &self.pair, hour, lookup)
     }
 }
@@ -197,6 +206,7 @@ impl EngineRead<'_> {
             read: self,
             schedule: schedule.clone(),
             pair: CurrencyPair::btc_to(request.fiat.clone()),
+            cached_rate: None,
             range: request.range,
             projector,
             disposals: Vec::new(),
@@ -231,6 +241,7 @@ impl EngineRead<'_> {
             schedule,
             &stream.disposals,
             &folded.assets,
+            &folded.provenance,
             designated,
         )?;
         Ok(RealizedGainsReceipt {

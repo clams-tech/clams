@@ -98,24 +98,27 @@ fn derive_prefixes<C: Verification>(
 #[doc = r""]
 #[doc = r" Returns [`DefinitionError::Derivation`] attributed to the first index the original"]
 #[doc = r" per-index path would have failed at."]
+static VERIFY_SECP: std::sync::LazyLock<Secp256k1<bitcoin::secp256k1::VerifyOnly>> =
+    std::sync::LazyLock::new(Secp256k1::verification_only);
+
 pub(super) fn derive_descriptor(
     member: &WalletMember,
     descriptor: &Descriptor<DescriptorPublicKey>,
     range: DerivationRange,
 ) -> Result<Vec<DerivedScript>, DefinitionError> {
-    let secp = Secp256k1::verification_only();
-    let base = derive_prefixes(member, descriptor, &secp, range.start)?;
+    let secp = &*VERIFY_SECP;
+    let base = derive_prefixes(member, descriptor, secp, range.start)?;
 
     let indexes = range.start..range.end;
     let mut scripts = Vec::with_capacity(indexes.size_hint().0);
     for index in indexes {
-        let concrete = base.derived_descriptor(&secp, index).map_err(|source| {
-            DefinitionError::Derivation {
-                member_id: member.id,
-                index,
-                source,
-            }
-        })?;
+        let concrete =
+            base.derived_descriptor(secp, index)
+                .map_err(|source| DefinitionError::Derivation {
+                    member_id: member.id,
+                    index,
+                    source,
+                })?;
         scripts.push(DerivedScript {
             member_id: member.id,
             index,

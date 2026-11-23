@@ -57,7 +57,7 @@ impl Session<'_> {
         }))
     }
 
-    fn covers(&self, spec: &LiquidSyncSpec<'_>) -> Result<bool, LiquidSyncError> {
+    pub(super) fn covers(&self, spec: &LiquidSyncSpec<'_>) -> Result<bool, LiquidSyncError> {
         let scripts = self.stored_scripts()?;
         Ok(spec.scripts.iter().all(|script| {
             scripts

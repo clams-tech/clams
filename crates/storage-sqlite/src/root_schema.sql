@@ -29,6 +29,7 @@ CREATE TABLE event_metadata (
         (length(btc_fiat_rate_mantissa) = 16 AND btc_fiat_rate_precision BETWEEN 0 AND 28 AND btc_fiat_pair IS NOT NULL)
     )
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX event_metadata_excluded ON event_metadata(event_id) WHERE excluded = 1;
 CREATE TABLE event_metadata_tags (
     event_id TEXT NOT NULL,
     tag TEXT NOT NULL,

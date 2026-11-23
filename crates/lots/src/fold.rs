@@ -133,6 +133,28 @@ impl LotFold {
         self
     }
 
+    #[doc = r" Starts a recording fold that tracks custody balances and gaps without maintaining open"]
+    #[doc = r" lots, for callers that immediately replay every emitted event through a gains ledger."]
+    #[must_use]
+    pub fn events_only(
+        scope: PoolScope,
+        policy: SelectionPolicy,
+        reference: EvidenceRef,
+        limits: InventoryLimits,
+    ) -> Self {
+        Self {
+            inventory: Inventory::custody_only(scope, policy, reference, limits),
+            gaps: Vec::new(),
+            events: Some(Vec::new()),
+        }
+    }
+
+    #[doc = r" Number of recorded events currently buffered since the last [`Self::take_events`]."]
+    #[must_use]
+    pub fn recorded_len(&self) -> usize {
+        self.events.as_ref().map_or(0, Vec::len)
+    }
+
     #[doc = r" Lot events recorded since the last call, in causal order; empty unless recording."]
     pub fn take_events(&mut self) -> Vec<FoldEvent> {
         self.events.as_mut().map(std::mem::take).unwrap_or_default()

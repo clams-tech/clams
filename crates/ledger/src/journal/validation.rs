@@ -17,7 +17,64 @@ pub(super) fn validate_unique_lines(postings: &[Posting]) -> Result<(), JournalE
 }
 
 pub(super) fn calculate_totals(postings: &[Posting]) -> Result<Vec<AssetTotals>, JournalError> {
+    let Some(first) = postings.first() else {
+        return Ok(Vec::new());
+    };
+    if let Some(single) = accumulate_single_asset(first, postings)? {
+        return Ok(vec![single]);
+    }
     finish_totals(accumulate_postings(postings)?)
+}
+
+fn accumulate_single_asset(
+    first: &Posting,
+    postings: &[Posting],
+) -> Result<Option<AssetTotals>, JournalError> {
+    let asset_id = first.asset_id;
+    let precision = first.amount.precision();
+    let zero = Amount::zero(precision).map_err(|source| JournalError::Amount {
+        asset_id,
+        side: first.side,
+        source,
+    })?;
+    let mut debits = zero;
+    let mut credits = zero;
+    for posting in postings {
+        if posting.asset_id != asset_id {
+            return Ok(None);
+        }
+        let actual = posting.amount.precision();
+        if actual != precision {
+            return Err(JournalError::InconsistentPrecision {
+                asset_id,
+                expected: precision,
+                actual,
+            });
+        }
+        let total = match posting.side {
+            EntrySide::Debit => &mut debits,
+            EntrySide::Credit => &mut credits,
+        };
+        *total = total
+            .checked_add(posting.amount)
+            .map_err(|source| JournalError::Amount {
+                asset_id,
+                side: posting.side,
+                source,
+            })?;
+    }
+    if debits != credits {
+        return Err(JournalError::Unbalanced {
+            asset_id,
+            debits,
+            credits,
+        });
+    }
+    Ok(Some(AssetTotals {
+        asset_id,
+        debits,
+        credits,
+    }))
 }
 
 fn accumulate_postings(

@@ -1,6 +1,8 @@
 #![doc = "Recovers Lightning activity from effective clearing accounts and existing payment-hash units."]
 
-use crate::{JournalReadError, effective_journal};
+use crate::{
+    JournalReadError, effective_journal::effective_journal_cow, journal_read::LightningUnitPeers,
+};
 use clams_chart::{AssetAccount, ChartOfAccounts, StandardAccount};
 use clams_core::lightning_profitability::prepare_profitability;
 use clams_journal::lightning_policy::LightningProfitabilityPolicy;
@@ -14,11 +16,11 @@ pub(super) fn prepare(
     journal: &JournalGroup,
     scope: ProfitScope,
     chart: &ChartOfAccounts,
-    reader: &clams_storage_sqlite::SqliteJournalRead<'_>,
+    peers: &LightningUnitPeers<'_>,
     policy: Option<&LightningProfitabilityPolicy>,
 ) -> Result<Option<ProfitEvent>, JournalReadError> {
     Ok(
-        resolve(event, journal, scope.bitcoin_asset, scope.node, reader)?.map(|activity| {
+        resolve(event, journal, scope.bitcoin_asset, scope.node, peers)?.map(|activity| {
             let fee = policy
                 .and_then(|policy| policy.fees.get(activity.as_str()))
                 .copied();
@@ -32,7 +34,7 @@ fn resolve(
     journal: &JournalGroup,
     asset: AssetId,
     node: ConnectionId,
-    reader: &clams_storage_sqlite::SqliteJournalRead<'_>,
+    peers: &LightningUnitPeers<'_>,
 ) -> Result<Option<ActivityKind>, JournalReadError> {
     let direction = match event.origin.canonical_kind() {
         "lightning-forward" => {
@@ -60,14 +62,16 @@ fn resolve(
     {
         return Ok(Some(ActivityKind::Lightning(direction)));
     }
-    let peers = reader.lightning_unit(journal.id())?;
     let mut other = false;
     let mut same = false;
-    for peer in peers {
-        if peer.journal.id() == journal.id() {
+    for peer_id in peers.unit_ids(journal.id()).into_iter().flatten() {
+        if peer_id == journal.id() {
             continue;
         }
-        let Some(peer) = effective_journal(&peer)? else {
+        let Some(peer_event) = peers.peer(peer_id) else {
+            continue;
+        };
+        let Some(peer) = effective_journal_cow(peer_event)? else {
             continue;
         };
         for posting in peer

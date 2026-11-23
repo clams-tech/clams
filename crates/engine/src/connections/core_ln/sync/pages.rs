@@ -31,6 +31,7 @@ fn request(
 pub(super) enum Answer {
     Decoded(Decoded),
     Retry,
+    TooLarge,
 }
 
 impl CoreLnSyncSession {
@@ -44,34 +45,34 @@ impl CoreLnSyncSession {
         let body = match self.fetch(execution, request)? {
             Fetched::Body(body) => body,
             Fetched::Failed => return Ok(Answer::Retry),
-            Fetched::TooLarge => {
-                return Err(CoreLnConnectionError::ResponseTooLarge { request: name });
-            }
+            Fetched::TooLarge => return Ok(Answer::TooLarge),
         };
-        decode(self.state.settings.transport, request, &body, max_bytes)
-            .map(Answer::Decoded)
-            .map_err(|failure| {
-                let error = if matches!(failure, DecodeFailure::TooLarge) {
-                    CoreLnConnectionError::ResponseTooLarge { request: name }
-                } else {
-                    CoreLnConnectionError::UnreadableResponse { request: name }
-                };
-                because(error)(failure)
-            })
+        match decode(self.state.settings.transport, request, &body, max_bytes) {
+            Ok(decoded) => Ok(Answer::Decoded(decoded)),
+            Err(DecodeFailure::TooLarge) => Ok(Answer::TooLarge),
+            Err(failure) => Err(because(CoreLnConnectionError::UnreadableResponse {
+                request: name,
+            })(failure)),
+        }
     }
 
     pub(super) fn info(
         &mut self,
         execution: &mut SyncExecution<'_>,
     ) -> Result<Flow, CoreLnConnectionError> {
-        let Answer::Decoded(Decoded::Info { blockheight }) =
-            self.answer(execution, &Request::GetInfo)?
-        else {
-            return Ok(Flow::Return(CoreLnSyncProgress::RetryableFailure));
-        };
-        self.progress.tip = blockheight;
-        self.progress.stage = Stage::Snapshots;
-        Ok(Flow::Return(CoreLnSyncProgress::Advanced))
+        match self.answer(execution, &Request::GetInfo)? {
+            Answer::Decoded(Decoded::Info { blockheight }) => {
+                self.progress.tip = blockheight;
+                self.progress.stage = Stage::Snapshots;
+                Ok(Flow::Return(CoreLnSyncProgress::Advanced))
+            }
+            Answer::TooLarge => Err(CoreLnConnectionError::ResponseTooLarge {
+                request: Request::GetInfo.method(),
+            }),
+            Answer::Decoded(_) | Answer::Retry => {
+                Ok(Flow::Return(CoreLnSyncProgress::RetryableFailure))
+            }
+        }
     }
 
     fn absorb(checkpoint: &mut ClnCheckpoint, stream: ClnStream, page: &Page) {
@@ -91,6 +92,31 @@ impl CoreLnSyncSession {
         }
     }
 
+    fn fetch_page(
+        &mut self,
+        execution: &mut SyncExecution<'_>,
+        stream: ClnStream,
+        start: u64,
+    ) -> Result<Option<Page>, CoreLnConnectionError> {
+        loop {
+            let built = request(stream, start, self.progress.page_limit)
+                .map_err(because(CoreLnConnectionError::InvalidConfiguration))?;
+            match self.answer(execution, &built)? {
+                Answer::Decoded(Decoded::Page(page)) => return Ok(Some(page)),
+                Answer::Decoded(_) | Answer::Retry => return Ok(None),
+                Answer::TooLarge => {
+                    let smaller = self.progress.page_limit / 2;
+                    if smaller == 0 {
+                        return Err(CoreLnConnectionError::ResponseTooLarge {
+                            request: built.method(),
+                        });
+                    }
+                    self.progress.page_limit = smaller;
+                }
+            }
+        }
+    }
+
     pub(super) fn stream(
         &mut self,
         engine: &mut Engine,
@@ -103,9 +129,7 @@ impl CoreLnSyncSession {
         let (mut ended, mut retry, mut wrote) = (false, false, false);
         let mut records = 0_usize;
         while records < RECORDS_PER_CHECKPOINT {
-            let built = request(stream, start, super::super::PAGE_SIZE)
-                .map_err(because(CoreLnConnectionError::InvalidConfiguration))?;
-            let Answer::Decoded(Decoded::Page(page)) = self.answer(execution, &built)? else {
+            let Some(page) = self.fetch_page(execution, stream, start)? else {
                 retry = true;
                 break;
             };

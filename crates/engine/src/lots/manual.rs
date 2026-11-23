@@ -11,7 +11,6 @@ use clams_lots::{
 use clams_storage_sqlite::api::{journal::JournalEvent, transfer_links::TransferLink};
 
 use super::{LotsError, LotsRequest, postings};
-use crate::effective_journal;
 use clams_reports::{ReportIssue, ReportIssueKind};
 use clams_storage_sqlite::api::journal::JournalReportQuery;
 
@@ -164,16 +163,14 @@ impl ManualTransfers {
         Ok(())
     }
 
-    pub(super) fn input(
+    pub(super) fn input_for(
         &self,
         event: &JournalEvent,
+        journal: &clams_ledger::JournalGroup,
         request: &LotsRequest,
         assets: &BTreeSet<clams_ledger::AssetId>,
     ) -> Result<Option<(JournalInput, bool)>, LotsError> {
-        let Some(journal) = effective_journal(event)? else {
-            return Ok(None);
-        };
-        let Some(mut input) = postings::journal_input(&journal, request, &event.metadata, assets)?
+        let Some(mut input) = postings::journal_input(journal, request, &event.metadata, assets)?
         else {
             return Ok(None);
         };

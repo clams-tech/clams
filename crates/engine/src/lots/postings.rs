@@ -34,8 +34,11 @@ pub(super) fn journal_input(
         return Ok(None);
     }
     let settled = settled_cost(journal, request.basis_asset);
-    let price = matching_rate(metadata, &CurrencyPair::btc_to(request.fiat.clone()))
-        .map(|value| value.rate);
+    let price = if metadata.btc_fiat_override.is_some() {
+        matching_rate(metadata, &CurrencyPair::btc_to(request.fiat.clone())).map(|value| value.rate)
+    } else {
+        None
+    };
     Ok(Some(JournalInput {
         id: journal.id().as_str().to_owned(),
         at: journal.timestamp(),

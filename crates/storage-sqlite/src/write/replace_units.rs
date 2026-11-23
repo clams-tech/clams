@@ -89,6 +89,7 @@ fn delete_dirty_issues(
 pub(super) fn insert_journal(
     transaction: &rusqlite::Connection,
     lines: &mut std::collections::HashMap<String, i64>,
+    instruments: &mut std::collections::HashMap<clams_ledger::Instrument, i64>,
     envelope: &JournalEnvelope,
     encoded_bytes: u64,
     unit: &Unit,
@@ -122,7 +123,8 @@ pub(super) fn insert_journal(
         })
         .map_err(|error| map_sql_error("writing journal header", error))?;
     let journal_key = transaction.last_insert_rowid();
-    write_postings(transaction, lines, envelope, journal_key).map_err(|error| artifact(&error))
+    write_postings(transaction, lines, instruments, envelope, journal_key)
+        .map_err(|error| artifact(&error))
 }
 
 pub(super) struct Unit {
@@ -130,15 +132,26 @@ pub(super) struct Unit {
     pub(super) key: Vec<u8>,
 }
 
+pub(super) fn has_statement_heads(
+    transaction: &rusqlite::Connection,
+) -> Result<bool, StorageError> {
+    transaction
+        .prepare_cached("SELECT 1 FROM statement_heads LIMIT 1")
+        .and_then(|mut statement| statement.exists([]))
+        .map_err(|error| map_sql_error("checking stored statement heads", error))
+}
+
 pub(super) fn unit_of(
     transaction: &rusqlite::Connection,
     envelope: &JournalEnvelope,
+    has_statements: bool,
 ) -> Result<Unit, StorageError> {
     let event = envelope.origin().canonical_entity_id();
-    let planned = transaction
-        .prepare_cached("SELECT 1 FROM statement_heads WHERE id = ?1")
-        .and_then(|mut statement| statement.exists([event]))
-        .map_err(|error| map_sql_error("looking up the statement event of a journal", error))?;
+    let planned = has_statements
+        && transaction
+            .prepare_cached("SELECT 1 FROM statement_heads WHERE id = ?1")
+            .and_then(|mut statement| statement.exists([event]))
+            .map_err(|error| map_sql_error("looking up the statement event of a journal", error))?;
     Ok(if planned {
         Unit {
             kind: UNIT_KIND_STATEMENT_EVENT,

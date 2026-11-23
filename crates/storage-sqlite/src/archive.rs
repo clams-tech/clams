@@ -1,4 +1,4 @@
-#![doc = r" Per-connection source archive: chain, Lightning, Liquid, NWC, Phoenixd and plugin checkpoints, cursors and records."]
+#![doc = r" Per-connection source archive: chain, Lightning, Liquid, NWC, Phoenixd and plugin checkpoints, cursors and full untrimmed provider records retained for offline replay as features and schemas evolve."]
 
 mod chain_checkpoint;
 mod chain_counts;

@@ -7,7 +7,7 @@ mod activity;
 mod channels;
 pub use channels::{ChannelBreakdown, ChannelPnl};
 
-use crate::effective_journal;
+use crate::effective_journal::effective_journal_cow;
 use crate::{CancellationToken, Engine, EngineRead, JournalReadError};
 use clams_core::lightning_capital::prepare_capital;
 use clams_ledger::{Amount, ConnectionId, DateTime, Utc};
@@ -90,6 +90,8 @@ impl EngineRead<'_> {
         } else {
             None
         };
+        let max_batch =
+            usize::try_from(JournalReadLimits::default().max_journals).unwrap_or(usize::MAX);
         loop {
             let mut facts = if channels.is_some() {
                 reader.channel_facts(
@@ -103,12 +105,18 @@ impl EngineRead<'_> {
             } else {
                 std::collections::BTreeMap::new()
             };
-            for event in page.items {
+            let peers = crate::journal_read::LightningUnitPeers::load(
+                &reader,
+                &page.items,
+                scope.bitcoin_asset,
+                max_batch,
+            )?;
+            for event in &page.items {
                 check_cancelled(cancellation)?;
-                let Some(journal) = effective_journal(&event)? else {
+                let Some(journal) = effective_journal_cow(event)? else {
                     continue;
                 };
-                let profit = activity::prepare(&event, &journal, scope, &chart, &reader, choices)?;
+                let profit = activity::prepare(event, &journal, scope, &chart, &peers, choices)?;
                 let capital = prepare_capital(&journal, scope, &chart, capital_choice);
                 if let Some(channels) = &mut channels {
                     channels.push(

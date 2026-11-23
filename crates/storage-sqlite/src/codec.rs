@@ -1,7 +1,5 @@
 #![doc = r" Column codecs shared by every table: identity blobs, timestamps, i128 blobs and SQLite error mapping."]
 
-use std::str::FromStr;
-
 use crate::api::{ConnectionKind, StorageError};
 use clams_ledger::{AccountId, AssetId, ConnectionId, DateTime, Utc, Uuid};
 use rusqlite::{Error, ErrorCode, types::Type};
@@ -23,10 +21,9 @@ pub(crate) const fn connection_blob(connection: ConnectionId) -> [u8; 16] {
 }
 
 pub(crate) fn decode_connection(bytes: &[u8]) -> Result<ConnectionId, StorageError> {
-    let text = clams_ledger::Uuid::from_slice(bytes)
-        .map_err(|error| StorageError::Corruption(format!("invalid connection UUID: {error}")))?
-        .to_string();
-    ConnectionId::from_str(&text)
+    let uuid = clams_ledger::Uuid::from_slice(bytes)
+        .map_err(|error| StorageError::Corruption(format!("invalid connection UUID: {error}")))?;
+    ConnectionId::try_from(uuid)
         .map_err(|error| StorageError::Corruption(format!("invalid connection identity: {error}")))
 }
 
@@ -75,14 +72,20 @@ pub(crate) fn decode_datetime(
 
 #[doc = "Lowercase hexadecimal text of `bytes`."]
 pub(crate) fn hex_lower(bytes: impl AsRef<[u8]>) -> String {
-    hex_nibbles(bytes.as_ref()).collect()
-}
-
-fn hex_nibbles(bytes: &[u8]) -> impl Iterator<Item = char> + '_ {
-    bytes
-        .iter()
-        .flat_map(|byte| [byte >> 4, byte & 0x0f])
-        .filter_map(|nibble| char::from_digit(u32::from(nibble), 16))
+    const DIGITS: [char; 16] = [
+        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+    ];
+    let bytes = bytes.as_ref();
+    let mut output = String::with_capacity(bytes.len().saturating_mul(2));
+    for &byte in bytes {
+        if let Some(&high) = DIGITS.get(usize::from(byte >> 4)) {
+            output.push(high);
+        }
+        if let Some(&low) = DIGITS.get(usize::from(byte & 0x0f)) {
+            output.push(low);
+        }
+    }
+    output
 }
 
 #[doc = "One-based SQL placeholder number for the parameter that follows `bound` already-bound values."]

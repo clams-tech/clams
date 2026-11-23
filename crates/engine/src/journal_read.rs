@@ -36,6 +36,7 @@ pub enum JournalReadError {
 pub struct EngineJournalRead<'read> {
     view: &'read clams_storage_sqlite::SqliteReadView,
     reader: SqliteJournalRead<'read>,
+    limits: JournalReadLimits,
 }
 
 impl<'read> EngineJournalRead<'read> {
@@ -54,6 +55,7 @@ impl<'read> EngineJournalRead<'read> {
         Ok(Self {
             reader,
             view: read.view(),
+            limits: read_limits,
         })
     }
 
@@ -68,6 +70,7 @@ impl<'read> EngineJournalRead<'read> {
         Ok(Self {
             reader,
             view: read.view(),
+            limits: read_limits,
         })
     }
 
@@ -84,6 +87,15 @@ impl<'read> EngineJournalRead<'read> {
         id: &JournalId,
     ) -> Result<Vec<JournalEvent>, JournalReadError> {
         self.reader.lightning_unit(id).map_err(Into::into)
+    }
+
+    pub(crate) fn lightning_unit_peers<'page>(
+        &self,
+        page: &'page [JournalEvent],
+        bitcoin_asset: clams_ledger::AssetId,
+    ) -> Result<LightningUnitPeers<'page>, JournalReadError> {
+        let max_batch = usize::try_from(self.limits.max_journals).unwrap_or(usize::MAX);
+        LightningUnitPeers::load(&self.reader, page, bitcoin_asset, max_batch)
     }
 
     #[doc = r" Looks up an ID batch while preserving request order, duplicates, and misses."]
@@ -240,6 +252,13 @@ impl<'read> EngineJournalRead<'read> {
         self.reader.window_movements(window).map_err(Into::into)
     }
 
+    pub(crate) fn window_buckets(
+        &self,
+        cutoffs: &[clams_ledger::DateTime<clams_ledger::Utc>],
+    ) -> Result<Vec<Vec<JournalMovement>>, JournalReadError> {
+        self.reader.window_buckets(cutoffs).map_err(Into::into)
+    }
+
     #[doc = r" Reads whole journals in the `(timestamp, journal_id)` order required by report projectors."]
     #[doc = r""]
     #[doc = r" # Errors"]
@@ -254,4 +273,84 @@ impl<'read> EngineJournalRead<'read> {
 
 fn report_metadata_corruption(error: &clams_reports::MetadataError) -> JournalReadError {
     StorageError::Corruption(format!("invalid durable journal report metadata: {error}")).into()
+}
+
+#[doc = r" Payment-hash unit peers prefetched once per report page, reusing in-page events without re-reading them."]
+pub(crate) struct LightningUnitPeers<'a> {
+    units: std::collections::HashMap<JournalId, Vec<JournalId>>,
+    page: &'a [JournalEvent],
+    index: std::collections::HashMap<&'a JournalId, usize>,
+    extra: std::collections::HashMap<JournalId, JournalEvent>,
+}
+
+impl<'a> LightningUnitPeers<'a> {
+    pub(crate) fn load(
+        reader: &clams_storage_sqlite::SqliteJournalRead<'_>,
+        page: &'a [JournalEvent],
+        bitcoin_asset: clams_ledger::AssetId,
+        max_batch: usize,
+    ) -> Result<Self, JournalReadError> {
+        let clearing = clams_chart::StandardAccount::Asset(
+            clams_chart::AssetAccount::InternalTransferClearing,
+        )
+        .id();
+        let mut index = std::collections::HashMap::with_capacity(page.len());
+        let mut clearing_ids = Vec::new();
+        for (pos, event) in page.iter().enumerate() {
+            index.insert(event.journal.id(), pos);
+            let touches = event.journal.postings().iter().any(|posting| {
+                posting.asset_id() == bitcoin_asset && posting.account_id() == clearing
+            });
+            if touches
+                || !event.linked_accounts.is_empty()
+                || !event.metadata.account_adjustments.is_empty()
+            {
+                clearing_ids.push(event.journal.id().clone());
+            }
+        }
+        if clearing_ids.is_empty() {
+            return Ok(Self {
+                units: std::collections::HashMap::new(),
+                page,
+                index,
+                extra: std::collections::HashMap::new(),
+            });
+        }
+        let units = reader.lightning_unit_ids_many(&clearing_ids)?;
+        let mut missing = Vec::new();
+        for peer_ids in units.values() {
+            for peer_id in peer_ids {
+                if !index.contains_key(peer_id) {
+                    missing.push(peer_id.clone());
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        let mut extra = std::collections::HashMap::with_capacity(missing.len());
+        for chunk in missing.chunks(max_batch.max(1)) {
+            for item in reader.get_many(chunk)? {
+                if let Some(event) = item.event {
+                    extra.insert(item.requested_id, event);
+                }
+            }
+        }
+        Ok(Self {
+            units,
+            page,
+            index,
+            extra,
+        })
+    }
+
+    pub(crate) fn unit_ids(&self, id: &JournalId) -> Option<&[JournalId]> {
+        self.units.get(id).map(Vec::as_slice)
+    }
+
+    pub(crate) fn peer(&self, id: &JournalId) -> Option<&JournalEvent> {
+        if let Some(&pos) = self.index.get(id) {
+            return self.page.get(pos);
+        }
+        self.extra.get(id)
+    }
 }

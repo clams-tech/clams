@@ -18,6 +18,7 @@ use clams_storage_sqlite::{LndCheckpoint, LndForwardCursor, LndInvoiceCursor, Ln
 pub(super) enum Page {
     Rows(Decoded),
     Retry,
+    TooLarge,
 }
 
 impl LndSyncSession {
@@ -31,20 +32,55 @@ impl LndSyncSession {
         let body = match self.fetch(execution, request)? {
             Fetched::Body(body) => body,
             Fetched::Failed => return Ok(Page::Retry),
-            Fetched::TooLarge => {
-                return Err(LndConnectionError::ResponseTooLarge { request: name });
-            }
+            Fetched::TooLarge => return Ok(Page::TooLarge),
         };
-        decode(self.state.settings.transport, request, &body, max_bytes)
-            .map(Page::Rows)
-            .map_err(|failure| {
-                let error = if failure == DecodeFailure::TooLarge {
-                    LndConnectionError::ResponseTooLarge { request: name }
-                } else {
-                    LndConnectionError::UnreadableResponse { request: name }
-                };
-                because(error)(failure)
-            })
+        match decode(self.state.settings.transport, request, &body, max_bytes) {
+            Ok(decoded) => Ok(Page::Rows(decoded)),
+            Err(DecodeFailure::TooLarge) => Ok(Page::TooLarge),
+            Err(failure) => Err(because(LndConnectionError::UnreadableResponse {
+                request: name,
+            })(failure)),
+        }
+    }
+
+    fn shrink_page_limit(&mut self, request: &Request) -> Result<(), LndConnectionError> {
+        let smaller = self.progress.page_limit / 2;
+        if smaller == 0 {
+            return Err(LndConnectionError::ResponseTooLarge {
+                request: request_name(request),
+            });
+        }
+        self.progress.page_limit = smaller;
+        Ok(())
+    }
+
+    pub(super) fn paged(
+        &mut self,
+        execution: &mut SyncExecution<'_>,
+        build: impl Fn(u16) -> Result<Request, LndConnectionError>,
+    ) -> Result<Option<Decoded>, LndConnectionError> {
+        loop {
+            let request = build(self.progress.page_limit)?;
+            match self.page(execution, &request)? {
+                Page::Rows(decoded) => return Ok(Some(decoded)),
+                Page::Retry => return Ok(None),
+                Page::TooLarge => self.shrink_page_limit(&request)?,
+            }
+        }
+    }
+
+    pub(super) fn strict_page(
+        &mut self,
+        execution: &mut SyncExecution<'_>,
+        request: &Request,
+    ) -> Result<Option<Decoded>, LndConnectionError> {
+        match self.page(execution, request)? {
+            Page::Rows(decoded) => Ok(Some(decoded)),
+            Page::Retry => Ok(None),
+            Page::TooLarge => Err(LndConnectionError::ResponseTooLarge {
+                request: request_name(request),
+            }),
+        }
     }
 
     pub(super) fn indexed(
@@ -71,18 +107,20 @@ impl LndSyncSession {
         let mut retry = false;
         let mut records = 0_usize;
         while records < RECORDS_PER_CHECKPOINT {
-            let request = if invoices {
-                Request::ListInvoices(
-                    InvoicePageRequest::new(offset, self.progress.page_limit)
-                        .map_err(because(LndConnectionError::InvalidConfiguration))?,
-                )
-            } else {
-                Request::ListPayments(
-                    PaymentPageRequest::new(offset, self.progress.page_limit)
-                        .map_err(because(LndConnectionError::InvalidConfiguration))?,
-                )
-            };
-            let Page::Rows(Decoded::Rows { rows, next }) = self.page(execution, &request)? else {
+            let Some(Decoded::Rows { rows, next }) = self.paged(execution, |limit| {
+                Ok(if invoices {
+                    Request::ListInvoices(
+                        InvoicePageRequest::new(offset, limit)
+                            .map_err(because(LndConnectionError::InvalidConfiguration))?,
+                    )
+                } else {
+                    Request::ListPayments(
+                        PaymentPageRequest::new(offset, limit)
+                            .map_err(because(LndConnectionError::InvalidConfiguration))?,
+                    )
+                })
+            })?
+            else {
                 retry = true;
                 break;
             };
@@ -142,11 +180,12 @@ impl LndSyncSession {
         let mut retry = false;
         let mut records = 0_usize;
         while records < RECORDS_PER_CHECKPOINT {
-            let request = Request::ForwardingHistory(
-                ForwardPageRequest::new(cursor, end_time, self.progress.page_limit)
-                    .map_err(because(LndConnectionError::InvalidConfiguration))?,
-            );
-            let Page::Rows(Decoded::Forwards { rows, next }) = self.page(execution, &request)?
+            let Some(Decoded::Forwards { rows, next }) = self.paged(execution, |limit| {
+                Ok(Request::ForwardingHistory(
+                    ForwardPageRequest::new(cursor, end_time, limit)
+                        .map_err(because(LndConnectionError::InvalidConfiguration))?,
+                ))
+            })?
             else {
                 retry = true;
                 break;
