@@ -114,8 +114,14 @@ impl CsvColumn {
 
     fn validate(&self) -> Result<(), CustomMappingError> {
         match self {
-            Self::Column { column, values, .. } => {
+            Self::Column {
+                column,
+                values,
+                transform,
+                ..
+            } => {
                 validate_name(column)?;
+                transform.validate()?;
                 for (raw, normalized) in values {
                     validate_value(raw)?;
                     validate_value(normalized)?;

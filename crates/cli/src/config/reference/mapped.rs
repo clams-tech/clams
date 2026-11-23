@@ -147,9 +147,57 @@ pub(super) fn layout_fields(required: bool) -> Vec<Field> {
         ),
         field(
             "layouts[].columns.*.transform",
+            "string or object",
+            false,
+            "Convert a selected value using utc_date_time, english_month_12_hour, unix_seconds, unix_milliseconds or a decimal object. The default is identity.",
+        ),
+        field(
+            "layouts[].columns.*.transform.decimal",
+            "object",
+            false,
+            "Read a number as the export spells it and convert it to plain decimal text such as -1234.56.",
+        ),
+        field(
+            "layouts[].columns.*.transform.decimal.prefix",
             "string",
             false,
-            "Convert a selected value using grouped_decimal, usd_grouped_decimal, btc_grouped_decimal, utc_date_time, english_month_12_hour, unix_seconds or unix_milliseconds. The default is identity.",
+            "Exact text required before the digits, such as $. The default is none.",
+        ),
+        field(
+            "layouts[].columns.*.transform.decimal.group_separator",
+            "character",
+            false,
+            "Thousands separator, such as a comma. Groups after the first must have exactly three digits. The default is none.",
+        ),
+        field(
+            "layouts[].columns.*.transform.decimal.suffix",
+            "string",
+            false,
+            "Exact text required after the digits, such as \" BTC\". The default is none.",
+        ),
+        field(
+            "layouts[].columns.*.transform.decimal.decimal_separator",
+            "character",
+            false,
+            "Separator between whole and fractional digits, such as a comma in 1.234,56. The default is a period.",
+        ),
+        field(
+            "layouts[].columns.*.transform.decimal.minus_sign",
+            "character",
+            false,
+            "Character every minus notation uses, such as the Unicode minus sign. The default is a hyphen.",
+        ),
+        field(
+            "layouts[].columns.*.transform.decimal.positive",
+            "array",
+            false,
+            "Accepted positive spellings: unmarked as in 12.20, plus as in +$12.20 and plus_after_prefix as in $+12.20. The default is [\"unmarked\"]; a declared list replaces it.",
+        ),
+        field(
+            "layouts[].columns.*.transform.decimal.negative",
+            "array",
+            false,
+            "Accepted negative spellings: minus as in -$12.20, minus_after_prefix as in $-12.20, trailing_minus as in 12.20- after any suffix, and brackets as in ($12.20) around the whole cell. The default is [\"minus\"]; a declared list replaces it, so list minus too to keep accepting -12.20.",
         ),
         field(
             "layouts[].dialect",

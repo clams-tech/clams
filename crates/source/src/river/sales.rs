@@ -2,7 +2,7 @@
 use super::row::{Fields, parse_decimal};
 use super::{RiverMoney, RiverReviewReason, RiverTrade, RiverTradeSide};
 use crate::Timestamp;
-use crate::csv_mapping::grouped_decimal;
+use crate::csv_mapping::DecimalFormat;
 use crate::rfc3339;
 
 impl Fields<'_> {
@@ -21,7 +21,7 @@ impl Fields<'_> {
             .ok_or_else(|| RiverReviewReason::InvalidAmount("Amount Sold".into()))?;
         let proceeds = self
             .get("Sale Proceeds")
-            .and_then(|value| grouped_decimal(value, "$"))
+            .and_then(|value| usd_proceeds().canonical(value))
             .and_then(|value| parse_decimal(&value, 2))
             .filter(|value| *value > 0)
             .ok_or_else(|| RiverReviewReason::InvalidAmount("Sale Proceeds".into()))?;
@@ -48,5 +48,13 @@ impl Fields<'_> {
             parsed.timestamp(),
             parsed.timestamp_subsec_nanos(),
         )?)
+    }
+}
+
+fn usd_proceeds() -> DecimalFormat {
+    DecimalFormat {
+        prefix: "$".to_owned(),
+        group_separator: Some(','),
+        ..DecimalFormat::default()
     }
 }
