@@ -28,6 +28,7 @@ const OPTIONAL_HEADERS: [&str; 7] = [
 #[must_use]
 pub fn payment_history_mapping() -> CsvMapping {
     CsvMapping {
+        version: crate::csv_mapping::MappingVersion::default(),
         layouts: vec![CsvLayout::identity(&REQUIRED_HEADERS, &OPTIONAL_HEADERS)],
     }
 }

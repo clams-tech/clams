@@ -15,9 +15,6 @@ pub(super) fn compose(
     context: &CustomStatementContext,
     revision: u64,
 ) -> Result<CustomRowComposition, super::CustomCompositionError> {
-    if direction == TransferDirection::Deposit && value.fee_msat > 0 {
-        return Ok(review(Review::DepositFee));
-    }
     if value.principal_msat == 0 || !valid_movement(value, direction) {
         return Ok(review(Review::ContradictoryAmounts));
     }
@@ -47,7 +44,7 @@ pub(super) fn compose(
 
 const fn valid_movement(value: &CustomTransfer, direction: TransferDirection) -> bool {
     match direction {
-        TransferDirection::Deposit => value.principal_msat.checked_sub(value.fee_msat).is_some(),
+        TransferDirection::Deposit => value.principal_msat > value.fee_msat,
         TransferDirection::Withdrawal => value.principal_msat.checked_add(value.fee_msat).is_some(),
     }
 }

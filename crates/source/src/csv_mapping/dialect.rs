@@ -2,7 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-#[doc = "Delimiter and quote characters common to all alternatives of one mapping."]
+#[doc = "Maximum leading preamble lines a CSV mapping may skip before the header row."]
+pub const MAX_CSV_SKIP_ROWS: usize = 64;
+
+#[doc = "Delimiter, quote and preamble conventions common to all alternatives of one mapping."]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CsvDialect {
@@ -10,6 +13,13 @@ pub struct CsvDialect {
     pub delimiter: CsvDelimiter,
     #[doc = "Character that encloses an escaped cell, if any."]
     pub quote: CsvQuote,
+    #[doc = "Leading non-header lines to skip before reading the CSV header row."]
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub skip_rows: usize,
+}
+
+fn is_zero(value: &impl PartialEq<usize>) -> bool {
+    value.eq(&0)
 }
 
 #[doc = "Supported single-byte CSV separators."]

@@ -19,7 +19,7 @@ pub(crate) struct ConfigArgs {
     #[doc = "Command whose input you want to prepare, e.g. connection add xpub."]
     #[arg(required = true, num_args = 1.., value_name = "COMMAND")]
     path: Vec<String>,
-    #[doc = "For custom imports, select exchange, kraken, phoenix, river, lightning, onchain or liquid. For issue resolution, select spend-set or allocation."]
+    #[doc = "For custom imports, select exchange, gemini, kraken, phoenix, river, lightning, onchain or liquid. For issue resolution, select spend-set or allocation."]
     #[arg(long)]
     input: Option<String>,
     #[doc = "Write just the example JSON to stdout."]

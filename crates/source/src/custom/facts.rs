@@ -192,14 +192,67 @@ pub struct CustomTrade {
 }
 
 #[doc = r" Exact normalized source-native money without rate conversion."]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CustomMoney {
     #[doc = r" Bitcoin millisatoshis."]
     BtcMsat(u64),
     #[doc = r" US cents."]
     UsdCents(u64),
-    #[doc = r" Minor units of the mapping's declared fiat quote currency."]
+    #[doc = r" Minor units of the mapping's single declared quote currency."]
     QuoteMinor(u64),
+    #[doc = r" Exact fixed-precision decimal amount in a named fiat or stablecoin quote currency."]
+    Asset(CustomAssetAmount),
+}
+
+#[doc = r" Exact nonnegative amount in a named fiat or stablecoin quote asset."]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomAssetAmount {
+    #[doc = r" Canonical uppercase asset code declared by the mapping, such as `USD` or `DAI`."]
+    pub code: String,
+    #[doc = r" Exact fixed-scale decimal text formatted at `precision` decimal places."]
+    pub amount: String,
+    #[doc = r" Decimal precision matching the bound catalogue asset."]
+    pub precision: u8,
+}
+
+impl CustomMoney {
+    #[doc = "Returns whether this money amount is denominated in Bitcoin."]
+    #[must_use]
+    pub const fn is_bitcoin(&self) -> bool {
+        matches!(self, Self::BtcMsat(_))
+    }
+
+    #[doc = "Returns whether this money amount is exact zero."]
+    #[must_use]
+    pub fn is_zero(&self) -> bool {
+        match self {
+            Self::BtcMsat(0) | Self::UsdCents(0) | Self::QuoteMinor(0) => true,
+            Self::BtcMsat(_) | Self::UsdCents(_) | Self::QuoteMinor(_) => false,
+            Self::Asset(value) => {
+                !value.amount.is_empty()
+                    && value
+                        .amount
+                        .bytes()
+                        .all(|byte| byte == b'0' || byte == b'.')
+            }
+        }
+    }
+
+    #[doc = "Returns whether two money values represent the same asset."]
+    #[must_use]
+    pub fn same_asset(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::BtcMsat(_), Self::BtcMsat(_))
+            | (Self::UsdCents(_), Self::UsdCents(_))
+            | (Self::QuoteMinor(_), Self::QuoteMinor(_)) => true,
+            (Self::Asset(left), Self::Asset(right)) => left.code == right.code,
+            (Self::BtcMsat(_), Self::UsdCents(_) | Self::QuoteMinor(_) | Self::Asset(_))
+            | (Self::UsdCents(_), Self::BtcMsat(_) | Self::QuoteMinor(_) | Self::Asset(_))
+            | (Self::QuoteMinor(_), Self::BtcMsat(_) | Self::UsdCents(_) | Self::Asset(_))
+            | (Self::Asset(_), Self::BtcMsat(_) | Self::UsdCents(_) | Self::QuoteMinor(_)) => false,
+        }
+    }
 }
 
 #[doc = r" Typed reason that one row cannot be supported."]

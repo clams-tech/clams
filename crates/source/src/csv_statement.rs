@@ -50,12 +50,13 @@ pub(crate) fn read_csv_with_layout<E: From<CsvFault>, T>(
     compile_layout: impl FnOnce(&StringRecord) -> Result<T, E>,
 ) -> Result<(CsvDocument, T), E> {
     std::str::from_utf8(bytes).map_err(|error| CsvFault::Syntax(Cause::from(error)))?;
+    let (prefix_offset, body) = skip_preamble(bytes, dialect.skip_rows)?;
     let delimiter = dialect.delimiter.byte();
     let mut builder = ReaderBuilder::new();
     builder.flexible(true).delimiter(delimiter);
     if let Some(quote) = dialect.quote.byte() {
         validate_quotes(
-            bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes),
+            body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body),
             delimiter,
             quote,
         )?;
@@ -63,7 +64,7 @@ pub(crate) fn read_csv_with_layout<E: From<CsvFault>, T>(
     } else {
         builder.quoting(false);
     }
-    let mut reader = builder.from_reader(bytes);
+    let mut reader = builder.from_reader(body);
     let headers = reader
         .headers()
         .map_err(|error| CsvFault::Syntax(Cause::from(error)))?
@@ -82,7 +83,13 @@ pub(crate) fn read_csv_with_layout<E: From<CsvFault>, T>(
             .position()
             .ok_or(CsvFault::Syntax(Cause::Rejected))?
             .byte();
-        let (byte_start, byte_end) = record_span(bytes, start, reader.position().byte())?;
+        let (rel_start, rel_end) = record_span(body, start, reader.position().byte())?;
+        let byte_start = prefix_offset
+            .checked_add(rel_start)
+            .ok_or(CsvFault::Limit("bytes", Cause::Rejected))?;
+        let byte_end = prefix_offset
+            .checked_add(rel_end)
+            .ok_or(CsvFault::Limit("bytes", Cause::Rejected))?;
         let row_number = u64::try_from(records.len())
             .map_err(|error| CsvFault::Limit("rows", Cause::from(error)))?
             .checked_add(1)
@@ -103,6 +110,34 @@ pub(crate) fn read_csv_with_layout<E: From<CsvFault>, T>(
         },
         layout,
     ))
+}
+
+fn skip_preamble(bytes: &[u8], skip_rows: usize) -> Result<(u64, &[u8]), CsvFault> {
+    if skip_rows == 0 {
+        return Ok((0, bytes));
+    }
+    let mut skipped = 0_usize;
+    let mut offset = 0_usize;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if byte == b'\n' {
+            skipped = skipped.saturating_add(1);
+            if skipped == skip_rows {
+                offset = index
+                    .checked_add(1)
+                    .ok_or(CsvFault::Limit("bytes", Cause::Rejected))?;
+                break;
+            }
+        }
+    }
+    if skipped < skip_rows || offset >= bytes.len() {
+        return Err(CsvFault::Syntax(Cause::Rejected));
+    }
+    let body = bytes
+        .get(offset..)
+        .ok_or(CsvFault::Syntax(Cause::Rejected))?;
+    let prefix =
+        u64::try_from(offset).map_err(|error| CsvFault::Limit("bytes", Cause::from(error)))?;
+    Ok((prefix, body))
 }
 
 fn record_span(bytes: &[u8], start: u64, end: u64) -> Result<(u64, u64), CsvFault> {

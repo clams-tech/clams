@@ -74,6 +74,7 @@ pub(super) fn import(args: &CustomImportArgs) -> CliResult<Output> {
                     .network
                     .ok_or("supply --network for a Bitcoin or Lightning import")?,
                 trade,
+                quote_assets: std::collections::BTreeMap::new(),
             },
             mapping_json,
             corrections: corrections.clone(),

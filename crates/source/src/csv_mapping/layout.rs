@@ -1,6 +1,6 @@
 #![doc = "Column selectors and exact header alternatives for CSV mappings."]
 
-use super::{CsvDialect, CsvTransform};
+use super::{CsvDialect, CsvTransform, MAX_CSV_SKIP_ROWS, MappingVersion};
 use crate::custom::{
     CustomMappingError, CustomTextHandling, MAX_CUSTOM_COLUMNS, MAX_CUSTOM_FIELD_BYTES,
     MAX_CUSTOM_MAPPING_BYTES, MAX_CUSTOM_PATTERNS,
@@ -13,6 +13,9 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CsvMapping {
+    #[doc = "Schema version declared by this mapping document, defaulting to `1.0`."]
+    #[serde(default, skip_serializing_if = "MappingVersion::is_default")]
+    pub version: MappingVersion,
     #[doc = "Layouts in declaration order. Exactly one must match the input header."]
     pub layouts: Vec<CsvLayout>,
 }
@@ -67,6 +70,34 @@ pub enum CsvColumn {
     Composite {
         #[doc = "Exact header names in identity order. Each nonempty cell is length-prefixed."]
         composite: Vec<String>,
+    },
+    #[doc = "Joins multiple original source columns with an explicit separator, yielding empty text when any part is empty."]
+    Join {
+        #[doc = "Exact header names in output order."]
+        join: Vec<String>,
+        #[doc = "Exact separator placed between consecutive cells."]
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        separator: String,
+        #[doc = "Whitespace policy applied to each component before joining."]
+        #[serde(default, skip_serializing_if = "is_default")]
+        handling: CustomTextHandling,
+        #[doc = "Exact value conversion applied to the joined nonempty text."]
+        #[serde(default, skip_serializing_if = "is_default")]
+        transform: CsvTransform,
+    },
+    #[doc = "Selects the first nonempty cell among multiple source columns, yielding empty text when all are empty."]
+    FirstNonEmpty {
+        #[doc = "Exact header names checked in priority order."]
+        first_non_empty: Vec<String>,
+        #[doc = "Whitespace policy applied before testing whether a cell is nonempty."]
+        #[serde(default, skip_serializing_if = "is_default")]
+        handling: CustomTextHandling,
+        #[doc = "Exact source values and their replacements. Unlisted values pass through."]
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        values: BTreeMap<String, String>,
+        #[doc = "Exact value conversion applied after whitespace handling and substitution."]
+        #[serde(default, skip_serializing_if = "is_default")]
+        transform: CsvTransform,
     },
 }
 
@@ -129,18 +160,57 @@ impl CsvColumn {
             }
             Self::Literal { literal } => validate_value(literal)?,
             Self::Composite { composite } => {
-                if composite.len() < 2 || composite.len() > MAX_CUSTOM_COLUMNS {
-                    return Err(CustomMappingError::Invalid(
-                        "composite CSV identity columns",
-                    ));
-                }
-                for name in composite {
-                    validate_name(name)?;
+                validate_column_list(composite, "composite CSV identity columns")?;
+            }
+            Self::Join {
+                join,
+                separator,
+                transform,
+                ..
+            } => {
+                validate_column_list(join, "joined CSV columns")?;
+                validate_separator(separator)?;
+                transform.validate()?;
+            }
+            Self::FirstNonEmpty {
+                first_non_empty,
+                values,
+                transform,
+                ..
+            } => {
+                validate_column_list(first_non_empty, "first_non_empty CSV columns")?;
+                transform.validate()?;
+                for (raw, normalized) in values {
+                    validate_value(raw)?;
+                    validate_value(normalized)?;
                 }
             }
         }
         Ok(())
     }
+}
+
+fn validate_column_list(columns: &[String], label: &'static str) -> Result<(), CustomMappingError> {
+    if columns.len() < 2 || columns.len() > MAX_CUSTOM_COLUMNS {
+        return Err(CustomMappingError::Invalid(label));
+    }
+    for name in columns {
+        validate_name(name)?;
+    }
+    Ok(())
+}
+
+fn validate_separator(separator: &str) -> Result<(), CustomMappingError> {
+    if separator.len() > MAX_CUSTOM_FIELD_BYTES {
+        return Err(CustomMappingError::Limit(
+            "mapped field bytes",
+            Cause::Rejected,
+        ));
+    }
+    if separator.chars().any(char::is_control) {
+        return Err(CustomMappingError::Invalid("CSV join separator"));
+    }
+    Ok(())
 }
 
 impl CsvLayout {
@@ -172,8 +242,11 @@ impl CsvMapping {
     #[doc = "# Errors"]
     #[doc = "Rejects unsupported fields, duplicate JSON keys, or invalid layouts."]
     pub fn decode(bytes: &[u8]) -> Result<Self, CustomMappingError> {
-        let mapping: Self =
-            serde_json::from_value(mapping_json(bytes)?).map_err(|error| json_fault(&error))?;
+        let value = mapping_json(bytes)?;
+        if let serde_json::Value::Object(fields) = &value {
+            super::version::check_json_version(fields)?;
+        }
+        let mapping: Self = serde_json::from_value(value).map_err(|error| json_fault(&error))?;
         mapping.validate()?;
         Ok(mapping)
     }
@@ -183,6 +256,7 @@ impl CsvMapping {
     #[doc = "# Errors"]
     #[doc = "Rejects empty mappings or layouts and invalid names, values or bounds."]
     pub fn validate(&self) -> Result<(), CustomMappingError> {
+        self.version.check_supported()?;
         validate_layouts(&self.layouts)?;
         crate::custom::check_mapping_size(self)
     }
@@ -202,6 +276,8 @@ impl CsvMapping {
                             ..
                         } | CsvColumn::Literal { .. }
                             | CsvColumn::Composite { .. }
+                            | CsvColumn::Join { .. }
+                            | CsvColumn::FirstNonEmpty { .. }
                     )
                 ) {
                     return Err(CustomMappingError::Invalid(
@@ -233,6 +309,9 @@ pub(crate) fn validate_layouts(layouts: &[CsvLayout]) -> Result<(), CustomMappin
 }
 
 fn validate_layout(layout: &CsvLayout) -> Result<(), CustomMappingError> {
+    if layout.dialect.skip_rows > MAX_CSV_SKIP_ROWS {
+        return Err(CustomMappingError::Invalid("CSV dialect skip_rows"));
+    }
     if let Some(path) = &layout.json_records
         && ((!path.is_empty() && !path.starts_with('/')) || layout.dialect != CsvDialect::default())
     {

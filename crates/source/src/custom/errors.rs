@@ -11,6 +11,16 @@ pub enum CustomMappingError {
     #[doc = r" A raw or aggregate mapping bound was exceeded."]
     #[error("Custom mapping exceeds {0} limit: {1}")]
     Limit(&'static str, Cause),
+    #[doc = "The mapping declares a schema version newer or older than this release runs."]
+    #[error(
+        "CSV mapping schema version {found} is not supported (this release supports {supported}); update Clams or use a compatible mapping"
+    )]
+    UnsupportedVersion {
+        #[doc = "Schema version declared by the mapping document."]
+        found: String,
+        #[doc = "Version range supported by this release."]
+        supported: &'static str,
+    },
     #[doc = "The JSON syntax or fields failed to decode. Only schema names and the position are retained."]
     #[error("Custom mapping JSON is invalid: {0}")]
     Syntax(#[source] crate::JsonFault),

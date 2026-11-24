@@ -46,13 +46,30 @@ impl CustomStatementPolicy {
             && self.context.trade.as_ref().is_none_or(|binding| {
                 !self
                     .mapping
-                    .accepts_quote_precision(binding.quote_precision)
+                    .accepts_quote_asset_precision(&quote.code, binding.quote_precision)
             })
         {
             return Err(CustomImportError::InvalidQuoteAsset {
                 code: quote.code.clone(),
                 precision: quote.precision,
             });
+        }
+        for quote in &self.mapping.quote_assets {
+            if self
+                .context
+                .quote_assets
+                .get(&quote.code)
+                .is_none_or(|binding| {
+                    !self
+                        .mapping
+                        .accepts_quote_asset_precision(&quote.code, binding.quote_precision)
+                })
+            {
+                return Err(CustomImportError::InvalidQuoteAsset {
+                    code: quote.code.clone(),
+                    precision: quote.precision,
+                });
+            }
         }
         super::prepare::policy_binding(self).map(drop)
     }
@@ -92,9 +109,9 @@ pub enum CustomImportError {
     #[doc = r" The retained policy could not be encoded canonically within its archive bound."]
     #[error("Custom policy exceeds archive bound or is not canonical UTF-8")]
     PolicyEncoding(#[from] crate::statement::BoundedEncodeError),
-    #[doc = r" The mapping's fiat quote asset does not match a book asset with its declared precision."]
+    #[doc = r" The mapping's fiat or stablecoin quote asset does not match a registered book asset with a compatible precision."]
     #[error(
-        "Custom mapping requires a registered fiat asset {code} in {code} units with precision {precision}"
+        "Custom mapping requires a registered fiat or stablecoin asset {code} in {code} units compatible with precision {precision}"
     )]
     InvalidQuoteAsset {
         #[doc = r" The quote currency declared by the mapping."]

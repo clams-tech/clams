@@ -4,8 +4,8 @@ use crate::api::StorageError;
 use crate::api::{JsonBound, bounded_json};
 use clams_journal::statement::{
     MAX_STATEMENT_ARCHIVE_ID_BYTES, MAX_STATEMENT_BYTES, MAX_STATEMENT_EVENT_ID_BYTES,
-    MAX_STATEMENT_ORIGINAL_BYTES, StatementArchive, StatementDisposition, StatementEvent,
-    StatementEventOutcome, StatementSourceRow,
+    MAX_STATEMENT_ORIGINAL_BYTES, MAX_STATEMENT_POLICY_BYTES, StatementArchive,
+    StatementDisposition, StatementEvent, StatementEventOutcome, StatementSourceRow,
 };
 use clams_ledger::Revision;
 use serde::{Deserialize, Serialize};
@@ -99,7 +99,7 @@ pub(super) fn archive_valid(archive: &StatementArchive) -> Result<(), StorageErr
             "statement wallet must use canonical UUID identity".into(),
         ));
     }
-    if archive.policy_binding.len() > 8192 {
+    if archive.policy_binding.len() > MAX_STATEMENT_POLICY_BYTES {
         return Err(StorageError::InvalidInput(
             "statement archive exceeds bounds".into(),
         ));

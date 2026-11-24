@@ -1,11 +1,12 @@
 #![doc = "Lots request: which assets, owned accounts and selection method to fold."]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use clams_ledger::{AccountId, AssetId, DateTime, Utc};
+use clams_ledger::{AccountId, AssetId, DateTime, Decimal, Utc};
 use clams_lots::SelectionPolicy;
 use clams_rates::FiatCode;
-use clams_storage_sqlite::api::journal::JournalReadLimits;
+use clams_storage_sqlite::api::catalogue::ValuationPolicy;
+use clams_storage_sqlite::api::{PageLimit, journal::JournalReadLimits};
 
 use crate::{EngineRead, JournalReadError, ProjectionError, rates::RatesError};
 
@@ -18,6 +19,8 @@ pub(super) struct LotsRequest {
     pub bitcoin_asset: AssetId,
     #[doc = r" Registered fiat asset the basis is expressed in, at precision two."]
     pub basis_asset: AssetId,
+    #[doc = r" Positive fixed-quote rates into `basis_asset` for registered pegged assets such as stablecoins."]
+    pub fixed_quotes: BTreeMap<AssetId, Decimal>,
     #[doc = r" Reporting currency; acquisitions without a settled cost are valued at its stored rate."]
     pub fiat: FiatCode,
     #[doc = r" Lot selection method for every disposal."]
@@ -114,9 +117,11 @@ impl LotsRequest {
             ))
         })?;
         let chart = crate::chart_edit::read_chart(read)?;
+        let fixed_quotes = load_fixed_quotes(read, basis.definition.id)?;
         Ok(Self {
             bitcoin_asset,
             basis_asset: basis.definition.id,
+            fixed_quotes,
             fiat: fiat.clone(),
             method,
             network,
@@ -125,4 +130,28 @@ impl LotsRequest {
             read_limits,
         })
     }
+}
+
+fn load_fixed_quotes(
+    read: &EngineRead<'_>,
+    basis_asset: AssetId,
+) -> Result<BTreeMap<AssetId, Decimal>, LotsError> {
+    let mut quotes = BTreeMap::new();
+    let mut cursor = None;
+    loop {
+        let page = read.assets(cursor.as_ref(), PageLimit::default())?;
+        for record in page.items {
+            if let ValuationPolicy::FixedQuote { asset, value } = record.definition.valuation_policy
+                && asset == basis_asset
+                && value > Decimal::ZERO
+            {
+                quotes.insert(record.definition.id, value);
+            }
+        }
+        cursor = page.next;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    Ok(quotes)
 }

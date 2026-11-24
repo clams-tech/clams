@@ -1,7 +1,7 @@
 #![doc = "Correction errors: why caller-supplied correction authority cannot be applied to an import."]
 
 use super::StatementEventCorrection;
-use clams_journal::statement::MAX_STATEMENT_EVENT_ID_BYTES;
+use clams_journal::statement::{MAX_STATEMENT_EVENT_ID_BYTES, MAX_STATEMENT_POLICY_BYTES};
 use clams_ledger::Revision;
 use std::collections::BTreeMap;
 
@@ -83,7 +83,7 @@ pub enum BoundedEncodeError {
 }
 
 #[doc = r" Maximum bytes of a statement import's encoded policy binding or row evidence binding."]
-pub(crate) const MAX_POLICY_BYTES: usize = 8192;
+pub(crate) const MAX_POLICY_BYTES: usize = MAX_STATEMENT_POLICY_BYTES;
 
 #[doc = r" Serializes `value` as JSON text no longer than `max_bytes`."]
 pub(crate) fn encode_bounded(

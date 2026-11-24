@@ -9,93 +9,28 @@ pub(in crate::config) fn mapping(input: Option<&str>) -> CliResult<Reference> {
     let Some(format) = input else {
         return Ok(custom());
     };
-    let (mapping, description, csv) = match format {
-        "exchange" => return Ok(custom()),
-        "kraken" => {
-            let mut guide = custom();
-            guide.description = "BTC/USD spot trades in Kraken ledger exports. Each fill must contain a matching debit and credit with the same refid and time. The fee stays in the asset charged on that leg. Other assets or ledger operations remain in review.".into();
-            guide.example_configuration =
-                serde_json::from_slice(include_bytes!("../mappings/kraken-btc-usd-ledger.json"))?;
-            guide.example_csv = Some(
-                "refid,time,type,asset,amount,fee\nfill-7,2025-08-02 15:26:01,trade,ZUSD,-100.0000,0.2500\nfill-7,2025-08-02 15:26:01,trade,XXBT,0.001,0\n",
-            );
-            return Ok(guide);
-        }
-        "phoenix" => (
-            clams_source::phoenix::payment_history_mapping(),
-            "Phoenix and Phoenixd wallet-payment field semantics. Keep the wallet UUID, payment hash, signed millisatoshi amount, mining fee, service fee and fee credit distinct.",
-            None,
-        ),
-        "river" => (
-            clams_source::river::account_activity_mapping(),
-            "River Account Activity and realized-sales layouts. Account Activity identifies provider events by Reference Code.",
-            None,
-        ),
-        "onchain" => (
-            CsvMapping {
-                layouts: vec![CsvLayout::identity(
-                    &["txid"],
-                    &[
-                        "raw_transaction",
-                        "block_hash",
-                        "block_height",
-                        "block_time",
-                        "prevouts",
-                    ],
-                )],
-            },
-            "Select an Address, Xpub or Descriptor connection for the owning Bitcoin wallet. Map the transaction ID and available consensus bytes, block hash, height and Unix block time. prevouts is an optional JSON array of txid, vout, sats and hex script_pubkey. For missing facts, --hydrate SOURCE selects a saved Bitcoin provider.",
-            Some("txid\n0000000000000000000000000000000000000000000000000000000000000001\n"),
-        ),
-        "liquid" => (
-            CsvMapping {
-                layouts: vec![CsvLayout::identity(
-                    &["txid"],
-                    &[
-                        "raw_transaction",
-                        "block_hash",
-                        "block_height",
-                        "block_time",
-                        "outputs",
-                        "prevouts",
-                        "parent_transactions",
-                    ],
-                )],
-            },
-            "Use a configured Liquid descriptor wallet. Supply the Elements transaction ID and available consensus hex and block coordinates. outputs and prevouts can carry resolved asset_id, value in atoms, vout and hex script_pubkey. Include the previous txid on prevouts. parent_transactions is an array of consensus hex. For a txid without block coordinates, use a saved Liquid Esplora source or sync the wallet and import again.",
-            Some("txid\n0000000000000000000000000000000000000000000000000000000000000001\n"),
-        ),
-        "lightning" => (
-            {
-                let clams_source::csv_mapping::StatementMapping::Lightning(mapping) =
-                    clams_source::csv_mapping::decode_statement_mapping(include_bytes!(
-                        "../mappings/node-invoices.json"
-                    ))?
-                else {
-                    return Err("node invoice example must declare the lightning format".into());
-                };
-                mapping
-            },
-            "Select the exported records with json_records, then map each field by key or JSON Pointer. Each file replaces all mapped Lightning records for the selected connection, including other record kinds. This example imports settled invoices. For a CSV export, omit json_records and use its column headers.",
-            None,
-        ),
-        _ => {
-            return Err(
-                "unknown mapping format; choose exchange, kraken, phoenix, river, lightning, onchain or liquid"
-                    .into(),
-            );
-        }
-    };
+    if let Some(guide) = bundled_exchange(format)? {
+        return Ok(guide);
+    }
+    let (mapping, description, csv) = mapped_format_spec(format)?;
     let mut example = serde_json::to_value(mapping)?;
     if let Value::Object(fields) = &mut example {
         fields.insert("format".into(), json!(format));
     }
-    let mut fields = vec![field(
-        "format",
-        "string",
-        true,
-        "Select the accounting facts supplied by the file.",
-    )];
+    let mut fields = vec![
+        field(
+            "version",
+            "string",
+            false,
+            "Mapping schema version as MAJOR.MINOR, defaulting to 1.0. Current release supports 1.0.",
+        ),
+        field(
+            "format",
+            "string",
+            true,
+            "Select the accounting facts supplied by the file.",
+        ),
+    ];
     fields.extend(layout_fields(true));
     if format == "lightning" {
         fields.extend(lightning_fields());
@@ -107,8 +42,105 @@ pub(in crate::config) fn mapping(input: Option<&str>) -> CliResult<Reference> {
     })
 }
 
+fn mapped_format_spec(format: &str) -> CliResult<(CsvMapping, &'static str, Option<&'static str>)> {
+    match format {
+        "phoenix" => Ok((
+            clams_source::phoenix::payment_history_mapping(),
+            "Phoenix and Phoenixd wallet-payment field semantics. Keep the wallet UUID, payment hash, signed millisatoshi amount, mining fee, service fee and fee credit distinct.",
+            None,
+        )),
+        "river" => Ok((
+            clams_source::river::account_activity_mapping(),
+            "River Account Activity and realized-sales layouts. Account Activity identifies provider events by Reference Code.",
+            None,
+        )),
+        "onchain" => Ok((
+            identity_mapping(
+                &["txid"],
+                &[
+                    "raw_transaction",
+                    "block_hash",
+                    "block_height",
+                    "block_time",
+                    "prevouts",
+                ],
+            ),
+            "Select an Address, Xpub or Descriptor connection for the owning Bitcoin wallet. Map the transaction ID and available consensus bytes, block hash, height and Unix block time. prevouts is an optional JSON array of txid, vout, sats and hex script_pubkey. For missing facts, --hydrate SOURCE selects a saved Bitcoin provider.",
+            Some("txid\n0000000000000000000000000000000000000000000000000000000000000001\n"),
+        )),
+        "liquid" => Ok((
+            identity_mapping(
+                &["txid"],
+                &[
+                    "raw_transaction",
+                    "block_hash",
+                    "block_height",
+                    "block_time",
+                    "outputs",
+                    "prevouts",
+                    "parent_transactions",
+                ],
+            ),
+            "Use a configured Liquid descriptor wallet. Supply the Elements transaction ID and available consensus hex and block coordinates. outputs and prevouts can carry resolved asset_id, value in atoms, vout and hex script_pubkey. Include the previous txid on prevouts. parent_transactions is an array of consensus hex. For a txid without block coordinates, use a saved Liquid Esplora source or sync the wallet and import again.",
+            Some("txid\n0000000000000000000000000000000000000000000000000000000000000001\n"),
+        )),
+        "lightning" => {
+            let clams_source::csv_mapping::StatementMapping::Lightning(mapping) =
+                clams_source::csv_mapping::decode_statement_mapping(include_bytes!(
+                    "../mappings/node-invoices.json"
+                ))?
+            else {
+                return Err("node invoice example must declare the lightning format".into());
+            };
+            Ok((
+                mapping,
+                "Select the exported records with json_records, then map each field by key or JSON Pointer. Each file replaces all mapped Lightning records for the selected connection, including other record kinds. This example imports settled invoices. For a CSV export, omit json_records and use its column headers.",
+                None,
+            ))
+        }
+        _ => Err(
+            "unknown mapping format; choose exchange, gemini, kraken, phoenix, river, lightning, onchain or liquid"
+                .into(),
+        ),
+    }
+}
+
+fn identity_mapping(required: &[&str], optional: &[&str]) -> CsvMapping {
+    CsvMapping {
+        version: clams_source::csv_mapping::MappingVersion::default(),
+        layouts: vec![CsvLayout::identity(required, optional)],
+    }
+}
+
+fn bundled_exchange(format: &str) -> CliResult<Option<Reference>> {
+    match format {
+        "exchange" => Ok(Some(custom())),
+        "gemini" => {
+            let mut guide = custom();
+            guide.description = "Gemini transaction history CSV with split Date and Time (UTC) columns, bracketed debits, BTC/USD and BTC/DAI trades, ETHBTC sells as BTC deposits with BTC fees, and ignored non-BTC rows. Register DAI as a stablecoin with fixed-quote valuation to USD before importing.".into();
+            guide.example_configuration =
+                serde_json::from_slice(include_bytes!("../mappings/gemini-exchange.json"))?;
+            guide.example_csv = Some(
+                "Date,Time (UTC),Type,Symbol,USD Amount USD,Fee (USD) USD,BTC Amount BTC,Fee (BTC) BTC,DAI Amount DAI,Fee (DAI) DAI,Trade ID,TxHash\n2026-09-01,12:00:00.100,Buy,BTCUSD,\"($600.00)\",\"($2.00)\",0.01000000 BTC,,,,trade-1,\n",
+            );
+            Ok(Some(guide))
+        }
+        "kraken" => {
+            let mut guide = custom();
+            guide.description = "BTC/USD spot trades in Kraken ledger exports. Each fill must contain a matching debit and credit with the same refid and time. The fee stays in the asset charged on that leg. Other assets or ledger operations remain in review.".into();
+            guide.example_configuration =
+                serde_json::from_slice(include_bytes!("../mappings/kraken-btc-usd-ledger.json"))?;
+            guide.example_csv = Some(
+                "refid,time,type,asset,amount,fee\nfill-7,2025-08-02 15:26:01,trade,ZUSD,-100.0000,0.2500\nfill-7,2025-08-02 15:26:01,trade,XXBT,0.001,0\n",
+            );
+            Ok(Some(guide))
+        }
+        _ => Ok(None),
+    }
+}
+
 pub(super) fn layout_fields(required: bool) -> Vec<Field> {
-    vec![
+    let mut fields = vec![
         field(
             "layouts",
             "array",
@@ -146,11 +178,36 @@ pub(super) fn layout_fields(required: bool) -> Vec<Field> {
             "Use two or more headers in a fixed order to compose a stable identity. Every component must be present.",
         ),
         field(
+            "layouts[].columns.*.join",
+            "array of column names",
+            false,
+            "Join two or more headers with separator (default empty) after optional handling and transform. Any empty component yields empty text.",
+        ),
+        field(
+            "layouts[].columns.*.first_non_empty",
+            "array of column names",
+            false,
+            "Select the first nonempty cell from two or more headers in order, then apply optional values and transform.",
+        ),
+        field(
             "layouts[].columns.*.transform",
             "string or object",
             false,
             "Convert a selected value using utc_date_time, english_month_12_hour, unix_seconds, unix_milliseconds or a decimal object. The default is identity.",
         ),
+    ];
+    fields.extend(decimal_fields());
+    fields.push(field(
+        "layouts[].dialect",
+        "object",
+        false,
+        "Set delimiter to comma, semicolon or tab, quote to double, single or none, and skip_rows (0 to 64) to skip leading non-header lines. All layouts use the same dialect.",
+    ));
+    fields
+}
+
+fn decimal_fields() -> Vec<Field> {
+    vec![
         field(
             "layouts[].columns.*.transform.decimal",
             "object",
@@ -198,12 +255,6 @@ pub(super) fn layout_fields(required: bool) -> Vec<Field> {
             "array",
             false,
             "Accepted negative spellings: minus as in -$12.20, minus_after_prefix as in $-12.20, trailing_minus as in 12.20- after any suffix, and brackets as in ($12.20) around the whole cell. The default is [\"minus\"]; a declared list replaces it, so list minus too to keep accepting -12.20.",
-        ),
-        field(
-            "layouts[].dialect",
-            "object",
-            false,
-            "Set delimiter to comma, semicolon or tab. Set quote to double, single or none. All layouts use the same dialect.",
         ),
     ]
 }

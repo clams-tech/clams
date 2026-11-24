@@ -6,6 +6,12 @@ use serde_json::{Value, json};
 pub(in crate::config) fn custom() -> Reference {
     let mut fields = vec![
         field(
+            "version",
+            "string",
+            false,
+            "Mapping schema version as MAJOR.MINOR, defaulting to 1.0. Current release supports 1.0.",
+        ),
+        field(
             "stream_id",
             "string",
             true,
@@ -45,19 +51,25 @@ pub(in crate::config) fn custom() -> Reference {
             "quote_asset",
             "object",
             false,
-            "Explicit registered fiat quote asset. Required when an amount uses quote or quote_minor. Omit --usd-asset for mappings with quote_asset.",
+            "Single registered fiat or stablecoin quote asset. Required when an amount uses quote or quote_minor without quote_assets. Omit --usd-asset for mappings with quote_asset.",
         ),
         conditional(
             "quote_asset.code",
             "string",
             "quote_asset is present",
-            "Exact catalogue currency code, for example NGN.",
+            "Exact catalogue asset code, for example USD, NGN or DAI.",
         ),
         conditional(
             "quote_asset.precision",
             "integer",
             "quote_asset is present",
-            "Decimal places in the export. A book with fewer decimal places accepts exactly representable quote amounts. quote_minor requires the exact catalogue precision.",
+            "Decimal places in the export. Decimal quote units accept any compatible catalogue precision when amounts fit; quote_minor requires the exact catalogue precision.",
+        ),
+        field(
+            "quote_assets",
+            "array of objects",
+            false,
+            "Multiple registered fiat or stablecoin quote assets (up to 16). Use instead of quote_asset when one CSV contains multiple quote currencies such as USD and DAI; name each quote amount's code in its asset field.",
         ),
     ]);
     fields.extend(super::mapped::layout_fields(false));
@@ -77,7 +89,7 @@ pub(in crate::config) fn custom() -> Reference {
     Reference {
         example_csv: Some("Id,Timestamp,Amount,Fee\npayment-1,2025-01-01T00:00:00Z,0.010,0\n"),
         ..reference(
-            "This mapping reads a deposit-only CSV with BTC amounts and a separate fee column. Column names match the CSV header exactly. Required nested fields apply within the selected event and selector variants. Use --preview to inspect mapped rows before writing. To print the bundled layouts or a node or chain example, use --input kraken, phoenix, river, lightning, onchain or liquid with --example.",
+            "This mapping reads a deposit-only CSV with BTC amounts and a separate fee column. Column names match the CSV header exactly. Required nested fields apply within the selected event and selector variants. Use --preview to inspect mapped rows before writing. To print the bundled layouts or a node or chain example, use --input gemini, kraken, phoenix, river, lightning, onchain or liquid with --example.",
             fields,
             example(),
         )
@@ -85,12 +97,12 @@ pub(in crate::config) fn custom() -> Reference {
 }
 
 fn pattern_fields() -> Vec<Field> {
-    vec![
+    let mut fields = vec![
         field(
             "patterns",
             "array of objects",
             true,
-            "Supply 1 to 16 row patterns. Exactly one matching pattern interprets a row. Unmatched and ambiguous rows remain available for review.",
+            "Supply 1 to 64 row patterns. Exactly one matching pattern interprets a row. Unmatched and ambiguous rows remain available for review.",
         ),
         field(
             "patterns[].name",
@@ -98,24 +110,9 @@ fn pattern_fields() -> Vec<Field> {
             true,
             "A unique diagnostic name that identifies this rule in review evidence.",
         ),
-        field(
-            "patterns[].all_of",
-            "array of predicates",
-            true,
-            "All predicates must match. A sole pattern can use [] to apply to all rows. Use at most four predicates, each on a different column.",
-        ),
-        field(
-            "patterns[].all_of[].column",
-            "string",
-            true,
-            "Exact case-sensitive CSV header for this predicate.",
-        ),
-        field(
-            "patterns[].all_of[].equals",
-            "string",
-            true,
-            "Exact decoded cell value to match, including case and whitespace.",
-        ),
+    ];
+    fields.extend(predicate_fields());
+    fields.extend([
         field(
             "patterns[].event",
             "object",
@@ -174,7 +171,55 @@ fn pattern_fields() -> Vec<Field> {
             "patterns[].event.fee",
             "amount",
             "kind is managed_deposit, managed_withdrawal, managed_trade or paired_trade_leg",
-            "Total fee in a traded unit, or BTC for deposits and withdrawals. Deposits with a positive fee remain for review, as do rows with an empty fee cell. Use literal_zero only for a known zero fee.",
+            "Total fee in BTC or a declared quote asset, or BTC for deposits and withdrawals. Deposits with a positive fee below gross principal record the gross receipt and explicit BTC fee (net custody is gross minus fee). Use column_or_zero when blank cells represent zero fees, or literal_zero for a known zero fee.",
+        ),
+    ]);
+    fields
+}
+
+fn predicate_fields() -> Vec<Field> {
+    vec![
+        field(
+            "patterns[].all_of",
+            "array of predicates",
+            true,
+            "All predicates must match. A sole pattern can use [] to apply to all rows. Use at most eight predicates, each on a different column.",
+        ),
+        field(
+            "patterns[].all_of[].column",
+            "string",
+            true,
+            "Exact case-sensitive CSV header for this predicate.",
+        ),
+        field(
+            "patterns[].all_of[].equals",
+            "string",
+            false,
+            "Exact decoded cell value to match, including case and whitespace. Declare exactly one condition per predicate: equals, not_equals, one_of, not_one_of or non_empty.",
+        ),
+        field(
+            "patterns[].all_of[].not_equals",
+            "string",
+            false,
+            "Exact decoded cell value that must not match.",
+        ),
+        field(
+            "patterns[].all_of[].one_of",
+            "array of strings",
+            false,
+            "Match when the cell equals any listed exact value (1 to 64 values).",
+        ),
+        field(
+            "patterns[].all_of[].not_one_of",
+            "array of strings",
+            false,
+            "Match when the cell differs from every listed exact value (1 to 64 values).",
+        ),
+        field(
+            "patterns[].all_of[].non_empty",
+            "boolean",
+            false,
+            "Set true to require a nonempty cell or false to require an empty cell.",
         ),
     ]
 }
@@ -192,7 +237,7 @@ fn column_fields(fields: &mut Vec<Field>, path: &str) {
 fn amount_fields(fields: &mut Vec<Field>, role: &str) {
     let path = format!("patterns[].event.{role}");
     let description = if role == "fee" {
-        r#"Use {"column":{"column":"Fee","handling":"exact"}} to read the fee. For an explicitly known zero fee use "literal_zero" with unsigned sign."#
+        r#"Use {"column":{"column":"Fee","handling":"exact"}} to read the fee, {"column_or_zero":{"column":"Fee","handling":"exact"}} when blank cells mean zero fee, or "literal_zero" with unsigned sign for a known zero fee."#
     } else {
         r#"Use {"column":{"column":"Amount","handling":"exact"}} with the CSV header containing this amount."#
     };
@@ -204,7 +249,13 @@ fn amount_fields(fields: &mut Vec<Field>, role: &str) {
     ));
     column_fields(fields, &format!("{path}.selector.column"));
     fields.push(choice(&format!("{path}.sign"), &["unsigned", "negative", "signed"], "Match the text in the cell. unsigned accepts digits without a sign prefix. negative requires a leading minus and rejects negative zero. signed is for the amount of a paired trade leg."));
-    fields.push(choice(&format!("{path}.unit"), &["btc", "sat", "msat", "usd", "usd_cent", "quote", "quote_minor"], "Choose the denomination in the CSV. BTC accepts up to 11 decimal places, sat 3 and USD 2. quote uses quote_asset.precision. msat, usd_cent and quote_minor use integers."));
+    fields.push(choice(&format!("{path}.unit"), &["btc", "sat", "msat", "usd", "usd_cent", "quote", "quote_minor"], "Choose the denomination in the CSV. BTC accepts up to 11 decimal places, sat 3 and USD 2. quote uses the declared quote asset precision. msat, usd_cent and quote_minor use integers."));
+    fields.push(field(
+        &format!("{path}.asset"),
+        "string",
+        false,
+        "Quote asset code from quote_assets (required when quote_assets is declared, optional when quote_asset is declared).",
+    ));
 }
 
 fn example() -> Value {

@@ -1,6 +1,23 @@
 # Create a custom import mapping
 
-A mapping is a JSON file that tells Clams how to read a wallet, exchange or node export. Start with a small sample that includes a row of each kind you want to import. Identify the source's stable record IDs, what each amount measures, its unit and when the event settled. You can try the examples below in a book initialized with `clams-cli setup`.
+A mapping is a JSON file that tells Clams how to read a wallet, exchange or node export without writing code. Start with a small sample that includes a row of each kind you want to import. Identify the source's stable record IDs, what each amount measures, its unit and when the event settled. You can try the examples below in a book initialized with `clams-cli setup`.
+
+## Authoring workflow (for humans and agents)
+
+Follow this loop when creating a mapping for a new exchange or wallet export:
+
+1. **Read the live schema from the CLI.** Run `clams-cli config connection import custom --json` for the complete field reference, and print a close starting point with `--input <format> --example`.
+2. **Inspect the raw export before writing JSON.** Check:
+   - Leading title/metadata lines before the header row (`dialect.skip_rows`).
+   - Delimiter and quoting (`dialect.delimiter`, `dialect.quote`).
+   - Exact, case-sensitive header names and distinct values in type/symbol/status columns.
+   - How timestamps are formatted or split across columns (`join` + `timestamp.encoding`).
+   - How amounts and signs are spelled: currency prefixes (`$`), unit suffixes (` BTC`), thousands separators (`,`), bracketed negatives (`($12.50)`), or blank cells for zero fees (`column_or_zero`).
+   - Whether each amount is gross or net of fees, and whether summary/footer or non-BTC rows should be skipped (`ignore`).
+3. **Set `"version": "1.0"`** (the default schema version). Clams validates `version` before parsing fields so unsupported future versions fail with a clear upgrade error instead of syntax errors.
+4. **Register any non-default fiat or stablecoin quote assets** in the book before importing (see [Quote currencies and stablecoins](#quote-currencies-and-stablecoins)).
+5. **Iterate with `--preview --json` until clean.** Preview validates the mapping and returns every decoded row's outcome without writing to the book. Keep adjusting `layouts` and `patterns` until `review_rows` is `0` (or only intentionally flagged rows remain) and every interpreted event, timestamp, amount, asset and fee matches the source.
+6. **Import, process and check reports.** Run the import without `--preview`, run `clams-cli journals process`, and verify `clams-cli report journal-entries` (and `holdings` / `realized-gains` for trades).
 
 ## Choose a starting point
 
@@ -12,12 +29,97 @@ clams-cli config connection import custom --input exchange --example > deposits.
 
 | Your export | Value for `--input` | What the example maps |
 | --- | --- | --- |
-| Exchange statement | `exchange` | BTC deposits. Add patterns for withdrawals, trades or other movements. |
-| Kraken BTC/USD ledger | `kraken` | Two trade legs with one fill reference and fees in the asset charged. |
+| Exchange statement | `exchange` | Minimal BTC deposits. Add `layouts` and `patterns` for withdrawals, trades or movements. |
+| Gemini transaction history | `gemini` | Full-featured exchange CSV: `join` split Date/Time, `first_non_empty` IDs, bracketed currency/suffix `decimal` transforms, `quote_assets` (USD + DAI), `column_or_zero` fees, deposits with BTC fees, and `not_one_of` ignore rules. |
+| Kraken BTC/USD ledger | `kraken` | Two-row trades (`paired_trade_leg`) paired by fill reference with fees in the asset charged. |
 | Lightning node | `lightning` | Settled invoices in nested JSON. The field reference also covers payments, payment parts, forwards, channels and movements. |
 | Bitcoin wallet | `onchain` | Transaction IDs and optional transaction bytes, block details and previous outputs. |
 | Liquid wallet | `liquid` | Elements transaction IDs, transaction bytes, outputs, previous outputs and parent transactions. |
 | Phoenix or River | `phoenix` or `river` | The column layouts used by the bundled importers. |
+
+## How an exchange mapping works
+
+An exchange mapping (`"format": "exchange"`, or omitted `format`) runs in two stages:
+
+### Stage 1: Optional `layouts` (normalize messy CSV or JSON into canonical columns)
+
+If the raw CSV already has clean headers, plain numbers and a single timestamp column, omit `layouts` and reference raw CSV headers directly.
+
+When an export has preamble rows, split date/time columns, fallback ID columns, currency symbols, bracketed negatives, or multiple export variants, add `"layouts": [...]`. Each layout maps raw headers into canonical column names under `layouts[].columns`:
+
+- **Dialect (`layouts[].dialect`)**: set `delimiter` (`"comma"`, `"semicolon"`, `"tab"`), `quote` (`"double"`, `"single"`, `"none"`), and `skip_rows` (`0` to `64` leading non-header lines; original byte offsets are preserved). All layouts share one dialect.
+- **Layout matching**: if you declare multiple layouts, use `requires` and `excludes` header lists so **exactly one** layout matches any given file.
+- **Column selectors** (each key in `layouts[].columns` becomes a canonical column name):
+  - `{"column": "Header", "handling": "exact" | "trim", "optional": false, "values": {...}, "transform": ...}` — read one header.
+  - `{"literal": "value"}` — emit a constant string for every row.
+  - `{"composite": ["Col A", "Col B"]}` — combine two or more nonempty headers into a stable identity (fails a row if any component is empty).
+  - `{"join": ["Date", "Time (UTC)"], "separator": " ", "handling": "trim", "transform": ...}` — join two or more headers with `separator` (default `""`). If **any** component is empty, `join` yields `""`, allowing `ignore` rules to skip blank/footer rows cleanly while non-ignored rows report missing fields.
+  - `{"first_non_empty": ["Trade ID", "TxHash"], "handling": "trim", "values": {...}, "transform": ...}` — select the first nonempty cell in order.
+- **Transforms (`transform`)**:
+  - Timestamps: `"utc_date_time"`, `"english_month_12_hour"`, `"unix_seconds"`, `"unix_milliseconds"`.
+  - Decimals: `{"decimal": { ... }}` converts formatted numbers into plain decimal text (e.g. `"-1234.56"`):
+    - `prefix` (e.g. `"$"`), `suffix` (e.g. `" BTC"`), `group_separator` (e.g. `","`), `decimal_separator` (default `"."`), `minus_sign` (default `"-"`).
+    - `positive`: subset of `["unmarked", "plus", "plus_after_prefix"]` (default `["unmarked"]`).
+    - `negative`: subset of `["minus", "minus_after_prefix", "trailing_minus", "brackets"]` (default `["minus"]`). Listing `"negative"` replaces the default, so write `["brackets", "minus"]` to accept both `($12.50)` and `-$12.50`.
+
+**Important:** when `layouts` is present, `source_id`, `timestamp.selector`, `patterns[].all_of[].column`, and amount selectors MUST reference the **canonical column names defined in `layouts[].columns`**, not the raw CSV headers.
+
+### Stage 2: `patterns` (classify each row and extract amounts)
+
+Each row is matched against `patterns` (1 to 64 patterns):
+
+- **Exactly one pattern must match each row.** Zero matches (`Unmatched`) or multiple matches (`Ambiguous`) become review rows. Design `all_of` predicates so patterns are mutually exclusive.
+- **Predicates (`patterns[].all_of`)**: up to 8 predicates per pattern, each on a distinct column. Every predicate declares `"column"` and **exactly one** condition:
+  - `"equals": "Buy"` — exact decoded string match.
+  - `"not_equals": "Pending"` — exact mismatch.
+  - `"one_of": ["Buy", "Sell"]` — matches any listed string (1 to 64 values).
+  - `"not_one_of": ["BTC", "BTCUSD"]` — matches when the value is none of the listed strings (useful for catch-all `ignore` patterns on non-BTC symbols and blank footer rows).
+  - `"non_empty": true | false` — matches nonempty (`true`) or empty (`false`) cells.
+- **Event kinds (`patterns[].event.kind`)**:
+  - `"managed_deposit"`: `gross_principal` (positive BTC before fees) + `fee` (BTC; zero, or positive `< gross_principal` to settle net custody `gross - fee`).
+  - `"managed_withdrawal"`: `principal_excluding_fee` (positive BTC sent excluding fee) + `fee` (BTC).
+  - `"managed_trade"`: `gross_sold` + `gross_bought` (one BTC leg, one quote leg) + `fee` (BTC or any declared quote asset).
+  - `"managed_movement"`: `"movement": "deposit" | "withdrawal"` (fee-free quote asset) or `"mining_payout" | "interest_payout"` (fee-free BTC) + `amount`.
+  - `"paired_trade_leg"`: two rows sharing `source_id` (signed `amount` + same-asset `fee`; see `--input kraken --example`).
+  - `"ignore"`: skip matched non-economic, out-of-scope or summary/footer rows without creating review rows.
+- **Amount selectors, signs and units**:
+  - `selector`: `{"column": {"column": "col", "handling": "exact" | "trim"}}` for required amounts. On `fee` only, you can also use `{"column_or_zero": {"column": "fee_col", "handling": "exact" | "trim"}}` (blank cell = exact zero; malformed non-blank text still fails) or `"literal_zero"` (with `"sign": "unsigned"`).
+  - `sign`: `"unsigned"` (no sign prefix), `"negative"` (requires leading `-`, rejects `-0`), or `"signed"` (`paired_trade_leg` only). Remember that a `decimal` transform turning `"($5.00)"` into `"-5.00"` needs `"sign": "negative"`.
+  - `unit`: `"btc"` (up to 11 decimals), `"sat"` (up to 3), `"msat"` (integer), `"quote"` (decimal up to 28 decimals), `"quote_minor"` (integer matching exact catalogue precision), or legacy `"usd"` / `"usd_cent"`.
+
+Limits: mapping JSON up to 32 KiB, up to 64 patterns, 8 predicates per pattern, 64 values in `one_of`/`not_one_of`, 16 `quote_assets`, and `skip_rows` up to 64.
+
+## Quote currencies and stablecoins
+
+Declare fiat or stablecoin quote currencies at the top level of the mapping:
+
+- **Single quote currency**: use `"quote_asset": {"code": "USD", "precision": 2}`.
+- **Multiple quote currencies in one CSV** (for example USD and DAI): use `"quote_assets"` (up to 16 entries) and name `"asset": "USD"` or `"asset": "DAI"` on every `quote` / `quote_minor` amount and fee:
+
+```json
+"quote_assets": [
+  {"code": "USD", "precision": 2},
+  {"code": "DAI", "precision": 8}
+]
+```
+
+Any quote asset other than the book's built-in fiat must exist in the book's asset catalogue before importing. For a USD-pegged stablecoin such as DAI, look up your USD asset ID with `clams-cli asset list` and register DAI with `--class stablecoin` and `--valuation fixed-quote`:
+
+```sh
+clams-cli asset add \
+  --code DAI --label Dai --unit DAI \
+  --precision 8 --display-precision 2 \
+  --class stablecoin --valuation fixed-quote \
+  --quote-asset <USD_ASSET_ID> --quote-value 1
+```
+
+Journals preserve exact DAI quantities (up to 28 decimal places), while lot cost basis and realized gains settle in USD via the fixed quote.
+
+To inspect a complete real-world multi-currency mapping using `layouts`, `join`, `first_non_empty`, `decimal`, `quote_assets`, `column_or_zero`, deposit fees and `not_one_of`, print the bundled Gemini example:
+
+```sh
+clams-cli config connection import custom --input gemini --example
+```
 
 ## Map a CSV exchange deposit
 
@@ -32,6 +134,7 @@ Replace the contents of `deposits.mapping.json` with this mapping. When adapting
 
 ```json
 {
+  "version": "1.0",
   "format": "exchange",
   "stream_id": "spot-transfers",
   "source_id": {"column": "Transfer ID", "handling": "exact"},
@@ -88,6 +191,7 @@ Save the following as `invoices.mapping.json`. The keys in `columns` name Clams 
 
 ```json
 {
+  "version": "1.0",
   "format": "lightning",
   "layouts": [{
     "json_records": "/records",
@@ -128,7 +232,7 @@ For Liquid, use `--liquid-genesis HASH` when the connection has no bound genesis
 
 ## Share your mapping
 
-Distribute the mapping JSON and a small synthetic input with its expected preview. Another user can pass the JSON directly to `--mapping`. To give the mapping an installable name, put the same JSON in a TOML template manifest. This shell example packages the exchange mapping above.
+Distribute the mapping JSON (including `"version": "1.0"`) and a small synthetic input with its expected preview. Another user can pass the JSON directly to `--mapping`. To give the mapping an installable name, put the same JSON in a TOML template manifest. This shell example packages the exchange mapping above.
 
 ```sh
 {

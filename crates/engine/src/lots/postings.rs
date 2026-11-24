@@ -1,6 +1,6 @@
-#![doc = "Extracts selected native lot postings and what the journal settles in the basis asset."]
+#![doc = "Extracts selected native lot postings and what the journal settles in the basis asset or a fixed-quote pegged asset."]
 
-use clams_ledger::{Amount, AmountError, AssetId, EntrySide, JournalGroup, PostingRole};
+use clams_ledger::{Amount, AmountError, AssetId, Decimal, EntrySide, JournalGroup, PostingRole};
 use clams_lots::{JournalInput, PostingInput};
 use clams_rates::CurrencyPair;
 use clams_storage_sqlite::api::event_metadata::{EventBtcFiatOverride, EventMetadata};
@@ -10,8 +10,8 @@ use super::{BASIS_PRECISION, LotsRequest};
 #[doc = r" The journal's selected lot postings and fiat settlement, or `None` when the"]
 #[doc = r" journal has no selected native asset posting."]
 #[doc = r""]
-#[doc = r" A basis-asset total is a purchase's cost, fees included, and a sale's proceeds net of"]
-#[doc = r" basis-asset fee postings."]
+#[doc = r" A basis-asset or fixed-quote pegged asset total is a purchase's cost, fees included,"]
+#[doc = r" and a sale's proceeds net of basis- or pegged-asset fee postings."]
 pub(super) fn journal_input(
     journal: &JournalGroup,
     request: &LotsRequest,
@@ -33,7 +33,7 @@ pub(super) fn journal_input(
     if postings.is_empty() {
         return Ok(None);
     }
-    let settled = settled_cost(journal, request.basis_asset);
+    let (settled, proceeds) = settled_values(journal, request)?;
     let price = if metadata.btc_fiat_override.is_some() {
         matching_rate(metadata, &CurrencyPair::btc_to(request.fiat.clone())).map(|value| value.rate)
     } else {
@@ -46,7 +46,7 @@ pub(super) fn journal_input(
         fee_price: price,
         postings,
         settled,
-        proceeds: net_proceeds(journal, request.basis_asset, settled)?,
+        proceeds,
     }))
 }
 
@@ -60,34 +60,74 @@ pub(super) fn matching_rate<'metadata>(
         .filter(|value| value.pair == pair.to_string())
 }
 
-fn net_proceeds(
+fn settled_values(
     journal: &JournalGroup,
-    basis_asset: AssetId,
-    settled: Option<Amount>,
-) -> Result<Option<Amount>, AmountError> {
-    let Some(settled) = settled else {
-        return Ok(None);
-    };
-    let fees = journal
-        .postings()
-        .iter()
-        .filter(|posting| {
-            posting.asset_id() == basis_asset
+    request: &LotsRequest,
+) -> Result<(Option<Amount>, Option<Amount>), AmountError> {
+    let mut total_credits = Decimal::ZERO;
+    let mut total_fees = Decimal::ZERO;
+    let mut matched = false;
+    for totals in journal.totals() {
+        let Some(rate) = settlement_rate(totals.asset_id(), totals.credits().precision(), request)
+        else {
+            continue;
+        };
+        if totals.credits().value().is_zero() {
+            continue;
+        }
+        matched = true;
+        let credits = totals
+            .credits()
+            .value()
+            .checked_mul(rate)
+            .ok_or(AmountError::Overflow {
+                precision: BASIS_PRECISION,
+            })?;
+        total_credits = total_credits
+            .checked_add(credits)
+            .ok_or(AmountError::Overflow {
+                precision: BASIS_PRECISION,
+            })?;
+        for posting in journal.postings().iter().filter(|posting| {
+            posting.asset_id() == totals.asset_id()
                 && posting.role() == PostingRole::Fee
                 && posting.side() == EntrySide::Debit
-        })
-        .try_fold(Amount::zero(BASIS_PRECISION)?, |sum, posting| {
-            sum.checked_add(posting.amount())
-        })?;
-    let net = settled.checked_sub(fees)?;
-    Ok((!net.value().is_zero()).then_some(net))
+        }) {
+            let fee = posting
+                .amount()
+                .value()
+                .checked_mul(rate)
+                .ok_or(AmountError::Overflow {
+                    precision: BASIS_PRECISION,
+                })?;
+            total_fees = total_fees.checked_add(fee).ok_or(AmountError::Overflow {
+                precision: BASIS_PRECISION,
+            })?;
+        }
+    }
+    if !matched {
+        return Ok((None, None));
+    }
+    let settled = trunc_basis(total_credits)?;
+    let net_raw = total_credits
+        .checked_sub(total_fees)
+        .ok_or(AmountError::Underflow)?;
+    if net_raw.is_sign_negative() {
+        return Err(AmountError::Underflow);
+    }
+    let proceeds = trunc_basis(net_raw)?;
+    Ok((settled, proceeds))
 }
 
-fn settled_cost(journal: &JournalGroup, basis_asset: AssetId) -> Option<Amount> {
-    journal
-        .totals()
-        .iter()
-        .find(|totals| totals.asset_id() == basis_asset)
-        .map(clams_ledger::AssetTotals::credits)
-        .filter(|credits| credits.precision() == BASIS_PRECISION && !credits.value().is_zero())
+fn settlement_rate(asset_id: AssetId, precision: u8, request: &LotsRequest) -> Option<Decimal> {
+    if asset_id == request.basis_asset {
+        return (precision == BASIS_PRECISION).then_some(Decimal::ONE);
+    }
+    request.fixed_quotes.get(&asset_id).copied()
+}
+
+fn trunc_basis(value: Decimal) -> Result<Option<Amount>, AmountError> {
+    let truncated = value.trunc_with_scale(u32::from(BASIS_PRECISION));
+    let amount = Amount::new(truncated, BASIS_PRECISION)?;
+    Ok((!amount.value().is_zero()).then_some(amount))
 }

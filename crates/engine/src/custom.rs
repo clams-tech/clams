@@ -91,6 +91,19 @@ impl CustomImportRequest {
         {
             quote.precision = binding.quote_precision;
         }
+        if mapping.quote_assets.iter().any(|quote| {
+            self.policy
+                .context
+                .quote_assets
+                .get(&quote.code)
+                .is_some_and(|binding| binding.quote_precision != quote.precision)
+        }) {
+            for quote in &mut mapping.to_mut().quote_assets {
+                if let Some(binding) = self.policy.context.quote_assets.get(&quote.code) {
+                    quote.precision = binding.quote_precision;
+                }
+            }
+        }
         let statement = decode_custom_statement(&self.original, &mapping, CustomLimits::STANDARD)?;
         let events = prepare::events(self, archive_id, &statement.rows, identity.policy_binding)?;
         let rows = statement

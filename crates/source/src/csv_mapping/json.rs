@@ -146,6 +146,14 @@ fn selectors(layouts: &[CsvLayout]) -> BTreeSet<&str> {
                 CsvColumn::Composite { composite } => {
                     names.extend(composite.iter().map(String::as_str));
                 }
+                CsvColumn::Join { join, .. } => {
+                    names.extend(join.iter().map(String::as_str));
+                }
+                CsvColumn::FirstNonEmpty {
+                    first_non_empty, ..
+                } => {
+                    names.extend(first_non_empty.iter().map(String::as_str));
+                }
                 CsvColumn::Literal { .. } => {}
             }
         }

@@ -64,9 +64,6 @@ const fn custom(reason: &CustomCompositionReview) -> &'static str {
         CustomCompositionReview::ContradictoryAmounts => {
             "Custom statement amounts contradict the account movement"
         }
-        CustomCompositionReview::DepositFee => {
-            "The Custom deposit fee cannot be applied as a receipt charge"
-        }
         CustomCompositionReview::InvalidTimestamp => {
             "Custom timestamp cannot be represented in the ledger"
         }

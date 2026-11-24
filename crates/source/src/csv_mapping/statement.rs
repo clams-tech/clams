@@ -32,6 +32,7 @@ pub fn decode_statement_mapping(bytes: &[u8]) -> Result<StatementMapping, Custom
             "mapping JSON must be an object",
         ));
     };
+    super::version::check_json_version(fields)?;
     let format = fields.remove("format");
     match format.as_ref() {
         None => decode_managed(value),

@@ -69,28 +69,21 @@ fn assemble(rows: &mut [&mut CustomRow]) -> bool {
         return false;
     };
     if debit.timestamp != credit.timestamp
-        || std::mem::discriminant(&debit.quantity) == std::mem::discriminant(&credit.quantity)
+        || debit.quantity.is_bitcoin() == credit.quantity.is_bitcoin()
     {
         return false;
     }
-    let fee = match (zero(debit.fee), zero(credit.fee)) {
-        (true, _) => credit.fee,
-        (false, true) => debit.fee,
+    let fee = match (debit.fee.is_zero(), credit.fee.is_zero()) {
+        (true, _) => credit.fee.clone(),
+        (false, true) => debit.fee.clone(),
         (false, false) => return false,
     };
     sold.outcome = CustomRowOutcome::Supported(CustomEvent::ManagedTrade(CustomTrade {
         timestamp: debit.timestamp,
-        gross_sold: debit.quantity,
-        gross_bought: credit.quantity,
+        gross_sold: debit.quantity.clone(),
+        gross_bought: credit.quantity.clone(),
         fee,
     }));
     bought.outcome = CustomRowOutcome::IncludedInTrade;
     true
-}
-
-const fn zero(value: CustomMoney) -> bool {
-    matches!(
-        value,
-        CustomMoney::BtcMsat(0) | CustomMoney::QuoteMinor(0) | CustomMoney::UsdCents(0)
-    )
 }

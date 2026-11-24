@@ -6,19 +6,19 @@ use super::{
 use clams_journal::trade::{
     ManagedTrade, ManagedTradeInput, TradeCharge, TradeChargeKind, TradeGranularity, TradeQuantity,
 };
-use clams_ledger::Amount;
-use clams_source::custom::{CustomMoney, CustomTrade};
+use clams_ledger::{Amount, AmountError};
+use clams_source::custom::{CustomAssetAmount, CustomMoney, CustomTrade};
 
 pub(super) fn compose(
     value: &CustomTrade,
     source_id: &str,
     context: &CustomStatementContext,
     revision: u64,
-) -> Result<CustomRowComposition, super::CustomCompositionError> {
-    let Some(binding) = &context.trade else {
+) -> Result<CustomRowComposition, CustomCompositionError> {
+    if !has_bindings(value, context) {
         return Ok(review(Review::MissingUsdBinding));
-    };
-    if !valid_assets(value, binding) {
+    }
+    if !valid_assets(value, context) {
         return Ok(review(Review::InvalidAssetBinding));
     }
     if !valid_amounts(value) {
@@ -27,21 +27,20 @@ pub(super) fn compose(
     let Some(settled_at) = timestamp(value.timestamp) else {
         return Ok(review(Review::InvalidTimestamp));
     };
-    let quantity = |money| quantity(money, context);
     let trade = ManagedTrade::try_from(ManagedTradeInput {
         source_id: source_id.to_owned(),
         wallet_id: context.owned_connection.to_string(),
         revision,
         settled_at: settled_at.to_rfc3339(),
         granularity: TradeGranularity::SettledStatementTransaction,
-        sold: quantity(value.gross_sold)?,
-        bought: quantity(value.gross_bought)?,
-        charges: if units(value.fee) == 0 {
+        sold: quantity(&value.gross_sold, context)?,
+        bought: quantity(&value.gross_bought, context)?,
+        charges: if value.fee.is_zero() {
             Vec::new()
         } else {
             vec![TradeCharge {
                 id: "trade-fee".into(),
-                quantity: quantity(value.fee)?,
+                quantity: quantity(&value.fee, context)?,
                 kind: TradeChargeKind::Fee,
             }]
         },
@@ -49,65 +48,146 @@ pub(super) fn compose(
     Ok(CustomRowComposition::Trade(trade))
 }
 
-fn valid_assets(value: &CustomTrade, binding: &CustomTradeContext) -> bool {
-    (matches!(value.gross_sold, CustomMoney::BtcMsat(_))
-        != matches!(value.gross_bought, CustomMoney::BtcMsat(_)))
-        && (same_asset(value.fee, value.gross_sold) || same_asset(value.fee, value.gross_bought))
-        && (binding.quote_precision == 2
-            || [value.gross_sold, value.gross_bought]
-                .iter()
-                .all(|money| !matches!(money, CustomMoney::UsdCents(_))))
+fn has_bindings(value: &CustomTrade, context: &CustomStatementContext) -> bool {
+    [&value.gross_sold, &value.gross_bought, &value.fee]
+        .into_iter()
+        .all(|money| money.is_bitcoin() || quote_binding(money, context).is_some())
+}
+
+fn valid_assets(value: &CustomTrade, context: &CustomStatementContext) -> bool {
+    if value.gross_sold.is_bitcoin() == value.gross_bought.is_bitcoin() {
+        return false;
+    }
+    [&value.gross_sold, &value.gross_bought, &value.fee]
+        .into_iter()
+        .all(|money| valid_money_binding(money, context))
+}
+
+pub(super) fn quote_binding<'a>(
+    money: &CustomMoney,
+    context: &'a CustomStatementContext,
+) -> Option<&'a CustomTradeContext> {
+    match money {
+        CustomMoney::BtcMsat(_) => None,
+        CustomMoney::UsdCents(_) | CustomMoney::QuoteMinor(_) => context.trade.as_ref(),
+        CustomMoney::Asset(asset) => context
+            .quote_assets
+            .get(&asset.code)
+            .or(context.trade.as_ref()),
+    }
+}
+
+pub(super) fn valid_money_binding(money: &CustomMoney, context: &CustomStatementContext) -> bool {
+    match money {
+        CustomMoney::BtcMsat(_) => true,
+        CustomMoney::UsdCents(_) => {
+            quote_binding(money, context).is_some_and(|binding| binding.quote_precision == 2)
+        }
+        CustomMoney::QuoteMinor(_) => quote_binding(money, context).is_some(),
+        CustomMoney::Asset(asset) => {
+            quote_binding(money, context)
+                .is_some_and(|binding| binding.quote_precision == asset.precision)
+                && parse_asset_amount(asset).is_some()
+        }
+    }
 }
 
 fn valid_amounts(value: &CustomTrade) -> bool {
-    if units(value.gross_sold) == 0 || units(value.gross_bought) == 0 {
+    if value.gross_sold.is_zero() || value.gross_bought.is_zero() {
         return false;
     }
-    let sold = units(value.gross_sold).checked_add(if same_asset(value.fee, value.gross_sold) {
-        units(value.fee)
-    } else {
-        0
-    });
-    let bought =
-        units(value.gross_bought).checked_sub(if same_asset(value.fee, value.gross_bought) {
-            units(value.fee)
-        } else {
-            0
-        });
-    sold.is_some() && bought.is_some()
+    let sold_ok = !value.fee.same_asset(&value.gross_sold)
+        || checked_same(
+            &value.gross_sold,
+            &value.fee,
+            u64::checked_add,
+            Amount::checked_add,
+        );
+    let bought_ok = !value.fee.same_asset(&value.gross_bought)
+        || checked_same(
+            &value.gross_bought,
+            &value.fee,
+            u64::checked_sub,
+            Amount::checked_sub,
+        );
+    sold_ok && bought_ok
 }
 
-pub(super) const fn units(value: CustomMoney) -> u64 {
-    match value {
-        CustomMoney::BtcMsat(units)
-        | CustomMoney::UsdCents(units)
-        | CustomMoney::QuoteMinor(units) => units,
+fn checked_same(
+    left: &CustomMoney,
+    right: &CustomMoney,
+    int_op: fn(u64, u64) -> Option<u64>,
+    amount_op: fn(Amount, Amount) -> Result<Amount, AmountError>,
+) -> bool {
+    match (left, right) {
+        (CustomMoney::BtcMsat(a), CustomMoney::BtcMsat(b))
+        | (CustomMoney::UsdCents(a), CustomMoney::UsdCents(b))
+        | (CustomMoney::QuoteMinor(a), CustomMoney::QuoteMinor(b)) => int_op(*a, *b).is_some(),
+        (CustomMoney::Asset(a), CustomMoney::Asset(b)) => parse_asset_amount(a)
+            .zip(parse_asset_amount(b))
+            .is_some_and(|(left, right)| match amount_op(left, right) {
+                Ok(_) => true,
+                Err(error) => {
+                    let _: AmountError = error;
+                    false
+                }
+            }),
+        (
+            CustomMoney::BtcMsat(_),
+            CustomMoney::UsdCents(_) | CustomMoney::QuoteMinor(_) | CustomMoney::Asset(_),
+        )
+        | (
+            CustomMoney::UsdCents(_),
+            CustomMoney::BtcMsat(_) | CustomMoney::QuoteMinor(_) | CustomMoney::Asset(_),
+        )
+        | (
+            CustomMoney::QuoteMinor(_),
+            CustomMoney::BtcMsat(_) | CustomMoney::UsdCents(_) | CustomMoney::Asset(_),
+        )
+        | (
+            CustomMoney::Asset(_),
+            CustomMoney::BtcMsat(_) | CustomMoney::UsdCents(_) | CustomMoney::QuoteMinor(_),
+        ) => false,
     }
 }
 
-fn same_asset(left: CustomMoney, right: CustomMoney) -> bool {
-    std::mem::discriminant(&left) == std::mem::discriminant(&right)
+fn parse_asset_amount(value: &CustomAssetAmount) -> Option<Amount> {
+    match Amount::parse(&value.amount, value.precision) {
+        Ok(amount) => Some(amount),
+        Err(error) => {
+            let _: AmountError = error;
+            None
+        }
+    }
 }
 
 pub(super) fn quantity(
-    money: CustomMoney,
+    money: &CustomMoney,
     context: &CustomStatementContext,
 ) -> Result<TradeQuantity, CustomCompositionError> {
     match money {
         CustomMoney::BtcMsat(value) => Ok(TradeQuantity {
             asset_id: context.bitcoin_asset.to_string(),
-            amount: Amount::from_msats(value).to_string(),
+            amount: Amount::from_msats(*value).to_string(),
             precision: 3,
         }),
         CustomMoney::UsdCents(value) | CustomMoney::QuoteMinor(value) => {
-            let binding = context
-                .trade
-                .as_ref()
-                .ok_or(CustomCompositionError::InvalidContext)?;
+            let binding =
+                quote_binding(money, context).ok_or(CustomCompositionError::InvalidContext)?;
             Ok(TradeQuantity {
                 asset_id: binding.quote_asset.to_string(),
-                amount: quote_decimal(value, binding.quote_precision)
+                amount: quote_decimal(*value, binding.quote_precision)
                     .ok_or(CustomCompositionError::InvalidContext)?,
+                precision: binding.quote_precision,
+            })
+        }
+        CustomMoney::Asset(asset) => {
+            let binding =
+                quote_binding(money, context).ok_or(CustomCompositionError::InvalidContext)?;
+            let parsed = parse_asset_amount(asset).ok_or(CustomCompositionError::InvalidContext)?;
+            Ok(TradeQuantity {
+                asset_id: binding.quote_asset.to_string(),
+                amount: parsed.to_string(),
                 precision: binding.quote_precision,
             })
         }

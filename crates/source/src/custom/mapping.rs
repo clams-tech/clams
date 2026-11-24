@@ -2,12 +2,12 @@
 use super::{
     CustomAmountMapping, CustomAmountSelector, CustomAmountSign, CustomAmountUnit,
     CustomColumnSelector, CustomCsvMapping, CustomEventMapping, CustomMappingError,
-    MAX_CUSTOM_FIELD_BYTES, MAX_CUSTOM_MAPPING_BYTES, MAX_CUSTOM_PATTERNS,
-    MAX_CUSTOM_PREDICATES_PER_PATTERN, MAX_CUSTOM_STREAM_ID_BYTES,
+    CustomQuoteAsset, MAX_CUSTOM_MAPPING_BYTES, MAX_CUSTOM_PATTERNS,
+    MAX_CUSTOM_PREDICATES_PER_PATTERN, MAX_CUSTOM_STREAM_ID_BYTES, validate,
 };
 use crate::Cause;
 use crate::csv_mapping::{StatementMapping, decode_statement_mapping, validate_layouts};
-use clams_ledger::{MAX_PRECISION, is_fiat_currency_code};
+use clams_ledger::MAX_PRECISION;
 use std::collections::BTreeSet;
 use std::io::{self, Write};
 
@@ -17,7 +17,7 @@ const MAX_NAME_BYTES: usize = 128;
 #[doc = r""]
 #[doc = r" # Errors"]
 #[doc = r" Returns a typed error for excessive bytes, malformed JSON, unknown fields,"]
-#[doc = r" or contradictory mapping semantics."]
+#[doc = r" unsupported schema versions, or contradictory mapping semantics."]
 pub fn decode_custom_mapping(bytes: &[u8]) -> Result<CustomCsvMapping, CustomMappingError> {
     let StatementMapping::Custom(mapping) = decode_statement_mapping(bytes)? else {
         return Err(CustomMappingError::Invalid(
@@ -28,18 +28,19 @@ pub fn decode_custom_mapping(bytes: &[u8]) -> Result<CustomCsvMapping, CustomMap
 }
 
 impl CustomCsvMapping {
-    #[doc = r" Validates identity, selector, pattern, asset-unit, and aggregate bounds."]
+    #[doc = r" Validates schema version, identity, selector, pattern, asset-unit, and aggregate bounds."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r" Returns a typed mapping error when any v1 invariant is violated."]
+    #[doc = r" Returns a typed mapping error when any invariant is violated."]
     pub fn validate(&self) -> Result<(), CustomMappingError> {
+        self.version.check_supported()?;
         stream(&self.stream_id)?;
         selector(&self.source_id)?;
         selector(&self.timestamp.selector)?;
         if self.patterns.is_empty() || self.patterns.len() > MAX_CUSTOM_PATTERNS {
             return Err(invalid("patterns"));
         }
-        self.validate_quote_asset()?;
+        validate::quote_assets(self)?;
         let mut names = BTreeSet::new();
         for pattern in &self.patterns {
             name(&pattern.name)?;
@@ -53,13 +54,7 @@ impl CustomCsvMapping {
             }
             let mut columns = BTreeSet::new();
             for predicate in &pattern.all_of {
-                name(&predicate.column)?;
-                if predicate.equals.len() > MAX_CUSTOM_FIELD_BYTES {
-                    return Err(CustomMappingError::Limit(
-                        "predicate bytes",
-                        Cause::Rejected,
-                    ));
-                }
+                validate::predicate(predicate)?;
                 if !columns.insert(predicate.column.as_str()) {
                     return Err(invalid("duplicate predicate column"));
                 }
@@ -87,39 +82,53 @@ impl CustomCsvMapping {
         Ok(())
     }
 
-    #[doc = "Whether the book's quote scale preserves the mapping's units. Decimal quotes can be read at a smaller scale when the amount fits exactly."]
+    #[doc = "Returns the mapping's declared quote assets, whether single or multiple."]
     #[must_use]
-    pub fn accepts_quote_precision(&self, precision: u8) -> bool {
-        let Some(quote) = &self.quote_asset else {
-            return false;
-        };
-        precision == quote.precision
-            || (precision < quote.precision
-                && !self
-                    .patterns
-                    .iter()
-                    .flat_map(|pattern| amounts(&pattern.event))
-                    .any(|amount| amount.unit == CustomAmountUnit::QuoteMinor))
+    pub fn declared_quote_assets(&self) -> &[CustomQuoteAsset] {
+        if let Some(single) = &self.quote_asset {
+            std::slice::from_ref(single)
+        } else {
+            &self.quote_assets
+        }
     }
 
-    fn validate_quote_asset(&self) -> Result<(), CustomMappingError> {
-        let mut units = self
-            .patterns
-            .iter()
-            .flat_map(|pattern| amounts(&pattern.event))
-            .map(|amount| amount.unit)
-            .filter(|unit| !btc(*unit));
-        if let Some(asset) = &self.quote_asset {
-            if !is_fiat_currency_code(&asset.code) || asset.precision > MAX_PRECISION {
-                return Err(invalid("quote asset code or precision"));
-            }
-            if units.next().is_none_or(|unit| !quote(unit)) || !units.all(quote) {
-                return Err(invalid("quote_asset requires quote or quote_minor units"));
-            }
-        } else if units.any(quote) {
-            return Err(invalid("quote or quote_minor units require quote_asset"));
+    #[doc = "Returns the declared quote asset matching `amount`, if any."]
+    #[must_use]
+    pub fn quote_asset_for(&self, amount: &CustomAmountMapping) -> Option<&CustomQuoteAsset> {
+        if !quote(amount.unit) {
+            return None;
         }
-        Ok(())
+        if let Some(code) = amount.asset.as_deref() {
+            self.declared_quote_assets()
+                .iter()
+                .find(|asset| asset.code == code)
+        } else {
+            self.quote_asset.as_ref()
+        }
+    }
+
+    #[doc = "Whether the book's scale preserves the single declared quote asset's units."]
+    #[must_use]
+    pub fn accepts_quote_precision(&self, precision: u8) -> bool {
+        self.quote_asset
+            .as_ref()
+            .is_some_and(|quote| self.accepts_quote_asset_precision(&quote.code, precision))
+    }
+
+    #[doc = "Whether the book's scale preserves the named quote asset's units. Decimal quotes accept any catalogue precision up to the ledger maximum when amounts fit; minor-unit quotes require the exact declared precision."]
+    #[must_use]
+    pub fn accepts_quote_asset_precision(&self, code: &str, precision: u8) -> bool {
+        let Some(quote) = self
+            .declared_quote_assets()
+            .iter()
+            .find(|asset| asset.code == code)
+        else {
+            return false;
+        };
+        if precision > MAX_PRECISION {
+            return false;
+        }
+        precision == quote.precision || !validate::uses_quote_minor(self, code)
     }
 
     pub(super) fn referenced_columns(&self) -> Vec<&str> {
@@ -132,7 +141,9 @@ impl CustomCsvMapping {
                 columns.insert(&predicate.column);
             }
             for mapping in amounts(&pattern.event) {
-                if let CustomAmountSelector::Column(value) = &mapping.selector {
+                if let CustomAmountSelector::Column(value)
+                | CustomAmountSelector::ColumnOrZero(value) = &mapping.selector
+                {
                     columns.insert(&value.column);
                 }
             }
@@ -153,7 +164,7 @@ fn stream(value: &str) -> Result<(), CustomMappingError> {
     Ok(())
 }
 
-fn name(value: &str) -> Result<(), CustomMappingError> {
+pub(super) fn name(value: &str) -> Result<(), CustomMappingError> {
     if value.is_empty()
         || value.len() > MAX_NAME_BYTES
         || value.trim() != value
@@ -172,7 +183,7 @@ fn event(value: &CustomEventMapping) -> Result<(), CustomMappingError> {
     if !matches!(value, CustomEventMapping::PairedTradeLeg { .. })
         && amounts(value)
             .iter()
-            .any(|amount| amount.sign == super::CustomAmountSign::Signed)
+            .any(|amount| amount.sign == CustomAmountSign::Signed)
     {
         return Err(invalid("signed amount requires a paired trade"));
     }
@@ -185,8 +196,7 @@ fn event(value: &CustomEventMapping) -> Result<(), CustomMappingError> {
             }
         }
         CustomEventMapping::PairedTradeLeg { amount, fee } => {
-            if amount.sign != super::CustomAmountSign::Signed || !same_family(amount.unit, fee.unit)
-            {
+            if amount.sign != CustomAmountSign::Signed || !same_asset(amount, fee) {
                 return Err(invalid(
                     "paired trade requires a signed principal and same-asset fee",
                 ));
@@ -216,10 +226,7 @@ fn event(value: &CustomEventMapping) -> Result<(), CustomMappingError> {
             principal(gross_sold)?;
             principal(gross_bought)?;
             fee_mapping(fee)?;
-            if btc(gross_sold.unit) == btc(gross_bought.unit)
-                || (!same_family(fee.unit, gross_sold.unit)
-                    && !same_family(fee.unit, gross_bought.unit))
-            {
+            if btc(gross_sold.unit) == btc(gross_bought.unit) {
                 return Err(invalid("managed trade units"));
             }
         }
@@ -230,18 +237,21 @@ fn event(value: &CustomEventMapping) -> Result<(), CustomMappingError> {
 fn principal(value: &CustomAmountMapping) -> Result<(), CustomMappingError> {
     match &value.selector {
         CustomAmountSelector::Column(selector_value) => selector(selector_value),
-        CustomAmountSelector::LiteralZero => Err(invalid("principal literal")),
+        CustomAmountSelector::ColumnOrZero(_) | CustomAmountSelector::LiteralZero => {
+            Err(invalid("principal literal"))
+        }
     }
 }
 
 fn fee_mapping(value: &CustomAmountMapping) -> Result<(), CustomMappingError> {
-    if value.sign == super::CustomAmountSign::Signed {
+    if value.sign == CustomAmountSign::Signed {
         return Err(invalid(
             "signed fees require an explicit charge or rebate rule",
         ));
     }
     match &value.selector {
-        CustomAmountSelector::Column(selector_value) => selector(selector_value),
+        CustomAmountSelector::Column(selector_value)
+        | CustomAmountSelector::ColumnOrZero(selector_value) => selector(selector_value),
         CustomAmountSelector::LiteralZero if value.sign == CustomAmountSign::Unsigned => Ok(()),
         CustomAmountSelector::LiteralZero => Err(invalid("literal zero sign")),
     }
@@ -275,12 +285,12 @@ pub(super) const fn btc(unit: CustomAmountUnit) -> bool {
     )
 }
 
-const fn quote(unit: CustomAmountUnit) -> bool {
+pub(super) const fn quote(unit: CustomAmountUnit) -> bool {
     matches!(unit, CustomAmountUnit::Quote | CustomAmountUnit::QuoteMinor)
 }
 
-const fn same_family(left: CustomAmountUnit, right: CustomAmountUnit) -> bool {
-    btc(left) == btc(right)
+fn same_asset(left: &CustomAmountMapping, right: &CustomAmountMapping) -> bool {
+    btc(left.unit) == btc(right.unit) && left.asset == right.asset
 }
 
 pub(crate) fn check_mapping_size(value: &impl serde::Serialize) -> Result<(), CustomMappingError> {

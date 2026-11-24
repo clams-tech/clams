@@ -124,6 +124,8 @@ pub struct StatementEventOutcome {
 
 #[doc = r" Maximum original file bytes, the only bound on a statement import."]
 pub const MAX_STATEMENT_ORIGINAL_BYTES: usize = 64 * 1024 * 1024;
+#[doc = r" Maximum encoded bytes of one statement archive policy binding."]
+pub const MAX_STATEMENT_POLICY_BYTES: usize = 32 * 1024;
 #[doc = r" Maximum encoded bytes of one event record."]
 pub const MAX_STATEMENT_BYTES: usize = 4 * 1024 * 1024;
 #[doc = r" Maximum archive identity, source identity, or other non-endpoint statement key."]

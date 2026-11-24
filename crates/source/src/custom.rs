@@ -9,6 +9,7 @@ mod errors;
 mod mapping;
 mod row;
 mod types;
+mod validate;
 mod value;
 
 pub use decode::decode_custom_statement;

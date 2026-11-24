@@ -19,6 +19,7 @@ use clams_source::custom::{
     MAX_CUSTOM_STREAM_ID_BYTES,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[doc = r" Caller-established ownership, assets and activity network."]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,8 +34,12 @@ pub struct CustomStatementContext {
     #[doc = r" Explicit Bitcoin network accepted by the managed endpoint."]
     #[serde(with = "serde_text")]
     pub network: Network,
-    #[doc = "Optional fiat asset binding used by mapped trades and fiat balance movements."]
+    #[doc = "Optional single fiat or stablecoin asset binding used by mapped trades and balance movements."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trade: Option<CustomTradeContext>,
+    #[doc = "Optional named fiat and stablecoin asset bindings keyed by canonical asset code."]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub quote_assets: BTreeMap<String, CustomTradeContext>,
 }
 
 #[doc = r" Explicit quote asset binding for managed BTC/fiat trades."]
@@ -76,8 +81,6 @@ pub enum CustomCompositionReview {
     InvalidAssetBinding,
     #[doc = r" Principal, fee, or checked account movement is contradictory."]
     ContradictoryAmounts,
-    #[doc = r" A deposit names a fee that inventory cannot apply as a receipt charge."]
-    DepositFee,
     #[doc = r" Source time cannot be represented by the ledger."]
     InvalidTimestamp,
 }
@@ -109,9 +112,13 @@ impl CustomStatementContext {
     #[doc = r" Returns [`CustomCompositionError::InvalidContext`] for an out-of-range quote precision"]
     #[doc = r" or when the BTC and quote roles share one asset identity."]
     pub fn validate(&self) -> Result<(), CustomCompositionError> {
-        if self.trade.as_ref().is_some_and(|trade| {
-            trade.quote_asset == self.bitcoin_asset || trade.quote_precision > MAX_PRECISION
-        }) {
+        let invalid = |binding: &CustomTradeContext| {
+            binding.quote_asset == self.bitcoin_asset || binding.quote_precision > MAX_PRECISION
+        };
+        if self.trade.as_ref().is_some_and(invalid)
+            || self.quote_assets.values().any(invalid)
+            || self.quote_assets.keys().any(String::is_empty)
+        {
             return Err(CustomCompositionError::InvalidContext);
         }
         Ok(())

@@ -1,0 +1,570 @@
+{
+  "version": "1.0",
+  "format": "exchange",
+  "stream_id": "gemini-exchange",
+  "source_id": {
+    "column": "id",
+    "handling": "exact"
+  },
+  "timestamp": {
+    "selector": {
+      "column": "timestamp",
+      "handling": "exact"
+    },
+    "encoding": "utc_date_time"
+  },
+  "quote_assets": [
+    {
+      "code": "USD",
+      "precision": 2
+    },
+    {
+      "code": "DAI",
+      "precision": 8
+    }
+  ],
+  "patterns": [
+    {
+      "name": "BTCUSD buy",
+      "all_of": [
+        {
+          "column": "type",
+          "equals": "Buy"
+        },
+        {
+          "column": "symbol",
+          "equals": "BTCUSD"
+        }
+      ],
+      "event": {
+        "kind": "managed_trade",
+        "gross_sold": {
+          "selector": {
+            "column": {
+              "column": "usd_amount",
+              "handling": "exact"
+            }
+          },
+          "sign": "negative",
+          "unit": "quote",
+          "asset": "USD"
+        },
+        "gross_bought": {
+          "selector": {
+            "column": {
+              "column": "btc_amount",
+              "handling": "exact"
+            }
+          },
+          "sign": "unsigned",
+          "unit": "btc"
+        },
+        "fee": {
+          "selector": {
+            "column_or_zero": {
+              "column": "usd_fee",
+              "handling": "exact"
+            }
+          },
+          "sign": "negative",
+          "unit": "quote",
+          "asset": "USD"
+        }
+      }
+    },
+    {
+      "name": "BTCUSD sell",
+      "all_of": [
+        {
+          "column": "type",
+          "equals": "Sell"
+        },
+        {
+          "column": "symbol",
+          "equals": "BTCUSD"
+        }
+      ],
+      "event": {
+        "kind": "managed_trade",
+        "gross_sold": {
+          "selector": {
+            "column": {
+              "column": "btc_amount",
+              "handling": "exact"
+            }
+          },
+          "sign": "negative",
+          "unit": "btc"
+        },
+        "gross_bought": {
+          "selector": {
+            "column": {
+              "column": "usd_amount",
+              "handling": "exact"
+            }
+          },
+          "sign": "unsigned",
+          "unit": "quote",
+          "asset": "USD"
+        },
+        "fee": {
+          "selector": {
+            "column_or_zero": {
+              "column": "usd_fee",
+              "handling": "exact"
+            }
+          },
+          "sign": "negative",
+          "unit": "quote",
+          "asset": "USD"
+        }
+      }
+    },
+    {
+      "name": "BTCDAI buy",
+      "all_of": [
+        {
+          "column": "type",
+          "equals": "Buy"
+        },
+        {
+          "column": "symbol",
+          "equals": "BTCDAI"
+        }
+      ],
+      "event": {
+        "kind": "managed_trade",
+        "gross_sold": {
+          "selector": {
+            "column": {
+              "column": "dai_amount",
+              "handling": "exact"
+            }
+          },
+          "sign": "negative",
+          "unit": "quote",
+          "asset": "DAI"
+        },
+        "gross_bought": {
+          "selector": {
+            "column": {
+              "column": "btc_amount",
+              "handling": "exact"
+            }
+          },
+          "sign": "unsigned",
+          "unit": "btc"
+        },
+        "fee": {
+          "selector": {
+            "column_or_zero": {
+              "column": "dai_fee",
+              "handling": "exact"
+            }
+          },
+          "sign": "negative",
+          "unit": "quote",
+          "asset": "DAI"
+        }
+      }
+    },
+    {
+      "name": "BTCDAI sell",
+      "all_of": [
+        {
+          "column": "type",
+          "equals": "Sell"
+        },
+        {
+          "column": "symbol",
+          "equals": "BTCDAI"
+        }
+      ],
+      "event": {
+        "kind": "managed_trade",
+        "gross_sold": {
+          "selector": {
+            "column": {
+              "column": "btc_amount",
+              "handling": "exact"
+            }
+          },
+          "sign": "negative",
+          "unit": "btc"
+        },
+        "gross_bought": {
+          "selector": {
+            "column": {
+              "column": "dai_amount",
+              "handling": "exact"
+            }
+          },
+          "sign": "unsigned",
+          "unit": "quote",
+          "asset": "DAI"
+        },
+        "fee": {
+          "selector": {
+            "column_or_zero": {
+              "column": "dai_fee",
+              "handling": "exact"
+            }
+          },
+          "sign": "negative",
+          "unit": "quote",
+          "asset": "DAI"
+        }
+      }
+    },
+    {
+      "name": "ETHBTC sell as BTC deposit",
+      "all_of": [
+        {
+          "column": "type",
+          "equals": "Sell"
+        },
+        {
+          "column": "symbol",
+          "equals": "ETHBTC"
+        }
+      ],
+      "event": {
+        "kind": "managed_deposit",
+        "gross_principal": {
+          "selector": {
+            "column": {
+              "column": "btc_amount",
+              "handling": "exact"
+            }
+          },
+          "sign": "unsigned",
+          "unit": "btc"
+        },
+        "fee": {
+          "selector": {
+            "column_or_zero": {
+              "column": "btc_fee",
+              "handling": "exact"
+            }
+          },
+          "sign": "negative",
+          "unit": "btc"
+        }
+      }
+    },
+    {
+      "name": "BTC deposit",
+      "all_of": [
+        {
+          "column": "type",
+          "equals": "Credit"
+        },
+        {
+          "column": "symbol",
+          "equals": "BTC"
+        }
+      ],
+      "event": {
+        "kind": "managed_deposit",
+        "gross_principal": {
+          "selector": {
+            "column": {
+              "column": "btc_amount",
+              "handling": "exact"
+            }
+          },
+          "sign": "unsigned",
+          "unit": "btc"
+        },
+        "fee": {
+          "selector": {
+            "column_or_zero": {
+              "column": "btc_fee",
+              "handling": "exact"
+            }
+          },
+          "sign": "negative",
+          "unit": "btc"
+        }
+      }
+    },
+    {
+      "name": "BTC withdrawal",
+      "all_of": [
+        {
+          "column": "type",
+          "equals": "Debit"
+        },
+        {
+          "column": "symbol",
+          "equals": "BTC"
+        }
+      ],
+      "event": {
+        "kind": "managed_withdrawal",
+        "principal_excluding_fee": {
+          "selector": {
+            "column": {
+              "column": "btc_amount",
+              "handling": "exact"
+            }
+          },
+          "sign": "negative",
+          "unit": "btc"
+        },
+        "fee": {
+          "selector": {
+            "column_or_zero": {
+              "column": "btc_fee",
+              "handling": "exact"
+            }
+          },
+          "sign": "negative",
+          "unit": "btc"
+        }
+      }
+    },
+    {
+      "name": "USD deposit",
+      "all_of": [
+        {
+          "column": "type",
+          "equals": "Credit"
+        },
+        {
+          "column": "symbol",
+          "equals": "USD"
+        }
+      ],
+      "event": {
+        "kind": "managed_movement",
+        "movement": "deposit",
+        "amount": {
+          "selector": {
+            "column": {
+              "column": "usd_amount",
+              "handling": "exact"
+            }
+          },
+          "sign": "unsigned",
+          "unit": "quote",
+          "asset": "USD"
+        }
+      }
+    },
+    {
+      "name": "USD withdrawal",
+      "all_of": [
+        {
+          "column": "type",
+          "equals": "Debit"
+        },
+        {
+          "column": "symbol",
+          "equals": "USD"
+        }
+      ],
+      "event": {
+        "kind": "managed_movement",
+        "movement": "withdrawal",
+        "amount": {
+          "selector": {
+            "column": {
+              "column": "usd_amount",
+              "handling": "exact"
+            }
+          },
+          "sign": "negative",
+          "unit": "quote",
+          "asset": "USD"
+        }
+      }
+    },
+    {
+      "name": "DAI deposit",
+      "all_of": [
+        {
+          "column": "type",
+          "equals": "Credit"
+        },
+        {
+          "column": "symbol",
+          "equals": "DAI"
+        }
+      ],
+      "event": {
+        "kind": "managed_movement",
+        "movement": "deposit",
+        "amount": {
+          "selector": {
+            "column": {
+              "column": "dai_amount",
+              "handling": "exact"
+            }
+          },
+          "sign": "unsigned",
+          "unit": "quote",
+          "asset": "DAI"
+        }
+      }
+    },
+    {
+      "name": "DAI withdrawal",
+      "all_of": [
+        {
+          "column": "type",
+          "equals": "Debit"
+        },
+        {
+          "column": "symbol",
+          "equals": "DAI"
+        }
+      ],
+      "event": {
+        "kind": "managed_movement",
+        "movement": "withdrawal",
+        "amount": {
+          "selector": {
+            "column": {
+              "column": "dai_amount",
+              "handling": "exact"
+            }
+          },
+          "sign": "negative",
+          "unit": "quote",
+          "asset": "DAI"
+        }
+      }
+    },
+    {
+      "name": "Ignore non-BTC and summary rows",
+      "all_of": [
+        {
+          "column": "symbol",
+          "not_one_of": [
+            "BTC",
+            "BTCUSD",
+            "BTCDAI",
+            "ETHBTC",
+            "USD",
+            "DAI"
+          ]
+        }
+      ],
+      "event": {
+        "kind": "ignore"
+      }
+    }
+  ],
+  "layouts": [
+    {
+      "columns": {
+        "id": {
+          "first_non_empty": [
+            "Trade ID",
+            "TxHash"
+          ],
+          "handling": "trim"
+        },
+        "timestamp": {
+          "join": [
+            "Date",
+            "Time (UTC)"
+          ],
+          "separator": " ",
+          "handling": "trim"
+        },
+        "type": {
+          "column": "Type",
+          "handling": "trim"
+        },
+        "symbol": {
+          "column": "Symbol",
+          "handling": "trim"
+        },
+        "usd_amount": {
+          "column": "USD Amount USD",
+          "handling": "trim",
+          "transform": {
+            "decimal": {
+              "prefix": "$",
+              "group_separator": ",",
+              "negative": [
+                "brackets",
+                "minus"
+              ]
+            }
+          }
+        },
+        "usd_fee": {
+          "column": "Fee (USD) USD",
+          "handling": "trim",
+          "transform": {
+            "decimal": {
+              "prefix": "$",
+              "group_separator": ",",
+              "negative": [
+                "brackets",
+                "minus"
+              ]
+            }
+          }
+        },
+        "btc_amount": {
+          "column": "BTC Amount BTC",
+          "handling": "trim",
+          "transform": {
+            "decimal": {
+              "suffix": " BTC",
+              "negative": [
+                "brackets",
+                "minus"
+              ]
+            }
+          }
+        },
+        "btc_fee": {
+          "column": "Fee (BTC) BTC",
+          "handling": "trim",
+          "transform": {
+            "decimal": {
+              "suffix": " BTC",
+              "negative": [
+                "brackets",
+                "minus"
+              ]
+            }
+          }
+        },
+        "dai_amount": {
+          "column": "DAI Amount DAI",
+          "handling": "trim",
+          "transform": {
+            "decimal": {
+              "suffix": " DAI",
+              "group_separator": ",",
+              "negative": [
+                "brackets",
+                "minus"
+              ]
+            }
+          }
+        },
+        "dai_fee": {
+          "column": "Fee (DAI) DAI",
+          "handling": "trim",
+          "transform": {
+            "decimal": {
+              "suffix": " DAI",
+              "group_separator": ",",
+              "negative": [
+                "brackets",
+                "minus"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}

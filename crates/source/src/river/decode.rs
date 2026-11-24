@@ -49,6 +49,7 @@ pub fn account_activity_mapping() -> CsvMapping {
     let mut sales = CsvLayout::identity(&REALIZED_SALES_HEADERS, &[]);
     sales.excludes.push("Transaction Type".into());
     CsvMapping {
+        version: crate::csv_mapping::MappingVersion::default(),
         layouts: vec![account, compact, sales],
     }
 }

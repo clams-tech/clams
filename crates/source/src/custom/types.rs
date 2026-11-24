@@ -1,10 +1,10 @@
 #![doc = "Custom statement types and their bounds."]
 use super::CustomMovementKind;
-use crate::csv_mapping::CsvLayout;
+use crate::csv_mapping::{CsvLayout, MappingVersion};
 use serde::{Deserialize, Serialize};
 
 #[doc = r" Maximum raw mapping JSON bytes."]
-pub const MAX_CUSTOM_MAPPING_BYTES: usize = 8 * 1024;
+pub const MAX_CUSTOM_MAPPING_BYTES: usize = 32 * 1024;
 #[doc = r" Maximum immutable source-stream namespace bytes."]
 pub const MAX_CUSTOM_STREAM_ID_BYTES: usize = 64;
 #[doc = r" Maximum selected provider source identity bytes."]
@@ -14,9 +14,13 @@ pub const MAX_CUSTOM_FIELD_BYTES: usize = 512;
 #[doc = r" Maximum columns, including uninterpreted columns."]
 pub const MAX_CUSTOM_COLUMNS: usize = 64;
 #[doc = r" Maximum event patterns in one mapping."]
-pub const MAX_CUSTOM_PATTERNS: usize = 16;
-#[doc = r" Maximum exact predicates in one pattern."]
-pub const MAX_CUSTOM_PREDICATES_PER_PATTERN: usize = 4;
+pub const MAX_CUSTOM_PATTERNS: usize = 64;
+#[doc = r" Maximum predicates in one pattern."]
+pub const MAX_CUSTOM_PREDICATES_PER_PATTERN: usize = 8;
+#[doc = r" Maximum declared quote assets in one mapping."]
+pub const MAX_CUSTOM_QUOTE_ASSETS: usize = 16;
+#[doc = r" Maximum exact values listed in one `one_of` or `not_one_of` predicate."]
+pub const MAX_CUSTOM_PREDICATE_VALUES: usize = 64;
 
 #[doc = r" Caller-selected statement bounds, capped by the Custom decoder contract."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,15 +47,21 @@ impl CustomLimits {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomCsvMapping {
+    #[doc = "Schema version declared by this mapping document, defaulting to `1.0`."]
+    #[serde(default, skip_serializing_if = "MappingVersion::is_default")]
+    pub version: MappingVersion,
     #[doc = r" Stable policy-level namespace, independent of pattern names and event kinds."]
     pub stream_id: String,
     #[doc = r" Common provider event identity selector."]
     pub source_id: CustomColumnSelector,
     #[doc = r" Common source settlement-time mapping."]
     pub timestamp: CustomTimestampMapping,
-    #[doc = r" Currency and accounting precision for `quote` and `quote_minor` amounts."]
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[doc = r" Single fiat or stablecoin quote currency for `quote` and `quote_minor` amounts."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote_asset: Option<CustomQuoteAsset>,
+    #[doc = r" Multiple fiat or stablecoin quote currencies referenced by code on `quote` and `quote_minor` amounts."]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quote_assets: Vec<CustomQuoteAsset>,
     #[doc = r" Bounded event mappings tested in source order."]
     pub patterns: Vec<CustomPattern>,
     #[doc = "Optional source header alternatives feeding the canonical event selectors."]
@@ -59,11 +69,11 @@ pub struct CustomCsvMapping {
     pub layouts: Vec<CsvLayout>,
 }
 
-#[doc = r" One explicitly named fiat quote currency for a Custom CSV mapping."]
+#[doc = r" One explicitly named fiat or stablecoin quote currency for a Custom CSV mapping."]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomQuoteAsset {
-    #[doc = r" Three-letter uppercase currency code matching the book's catalogue."]
+    #[doc = r" Canonical uppercase asset code matching the book's catalogue, such as `USD` or `DAI`."]
     pub code: String,
     #[doc = r" Decimal places in the export's quote unit. A declared `quote_minor` uses this exact catalogue scale."]
     pub precision: u8,
@@ -126,14 +136,63 @@ pub struct CustomPattern {
     pub event: CustomEventMapping,
 }
 
-#[doc = r" One exact case-sensitive column predicate."]
+#[doc = r" One column predicate with exactly one explicit match condition."]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomExactPredicate {
     #[doc = r" Exact header name."]
     pub column: String,
-    #[doc = r" Exact decoded value, including whitespace."]
-    pub equals: String,
+    #[doc = r" Exact decoded value that must match, including whitespace."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equals: Option<String>,
+    #[doc = r" Exact decoded value that must not match."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_equals: Option<String>,
+    #[doc = r" Exact decoded values, any of which satisfies the predicate."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub one_of: Option<Vec<String>>,
+    #[doc = r" Exact decoded values, none of which may match."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_one_of: Option<Vec<String>>,
+    #[doc = r" Require the decoded cell to be nonempty (`true`) or empty (`false`)."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub non_empty: Option<bool>,
+}
+
+impl CustomExactPredicate {
+    #[doc = "Builds a predicate requiring an exact cell value."]
+    #[must_use]
+    pub fn equals(column: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            column: column.into(),
+            equals: Some(value.into()),
+            not_equals: None,
+            one_of: None,
+            not_one_of: None,
+            non_empty: None,
+        }
+    }
+
+    #[doc = "Evaluates this validated predicate against one decoded CSV cell."]
+    #[must_use]
+    pub fn matches(&self, cell: Option<&str>) -> bool {
+        if let Some(expected) = &self.equals {
+            return cell == Some(expected.as_str());
+        }
+        if let Some(excluded) = &self.not_equals {
+            return cell.is_some_and(|value| value != excluded.as_str());
+        }
+        if let Some(allowed) = &self.one_of {
+            return cell.is_some_and(|value| allowed.iter().any(|item| item == value));
+        }
+        if let Some(excluded) = &self.not_one_of {
+            return cell.is_some_and(|value| excluded.iter().all(|item| item != value));
+        }
+        if let Some(required) = self.non_empty {
+            return cell.is_some_and(|value| value.is_empty() != required);
+        }
+        false
+    }
 }
 
 #[doc = r" Supported one-row event mappings."]
@@ -142,7 +201,7 @@ pub struct CustomExactPredicate {
 pub enum CustomEventMapping {
     #[doc = "A non-economic row deliberately excluded by this rule."]
     Ignore,
-    #[doc = "Standalone fee-free fiat deposit or withdrawal, or a Bitcoin payout."]
+    #[doc = "Standalone fee-free fiat or stablecoin deposit or withdrawal, or a Bitcoin payout."]
     ManagedMovement {
         #[doc = "What this source row says happened to the managed balance."]
         movement: CustomMovementKind,
@@ -170,27 +229,30 @@ pub enum CustomEventMapping {
         #[doc = r" Complete explicit BTC fee."]
         fee: CustomAmountMapping,
     },
-    #[doc = r" One completed managed BTC/fiat statement transaction."]
+    #[doc = r" One completed managed BTC/quote statement transaction."]
     ManagedTrade {
         #[doc = r" Positive gross sold leg."]
         gross_sold: CustomAmountMapping,
         #[doc = r" Positive gross bought leg."]
         gross_bought: CustomAmountMapping,
-        #[doc = r" Complete explicit fee in one traded asset."]
+        #[doc = r" Complete explicit fee in BTC or a declared quote asset."]
         fee: CustomAmountMapping,
     },
 }
 
-#[doc = r" Exact source selector, sign, and unit for one monetary value."]
+#[doc = r" Exact source selector, sign, unit and optional quote asset code for one monetary value."]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomAmountMapping {
-    #[doc = r" Selected column or explicit zero-fee assertion."]
+    #[doc = r" Selected column, empty-as-zero fee column, or explicit zero-fee assertion."]
     pub selector: CustomAmountSelector,
     #[doc = r" Required source sign representation."]
     pub sign: CustomAmountSign,
     #[doc = r" Exact source denomination."]
     pub unit: CustomAmountUnit,
+    #[doc = r" Declared quote asset code for `quote` or `quote_minor` when the mapping declares multiple quote assets."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
 }
 
 #[doc = r" Closed source of one mapped amount."]
@@ -199,6 +261,8 @@ pub struct CustomAmountMapping {
 pub enum CustomAmountSelector {
     #[doc = r" Select a column with explicit text handling."]
     Column(CustomColumnSelector),
+    #[doc = r" Select a fee column whose empty cell explicitly means a zero fee."]
+    ColumnOrZero(CustomColumnSelector),
     #[doc = r" Assert that the complete fee is exactly zero."]
     LiteralZero,
 }
@@ -229,8 +293,8 @@ pub enum CustomAmountUnit {
     Usd,
     #[doc = r" Integer US cents."]
     UsdCent,
-    #[doc = r" Decimal text in the mapping's declared fiat quote currency."]
+    #[doc = r" Decimal text in a declared fiat or stablecoin quote currency."]
     Quote,
-    #[doc = r" Integer minor units in the mapping's declared fiat quote currency."]
+    #[doc = r" Integer minor units in a declared fiat or stablecoin quote currency."]
     QuoteMinor,
 }

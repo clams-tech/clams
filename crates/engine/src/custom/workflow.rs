@@ -74,6 +74,17 @@ impl Engine {
                 ));
             }
             context.trade = Some(bind_quote(&read, quote, &mapping)?);
+        } else if !mapping.quote_assets.is_empty() {
+            if context.trade.is_some() {
+                return Err(CustomImportError::Invalid(
+                    "Custom mapping declares its quote assets; omit --usd-asset",
+                ));
+            }
+            for quote in &mapping.quote_assets {
+                context
+                    .quote_assets
+                    .insert(quote.code.clone(), bind_quote(&read, quote, &mapping)?);
+            }
         }
         drop(read);
         let policy = CustomStatementPolicy { context, mapping };
@@ -96,9 +107,9 @@ fn bind_quote(
         .asset_by_code(&quote.code)?
         .map(|asset| asset.definition)
         .filter(|asset| {
-            asset.class == AssetClass::Fiat
+            matches!(asset.class, AssetClass::Fiat | AssetClass::Stablecoin)
                 && asset.unit.as_str() == quote.code
-                && mapping.accepts_quote_precision(asset.precision)
+                && mapping.accepts_quote_asset_precision(&quote.code, asset.precision)
         })
         .ok_or_else(|| CustomImportError::InvalidQuoteAsset {
             code: quote.code.clone(),
