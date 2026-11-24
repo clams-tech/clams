@@ -1,19 +1,54 @@
 #![doc = "Values a disposal at the rate stored for its recognition hour."]
 
 use clams_ledger::Amount;
-use clams_lots::{Basis, DisposalOutcome, EvidenceRef, Leg};
+use clams_lots::realized_gains::SignedAmount;
+use clams_lots::{Basis, DisposalOutcome, EvidenceRef, Leg, fiat_value};
 use clams_rates::{CurrencyPair, UtcHour};
 use clams_reports::realized_gains::{Proceeds, ProceedsValue};
-use rust_decimal::{Decimal, RoundingStrategy};
 
 use super::types::{DisposalRate, RealizedGainsError};
 use crate::rates::RateLookup;
 
-const SATS_PER_BTC_SCALE: u32 = 8;
-
 pub(super) struct Valuation {
     pub(super) proceeds: Proceeds,
     pub(super) rate: DisposalRate,
+}
+
+#[doc = r" How a cost method treats an attached Bitcoin fee leg relative to its principal."]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum FeeMode {
+    #[doc = r" Fee Bitcoin is a separate taxable disposal whose value also reduces principal proceeds."]
+    SeparateLeg,
+    #[doc = r" Proportional portfolio (form 2086): fee Bitcoin is not a cession, so principal keeps its"]
+    #[doc = r" net received value while the fee enters `selling_expense` to form the gross price."]
+    Portfolio,
+}
+
+#[doc = r" Attached Bitcoin fee expense for one principal leg: known amount or unknown evidence."]
+#[derive(Clone, Debug)]
+pub(super) enum AttachedExpense {
+    #[doc = r" Known fiat value of attached fee Bitcoin."]
+    Known(Amount),
+    #[doc = r" An attached fee Bitcoin leg lacked a usable rate."]
+    Unknown(EvidenceRef),
+}
+
+impl AttachedExpense {
+    pub(super) fn from_proceeds(proceeds: &Proceeds) -> Self {
+        match proceeds.value() {
+            ProceedsValue::Known(amount) => Self::Known(amount.magnitude()),
+            ProceedsValue::Unknown { reference } => Self::Unknown(reference.clone()),
+        }
+    }
+
+    pub(super) fn combine(self, other: Self) -> Result<Self, RealizedGainsError> {
+        match (self, other) {
+            (Self::Known(left), Self::Known(right)) => Ok(Self::Known(left.checked_add(right)?)),
+            (Self::Unknown(reference), _) | (_, Self::Unknown(reference)) => {
+                Ok(Self::Unknown(reference))
+            }
+        }
+    }
 }
 
 #[doc = r" Values a disposal at the rate stored for its recognition hour."]
@@ -104,22 +139,60 @@ pub(super) fn journal_proceeds(
     })
 }
 
-#[doc = r" Deducts an attached fee's value from its principal's proceeds as a selling expense."]
-#[doc = r""]
-#[doc = r" The amount realized is the proceeds reduced by the fee, with no floor: a fee worth more than"]
-#[doc = r" the proceeds leaves them negative, which deepens the disposal's loss (26 CFR 1.1001-7(b)(1)(i))."]
-#[doc = r" An unknown fee value leaves the principal's proceeds unknown, because the expense is"]
-#[doc = r" unknown. Unknown principal proceeds stay unknown."]
-pub(super) fn net_of_fee(
+#[doc = "Zero proceeds with journal evidence for a portfolio-method fee leg, which is not a cession."]
+pub(super) fn portfolio_fee_valuation(
+    outcome: &DisposalOutcome,
+) -> Result<Valuation, RealizedGainsError> {
+    let precision = outcome.scope.basis_precision();
+    Ok(Valuation {
+        proceeds: Proceeds::try_new(
+            outcome.scope.basis_asset(),
+            precision,
+            Basis::Known(Amount::zero(precision)?),
+            EvidenceRef::try_new("portfolio-fee-not-a-cession")?,
+        )?,
+        rate: DisposalRate::Journal,
+    })
+}
+
+#[doc = r" Deducts a known selling expense from a disposal's proceeds with no floor."]
+pub(super) fn less_expense(
     principal: Valuation,
-    fee: &Proceeds,
+    expense: Amount,
+) -> Result<Valuation, RealizedGainsError> {
+    let proceeds = match principal.proceeds.value() {
+        ProceedsValue::Known(_) => principal.proceeds.less_expense(expense)?,
+        ProceedsValue::Unknown { .. } => return Ok(principal),
+    };
+    Ok(Valuation {
+        proceeds,
+        rate: principal.rate,
+    })
+}
+
+#[doc = r" Adds a known fiat fee rebate to a disposal's proceeds."]
+fn plus_rebate(principal: Valuation, rebate: Amount) -> Result<Valuation, RealizedGainsError> {
+    let proceeds = match principal.proceeds.value() {
+        ProceedsValue::Known(_) => principal.proceeds.plus_rebate(rebate)?,
+        ProceedsValue::Unknown { .. } => return Ok(principal),
+    };
+    Ok(Valuation {
+        proceeds,
+        rate: principal.rate,
+    })
+}
+
+#[doc = r" Marks known proceeds unknown because a required attached selling expense is unknown."]
+fn unknown_from_expense(
+    principal: Valuation,
+    reference: &EvidenceRef,
 ) -> Result<Valuation, RealizedGainsError> {
     let proceeds = &principal.proceeds;
-    let net = match (proceeds.value(), fee.value()) {
-        (ProceedsValue::Known(_), ProceedsValue::Known(expense)) => {
-            proceeds.less_expense(expense.magnitude())?
-        }
-        (ProceedsValue::Known(_), ProceedsValue::Unknown { reference }) => Proceeds::try_new(
+    if matches!(proceeds.value(), ProceedsValue::Unknown { .. }) {
+        return Ok(principal);
+    }
+    Ok(Valuation {
+        proceeds: Proceeds::try_new(
             proceeds.asset(),
             proceeds.precision(),
             Basis::Unknown {
@@ -127,46 +200,73 @@ pub(super) fn net_of_fee(
             },
             proceeds.evidence().clone(),
         )?,
-        (ProceedsValue::Unknown { .. }, _) => return Ok(principal),
-    };
-    Ok(Valuation {
-        proceeds: net,
         rate: principal.rate,
     })
 }
 
-#[doc = r" A disposal's valuation after fee treatment, with its attached fee's."]
+#[doc = r" A disposal's valuation after fee treatment, with its selling expense and lone fee cost."]
 pub(super) struct Treated {
     pub(super) disposal: Valuation,
-    pub(super) fee: Option<Valuation>,
     #[doc = r" Known value of a fee with no sale or payment attached, reported as a fee cost."]
     pub(super) fee_cost: Option<Amount>,
+    #[doc = r" Known total selling expense (fiat fee plus attached BTC fee) for portfolio gross price."]
+    pub(super) selling_expense: Option<Amount>,
 }
 
-#[doc = r" Applies the fee rules to one valued disposal and the fee its payment carries."]
+#[doc = r" Applies the fee rules to one valued disposal, its signed fiat fee/rebate and any attached BTC fee."]
 #[doc = r""]
-#[doc = r" An attached fee comes off the disposal's proceeds by [`net_of_fee`] and is no fee cost. A"]
-#[doc = r" fee leg with no sale or payment attached keeps its proceeds, and its known value is a fee cost."]
+#[doc = r" A positive fiat selling fee reduces proceeds and enters `selling_expense`; a negative fiat"]
+#[doc = r" fee (net rebate) increases proceeds. Under [`FeeMode::SeparateLeg`], an attached BTC fee"]
+#[doc = r" also reduces proceeds; under [`FeeMode::Portfolio`], it only enters `selling_expense` (or"]
+#[doc = r" marks proceeds unknown when unvalued). A lone fee leg outside the portfolio method reports"]
+#[doc = r" its value as `fee_cost`."]
 pub(super) fn treat_fees(
     leg: Leg,
-    disposal: Valuation,
-    fee: Option<Valuation>,
+    mode: FeeMode,
+    mut disposal: Valuation,
+    fiat_fee: Option<SignedAmount>,
+    attached: Option<AttachedExpense>,
 ) -> Result<Treated, RealizedGainsError> {
-    if let Some(fee) = fee {
+    let mut selling_expense = None;
+    match fiat_fee {
+        Some(SignedAmount::NonNegative(fee)) => {
+            selling_expense = Some(fee);
+            disposal = less_expense(disposal, fee)?;
+        }
+        Some(SignedAmount::Negative(rebate)) => {
+            disposal = plus_rebate(disposal, rebate)?;
+        }
+        None => {}
+    }
+    if let Some(attached) = attached {
+        match attached {
+            AttachedExpense::Known(amount) => {
+                if mode == FeeMode::SeparateLeg {
+                    disposal = less_expense(disposal, amount)?;
+                }
+                selling_expense = match selling_expense {
+                    Some(existing) => Some(existing.checked_add(amount)?),
+                    None => Some(amount),
+                };
+            }
+            AttachedExpense::Unknown(reference) => {
+                disposal = unknown_from_expense(disposal, &reference)?;
+            }
+        }
         return Ok(Treated {
-            disposal: net_of_fee(disposal, &fee.proceeds)?,
-            fee: Some(fee),
+            disposal,
             fee_cost: None,
+            selling_expense,
         });
     }
-    let fee_cost = match (leg, disposal.proceeds.value()) {
-        (Leg::Fee, ProceedsValue::Known(value)) => Some(value.magnitude()),
+    let fee_cost = match (leg, mode, disposal.proceeds.value()) {
+        (Leg::Fee, FeeMode::SeparateLeg, ProceedsValue::Known(value)) => Some(value.magnitude()),
         _ => None,
     };
     Ok(Treated {
         disposal,
-        fee: None,
         fee_cost,
+        selling_expense,
     })
 }
 
@@ -182,27 +282,4 @@ pub(super) fn unreported_proceeds(
         },
         EvidenceRef::try_new("outside-period")?,
     )?)
-}
-
-#[doc = r" `quantity` satoshis (three fractional digits) at `price` fiat per BTC, rounded toward zero"]
-#[doc = r" to `precision` fractional digits. All arithmetic is exact."]
-pub(super) fn fiat_value(
-    quantity: Amount,
-    price: Decimal,
-    precision: u8,
-) -> Result<Amount, RealizedGainsError> {
-    let product = quantity
-        .value()
-        .checked_mul(price)
-        .ok_or(RealizedGainsError::ProductOverflow)?;
-    let in_btc = Decimal::try_from_i128_with_scale(
-        product.mantissa(),
-        product
-            .scale()
-            .checked_add(SATS_PER_BTC_SCALE)
-            .ok_or(RealizedGainsError::ProductOverflow)?,
-    )
-    .map_err(RealizedGainsError::Overflow)?;
-    let floored = in_btc.round_dp_with_strategy(u32::from(precision), RoundingStrategy::ToZero);
-    Ok(Amount::new(floored, precision)?)
 }

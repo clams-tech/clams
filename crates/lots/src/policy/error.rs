@@ -34,11 +34,21 @@ pub enum PolicyError {
         "custody scope needs a lot method (fifo, lifo, hifo, lofo, average-cost, specific-identification or tax-optimized)"
     )]
     CustodyScopeWithMethod,
-    #[doc = r" Loss deferral adjusts the basis of individual lots."]
+    #[doc = r" Loss deferral adjusts the basis of individual lots or a pooled average."]
     #[error(
         "loss deferral needs a lot method (fifo, lifo, hifo, lofo, average-cost, specific-identification or tax-optimized)"
     )]
     DeferralWithMethod,
+    #[doc = r" Average-cost loss deferral applies only over the whole pool."]
+    #[error(
+        "average-cost loss deferral applies to the whole pool; use scope pool or choose a lot method"
+    )]
+    AverageDeferralScope,
+    #[doc = r" Average-cost loss deferral requires replacements to be held at the end of the window."]
+    #[error(
+        "average-cost loss deferral requires replacements held at the window end; pass replacement-held window-end"
+    )]
+    AverageDeferralHeld,
     #[doc = r" A text form names no known choice."]
     #[error("unknown {kind} {value}; choose one of {choices}")]
     UnknownChoice {

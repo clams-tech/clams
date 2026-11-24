@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use clams_ledger::{DateTime, Utc};
+use clams_ledger::{Amount, DateTime, Utc};
 use clams_lots::realized_gains::DisposalLeg;
 use clams_lots::{
     CostMethod, Disposed, EventId, EventKey, EvidenceRef, FoldEvent, GainsLedger, LedgerDisposal,
@@ -12,8 +12,9 @@ use clams_rates::UtcHour;
 use clams_reports::{ReportIssue, ReportIssueKind};
 
 use super::build::Stream;
+use super::cross_custody::{CrossCustodyFees, attached_expense};
 use super::types::{DisposalRate, RealizedGainsError, ValuedDisposal};
-use super::valuation::{treat_fees, unreported_proceeds};
+use super::valuation::{FeeMode, portfolio_fee_valuation, treat_fees, unreported_proceeds};
 use crate::lots::LotsError;
 use crate::lots::folded::FoldRun;
 use crate::rates::{RateLookup, RatesError};
@@ -58,13 +59,14 @@ impl Stream<'_, '_> {
     ) -> Result<Vec<(EventId, DisposalLeg)>, RealizedGainsError> {
         let mut rates = Rates::new();
         while let Some(page) = run.next_page()? {
+            let cross = self.cross_custody_fees(&page, run)?;
             let mut events = page.iter().peekable();
             while let Some(event) = events.next() {
                 let settled = match event {
                     FoldEvent::Acquired(acquisition) => ledger.acquire(acquisition.clone())?,
                     FoldEvent::Disposed(disposed) => {
                         let fee = attached_fee(&mut events, disposed);
-                        self.dispose(&mut ledger, &mut rates, disposed, fee, run)?
+                        self.dispose(&mut ledger, &mut rates, disposed, fee, &cross, run)?
                     }
                     FoldEvent::Moved {
                         key,
@@ -110,6 +112,7 @@ impl Stream<'_, '_> {
         rates: &mut Rates,
         disposed: &Disposed,
         fee: Option<&Disposed>,
+        cross: &CrossCustodyFees,
         run: &FoldRun<'_, '_>,
     ) -> Result<Vec<SettledDisposal>, RealizedGainsError> {
         let at = disposed.outcome.disposal.recognized_at();
@@ -118,10 +121,26 @@ impl Stream<'_, '_> {
         if !self.range.contains(at) && !policy.costs_depend_on_proceeds() {
             return Self::unvalued(ledger, rates, disposed, fee);
         }
+        let mode = if method == CostMethod::PortfolioProportional {
+            FeeMode::Portfolio
+        } else {
+            FeeMode::SeparateLeg
+        };
+        if disposed.leg == Leg::Fee && mode == FeeMode::Portfolio {
+            let valuation = portfolio_fee_valuation(&disposed.outcome)?;
+            return Self::push_leg(ledger, rates, disposed, valuation, None, None);
+        }
         let valuation = self.value(disposed, run)?;
         let fee_valuation = fee.map(|fee| self.value(fee, run)).transpose()?;
-        let treated = treat_fees(disposed.leg, valuation, fee_valuation)?;
+        let attached = attached_expense(
+            fee_valuation.as_ref(),
+            cross.shares.get(disposed.outcome.disposal.key()),
+        )?;
+        let treated = treat_fees(disposed.leg, mode, valuation, disposed.fiat_fee, attached)?;
+        let orphan_attached =
+            disposed.leg == Leg::Fee && cross.attached.contains(disposed.outcome.disposal.key());
         if self.range.contains(at)
+            && !orphan_attached
             && let Some(value) = treated.fee_cost
         {
             self.fee_cost = self.fee_cost.checked_add(value)?;
@@ -135,32 +154,45 @@ impl Stream<'_, '_> {
             | CostMethod::PeriodicAverage(_)
             | CostMethod::TaxOptimized { .. } => None,
         };
-        let expense = treated
-            .fee
-            .as_ref()
-            .and_then(|fee| fee.proceeds.value().known())
-            .map(clams_lots::realized_gains::SignedAmount::magnitude);
-        let mut settled = Vec::new();
-        let legs = [
-            Some((disposed, treated.disposal, expense)),
-            fee.zip(treated.fee)
-                .map(|(fee, valuation)| (fee, valuation, None)),
-        ];
-        for (disposed, valuation, selling_expense) in legs.into_iter().flatten() {
-            let leg = leg(disposed.leg);
-            rates.insert(
-                (disposed.outcome.disposal.key().clone(), leg),
-                Some(valuation.rate),
-            );
-            settled.extend(ledger.dispose(LedgerDisposal {
-                disposal: disposed.outcome.disposal.clone(),
-                leg,
-                proceeds: valuation.proceeds,
-                selling_expense,
-                market: market.clone(),
-            })?);
+        let mut settled = Self::push_leg(
+            ledger,
+            rates,
+            disposed,
+            treated.disposal,
+            treated.selling_expense,
+            market.clone(),
+        )?;
+        if let Some((fee, fee_val)) = fee.zip(fee_valuation) {
+            let fee_val = if mode == FeeMode::Portfolio {
+                portfolio_fee_valuation(&fee.outcome)?
+            } else {
+                fee_val
+            };
+            settled.extend(Self::push_leg(ledger, rates, fee, fee_val, None, market)?);
         }
         Ok(settled)
+    }
+
+    fn push_leg(
+        ledger: &mut GainsLedger,
+        rates: &mut Rates,
+        disposed: &Disposed,
+        valuation: super::valuation::Valuation,
+        selling_expense: Option<Amount>,
+        market: Option<Valuation>,
+    ) -> Result<Vec<SettledDisposal>, RealizedGainsError> {
+        let leg = leg(disposed.leg);
+        rates.insert(
+            (disposed.outcome.disposal.key().clone(), leg),
+            Some(valuation.rate),
+        );
+        Ok(ledger.dispose(LedgerDisposal {
+            disposal: disposed.outcome.disposal.clone(),
+            leg,
+            proceeds: valuation.proceeds,
+            selling_expense,
+            market,
+        })?)
     }
 
     #[doc = r" Feeds an out-of-period disposal whose proceeds no cost in the period depends on, unvalued."]
@@ -202,18 +234,20 @@ impl Stream<'_, '_> {
         let Some(code) = held else {
             return self.market(at, rate);
         };
-        self.other = None;
-        let journal = clams_lots::journal_evidence_id(disposed.outcome.disposal.evidence())?;
-        self.issues.push(
-            ReportIssue::try_new(
-                journal,
-                ReportIssueKind::NeedsReview,
-                &format!(
-                    "{code} is held at this disposal, and the portfolio-proportional method needs the value of every digital asset held while Clams values only Bitcoin; this and every later disposal's cost is unknown, so use another method or compute form 2086 by hand"
-                ),
-            )
-            .map_err(LotsError::from)?,
-        );
+        if !self.other_asset_issue_raised {
+            self.other_asset_issue_raised = true;
+            let journal = clams_lots::journal_evidence_id(disposed.outcome.disposal.evidence())?;
+            self.issues.push(
+                ReportIssue::try_new(
+                    journal,
+                    ReportIssueKind::NeedsReview,
+                    &format!(
+                        "{code} is held at this disposal, and the portfolio-proportional method needs the value of every digital asset held while Clams values only Bitcoin; this and every later disposal's cost is unknown, so use another method or compute form 2086 by hand"
+                    ),
+                )
+                .map_err(LotsError::from)?,
+            );
+        }
         Ok(Valuation::Unknown(EvidenceRef::try_new(&format!(
             "other-digital-asset-held:{code}"
         ))?))

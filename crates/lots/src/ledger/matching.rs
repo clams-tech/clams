@@ -53,6 +53,9 @@ impl GainsLedger {
         source: usize,
         matching: MatchingRule,
     ) -> Result<(), LedgerError> {
+        if !self.pooled() {
+            return self.match_ordered(position, source, matching);
+        }
         let Some(available) = self
             .buffer
             .get(source)
@@ -63,25 +66,7 @@ impl GainsLedger {
         if available.value().is_zero() {
             return Ok(());
         }
-        let unmatched: Vec<(usize, Amount)> = self
-            .buffer
-            .get(position)
-            .map(|bucket| {
-                bucket
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(entry, held)| {
-                        if let Entry::Disposed(pending) = held
-                            && !pending.unmatched.value().is_zero()
-                        {
-                            return Some((entry, pending.unmatched));
-                        }
-                        None
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let unmatched = self.unmatched_disposals(position);
         let mut total = Amount::from_msats(0);
         for (_, quantity) in &unmatched {
             total = total.checked_add(*quantity)?;
@@ -128,5 +113,70 @@ impl GainsLedger {
             }
         }
         Ok(())
+    }
+
+    #[doc = r" Matches each unmatched disposal in causal order against `source`'s acquisitions in the"]
+    #[doc = r" lot method's order, preserving each individual acquisition lot's own cost basis."]
+    fn match_ordered(
+        &mut self,
+        position: usize,
+        source: usize,
+        matching: MatchingRule,
+    ) -> Result<(), LedgerError> {
+        let unmatched = self.unmatched_disposals(position);
+        for (entry, wanted) in unmatched {
+            let Some(pool) = self
+                .buffer
+                .get_mut(source)
+                .map(|bucket| &mut bucket.acquired)
+            else {
+                return Ok(());
+            };
+            let available = pool.totals().quantity;
+            if available.value().is_zero() {
+                break;
+            }
+            let take = if available.value() < wanted.value() {
+                available
+            } else {
+                wanted
+            };
+            let selections = pool.take(take)?;
+            let Some(bucket) = self.buffer.get_mut(position) else {
+                return Ok(());
+            };
+            if let Some(Entry::Disposed(pending)) = bucket.entries.get_mut(entry) {
+                pending.unmatched = pending.unmatched.checked_sub(take)?;
+                pending
+                    .selected
+                    .extend(selections.into_iter().map(|selection| Selected {
+                        selection: selection.into(),
+                        matched_by: MatchedBy::Rule(matching),
+                        adjustment: None,
+                    }));
+            }
+        }
+        Ok(())
+    }
+
+    fn unmatched_disposals(&self, position: usize) -> Vec<(usize, Amount)> {
+        self.buffer
+            .get(position)
+            .map(|bucket| {
+                bucket
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(entry, held)| {
+                        if let Entry::Disposed(pending) = held
+                            && !pending.unmatched.value().is_zero()
+                        {
+                            return Some((entry, pending.unmatched));
+                        }
+                        None
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 }

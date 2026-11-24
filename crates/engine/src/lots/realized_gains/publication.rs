@@ -45,6 +45,8 @@ pub struct RealizedGainsCsvNetwork {
     pub history_gaps: u64,
     #[doc = "Known value of fees with no sale or payment attached."]
     pub fee_cost: Amount,
+    #[doc = "Losses in the period disallowed by loss deferral and carried into replacement lots."]
+    pub disallowed_loss: Amount,
 }
 
 #[doc = "Published CSV location, preservation receipt and per-network report status."]
@@ -121,6 +123,7 @@ impl Engine {
                     rate_gap_disposals: report.rate_gap_disposals,
                     history_gaps: report.history_gaps,
                     fee_cost: report.fee_cost,
+                    disallowed_loss: report.disallowed_loss,
                 })
                 .collect(),
         })

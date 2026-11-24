@@ -198,6 +198,7 @@ impl ManualTransfers {
             input.price_override = None;
             input.settled = None;
             input.proceeds = None;
+            input.fiat_fee = None;
         }
         Ok(Some((input, unknown)))
     }

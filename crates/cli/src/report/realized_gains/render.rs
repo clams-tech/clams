@@ -103,6 +103,7 @@ pub(super) fn csv_receipt(
                     "network": network.network, "status": network.status.as_str(),
                     "row_count": network.row_count, "rate_gap_disposals": network.rate_gap_disposals,
                     "history_gaps": network.history_gaps,
+                    "disallowed_loss": network.disallowed_loss.to_string(),
                     "totals": totals_json(&network.totals, network.fee_cost)?,
                 }))
             })

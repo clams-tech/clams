@@ -14,7 +14,12 @@ use crate::{CostMethod, OpenLot, SelectionPolicy};
 impl GainsLedger {
     pub(super) fn hold(&mut self, index: i64, entry: Entry) -> Result<(), LedgerError> {
         if self.buffer.back().is_none_or(|bucket| bucket.index < index) {
-            let acquired = self.new_pool(SelectionPolicy::AverageCost);
+            let order = if self.pooled() {
+                SelectionPolicy::AverageCost
+            } else {
+                self.policy.order()
+            };
+            let acquired = self.new_pool(order);
             self.buffer.push_back(Bucket {
                 index,
                 entries: VecDeque::new(),

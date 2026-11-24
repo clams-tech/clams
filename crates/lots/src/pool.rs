@@ -9,7 +9,7 @@ use crate::{Basis, EventKey, LotError, LotSelection, LotTotals, OpenLot, Selecti
 
 mod order;
 
-pub(crate) use order::Take;
+pub(crate) use order::{DisposalPrice, Take};
 
 #[doc = r" Open lots keyed by acquisition, indexed for the policy, with exact running totals."]
 #[derive(Debug, Clone, PartialEq, Eq)]

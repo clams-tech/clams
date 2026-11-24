@@ -16,7 +16,7 @@ pub enum RowStatus {
     Complete,
     #[doc = r" The selected basis is unknown."]
     UnknownBasis,
-    #[doc = "An unmatched transfer has no known proceeds, regardless of cached prices."]
+    #[doc = "Proceeds are unknown (for example an unmatched transfer or unvalued attached fee) despite a journal or applied principal rate."]
     UnknownProceeds,
     #[doc = r" No rate is stored for the disposal hour, so proceeds are unknown."]
     MissingRate,
@@ -43,14 +43,23 @@ impl RowStatus {
         }
     }
 
-    pub(super) const fn classify(rate: &DisposalRate, basis_unknown: bool) -> Self {
-        match (rate, basis_unknown) {
-            (DisposalRate::Applied { .. } | DisposalRate::Journal, false) => Self::Complete,
-            (DisposalRate::Applied { .. } | DisposalRate::Journal, true) => Self::UnknownBasis,
-            (DisposalRate::Missing { .. }, false) => Self::MissingRate,
-            (DisposalRate::Stale { .. }, false) => Self::StaleRate,
-            (DisposalRate::Missing { .. }, true) => Self::MissingRateUnknownBasis,
-            (DisposalRate::Stale { .. }, true) => Self::StaleRateUnknownBasis,
+    pub(super) const fn classify(
+        rate: &DisposalRate,
+        basis_unknown: bool,
+        proceeds_unknown: bool,
+    ) -> Self {
+        match (rate, basis_unknown, proceeds_unknown) {
+            (DisposalRate::Applied { .. } | DisposalRate::Journal, _, true) => {
+                Self::UnknownProceeds
+            }
+            (DisposalRate::Applied { .. } | DisposalRate::Journal, false, false) => Self::Complete,
+            (DisposalRate::Applied { .. } | DisposalRate::Journal, true, false) => {
+                Self::UnknownBasis
+            }
+            (DisposalRate::Missing { .. }, false, _) => Self::MissingRate,
+            (DisposalRate::Stale { .. }, false, _) => Self::StaleRate,
+            (DisposalRate::Missing { .. }, true, _) => Self::MissingRateUnknownBasis,
+            (DisposalRate::Stale { .. }, true, _) => Self::StaleRateUnknownBasis,
         }
     }
 }
@@ -198,13 +207,11 @@ impl ValuedDisposal {
             cost_basis: selection.basis.clone(),
             proceeds: row.proceeds().clone(),
             gain: row.gain(),
-            status: if matches!(self.rate, DisposalRate::Journal)
-                && matches!(row.proceeds(), ProceedsValue::Unknown { .. })
-            {
-                RowStatus::UnknownProceeds
-            } else {
-                RowStatus::classify(&self.rate, matches!(selection.basis, Basis::Unknown { .. }))
-            },
+            status: RowStatus::classify(
+                &self.rate,
+                matches!(selection.basis, Basis::Unknown { .. }),
+                matches!(row.proceeds(), ProceedsValue::Unknown { .. }),
+            ),
             rate: self.rate.clone(),
             method,
             settlement: self.settlement,

@@ -123,7 +123,11 @@ impl Position {
                 .0
         };
         self.known_quantity = self.known_quantity.checked_sub(known)?;
-        self.known_cost = self.known_cost.checked_sub(cost)?;
+        self.known_cost = if quantity == total {
+            zero
+        } else {
+            self.known_cost.checked_sub(cost)?
+        };
         taken.known_quantity = known;
         taken.known_cost = cost;
         let mut wanted = unknown;

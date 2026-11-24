@@ -4,6 +4,7 @@ use clams_ledger::Amount;
 
 use super::plan::{Plan, Spend};
 use super::{Disposed, FoldError, FoldEvent, Gap, JournalInput, Leg, LotFold, Valuation};
+use crate::realized_gains::SignedAmount;
 use crate::{
     Acquisition, Basis, CustodyCredit, CustodyEvent, CustodyId, CustodySpend, EventId, EventKey,
     EvidenceRef, LotError, PaymentAllocation, PaymentEvent, fiat_value,
@@ -51,8 +52,15 @@ pub(super) fn apply<E: std::error::Error + 'static>(
     };
     let mut disposed = Vec::new();
     let shares = principal_proceeds(journal, plan, fold.inventory.scope().basis_precision())?;
-    for (spend, proceeds) in plan.spends.iter().zip(shares) {
-        disposed.extend(spend_custody(fold, &mut sequence, spend, proceeds)?);
+    let fee_shares = principal_fiat_fees(journal, plan)?;
+    for ((spend, proceeds), fiat_fee) in plan.spends.iter().zip(shares).zip(fee_shares) {
+        disposed.extend(spend_custody(
+            fold,
+            &mut sequence,
+            spend,
+            proceeds,
+            fiat_fee,
+        )?);
     }
     if !plan.acquisitions.is_empty() {
         let valuation = match (journal.price_override, journal.settled) {
@@ -60,11 +68,24 @@ pub(super) fn apply<E: std::error::Error + 'static>(
             (None, Some(_)) => None,
             (None, None) => Some(value().map_err(FoldError::Valuation)?),
         };
-        for (custody, quantity) in &plan.acquisitions {
+        let quantities: Vec<i128> = plan.acquisitions.iter().map(|(_, qty)| *qty).collect();
+        let settled_shares = allocate_by_quantity(
+            journal.settled.filter(|_| journal.price_override.is_none()),
+            &quantities,
+        )?;
+        let fee_shares = allocate_signed_by_quantity(
+            journal
+                .fiat_fee
+                .filter(|_| journal.price_override.is_none() && journal.settled.is_none()),
+            &quantities,
+        )?;
+        for (((custody, quantity), settled_share), fee_share) in
+            plan.acquisitions.iter().zip(settled_shares).zip(fee_shares)
+        {
             let basis = acquisition_basis(
                 fold,
-                journal,
-                plan.increase_total,
+                settled_share,
+                fee_share,
                 valuation.as_ref(),
                 amount(*quantity)?,
             )?;
@@ -95,22 +116,71 @@ fn principal_proceeds(
             })
             .collect();
     }
-    let Some(mut remaining) = journal.proceeds.filter(|_| plan.acquisitions.is_empty()) else {
-        return Ok(vec![None; plan.spends.len()]);
+    let quantities: Vec<i128> = plan.spends.iter().map(|spend| spend.principal).collect();
+    allocate_by_quantity(
+        journal.proceeds.filter(|_| plan.acquisitions.is_empty()),
+        &quantities,
+    )
+}
+
+fn principal_fiat_fees(
+    journal: &JournalInput,
+    plan: &Plan,
+) -> Result<Vec<Option<SignedAmount>>, LotError> {
+    let quantities: Vec<i128> = plan.spends.iter().map(|spend| spend.principal).collect();
+    allocate_signed_by_quantity(
+        journal
+            .fiat_fee
+            .filter(|_| journal.price_override.is_none() && plan.acquisitions.is_empty()),
+        &quantities,
+    )
+}
+
+fn allocate_signed_by_quantity(
+    total: Option<SignedAmount>,
+    quantities: &[i128],
+) -> Result<Vec<Option<SignedAmount>>, LotError> {
+    let Some(total) = total else {
+        return Ok(vec![None; quantities.len()]);
     };
-    let mut quantity_left = amount(
-        plan.spends
-            .iter()
-            .try_fold(0_i128, |sum, spend| sum.checked_add(spend.principal))
-            .ok_or(LotError::InvalidQuantity)?,
-    )?;
-    let mut shares = Vec::with_capacity(plan.spends.len());
-    for spend in &plan.spends {
-        if spend.principal == 0 {
+    let shares = allocate_by_quantity(Some(total.magnitude()), quantities)?;
+    Ok(shares
+        .into_iter()
+        .map(|share| {
+            share.map(|amount| match total {
+                SignedAmount::Negative(_) if !amount.value().is_zero() => {
+                    SignedAmount::Negative(amount)
+                }
+                SignedAmount::NonNegative(_) | SignedAmount::Negative(_) => {
+                    SignedAmount::NonNegative(amount)
+                }
+            })
+        })
+        .collect())
+}
+
+fn allocate_by_quantity(
+    total: Option<Amount>,
+    quantities: &[i128],
+) -> Result<Vec<Option<Amount>>, LotError> {
+    let Some(mut remaining) = total else {
+        return Ok(vec![None; quantities.len()]);
+    };
+    let sum = quantities
+        .iter()
+        .try_fold(0_i128, |sum, quantity| sum.checked_add(*quantity))
+        .ok_or(LotError::InvalidQuantity)?;
+    if sum == 0 {
+        return Ok(vec![None; quantities.len()]);
+    }
+    let mut quantity_left = amount(sum)?;
+    let mut shares = Vec::with_capacity(quantities.len());
+    for &raw in quantities {
+        if raw == 0 {
             shares.push(None);
             continue;
         }
-        let quantity = amount(spend.principal)?;
+        let quantity = amount(raw)?;
         let (share, _) = remaining.split_proportional_floor(quantity, quantity_left)?;
         remaining = remaining.checked_sub(share)?;
         quantity_left = quantity_left.checked_sub(quantity)?;
@@ -141,21 +211,32 @@ fn acquire(
 
 fn acquisition_basis(
     fold: &LotFold,
-    journal: &JournalInput,
-    increase_total: i128,
+    settled: Option<Amount>,
+    fiat_fee: Option<SignedAmount>,
     valuation: Option<&Valuation>,
     quantity: Amount,
 ) -> Result<Basis, LotError> {
-    if let Some(settled) = journal.settled.filter(|_| journal.price_override.is_none()) {
-        let (share, _) = settled.split_proportional_floor(quantity, amount(increase_total)?)?;
+    if let Some(share) = settled {
         return Ok(Basis::Known(share));
     }
     match valuation {
-        Some(Valuation::Price(price)) => Ok(Basis::Known(fiat_value(
-            quantity,
-            *price,
-            fold.inventory.scope().basis_precision(),
-        )?)),
+        Some(Valuation::Price(price)) => {
+            let mut basis = fiat_value(quantity, *price, fold.inventory.scope().basis_precision())?;
+            match fiat_fee {
+                Some(SignedAmount::NonNegative(fee)) => {
+                    basis = basis.checked_add(fee)?;
+                }
+                Some(SignedAmount::Negative(rebate)) => {
+                    basis = if basis.value() >= rebate.value() {
+                        basis.checked_sub(rebate)?
+                    } else {
+                        Amount::zero(basis.precision())?
+                    };
+                }
+                None => {}
+            }
+            Ok(Basis::Known(basis))
+        }
         Some(Valuation::Unknown(reference)) => Ok(Basis::Unknown {
             reference: reference.clone(),
         }),
@@ -179,6 +260,7 @@ fn spend_custody(
     sequence: &mut Sequence<'_>,
     spend: &Spend,
     proceeds: Option<Amount>,
+    fiat_fee: Option<SignedAmount>,
 ) -> Result<Vec<Disposed>, LotError> {
     let custody = CustodyId::try_new(&spend.custody)?;
     let held = fold.inventory.custody_quantity(&custody).value().mantissa();
@@ -222,11 +304,13 @@ fn spend_custody(
             leg: Leg::Principal,
             outcome: outcome.principal,
             proceeds,
+            fiat_fee,
         }];
         if let Some(outcome) = outcome.fee {
             legs.push(Disposed {
                 leg: Leg::Fee,
                 proceeds: fee_proceeds(fold, sequence.journal, outcome.disposal.quantity())?,
+                fiat_fee: None,
                 outcome,
             });
         }
@@ -241,6 +325,7 @@ fn spend_custody(
             Ok::<_, LotError>(Disposed {
                 leg: Leg::Fee,
                 proceeds: fee_proceeds(fold, sequence.journal, fee.disposal.quantity())?,
+                fiat_fee: None,
                 outcome: fee,
             })
         })

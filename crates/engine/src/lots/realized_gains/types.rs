@@ -157,12 +157,6 @@ pub enum RealizedGainsError {
     #[doc = r" Exact amount arithmetic failed."]
     #[error(transparent)]
     Amount(#[from] clams_ledger::AmountError),
-    #[doc = r" Fiat arithmetic overflowed the exact representation."]
-    #[error("fiat valuation overflowed the exact amount representation")]
-    Overflow(#[source] rust_decimal::Error),
-    #[doc = r" Quantity times price overflowed the exact decimal representation."]
-    #[error("fiat valuation product overflowed the exact decimal representation")]
-    ProductOverflow,
     #[doc = r" The pure calculation returned a different period selection than the request implied."]
     #[error("period selection disagrees between valuation and calculation")]
     Inconsistent,

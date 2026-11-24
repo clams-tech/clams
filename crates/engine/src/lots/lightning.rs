@@ -60,6 +60,7 @@ pub(super) fn input(
     input.price_override = None;
     input.settled = None;
     input.proceeds = None;
+    input.fiat_fee = None;
     if members.len() < 2 || !balanced(&members, request.bitcoin_asset)? {
         return Ok(Some((input, true)));
     }

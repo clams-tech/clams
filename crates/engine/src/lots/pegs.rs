@@ -220,6 +220,7 @@ impl PegValues {
             input.price_override = None;
             input.settled = None;
             input.proceeds = None;
+            input.fiat_fee = None;
         }
         if input.fee_price.is_none() {
             input.fee_price = self.fee_prices.get(&input.id).copied().flatten();
@@ -230,6 +231,7 @@ impl PegValues {
         ] {
             if let Some(value) = values.get(&input.id) {
                 input.price_override = None;
+                input.fiat_fee = None;
                 *field = *value;
                 unknown |= value.is_none();
             }

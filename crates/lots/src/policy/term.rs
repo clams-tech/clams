@@ -117,7 +117,9 @@ impl Threshold {
 
     #[doc = r" Whether a holding acquired at `acquired` and disposed at `disposed`, both read as calendar"]
     #[doc = r" dates in `zone`, meets this threshold. The threshold date is the acquisition date plus the"]
-    #[doc = r" length; a day missing from the end month falls back to that month's last day."]
+    #[doc = r" length; when acquired on the last day of a month, a month or year threshold lands on the"]
+    #[doc = r" last day of the target month (IRS Rev. Rul. 66-7), and any day missing from the end month"]
+    #[doc = r" falls back to that month's last day."]
     #[must_use]
     pub fn met(&self, acquired: DateTime<Utc>, disposed: DateTime<Utc>, zone: &Zone) -> bool {
         let acquired = acquired.with_timezone(zone).date_naive();
@@ -139,12 +141,17 @@ impl Threshold {
                 if elapsed != span {
                     return elapsed > span;
                 }
-                let last_day = disposed
+                let acquired_last = acquired
+                    .succ_opt()
+                    .is_none_or(|next| next.month() != acquired.month());
+                let disposed_last = disposed
                     .succ_opt()
                     .is_none_or(|next| next.month() != disposed.month());
-                return match self.boundary {
-                    Boundary::MoreThan => disposed.day() > acquired.day(),
-                    Boundary::AtLeast => disposed.day() >= acquired.day() || last_day,
+                return match (self.boundary, acquired_last) {
+                    (Boundary::MoreThan, true) => false,
+                    (Boundary::AtLeast, true) => disposed_last,
+                    (Boundary::MoreThan, false) => disposed.day() > acquired.day(),
+                    (Boundary::AtLeast, false) => disposed.day() >= acquired.day() || disposed_last,
                 };
             }
         };

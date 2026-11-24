@@ -67,6 +67,26 @@ impl Proceeds {
             ..self.clone()
         })
     }
+    #[doc = r" These proceeds increased by a known fiat `rebate`. Unknown proceeds stay unknown."]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns an error when `rebate` has another precision or the addition overflows."]
+    pub fn plus_rebate(&self, rebate: Amount) -> Result<Self, GainsError> {
+        if rebate.precision() != self.precision {
+            return Err(GainsError::Scope);
+        }
+        let value = match &self.value {
+            ProceedsValue::Known(amount) => {
+                ProceedsValue::Known(amount.checked_add(SignedAmount::NonNegative(rebate))?)
+            }
+            ProceedsValue::Unknown { reference } => ProceedsValue::Unknown {
+                reference: reference.clone(),
+            },
+        };
+        Ok(Self {
+            value,
+            ..self.clone()
+        })
+    }
     #[doc = r" Declared proceeds asset."]
     #[must_use]
     pub const fn asset(&self) -> AssetId {

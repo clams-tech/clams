@@ -4,6 +4,7 @@ use std::num::NonZeroU128;
 
 use super::entry::Pending;
 use super::{GainsLedger, LedgerError};
+use crate::pool::DisposalPrice;
 use crate::realized_gains::SignedAmount;
 use crate::{CostMethod, CustodyId, LotSelection};
 
@@ -19,13 +20,14 @@ impl GainsLedger {
         let price = match (self.policy.method(), pending.input.proceeds.value().known()) {
             (CostMethod::TaxOptimized { long_term }, Some(proceeds)) => {
                 NonZeroU128::new(quantity.value().mantissa().unsigned_abs()).map(|units| {
-                    let total = match proceeds {
-                        SignedAmount::NonNegative(amount) => {
-                            amount.value().mantissa().unsigned_abs()
-                        }
-                        SignedAmount::Negative(_) => 0,
+                    let price = match proceeds {
+                        SignedAmount::NonNegative(amount) => DisposalPrice::NonNegative(
+                            amount.value().mantissa().unsigned_abs(),
+                            units,
+                        ),
+                        SignedAmount::Negative(_) => DisposalPrice::Negative,
                     };
-                    (long_term, (total, units))
+                    (long_term, price)
                 })
             }
             _ => None,

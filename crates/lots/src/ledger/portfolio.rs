@@ -58,6 +58,9 @@ impl GainsLedger {
         settlement: Settlement,
     ) -> Result<SettledDisposal, LedgerError> {
         self.position_mut(None).take(pending.unmatched)?;
+        if self.holdings()?.value().is_zero() && matches!(self.portfolio, Basis::Known(_)) {
+            self.portfolio = Basis::Known(self.scope.zero_basis());
+        }
         pending.selected = vec![Selected {
             selection: RowSelection {
                 source: RowSource::Pool,

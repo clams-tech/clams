@@ -55,10 +55,11 @@ pub enum CostMethod {
     #[doc = r" later cost unknown with its evidence."]
     PortfolioProportional,
     #[doc = r" For each disposal with known proceeds, consume lots in the order that minimizes tax at"]
-    #[doc = r" its price: short-term losses, long-term losses, long-term gains, then short-term gains,"]
-    #[doc = r" each class highest unit cost first (largest loss or smallest gain per unit), then"]
-    #[doc = r" unknown-basis lots. A lot is long-term once its holding meets `long_term` in the policy's"]
-    #[doc = r" time zone. A disposal with unknown proceeds consumes lots highest unit cost first (HIFO)."]
+    #[doc = r" its price: short-term losses, long-term losses, short-term break-even, long-term"]
+    #[doc = r" break-even, long-term gains, then short-term gains, each class highest unit cost first"]
+    #[doc = r" (largest loss or smallest gain per unit), then unknown-basis lots. A lot is long-term"]
+    #[doc = r" once its holding meets `long_term` in the policy's time zone. A disposal with unknown"]
+    #[doc = r" proceeds consumes lots highest unit cost first (HIFO)."]
     TaxOptimized {
         #[doc = r" The holding length from which a lot is long-term."]
         long_term: Threshold,
@@ -157,9 +158,7 @@ impl GainsPolicy {
         if scope == SelectionScope::Custody && !lot_basis {
             return Err(PolicyError::CustodyScopeWithMethod);
         }
-        if deferral.is_some() && !lot_basis {
-            return Err(PolicyError::DeferralWithMethod);
-        }
+        validate_deferral(method, scope, deferral, lot_basis)?;
         Ok(Self {
             method,
             scope,
@@ -248,6 +247,29 @@ impl GainsPolicy {
                 .saturating_add(i64::from(local.month0())),
         }
     }
+}
+
+fn validate_deferral(
+    method: CostMethod,
+    scope: SelectionScope,
+    deferral: Option<LossDeferral>,
+    lot_basis: bool,
+) -> Result<(), PolicyError> {
+    let Some(deferral) = deferral else {
+        return Ok(());
+    };
+    if !lot_basis {
+        return Err(PolicyError::DeferralWithMethod);
+    }
+    if method == CostMethod::Select(SelectionPolicy::AverageCost) {
+        if scope == SelectionScope::Custody {
+            return Err(PolicyError::AverageDeferralScope);
+        }
+        if deferral.held() != ReplacementHeld::WindowEnd {
+            return Err(PolicyError::AverageDeferralHeld);
+        }
+    }
+    Ok(())
 }
 
 fn validate_rules(matching: &[MatchingRule]) -> Result<(), PolicyError> {

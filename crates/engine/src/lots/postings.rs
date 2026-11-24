@@ -1,6 +1,7 @@
 #![doc = "Extracts selected native lot postings and what the journal settles in the basis asset or a fixed-quote pegged asset."]
 
 use clams_ledger::{Amount, AmountError, AssetId, Decimal, EntrySide, JournalGroup, PostingRole};
+use clams_lots::realized_gains::SignedAmount;
 use clams_lots::{JournalInput, PostingInput};
 use clams_rates::CurrencyPair;
 use clams_storage_sqlite::api::event_metadata::{EventBtcFiatOverride, EventMetadata};
@@ -33,7 +34,7 @@ pub(super) fn journal_input(
     if postings.is_empty() {
         return Ok(None);
     }
-    let (settled, proceeds) = settled_values(journal, request)?;
+    let settlement = basis_settlement(journal, request)?;
     let price = if metadata.btc_fiat_override.is_some() {
         matching_rate(metadata, &CurrencyPair::btc_to(request.fiat.clone())).map(|value| value.rate)
     } else {
@@ -45,8 +46,9 @@ pub(super) fn journal_input(
         price_override: price,
         fee_price: price,
         postings,
-        settled,
-        proceeds,
+        settled: settlement.settled,
+        proceeds: settlement.proceeds,
+        fiat_fee: settlement.fiat_fee,
     }))
 }
 
@@ -60,12 +62,30 @@ pub(super) fn matching_rate<'metadata>(
         .filter(|value| value.pair == pair.to_string())
 }
 
-fn settled_values(
+#[derive(Default)]
+struct BasisSettlement {
+    settled: Option<Amount>,
+    proceeds: Option<Amount>,
+    fiat_fee: Option<SignedAmount>,
+}
+
+#[doc = r" Splits a journal's basis-asset and fixed-quote pegged postings into settled purchase"]
+#[doc = r" cost, gross sale proceeds and basis-equivalent fees."]
+#[doc = r""]
+#[doc = r" Each principal leg and each charge pair balances independently in the journal, so total"]
+#[doc = r" matched credits equal `principal + fee_debits + fee_credits`. When `principal > 0`, a"]
+#[doc = r" purchase settles at `principal + fee_debits - fee_credits` (clamped at zero), a sale has"]
+#[doc = r" gross proceeds `principal + fee_credits`, and `fiat_fee` carries the exact selling expense"]
+#[doc = r" needed so `gross - fiat_fee` equals `floor(principal + fee_credits - fee_debits)`. When"]
+#[doc = r" `principal == 0` (such as a deposit or withdrawal with a fiat fee or rebate), `settled`"]
+#[doc = r" and `proceeds` are absent and `fiat_fee` carries signed `fee_debits - fee_credits`."]
+fn basis_settlement(
     journal: &JournalGroup,
     request: &LotsRequest,
-) -> Result<(Option<Amount>, Option<Amount>), AmountError> {
+) -> Result<BasisSettlement, AmountError> {
     let mut total_credits = Decimal::ZERO;
-    let mut total_fees = Decimal::ZERO;
+    let mut fee_debits = Decimal::ZERO;
+    let mut fee_credits = Decimal::ZERO;
     let mut matched = false;
     for totals in journal.totals() {
         let Some(rate) = settlement_rate(totals.asset_id(), totals.credits().precision(), request)
@@ -76,47 +96,82 @@ fn settled_values(
             continue;
         }
         matched = true;
-        let credits = totals
-            .credits()
-            .value()
-            .checked_mul(rate)
-            .ok_or(AmountError::Overflow {
-                precision: BASIS_PRECISION,
-            })?;
-        total_credits = total_credits
-            .checked_add(credits)
-            .ok_or(AmountError::Overflow {
-                precision: BASIS_PRECISION,
-            })?;
+        total_credits = add_scaled(total_credits, totals.credits().value(), rate)?;
         for posting in journal.postings().iter().filter(|posting| {
-            posting.asset_id() == totals.asset_id()
-                && posting.role() == PostingRole::Fee
-                && posting.side() == EntrySide::Debit
+            posting.asset_id() == totals.asset_id() && posting.role() == PostingRole::Fee
         }) {
-            let fee = posting
-                .amount()
-                .value()
-                .checked_mul(rate)
-                .ok_or(AmountError::Overflow {
-                    precision: BASIS_PRECISION,
-                })?;
-            total_fees = total_fees.checked_add(fee).ok_or(AmountError::Overflow {
-                precision: BASIS_PRECISION,
-            })?;
+            match posting.side() {
+                EntrySide::Debit => {
+                    fee_debits = add_scaled(fee_debits, posting.amount().value(), rate)?;
+                }
+                EntrySide::Credit => {
+                    fee_credits = add_scaled(fee_credits, posting.amount().value(), rate)?;
+                }
+            }
         }
     }
     if !matched {
-        return Ok((None, None));
+        return Ok(BasisSettlement::default());
     }
-    let settled = trunc_basis(total_credits)?;
-    let net_raw = total_credits
-        .checked_sub(total_fees)
-        .ok_or(AmountError::Underflow)?;
-    if net_raw.is_sign_negative() {
-        return Err(AmountError::Underflow);
+    let fee_total = checked_add(fee_debits, fee_credits)?;
+    let principal = if total_credits >= fee_total {
+        checked_sub(total_credits, fee_total)?
+    } else {
+        Decimal::ZERO
+    };
+    if principal.is_zero() {
+        return non_trade_settlement(fee_debits, fee_credits);
     }
-    let proceeds = trunc_basis(net_raw)?;
-    Ok((settled, proceeds))
+    trade_settlement(principal, fee_debits, fee_credits)
+}
+
+fn non_trade_settlement(
+    fee_debits: Decimal,
+    fee_credits: Decimal,
+) -> Result<BasisSettlement, AmountError> {
+    let fiat_fee = match fee_debits.cmp(&fee_credits) {
+        std::cmp::Ordering::Greater => {
+            trunc_nonzero(checked_sub(fee_debits, fee_credits)?)?.map(SignedAmount::NonNegative)
+        }
+        std::cmp::Ordering::Less => {
+            trunc_nonzero(checked_sub(fee_credits, fee_debits)?)?.map(SignedAmount::Negative)
+        }
+        std::cmp::Ordering::Equal => None,
+    };
+    Ok(BasisSettlement {
+        settled: None,
+        proceeds: None,
+        fiat_fee,
+    })
+}
+
+fn trade_settlement(
+    principal: Decimal,
+    fee_debits: Decimal,
+    fee_credits: Decimal,
+) -> Result<BasisSettlement, AmountError> {
+    let gross_cost = checked_add(principal, fee_debits)?;
+    let settled_raw = if gross_cost >= fee_credits {
+        checked_sub(gross_cost, fee_credits)?
+    } else {
+        Decimal::ZERO
+    };
+    let gross_raw = checked_add(principal, fee_credits)?;
+    let gross_trunc = trunc_amount(gross_raw)?;
+    let effective_fee = if gross_raw >= fee_debits {
+        let net_trunc = trunc_amount(checked_sub(gross_raw, fee_debits)?)?;
+        gross_trunc.checked_sub(net_trunc)?
+    } else {
+        let neg_net = ceil_amount(checked_sub(fee_debits, gross_raw)?)?;
+        gross_trunc.checked_add(neg_net)?
+    };
+    let fiat_fee =
+        (!effective_fee.value().is_zero()).then_some(SignedAmount::NonNegative(effective_fee));
+    Ok(BasisSettlement {
+        settled: Some(trunc_amount(settled_raw)?),
+        proceeds: Some(gross_trunc),
+        fiat_fee,
+    })
 }
 
 fn settlement_rate(asset_id: AssetId, precision: u8, request: &LotsRequest) -> Option<Decimal> {
@@ -126,8 +181,39 @@ fn settlement_rate(asset_id: AssetId, precision: u8, request: &LotsRequest) -> O
     request.fixed_quotes.get(&asset_id).copied()
 }
 
-fn trunc_basis(value: Decimal) -> Result<Option<Amount>, AmountError> {
+fn add_scaled(total: Decimal, value: Decimal, rate: Decimal) -> Result<Decimal, AmountError> {
+    let scaled = value.checked_mul(rate).ok_or(AmountError::Overflow {
+        precision: BASIS_PRECISION,
+    })?;
+    checked_add(total, scaled)
+}
+
+fn checked_add(left: Decimal, right: Decimal) -> Result<Decimal, AmountError> {
+    left.checked_add(right).ok_or(AmountError::Overflow {
+        precision: BASIS_PRECISION,
+    })
+}
+
+fn checked_sub(left: Decimal, right: Decimal) -> Result<Decimal, AmountError> {
+    left.checked_sub(right).ok_or(AmountError::Underflow)
+}
+
+fn trunc_amount(value: Decimal) -> Result<Amount, AmountError> {
     let truncated = value.trunc_with_scale(u32::from(BASIS_PRECISION));
-    let amount = Amount::new(truncated, BASIS_PRECISION)?;
+    Amount::new(truncated, BASIS_PRECISION)
+}
+
+fn ceil_amount(value: Decimal) -> Result<Amount, AmountError> {
+    let truncated = value.trunc_with_scale(u32::from(BASIS_PRECISION));
+    let rounded = if truncated < value {
+        checked_add(truncated, Decimal::new(1, u32::from(BASIS_PRECISION)))?
+    } else {
+        truncated
+    };
+    Amount::new(rounded, BASIS_PRECISION)
+}
+
+fn trunc_nonzero(value: Decimal) -> Result<Option<Amount>, AmountError> {
+    let amount = trunc_amount(value)?;
     Ok((!amount.value().is_zero()).then_some(amount))
 }

@@ -40,6 +40,8 @@ pub(super) struct Stream<'read, 'engine> {
     pub(super) fee_cost: Amount,
     #[doc = r" Digital assets other than Bitcoin, tracked only for the proportional portfolio method."]
     pub(super) other: Option<OtherAssets<'read>>,
+    #[doc = r" Whether the review issue for holding another digital asset has already been emitted."]
+    pub(super) other_asset_issue_raised: bool,
     #[doc = r" Review issues the replay raised, added to the fold's coverage."]
     pub(super) issues: Vec<ReportIssue>,
 }
@@ -215,6 +217,7 @@ impl EngineRead<'_> {
             disallowed_loss: Amount::zero(run.scope.basis_precision())?,
             fee_cost: Amount::zero(run.scope.basis_precision())?,
             other,
+            other_asset_issue_raised: false,
             issues: unapplied.issues()?,
         };
         let ledger = GainsLedger::new(

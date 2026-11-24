@@ -10,6 +10,15 @@ use crate::{Basis, EventKey, LotError, OpenLot, SelectionPolicy};
 
 pub(crate) type Take<'a> = (&'a EventKey, &'a OpenLot, Amount);
 
+#[doc = r" Net proceeds per disposed unit for tax-optimized classification."]
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum DisposalPrice {
+    #[doc = r" Net proceeds are strictly negative, so every known-basis lot realizes a loss."]
+    Negative,
+    #[doc = r" Nonnegative proceeds over disposed units, in the same units as lot basis over quantity."]
+    NonNegative(u128, NonZeroU128),
+}
+
 #[doc = r" Position of one lot in the cost-ranked index used by HIFO and LOFO."]
 #[doc = r""]
 #[doc = r" The rank depends only on the lot's original basis and quantity, which never"]
@@ -192,39 +201,26 @@ impl Pool {
         Ok(())
     }
 
-    #[doc = r" Plans taking `quantity` in tax-optimized order at the disposal's `price` per unit (proceeds"]
-    #[doc = r" over quantity, in the same units as lot basis over lot quantity): short-term losses,"]
-    #[doc = r" long-term losses, long-term gains, short-term gains, then unknown-basis lots, each class in"]
-    #[doc = r" this pool's order. In a HIFO pool that is the largest loss or smallest gain per unit first."]
+    #[doc = r" Plans taking `quantity` in tax-optimized order at the disposal's `price` per unit:"]
+    #[doc = r" short-term losses, long-term losses, short-term break-even, long-term break-even,"]
+    #[doc = r" long-term gains, short-term gains, then unknown-basis lots, each class in this pool's"]
+    #[doc = r" order. In a HIFO pool that is the largest loss or smallest gain per unit first."]
     pub(crate) fn optimized_takes(
         &self,
         quantity: Amount,
-        price: (u128, NonZeroU128),
+        price: DisposalPrice,
         long_term: impl Fn(&OpenLot) -> bool,
     ) -> Result<Vec<Take<'_>>, LotError> {
-        let mut short_loss = Vec::new();
-        let mut long_loss = Vec::new();
-        let mut long_gain = Vec::new();
-        let mut short_gain = Vec::new();
-        let mut unknown_basis = Vec::new();
+        let mut buckets: [Vec<(&EventKey, &OpenLot)>; 7] = Default::default();
         for (key, lot) in self.selection_order() {
-            let bucket = match unit_cost(lot) {
-                None => &mut unknown_basis,
-                Some(cost) => match (
-                    compare_ratios(cost, price) == Ordering::Greater,
-                    long_term(lot),
-                ) {
-                    (true, false) => &mut short_loss,
-                    (true, true) => &mut long_loss,
-                    (false, true) => &mut long_gain,
-                    (false, false) => &mut short_gain,
-                },
-            };
-            bucket.push((key, lot));
+            let class = tax_class(unit_cost(lot), price, long_term(lot));
+            if let Some(bucket) = buckets.get_mut(class) {
+                bucket.push((key, lot));
+            }
         }
         let mut remaining = quantity;
         let mut takes = Vec::new();
-        for bucket in [short_loss, long_loss, long_gain, short_gain, unknown_basis] {
+        for bucket in buckets {
             for (key, lot) in bucket {
                 if remaining.value().is_zero() {
                     return Ok(takes);
@@ -260,6 +256,24 @@ impl Pool {
             }
         }
         Ok(takes)
+    }
+}
+
+fn tax_class(cost: Option<(u128, NonZeroU128)>, price: DisposalPrice, long_term: bool) -> usize {
+    let Some(cost) = cost else {
+        return 6;
+    };
+    let ordering = match price {
+        DisposalPrice::Negative => Ordering::Greater,
+        DisposalPrice::NonNegative(total, units) => compare_ratios(cost, (total, units)),
+    };
+    match (ordering, long_term) {
+        (Ordering::Greater, false) => 0,
+        (Ordering::Greater, true) => 1,
+        (Ordering::Equal, false) => 2,
+        (Ordering::Equal, true) => 3,
+        (Ordering::Less, true) => 4,
+        (Ordering::Less, false) => 5,
     }
 }
 

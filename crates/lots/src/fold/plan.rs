@@ -23,7 +23,6 @@ struct Net {
 pub(super) struct Plan {
     pub(super) spends: Vec<Spend>,
     pub(super) acquisitions: Vec<(String, i128)>,
-    pub(super) increase_total: i128,
 }
 
 pub(super) fn plan<E: std::error::Error + 'static>(
@@ -34,16 +33,7 @@ pub(super) fn plan<E: std::error::Error + 'static>(
         decreases,
         fee_total,
     } = net_positions(journal)?;
-    let increase_total = increases.values().try_fold(0_i128, |sum, value| {
-        sum.checked_add(*value)
-            .ok_or_else(|| FoldError::Precision(journal.id.clone()))
-    })?;
-    let (spends, acquisitions) = match_transfers(increases, decreases, fee_total);
-    Ok(Plan {
-        spends,
-        acquisitions,
-        increase_total,
-    })
+    match_transfers(increases, decreases, fee_total, &journal.id)
 }
 
 fn net_positions<E: std::error::Error + 'static>(
@@ -92,12 +82,21 @@ fn mantissa<E: std::error::Error + 'static>(
     Ok(amount.value().mantissa())
 }
 
-fn match_transfers(
+struct PendingSpend {
+    custody: String,
+    gross: i128,
+    credits: Vec<(String, i128)>,
+    left: i128,
+}
+
+fn match_transfers<E: std::error::Error + 'static>(
     mut increases: BTreeMap<String, i128>,
     decreases: BTreeMap<String, i128>,
-    mut fee_remaining: i128,
-) -> (Vec<Spend>, Vec<(String, i128)>) {
-    let mut spends = Vec::new();
+    fee_total: i128,
+    journal_id: &str,
+) -> Result<Plan, FoldError<E>> {
+    let mut pending = Vec::with_capacity(decreases.len());
+    let mut total_left = 0_i128;
     for (custody, gross) in decreases {
         let mut left = gross;
         let mut credits = Vec::new();
@@ -109,19 +108,78 @@ fn match_transfers(
                 *wanted = wanted.saturating_sub(moved);
             }
         }
-        let fee = left.min(fee_remaining);
-        fee_remaining = fee_remaining.saturating_sub(fee);
-        spends.push(Spend {
+        total_left = total_left
+            .checked_add(left)
+            .ok_or_else(|| FoldError::Precision(journal_id.to_owned()))?;
+        pending.push(PendingSpend {
             custody,
             gross,
             credits,
-            fee,
-            principal: left.saturating_sub(fee),
+            left,
         });
     }
+    let spends = allocate_fees(pending, fee_total.min(total_left), total_left)?;
     let acquisitions = increases
         .into_iter()
         .filter(|(_, quantity)| *quantity > 0)
         .collect();
-    (spends, acquisitions)
+    Ok(Plan {
+        spends,
+        acquisitions,
+    })
+}
+
+fn allocate_fees<E: std::error::Error + 'static>(
+    pending: Vec<PendingSpend>,
+    fee_total: i128,
+    total_left: i128,
+) -> Result<Vec<Spend>, FoldError<E>> {
+    let mut spends = Vec::with_capacity(pending.len());
+    if fee_total == 0 || total_left == 0 {
+        for item in pending {
+            spends.push(Spend {
+                custody: item.custody,
+                gross: item.gross,
+                credits: item.credits,
+                fee: 0,
+                principal: item.left,
+            });
+        }
+        return Ok(spends);
+    }
+    let total_fee =
+        Amount::from_msats(u64::try_from(fee_total).or(Err(crate::LotError::InvalidQuantity))?);
+    let denominator =
+        Amount::from_msats(u64::try_from(total_left).or(Err(crate::LotError::InvalidQuantity))?);
+    let mut cumulative = 0_i128;
+    let mut allocated_before = Amount::from_msats(0);
+    for item in pending {
+        let fee = if item.left == 0 {
+            0
+        } else {
+            cumulative = cumulative.saturating_add(item.left);
+            let through = total_fee
+                .split_proportional_floor(
+                    Amount::from_msats(
+                        u64::try_from(cumulative).or(Err(crate::LotError::InvalidQuantity))?,
+                    ),
+                    denominator,
+                )
+                .map_err(crate::LotError::from)?
+                .0;
+            let share = through
+                .checked_sub(allocated_before)
+                .map_err(crate::LotError::from)?;
+            allocated_before = through;
+            share.value().mantissa()
+        };
+        spends.push(Spend {
+            custody: item.custody,
+            gross: item.gross,
+            credits: item.credits,
+            fee,
+            principal: item.left.saturating_sub(fee),
+        });
+    }
+    Ok(spends)
 }

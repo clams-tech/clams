@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use clams_ledger::Amount;
+use clams_ledger::{Amount, DateTime, Offset, Utc, Zone};
 
 use super::{Candidate, Disallowed, Pairing, Source};
 use crate::ledger::entry::Entry;
@@ -37,6 +37,7 @@ struct Carried {
 struct Context<'a> {
     gains: &'a DisposalGains,
     holding: HoldingPeriod,
+    zone: Zone,
 }
 
 impl Deferred {
@@ -141,15 +142,33 @@ impl Deferred {
             .and_then(|row| row.selection().source.acquisition())
             .map_or(disposal.recognized_at(), Acquisition::recognized_at);
         let disposed_at = disposal.recognized_at();
-        let inherited = if replaced_at >= disposed_at {
+        let held_days = local_day(disposed_at, context.zone)
+            .saturating_sub(local_day(replaced_at, context.zone));
+        let inherited = if held_days <= 0 {
             Some(original.recognized_at())
         } else {
-            original
-                .recognized_at()
-                .checked_sub_signed(disposed_at.signed_duration_since(replaced_at))
+            shift_local_days(original.recognized_at(), held_days, context.zone)
         };
         Ok(piece.with_recognition_time(inherited.ok_or(LotError::InvalidRecognitionTime)?)?)
     }
+}
+
+fn local_day(at: DateTime<Utc>, zone: Zone) -> i64 {
+    i64::from(at.with_timezone(&zone).date_naive().to_epoch_days())
+}
+
+fn shift_local_days(at: DateTime<Utc>, days: i64, zone: Zone) -> Option<DateTime<Utc>> {
+    let original_offset = at.with_timezone(&zone).offset().fix().local_minus_utc();
+    let naive_seconds = at.timestamp().checked_sub(days.checked_mul(86_400)?)?;
+    let nanos = at.timestamp_subsec_nanos();
+    let shifted = DateTime::<Utc>::from_timestamp(naive_seconds, nanos)?;
+    let shifted_offset = shifted
+        .with_timezone(&zone)
+        .offset()
+        .fix()
+        .local_minus_utc();
+    let offset_delta = i64::from(original_offset).checked_sub(i64::from(shifted_offset))?;
+    DateTime::<Utc>::from_timestamp(naive_seconds.checked_add(offset_delta)?, nanos)
 }
 
 impl GainsLedger {
@@ -166,7 +185,11 @@ impl GainsLedger {
             .policy
             .deferral()
             .map_or(HoldingPeriod::Own, |deferral| deferral.holding_period());
-        let context = Context { gains, holding };
+        let context = Context {
+            gains,
+            holding,
+            zone: self.policy.time_zone(),
+        };
         for (index, candidate) in candidates.iter().enumerate().rev() {
             let group: Vec<&Pairing> = pairings
                 .iter()

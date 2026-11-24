@@ -10,6 +10,7 @@ pub use provenance::{acquisition_journal_id, journal_evidence_id};
 
 use clams_ledger::{Amount, DateTime, Decimal, EntrySide, Utc};
 
+use crate::realized_gains::SignedAmount;
 use crate::{
     DisposalOutcome, EvidenceRef, Inventory, InventoryLimits, LotError, PoolScope, SelectionPolicy,
     TransferOutcome, TransferPlan,
@@ -41,8 +42,12 @@ pub struct JournalInput {
     pub postings: Vec<PostingInput>,
     #[doc = r" Total basis-asset cost the same journal settles, when it carries one."]
     pub settled: Option<Amount>,
-    #[doc = r" Basis-asset value the same journal receives net of basis-asset fees, when it carries one."]
+    #[doc = r" Gross basis-asset value the same journal receives before basis-asset fees, when it carries one."]
     pub proceeds: Option<Amount>,
+    #[doc = r" Signed basis-asset fee on this journal (`NonNegative` for fee expense, `Negative` for"]
+    #[doc = r" a net fiat rebate): adjusts FMV acquisition basis when `settled` is absent, or adjusts"]
+    #[doc = r" disposal proceeds (expense deducts and enters `selling_expense`; rebate adds to proceeds)."]
+    pub fiat_fee: Option<SignedAmount>,
     #[doc = "User-selected fiat price per BTC, taking precedence over settled values when supplied."]
     pub price_override: Option<Decimal>,
     #[doc = "User-selected fiat price per BTC for the journal's fee legs, kept when its principal is valued another way."]
@@ -74,9 +79,12 @@ pub struct Disposed {
     pub leg: Leg,
     #[doc = r" Selection and totals."]
     pub outcome: DisposalOutcome,
-    #[doc = r" Basis-asset proceeds the journal itself records for this leg, when it has any: a share of"]
-    #[doc = r" a sale's proceeds or the manual price for principal, or the fee price for a fee leg."]
+    #[doc = r" Gross basis-asset proceeds the journal itself records for this leg, when it has any: a"]
+    #[doc = r" share of a sale's proceeds or the manual price for principal, or the fee price for a fee leg."]
     pub proceeds: Option<Amount>,
+    #[doc = r" Signed basis-asset fee allocated to this principal leg (`NonNegative` fee expense or"]
+    #[doc = r" `Negative` net fiat rebate); always absent on fee legs."]
+    pub fiat_fee: Option<SignedAmount>,
 }
 
 #[doc = r" Bitcoin a journal spent that no earlier posting funded, recorded as unknown-basis inventory."]
@@ -178,6 +186,16 @@ impl LotFold {
     #[doc = r" Returns the inventory's rejection, such as an insufficient custody balance."]
     pub fn depart(&mut self, plan: TransferPlan) -> Result<TransferOutcome, LotError> {
         let outcome = self.inventory.depart(plan)?;
+        if let Some(fee) = &outcome.fee {
+            self.record(|| {
+                FoldEvent::Disposed(Disposed {
+                    leg: Leg::Fee,
+                    outcome: fee.clone(),
+                    proceeds: None,
+                    fiat_fee: None,
+                })
+            });
+        }
         let plan = &outcome.plan;
         self.record(|| FoldEvent::Departed {
             key: plan.departure().key().clone(),
@@ -200,6 +218,16 @@ impl LotFold {
             transfer: plan.id().clone(),
             to: plan.arrival().custody_id().clone(),
         });
+        if let Some(fee) = &outcome.fee {
+            self.record(|| {
+                FoldEvent::Disposed(Disposed {
+                    leg: Leg::Fee,
+                    outcome: fee.clone(),
+                    proceeds: None,
+                    fiat_fee: None,
+                })
+            });
+        }
         Ok(outcome)
     }
 
@@ -242,15 +270,10 @@ impl LotFold {
 
 #[doc = r" `quantity` satoshis at `price` fiat per bitcoin, truncated toward zero to `precision` digits."]
 #[doc = "# Errors"]
-#[doc = "Returns exact amount overflow or precision errors."]
+#[doc = "Returns invalid quantity precision or exact amount overflow, negative or precision errors."]
 pub fn fiat_value(quantity: Amount, price: Decimal, precision: u8) -> Result<Amount, LotError> {
-    let product = quantity
-        .value()
-        .checked_mul(price)
-        .and_then(|value| value.checked_mul(Decimal::new(1, 8)))
-        .ok_or(clams_ledger::AmountError::Overflow { precision })?;
-    Ok(Amount::new(
-        product.trunc_with_scale(u32::from(precision)),
-        precision,
-    )?)
+    if quantity.precision() != 3 {
+        return Err(LotError::InvalidQuantity);
+    }
+    Ok(quantity.scale_by_decimal_floor(price, 8, precision)?)
 }

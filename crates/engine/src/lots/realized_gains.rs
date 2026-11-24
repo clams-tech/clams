@@ -3,6 +3,7 @@
 #![doc = r" Rate lookup is offline against stored rates."]
 
 mod build;
+mod cross_custody;
 mod export;
 mod other_assets;
 mod provenance;
