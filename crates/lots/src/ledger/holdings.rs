@@ -1,13 +1,18 @@
 #![doc = r" Lots held by location and in transit, and settling one event against them."]
 
+mod grandfathered;
+
 use std::collections::VecDeque;
 
 use clams_ledger::Amount;
 
 use super::entry::{Entry, Pending, Selected};
-use super::{GainsLedger, LedgerError, MatchedBy, SettledDisposal, Settlement};
+use super::{DisposalTreatment, GainsLedger, LedgerError, MatchedBy, SettledDisposal, Settlement};
 use crate::pool::Pool;
-use crate::{Basis, CostMethod, CustodyId, LotSelection, OpenLot, TransferId};
+use crate::realized_gains::DisposalLeg;
+use crate::{
+    Basis, CostMethod, CustodyId, FeePolicy, LotSelection, OpenLot, SelectionPolicy, TransferId,
+};
 
 #[doc = r" What holds an open lot: a custody location, or a transfer between owned custodies."]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -26,13 +31,22 @@ impl GainsLedger {
         self.pools.entry(location).or_insert(pool)
     }
 
+    pub(super) fn grandfathered_mut(&mut self, location: Option<CustodyId>) -> &mut Pool {
+        let pool = self.new_pool(SelectionPolicy::Fifo);
+        self.grandfathered.entry(location).or_insert(pool)
+    }
+
     #[doc = r" Total quantity in every location and in transit."]
     pub(super) fn holdings(&self) -> Result<Amount, LedgerError> {
         let mut total = self.pooled_holdings()?;
-        for pool in self.pools.values() {
+        for pool in self.pools.values().chain(self.grandfathered.values()) {
             total = total.checked_add(pool.totals().quantity)?;
         }
-        for lots in self.transit.values() {
+        for lots in self
+            .transit
+            .values()
+            .chain(self.grandfathered_transit.values())
+        {
             for lot in lots {
                 total = total.checked_add(lot.remaining_quantity())?;
             }
@@ -61,8 +75,9 @@ impl GainsLedger {
             }
             Entry::Disposed(pending) => self.process_disposal(*pending, rest, settlement),
             Entry::Moved { from, to, quantity } => {
-                let lots = self.take_lots(&from, quantity)?;
-                self.receive_lots(&to, lots)?;
+                let (gf_lots, active_lots) = self.take_custody_move(&from, quantity)?;
+                self.receive_grandfathered(&to, gf_lots)?;
+                self.receive_lots(&to, active_lots)?;
                 Ok(None)
             }
             Entry::Departed {
@@ -70,15 +85,23 @@ impl GainsLedger {
                 from,
                 quantity,
             } => {
-                let lots = self.take_lots(&from, quantity)?;
-                self.transit.insert(transfer, lots);
+                let (gf_lots, active_lots) = self.take_custody_move(&from, quantity)?;
+                if !gf_lots.is_empty() {
+                    self.grandfathered_transit.insert(transfer.clone(), gf_lots);
+                }
+                self.transit.insert(transfer, active_lots);
                 Ok(None)
             }
             Entry::Arrived { transfer, to } => {
+                let gf_lots = self
+                    .grandfathered_transit
+                    .remove(&transfer)
+                    .unwrap_or_default();
                 let lots = self
                     .transit
                     .remove(&transfer)
                     .ok_or(LedgerError::MissingTransfer)?;
+                self.receive_grandfathered(&to, gf_lots)?;
                 self.receive_lots(&to, lots)?;
                 Ok(None)
             }
@@ -91,17 +114,48 @@ impl GainsLedger {
         rest: &mut VecDeque<Entry>,
         settlement: Settlement,
     ) -> Result<Option<SettledDisposal>, LedgerError> {
+        if self.policy.fee_policy() == FeePolicy::NonCession
+            && pending.input.leg == DisposalLeg::Fee
+        {
+            if self.policy.method() == CostMethod::PortfolioProportional
+                && self.grandfathered_quantity(None).value().is_zero()
+            {
+                return self.portfolio_disposal(pending, settlement).map(Some);
+            }
+            return self.non_cession_fee(pending, settlement).map(Some);
+        }
+        self.take_grandfathered(&mut pending)?;
+        if pending.unmatched.value().is_zero() {
+            let settled = self.settle(pending, settlement)?;
+            return Ok(Some(settled));
+        }
         if self.policy.method() == CostMethod::PortfolioProportional {
             return self.portfolio_disposal(pending, settlement).map(Some);
         }
         self.take_by_method(&mut pending)?;
         let mut settled = self.settle(pending, settlement)?;
-        if self.pooled() {
-            self.defer_pooled(&mut settled, rest)?;
-        } else {
-            self.defer(&mut settled, rest)?;
+        if settled.treatment == DisposalTreatment::Taxable {
+            if self.pooled() {
+                self.defer_pooled(&mut settled, rest)?;
+            } else {
+                self.defer(&mut settled, rest)?;
+            }
         }
         Ok(Some(settled))
+    }
+
+    fn take_custody_move(
+        &mut self,
+        from: &CustodyId,
+        quantity: Amount,
+    ) -> Result<(Vec<OpenLot>, Vec<OpenLot>), LedgerError> {
+        let (gf_lots, rest) = self.take_grandfathered_move(from, quantity)?;
+        let active_lots = if rest.value().is_zero() {
+            Vec::new()
+        } else {
+            self.take_lots(from, rest)?
+        };
+        Ok((gf_lots, active_lots))
     }
 
     #[doc = r" Takes the disposal's unmatched quantity by designation or in the policy's order. Each"]
@@ -134,7 +188,7 @@ impl GainsLedger {
         };
         pending.unmatched = Amount::from_msats(0);
         let mut after_piece = false;
-        for mut selection in selections {
+        for (mut selection, loss_basis) in selections {
             let adjustment = self
                 .deferred
                 .allocate(selection.acquisition.key().id(), selection.quantity)?;
@@ -149,6 +203,9 @@ impl GainsLedger {
                 selection: selection.into(),
                 matched_by,
                 adjustment,
+                loss_basis,
+                grandfathered: false,
+                portfolio: None,
             };
             let previous = pending.selected.last_mut().filter(|_| after_piece && piece);
             match previous {
@@ -180,9 +237,9 @@ impl GainsLedger {
             return Ok(Vec::new());
         };
         self.pool_mut(Some(location))
-            .take(quantity)?
+            .take_with_loss_basis(quantity)?
             .into_iter()
-            .map(part)
+            .map(|(selection, loss_basis)| part(selection, loss_basis))
             .collect()
     }
 
@@ -214,9 +271,14 @@ impl GainsLedger {
 }
 
 #[doc = r" A selected quantity restated as an open lot with exactly its selected basis."]
-pub(super) fn part(selection: LotSelection) -> Result<OpenLot, LedgerError> {
-    let acquisition = selection
-        .acquisition
-        .with_quantity_and_basis(selection.quantity, selection.basis)?;
+pub(super) fn part(
+    selection: LotSelection,
+    loss_basis: Option<Amount>,
+) -> Result<OpenLot, LedgerError> {
+    let acquisition = selection.acquisition.with_quantity_basis_and_loss_basis(
+        selection.quantity,
+        selection.basis,
+        loss_basis,
+    )?;
     Ok(OpenLot::try_new(acquisition, selection.quantity)?)
 }

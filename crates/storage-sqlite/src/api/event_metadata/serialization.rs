@@ -96,6 +96,35 @@ pub(super) mod decimal_serde {
     }
 }
 
+pub(super) mod optional_decimal_serde {
+    use std::borrow::Borrow;
+
+    use clams_ledger::Decimal;
+    use serde::{Deserialize as _, Deserializer, Serialize as _, Serializer, de};
+
+    pub(crate) fn serialize<S: Serializer>(
+        value: impl Borrow<Option<Decimal>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value
+            .borrow()
+            .map(|decimal| (decimal.mantissa().to_string(), decimal.scale()))
+            .serialize(serializer)
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Decimal>, D::Error> {
+        let Some((mantissa, scale)) = Option::<(String, u32)>::deserialize(deserializer)? else {
+            return Ok(None);
+        };
+        let mantissa = mantissa.parse::<i128>().map_err(de::Error::custom)?;
+        Decimal::try_from_i128_with_scale(mantissa, scale)
+            .map(Some)
+            .map_err(de::Error::custom)
+    }
+}
+
 pub(super) fn journal_ids<S: serde::Serializer>(
     ids: &[clams_ledger::JournalId],
     serializer: S,

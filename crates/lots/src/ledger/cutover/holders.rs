@@ -22,7 +22,7 @@ pub(super) struct Target {
 
 #[doc = r" Quantities only, never cost: which custody or transfer holds how much since when. Its"]
 #[doc = r" size is bounded by the distinct holding times still held."]
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(in crate::ledger) struct Holders {
     custodies: BTreeMap<CustodyId, Units>,
     transit: BTreeMap<TransferId, Units>,

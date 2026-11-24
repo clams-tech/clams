@@ -3,7 +3,7 @@
 use clams_journal::artifact::ArtifactCoverage;
 use std::collections::{BTreeSet, HashMap};
 
-use clams_ledger::{AssetId, ConnectionId, DateTime, JournalId, Revision, Utc};
+use clams_ledger::{AssetId, ConnectionId, JournalId, Revision};
 use clams_lots::{EvidenceRef, Gap, Inventory, PoolId, PoolScope, SelectionPolicy, Valuation};
 use clams_rates::{CurrencyPair, UtcHour};
 use clams_reports::{InputCoverage, ReportCoverage, ReportIssue, ReportIssueKind};
@@ -11,10 +11,10 @@ use clams_source::EventId;
 use clams_storage_sqlite::api::PublishedGeneration;
 
 use super::{BASIS_PRECISION, LotsError, LotsRequest, types::ValuationError};
-use crate::{CancellationToken, EngineRead, rates::RateLookup};
+use crate::rates::RateLookup;
 
+mod carryover;
 mod run;
-mod samples;
 
 pub(super) use run::FoldRun;
 
@@ -24,23 +24,14 @@ const POOL: &str = "owner";
 #[doc = r" re-read producing journals from SQLite."]
 pub(super) struct JournalSourceFacts {
     pub(super) event_id: EventId,
+    pub(super) kind: String,
     pub(super) note: Option<String>,
     pub(super) debit_connections: Vec<ConnectionId>,
     pub(super) credit_connections: Vec<ConnectionId>,
 }
 
-#[doc = r" Whether a fold also hands out the lot events it applies."]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Replay {
-    #[doc = r" Nothing besides the inventory."]
-    Inventory,
-    #[doc = r" Also each page's lot events in causal order, for a gains ledger to settle."]
-    Events,
-}
-
 #[doc = r" The fold of one journal generation under one method."]
 pub(super) struct Folded {
-    pub(super) cutoffs: Vec<samples::InventoryCutoff>,
     pub(super) network: String,
     pub(super) generation: PublishedGeneration,
     pub(super) root_revision: Revision,
@@ -75,17 +66,6 @@ pub(super) fn scope(
         basis,
         BASIS_PRECISION,
     )?)
-}
-
-impl EngineRead<'_> {
-    pub(super) fn fold_lots(
-        &self,
-        request: &LotsRequest,
-        cutoffs: &[DateTime<Utc>],
-        cancellation: &CancellationToken,
-    ) -> Result<Folded, LotsError> {
-        FoldRun::start(self, request, cutoffs, cancellation, Replay::Inventory)?.finish()
-    }
 }
 
 pub(super) fn valuation_from_lookup(

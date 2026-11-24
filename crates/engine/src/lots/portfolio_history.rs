@@ -3,7 +3,7 @@
 mod price;
 
 use clams_ledger::{DateTime, Revision, Utc};
-use clams_lots::{EventKey, InventoryOrigin, SelectionPolicy};
+use clams_lots::{EventKey, InventoryOrigin, PolicySchedule};
 use clams_rates::{CurrencyPair, FiatCode, UtcHour};
 use clams_reports::{
     balance_history::{CalendarInterval, SampleSchedule},
@@ -13,7 +13,8 @@ use clams_reports::{
 };
 use clams_storage_sqlite::api::{PublishedGeneration, journal::JournalReadLimits};
 
-use super::{LotsError, LotsRequest, check_cancelled};
+use super::realized_gains::snapshots::PolicySnapshotRequest;
+use super::{LotsError, check_cancelled};
 use crate::{CancellationToken, EngineRead, rates::RatesError};
 
 #[doc = "Calendar and pool selection for one network's Bitcoin portfolio history."]
@@ -21,8 +22,8 @@ use crate::{CancellationToken, EngineRead, rates::RatesError};
 pub struct PortfolioHistoryRequest {
     #[doc = "Registered currency for acquisition basis and market prices."]
     pub fiat: FiatCode,
-    #[doc = "Economic lot selection policy."]
-    pub method: SelectionPolicy,
+    #[doc = "Gains policy schedule applied across the supporting history."]
+    pub policy: PolicySchedule,
     #[doc = "Source network, required when more than one is retained."]
     pub network: Option<String>,
     #[doc = "First inclusive sample; earlier supporting history contributes."]
@@ -46,8 +47,8 @@ pub struct PortfolioHistoryReceipt {
     pub network: String,
     #[doc = "Reporting fiat currency."]
     pub fiat: FiatCode,
-    #[doc = "Economic lot selection policy."]
-    pub method: SelectionPolicy,
+    #[doc = "Gains policy schedule applied across the supporting history."]
+    pub policy: PolicySchedule,
     #[doc = "Starting inventory assertion."]
     pub origin: InventoryOrigin,
     #[doc = "Economic quantities, basis and market values at each cutoff."]
@@ -61,7 +62,7 @@ pub struct PortfolioHistoryReceipt {
 }
 
 impl EngineRead<'_> {
-    #[doc = "Folds supporting history once, capturing totals after every journal tied at a cutoff."]
+    #[doc = "Folds supporting history once under the policy schedule, capturing totals after every journal tied at a cutoff."]
     #[doc = "Unknown transfers and basis gaps preserve quantity and partial coverage. Prices are local;"]
     #[doc = "the read never mutates the book."]
     #[doc = "# Errors"]
@@ -84,18 +85,20 @@ impl EngineRead<'_> {
             .iter()
             .map(|cutoff| UtcHour::floor_unix_seconds(cutoff.timestamp()).map_err(RatesError::from))
             .collect::<Result<Vec<_>, _>>()?;
-        let lots = LotsRequest::registered(
-            self,
-            &request.fiat,
-            request.method,
-            request.network.clone(),
-            Some(request.to),
-            request.read_limits,
+        let run = self.replay_policy_snapshots(
+            &PolicySnapshotRequest {
+                fiat: &request.fiat,
+                policy: &request.policy,
+                network: request.network.clone(),
+                as_of: request.to,
+                cutoffs: schedule.cutoffs(),
+                read_limits: request.read_limits,
+            },
+            cancellation,
         )?;
-        let folded = self.fold_lots(&lots, schedule.cutoffs(), cancellation)?;
         let pair = CurrencyPair::btc_to(request.fiat.clone());
-        let mut samples = Vec::with_capacity(folded.cutoffs.len());
-        for (cutoff, hour) in folded.cutoffs.into_iter().zip(hours) {
+        let mut samples = Vec::with_capacity(run.cutoffs.len());
+        for (cutoff, hour) in run.cutoffs.into_iter().zip(hours) {
             check_cancelled(cancellation)?;
             samples.push(PortfolioSampleInput {
                 as_of: cutoff.as_of,
@@ -104,17 +107,17 @@ impl EngineRead<'_> {
                 price: price::input(&pair, self.exchange_rate(&pair, hour)?)?,
             });
         }
-        let report = build_portfolio_history_report(&folded.scope, samples)?;
+        let report = build_portfolio_history_report(&run.folded.scope, samples)?;
         check_cancelled(cancellation)?;
         Ok(PortfolioHistoryReceipt {
-            network: folded.network,
+            network: run.folded.network,
             fiat: request.fiat.clone(),
-            method: request.method,
-            origin: folded.inventory.origin().clone(),
+            policy: run.policy,
+            origin: run.folded.inventory.origin().clone(),
             report,
-            generation: folded.generation,
-            root_revision: folded.root_revision,
-            through: folded.inventory.cursor().cloned(),
+            generation: run.folded.generation,
+            root_revision: run.folded.root_revision,
+            through: run.folded.inventory.cursor().cloned(),
         })
     }
 }

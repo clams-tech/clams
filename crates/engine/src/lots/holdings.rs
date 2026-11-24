@@ -1,15 +1,17 @@
 #![doc = "Resolves the owned Bitcoin position and values remaining holdings from the local rate cache."]
 
 use clams_ledger::{DateTime, Revision, Utc};
-use clams_lots::{EvidenceRef, SelectionPolicy, fiat_value};
+use clams_lots::{EvidenceRef, PolicySchedule, fiat_value};
 use clams_rates::{CurrencyPair, FiatCode, UtcHour};
 use clams_reports::holdings::{
-    HoldingsContext, HoldingsLimits, HoldingsReport, HoldingsValuation, build_holdings_report,
+    HoldingsContext, HoldingsLimits, HoldingsReport, HoldingsSnapshotInput, HoldingsValuation,
+    build_holdings_report_from_snapshot,
 };
 use clams_storage_sqlite::api::{PublishedGeneration, journal::JournalReadLimits};
 
 use super::folded::snapshot;
-use super::{LotsError, LotsRequest, rate_reference};
+use super::realized_gains::snapshots::PolicySnapshotRequest;
+use super::{LotsError, rate_reference};
 use crate::{
     EngineRead,
     rates::{RateLookup, RatesError},
@@ -20,8 +22,8 @@ use crate::{
 pub struct HoldingsRequest {
     #[doc = "Currency whose registered native-fiat asset supplies the cost and value unit."]
     pub fiat: FiatCode,
-    #[doc = "Lot selection method for disposals before the cutoff."]
-    pub method: SelectionPolicy,
+    #[doc = "Gains policy schedule applied to disposals before the cutoff."]
+    pub policy: PolicySchedule,
     #[doc = "Exact retained source network, or absent to select the only network present."]
     pub network: Option<String>,
     #[doc = "Inclusive report cutoff, also used for cached market pricing."]
@@ -43,11 +45,13 @@ pub enum HoldingsBreakdown {
     Connection,
 }
 
-#[doc = r" Holdings report bound to one journal generation and lot method."]
+#[doc = r" Holdings report bound to one journal generation and gains policy schedule."]
 #[derive(Debug)]
 pub struct HoldingsReceipt {
     #[doc = "Reporting currency of cost basis and market value."]
     pub fiat: FiatCode,
+    #[doc = "Gains policies the holdings were costed under."]
+    pub policy: PolicySchedule,
     #[doc = "Cached market price classified without substituting stale or future rates."]
     pub market_rate: RateLookup,
     #[doc = r" Exact source network, or unscoped when no source network was retained."]
@@ -65,29 +69,32 @@ pub struct HoldingsReceipt {
 }
 
 impl EngineRead<'_> {
-    #[doc = r" Folds the active journal generation and projects the remaining lots without mutation."]
+    #[doc = r" Folds the active journal generation under the policy schedule and projects the remaining lots without mutation."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = "Returns missing catalogue assets, invalid metadata, stale journals, invalid rate hours,"]
     #[doc = "read failures, exact valuation arithmetic errors or report bounds."]
     pub fn holdings(&self, request: &HoldingsRequest) -> Result<HoldingsReceipt, LotsError> {
-        let lots = LotsRequest::registered(
-            self,
-            &request.fiat,
-            request.method,
-            request.network.clone(),
-            Some(request.as_of),
-            request.read_limits,
+        let run = self.replay_policy_snapshots(
+            &PolicySnapshotRequest {
+                fiat: &request.fiat,
+                policy: &request.policy,
+                network: request.network.clone(),
+                as_of: request.as_of,
+                cutoffs: &[],
+                read_limits: request.read_limits,
+            },
+            &crate::CancellationToken::default(),
         )?;
-        let folded = self.fold_lots(&lots, &[], &crate::CancellationToken::default())?;
+        let order = run.policy.first().order();
         let context = HoldingsContext {
             as_of: request.as_of,
             snapshot: EvidenceRef::try_new(&snapshot(
-                &folded.generation,
-                request.method,
-                &folded.network,
+                &run.folded.generation,
+                order,
+                &run.folded.network,
             ))?,
-            coverage: folded.coverage,
+            coverage: run.coverage,
         };
         let pair = CurrencyPair::btc_to(request.fiat.clone());
         let hour =
@@ -95,20 +102,28 @@ impl EngineRead<'_> {
         let market_rate = self.exchange_rate(&pair, hour)?;
         let valuation = match &market_rate {
             RateLookup::Found(rate) => {
-                let quantity = folded.inventory.totals().quantity;
+                let quantity = run.final_snapshot.totals.quantity;
                 Some(HoldingsValuation {
-                    scope: folded.scope.clone(),
+                    scope: run.folded.scope.clone(),
                     quantity,
                     as_of: request.as_of,
                     snapshot: context.snapshot.clone(),
-                    total: fiat_value(quantity, rate.price(), folded.scope.basis_precision())?,
+                    total: fiat_value(quantity, rate.price(), run.folded.scope.basis_precision())?,
                     evidence: rate_reference(&pair, rate)?,
                 })
             }
             RateLookup::Stale { .. } | RateLookup::Missing => None,
         };
-        let report = build_holdings_report(
-            &folded.inventory,
+        let pending: Vec<_> = run.folded.inventory.pending_transfers().cloned().collect();
+        let report = build_holdings_report_from_snapshot(
+            &HoldingsSnapshotInput {
+                scope: &run.folded.scope,
+                policy: order,
+                origin: run.folded.inventory.origin(),
+                cursor: run.folded.inventory.cursor(),
+                snapshot: &run.final_snapshot,
+                pending: &pending,
+            },
             &context,
             valuation.as_ref(),
             request.limits,
@@ -120,12 +135,13 @@ impl EngineRead<'_> {
         Ok(HoldingsReceipt {
             connections,
             fiat: request.fiat.clone(),
+            policy: run.policy,
             market_rate,
-            network: folded.network,
+            network: run.folded.network,
             report,
-            generation: folded.generation,
-            history_gaps: u64::try_from(folded.gaps.len()).unwrap_or(u64::MAX),
-            root_revision: folded.root_revision,
+            generation: run.folded.generation,
+            history_gaps: u64::try_from(run.folded.gaps.len()).unwrap_or(u64::MAX),
+            root_revision: run.folded.root_revision,
         })
     }
 }

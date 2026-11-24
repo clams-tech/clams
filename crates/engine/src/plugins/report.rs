@@ -228,16 +228,28 @@ pub fn plugin_tax_year(
 }
 
 
-fn msat(row: &RealizedGainsRow) -> Result<u64, ReportExportError> {
-    let quantity: Amount = row.quantity;
-    let refused = || ReportExportError::Quantity(row.disposal_lot_id.clone());
+fn qty_msat(quantity: Amount, context: &str) -> Result<u64, ReportExportError> {
+    let refused = || ReportExportError::Quantity(context.to_owned());
     if quantity.precision() != 3 {
         return Err(refused());
     }
     u64::try_from(quantity.value().mantissa()).or(Err(refused()))
 }
 
+fn rate_fields(rate: &crate::lots::DisposalRate) -> (Option<String>, Option<String>) {
+    match rate {
+        crate::lots::DisposalRate::Applied { rate, .. } => (
+            Some(rate.price().to_string()),
+            Some(rate.source().as_str().to_owned()),
+        ),
+        crate::lots::DisposalRate::Journal
+        | crate::lots::DisposalRate::Stale { .. }
+        | crate::lots::DisposalRate::Missing { .. } => (None, None),
+    }
+}
+
 fn report_row(row: &RealizedGainsRow) -> Result<ReportRow, ReportExportError> {
+    let (rate_price, rate_source) = rate_fields(&row.rate);
     Ok(ReportRow {
         disposal_id: row.disposal_lot_id.clone(),
         acquisition: row
@@ -247,7 +259,7 @@ fn report_row(row: &RealizedGainsRow) -> Result<ReportRow, ReportExportError> {
                 id: acquisition.lot_id.clone(),
                 acquired_at: acquisition.at,
             }),
-        quantity_msat: msat(row)?,
+        quantity_msat: qty_msat(row.quantity, &row.disposal_lot_id)?,
         disposed_at: row.disposal_at,
         leg: row.leg,
         proceeds: row.proceeds.clone(),
@@ -267,6 +279,20 @@ fn report_row(row: &RealizedGainsRow) -> Result<ReportRow, ReportExportError> {
             })
             .collect(),
         disallowed_loss: row.disallowed_loss,
+        gross_proceeds: row.gross_proceeds.clone(),
+        selling_expense: row.selling_expense,
+        basis_adjustment: row.basis_adjustment,
+        holding_period_start: row
+            .acquisition
+            .as_ref()
+            .and_then(|acquisition| acquisition.holding_period_start),
+        treatment: row.treatment,
+        grandfathered: row.grandfathered,
+        activity_kind: row.disposal_source.activity_kind().to_owned(),
+        note: row.disposal_source.note().map(str::to_owned),
+        rate_price,
+        rate_source,
+        portfolio: row.portfolio.clone(),
     })
 }
 
@@ -294,6 +320,17 @@ fn network(receipt: &RealizedGainsReceipt) -> Result<ReportNetwork, ReportExport
             .iter()
             .map(report_row)
             .collect::<Result<_, _>>()?,
+        fee_cost: receipt.fee_cost,
+        disallowed_loss: receipt.disallowed_loss,
+        rate_gap_disposals: receipt.rate_gap_disposals,
+        provisional_disposals: receipt.provisional_disposals,
+        history_gaps: receipt.history_gaps,
+        opening_quantity_msat: qty_msat(receipt.summary.opening_quantity, &receipt.network)?,
+        opening_basis: receipt.summary.opening_basis.clone(),
+        acquired_quantity_msat: qty_msat(receipt.summary.acquired_quantity, &receipt.network)?,
+        acquired_basis: receipt.summary.acquired_basis.clone(),
+        closing_quantity_msat: qty_msat(receipt.summary.closing_quantity, &receipt.network)?,
+        closing_basis: receipt.summary.closing_basis.clone(),
     })
 }
 

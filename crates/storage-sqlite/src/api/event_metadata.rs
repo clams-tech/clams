@@ -5,6 +5,7 @@ use clams_source::EventId;
 use serde::{Deserialize, Serialize};
 use serialization::{
     account_id_serde, datetime_serde, decimal_serde, journal_id_serde, line_id_serde,
+    optional_decimal_serde,
 };
 
 use crate::api::{MAX_INGEST_DERIVED_BYTES, MAX_PAGE_ROWS, StorageError};
@@ -22,7 +23,7 @@ pub use changes::PreparedEventMetadataChangeSet;
 pub use encoding::normalize_event_note_search;
 use encoding::{canonical_pair, encoded_metadata_len, invalid, limit, validate_tags};
 pub use records::{
-    EventAccountAdjustment, EventBtcFiatOverride, EventMetadata, EventTagUse,
+    EventAccountAdjustment, EventBtcFiatOverride, EventMetadata, EventTagUse, EventTaxTreatment,
     MAX_EVENT_ACCOUNT_ADJUSTMENTS, MAX_EVENT_NOTE_BYTES, MAX_EVENT_TAG_BYTES, MAX_EVENT_TAGS,
     TaggedEvent,
 };

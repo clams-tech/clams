@@ -69,6 +69,106 @@ pub(crate) fn allocate(
     })
 }
 
+#[doc = r" Builds a non-realization disposal (e.g., gift given, donation, spousal transfer) where each"]
+#[doc = r" selected row carries proceeds equal to its own basis and realizes zero gain or loss."]
+pub(crate) fn allocate_non_realization(
+    scope: PoolScope,
+    disposal: Disposal,
+    selections: Vec<RowSelection>,
+    leg: DisposalLeg,
+    proceeds: &Proceeds,
+) -> Result<DisposalGains, GainsError> {
+    let zero_gain = Amount::zero(scope.basis_precision())?;
+    let mut totals = empty_totals(scope.zero_basis());
+    let mut rows = Vec::with_capacity(selections.len());
+    for selection in selections {
+        totals = add_totals(&totals, selection.quantity, &selection.basis)?;
+        let (row_proceeds, gain) = match &selection.basis {
+            Basis::Known(basis) => (
+                ProceedsValue::Known(SignedAmount::NonNegative(*basis)),
+                Some(super::SignedGain::Gain(zero_gain)),
+            ),
+            Basis::Unknown { reference } => (
+                ProceedsValue::Unknown {
+                    reference: reference.clone(),
+                },
+                None,
+            ),
+        };
+        rows.push(GainRow {
+            selection,
+            proceeds: row_proceeds,
+            gain,
+        });
+    }
+    Ok(DisposalGains {
+        scope,
+        disposal,
+        totals,
+        leg,
+        proceeds: proceeds.clone(),
+        rows,
+    })
+}
+
+#[doc = r" Applies IRC s.1015 dual-basis adjustment to any taxable row whose acquisition carries an"]
+#[doc = r" FMV loss-basis floor below its gain basis, using cumulative-floor allocated loss bases when"]
+#[doc = r" supplied."]
+pub(crate) fn apply_dual_basis(
+    gains: &mut DisposalGains,
+    loss_bases: &[Option<Amount>],
+) -> Result<(), GainsError> {
+    let mut changed = false;
+    let zero_gain = Amount::zero(gains.scope.basis_precision())?;
+    for (index, row) in gains.rows.iter_mut().enumerate() {
+        let Some(acquisition) = row.selection.source.acquisition() else {
+            continue;
+        };
+        let Some(total_floor) = acquisition.loss_basis() else {
+            continue;
+        };
+        let (ProceedsValue::Known(proceeds), Basis::Known(gain_basis)) =
+            (&row.proceeds, &row.selection.basis)
+        else {
+            continue;
+        };
+        let floor = match loss_bases.get(index).copied().flatten() {
+            Some(exact) => exact,
+            None if row.selection.quantity == acquisition.quantity() => total_floor,
+            None => {
+                total_floor
+                    .split_proportional_floor(row.selection.quantity, acquisition.quantity())?
+                    .0
+            }
+        };
+        let floor = if floor.value() > gain_basis.value() {
+            *gain_basis
+        } else {
+            floor
+        };
+        let (new_basis, new_gain) = match *proceeds {
+            SignedAmount::NonNegative(amount) if amount.value() >= gain_basis.value() => continue,
+            SignedAmount::NonNegative(amount) if amount.value() > floor.value() => {
+                (amount, super::SignedGain::Gain(zero_gain))
+            }
+            SignedAmount::NonNegative(_) | SignedAmount::Negative(_) => {
+                (floor, proceeds.less(floor)?)
+            }
+        };
+        row.selection.basis = Basis::Known(new_basis);
+        row.gain = Some(new_gain);
+        changed = true;
+    }
+    if changed {
+        let mut totals = empty_totals(gains.scope.zero_basis());
+        for row in &gains.rows {
+            totals = add_totals(&totals, row.selection.quantity, &row.selection.basis)?;
+        }
+        gains.totals = totals;
+    }
+    Ok(())
+}
+
 fn calculate_row(
     selection: RowSelection,
     disposal_quantity: Amount,

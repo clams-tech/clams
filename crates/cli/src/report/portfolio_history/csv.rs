@@ -46,7 +46,7 @@ fn record(receipt: &PortfolioHistoryReceipt, sample: &PortfolioSample) -> Vec<St
     vec![
         receipt.network.clone(),
         receipt.fiat.as_str().to_owned(),
-        receipt.method.as_str().to_owned(),
+        receipt.policy.first().order().as_str().to_owned(),
         sample.as_of.to_rfc3339(),
         sample.status().as_str().to_owned(),
         input_coverage_name(sample.coverage.input()).to_owned(),

@@ -51,6 +51,18 @@ pub(crate) enum MatchedBy {
     Pool,
 }
 
+#[doc = r" `report.portfolio-cession`."]
+#[derive(ComponentType, Lower)]
+#[component(record)]
+pub(crate) struct PortfolioCession {
+    #[component(name = "portfolio-value")]
+    pub(crate) portfolio_value: Amount,
+    #[component(name = "pta-before")]
+    pub(crate) pta_before: Amount,
+    #[component(name = "pta-after")]
+    pub(crate) pta_after: Amount,
+}
+
 #[doc = r" `report.gain-row`."]
 #[derive(ComponentType, Lower)]
 #[component(record)]
@@ -79,6 +91,26 @@ pub(crate) struct GainRow {
     pub(crate) connections: Vec<Connection>,
     #[component(name = "disallowed-loss")]
     pub(crate) disallowed_loss: Option<String>,
+    #[component(name = "gross-proceeds")]
+    pub(crate) gross_proceeds: Amount,
+    #[component(name = "selling-expense")]
+    pub(crate) selling_expense: Option<String>,
+    #[component(name = "basis-adjustment")]
+    pub(crate) basis_adjustment: Option<String>,
+    #[component(name = "holding-period-start")]
+    pub(crate) holding_period_start: Option<i64>,
+    #[component(name = "holding-period-start-date")]
+    pub(crate) holding_period_start_date: Option<String>,
+    pub(crate) treatment: String,
+    pub(crate) grandfathered: bool,
+    #[component(name = "activity-kind")]
+    pub(crate) activity_kind: String,
+    pub(crate) note: Option<String>,
+    #[component(name = "rate-price")]
+    pub(crate) rate_price: Option<String>,
+    #[component(name = "rate-source")]
+    pub(crate) rate_source: Option<String>,
+    pub(crate) portfolio: Option<PortfolioCession>,
 }
 
 #[doc = r" `report.network-gains`."]
@@ -88,6 +120,28 @@ pub(crate) struct NetworkGains {
     pub(crate) network: String,
     pub(crate) status: ReportStatus,
     pub(crate) rows: Vec<GainRow>,
+    #[component(name = "fee-cost")]
+    pub(crate) fee_cost: String,
+    #[component(name = "disallowed-loss")]
+    pub(crate) disallowed_loss: String,
+    #[component(name = "rate-gap-disposals")]
+    pub(crate) rate_gap_disposals: u64,
+    #[component(name = "provisional-disposals")]
+    pub(crate) provisional_disposals: u64,
+    #[component(name = "history-gaps")]
+    pub(crate) history_gaps: u64,
+    #[component(name = "opening-quantity-msat")]
+    pub(crate) opening_quantity_msat: u64,
+    #[component(name = "opening-basis")]
+    pub(crate) opening_basis: Amount,
+    #[component(name = "acquired-quantity-msat")]
+    pub(crate) acquired_quantity_msat: u64,
+    #[component(name = "acquired-basis")]
+    pub(crate) acquired_basis: Amount,
+    #[component(name = "closing-quantity-msat")]
+    pub(crate) closing_quantity_msat: u64,
+    #[component(name = "closing-basis")]
+    pub(crate) closing_basis: Amount,
 }
 
 #[doc = r" `report.tax-year`."]

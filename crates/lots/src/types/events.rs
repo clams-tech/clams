@@ -17,6 +17,8 @@ pub(super) const fn validate_quantity(quantity: Amount) -> Result<(), LotError> 
 pub struct PositionEvent<Detail> {
     key: EventKey,
     recognized_at: DateTime<Utc>,
+    holding_period_start: Option<DateTime<Utc>>,
+    loss_basis: Option<Amount>,
     pool: PoolId,
     evidence: EvidenceRef,
     custody_id: CustodyId,
@@ -44,6 +46,8 @@ impl<Detail> PositionEvent<Detail> {
         Ok(Self {
             key,
             recognized_at,
+            holding_period_start: None,
+            loss_basis: None,
             pool,
             evidence,
             custody_id,
@@ -116,18 +120,91 @@ impl PositionEvent<Basis> {
         &self.detail
     }
 
+    #[doc = r" Start of the lot's holding period: either an explicitly carried or tacked instant"]
+    #[doc = r" (for carryover-basis gifts or wash sales) or [`Self::recognized_at`]."]
+    #[must_use]
+    pub const fn holding_period_start(&self) -> DateTime<Utc> {
+        match self.holding_period_start {
+            Some(at) => at,
+            None => self.recognized_at,
+        }
+    }
+
+    #[doc = r" Sets an earlier holding-period start instant without altering [`Self::recognized_at`]."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`LotError::InvalidRecognitionTime`] when `start` follows [`Self::recognized_at`]."]
+    pub fn with_holding_period_start(mut self, start: DateTime<Utc>) -> Result<Self, LotError> {
+        if start > self.recognized_at {
+            return Err(LotError::InvalidRecognitionTime);
+        }
+        self.holding_period_start = Some(start);
+        Ok(self)
+    }
+
+    #[doc = r" Optional FMV loss basis floor for dual-basis gifts (IRC s.1015), strictly below the"]
+    #[doc = r" gain basis when present."]
+    #[must_use]
+    pub const fn loss_basis(&self) -> Option<Amount> {
+        self.loss_basis
+    }
+
+    #[doc = r" Sets the optional dual-basis FMV floor used when a gifted lot is sold at a loss."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`LotError::InvalidBasis`] when the gain basis is unknown, precisions differ, or"]
+    #[doc = r" `loss_basis` exceeds the known gain basis."]
+    pub fn with_loss_basis(mut self, loss_basis: Amount) -> Result<Self, LotError> {
+        let Basis::Known(gain_basis) = self.detail else {
+            return Err(LotError::InvalidBasis);
+        };
+        if loss_basis.precision() != gain_basis.precision()
+            || loss_basis.value() > gain_basis.value()
+        {
+            return Err(LotError::InvalidBasis);
+        }
+        self.loss_basis = Some(loss_basis);
+        Ok(self)
+    }
+
+    #[doc = r" The same acquisition restated with an explicit quantity, basis and optional loss-basis floor."]
+    pub(crate) fn with_quantity_basis_and_loss_basis(
+        &self,
+        quantity: Amount,
+        basis: Basis,
+        loss_basis: Option<Amount>,
+    ) -> Result<Self, LotError> {
+        validate_quantity(quantity)?;
+        let loss_basis = match (loss_basis, &basis) {
+            (Some(floor), Basis::Known(new_gain)) => Some(if floor.value() > new_gain.value() {
+                *new_gain
+            } else {
+                floor
+            }),
+            _ => None,
+        };
+        Ok(Self {
+            quantity,
+            loss_basis,
+            detail: basis,
+            ..self.clone()
+        })
+    }
+
     #[doc = r" The same acquisition restated as a part with its own quantity and basis."]
     pub(crate) fn with_quantity_and_basis(
         &self,
         quantity: Amount,
         basis: Basis,
     ) -> Result<Self, LotError> {
-        validate_quantity(quantity)?;
-        Ok(Self {
-            quantity,
-            detail: basis,
-            ..self.clone()
-        })
+        let loss_basis = match self.loss_basis {
+            Some(floor) if quantity == self.quantity => Some(floor),
+            Some(floor) if quantity.value() < self.quantity.value() => {
+                Some(floor.split_proportional_floor(quantity, self.quantity)?.0)
+            }
+            _ => None,
+        };
+        self.with_quantity_basis_and_loss_basis(quantity, basis, loss_basis)
     }
 
     #[doc = r" The same acquisition under another identity at the same causal time."]

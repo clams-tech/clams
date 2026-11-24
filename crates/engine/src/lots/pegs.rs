@@ -221,6 +221,8 @@ impl PegValues {
             input.settled = None;
             input.proceeds = None;
             input.fiat_fee = None;
+            input.treatment = clams_lots::DisposalTreatment::Taxable;
+            input.carryover = None;
         }
         if input.fee_price.is_none() {
             input.fee_price = self.fee_prices.get(&input.id).copied().flatten();

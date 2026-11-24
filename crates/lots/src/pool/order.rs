@@ -6,9 +6,11 @@ use std::num::NonZeroU128;
 use clams_ledger::Amount;
 
 use super::Pool;
-use crate::{Basis, EventKey, LotError, OpenLot, SelectionPolicy};
+use crate::{Basis, EventKey, LongTermTax, LotError, OpenLot, SelectionPolicy};
 
 pub(crate) type Take<'a> = (&'a EventKey, &'a OpenLot, Amount);
+type Ratio = (u128, NonZeroU128);
+type RankedLot<'a> = (&'a EventKey, &'a OpenLot, Option<Ratio>);
 
 #[doc = r" Net proceeds per disposed unit for tax-optimized classification."]
 #[derive(Debug, Clone, Copy)]
@@ -201,27 +203,29 @@ impl Pool {
         Ok(())
     }
 
-    #[doc = r" Plans taking `quantity` in tax-optimized order at the disposal's `price` per unit:"]
-    #[doc = r" short-term losses, long-term losses, short-term break-even, long-term break-even,"]
-    #[doc = r" long-term gains, short-term gains, then unknown-basis lots, each class in this pool's"]
-    #[doc = r" order. In a HIFO pool that is the largest loss or smallest gain per unit first."]
+    #[doc = r" Plans taking `quantity` in tax-optimized order at the disposal's `price` per unit"]
+    #[doc = r" under `tax`, each class ranked by realizable unit cost descending (largest realizable"]
+    #[doc = r" loss or smallest realizable gain first), accounting for IRC s.1015 dual-basis gifts."]
     pub(crate) fn optimized_takes(
         &self,
         quantity: Amount,
         price: DisposalPrice,
+        tax: LongTermTax,
         long_term: impl Fn(&OpenLot) -> bool,
     ) -> Result<Vec<Take<'_>>, LotError> {
-        let mut buckets: [Vec<(&EventKey, &OpenLot)>; 7] = Default::default();
+        let mut buckets: [Vec<RankedLot<'_>>; 7] = Default::default();
         for (key, lot) in self.selection_order() {
-            let class = tax_class(unit_cost(lot), price, long_term(lot));
+            let effective = effective_unit_cost(lot, price);
+            let class = tax_class(effective, price, tax, long_term(lot));
             if let Some(bucket) = buckets.get_mut(class) {
-                bucket.push((key, lot));
+                bucket.push((key, lot, effective));
             }
         }
         let mut remaining = quantity;
         let mut takes = Vec::new();
-        for bucket in buckets {
-            for (key, lot) in bucket {
+        for mut bucket in buckets {
+            bucket.sort_by(|left, right| compare_effective_desc(left.2, right.2, left.0, right.0));
+            for (key, lot, _) in bucket {
                 if remaining.value().is_zero() {
                     return Ok(takes);
                 }
@@ -259,7 +263,49 @@ impl Pool {
     }
 }
 
-fn tax_class(cost: Option<(u128, NonZeroU128)>, price: DisposalPrice, long_term: bool) -> usize {
+#[doc = r" Realizable unit cost of `lot` at disposal `price`, applying IRC s.1015 dual-basis gift rules."]
+fn effective_unit_cost(lot: &OpenLot, price: DisposalPrice) -> Option<(u128, NonZeroU128)> {
+    let gain = unit_cost(lot)?;
+    let Some(loss_amount) = lot.acquisition().loss_basis() else {
+        return Some(gain);
+    };
+    let loss = (loss_amount.value().mantissa().unsigned_abs(), gain.1);
+    match price {
+        DisposalPrice::Negative => Some(loss),
+        DisposalPrice::NonNegative(total, units) => {
+            let disposal = (total, units);
+            if compare_ratios(disposal, gain) != Ordering::Less {
+                Some(gain)
+            } else if compare_ratios(disposal, loss) == Ordering::Greater {
+                Some(disposal)
+            } else {
+                Some(loss)
+            }
+        }
+    }
+}
+
+fn compare_effective_desc(
+    left: Option<(u128, NonZeroU128)>,
+    right: Option<(u128, NonZeroU128)>,
+    left_key: &EventKey,
+    right_key: &EventKey,
+) -> Ordering {
+    let cost_cmp = match (left, right) {
+        (Some(l), Some(r)) => compare_ratios(l, r).reverse(),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    };
+    cost_cmp.then_with(|| left_key.cmp(right_key))
+}
+
+fn tax_class(
+    cost: Option<(u128, NonZeroU128)>,
+    price: DisposalPrice,
+    tax: LongTermTax,
+    long_term: bool,
+) -> usize {
     let Some(cost) = cost else {
         return 6;
     };
@@ -267,13 +313,15 @@ fn tax_class(cost: Option<(u128, NonZeroU128)>, price: DisposalPrice, long_term:
         DisposalPrice::Negative => Ordering::Greater,
         DisposalPrice::NonNegative(total, units) => compare_ratios(cost, (total, units)),
     };
-    match (ordering, long_term) {
-        (Ordering::Greater, false) => 0,
-        (Ordering::Greater, true) => 1,
-        (Ordering::Equal, false) => 2,
-        (Ordering::Equal, true) => 3,
-        (Ordering::Less, true) => 4,
-        (Ordering::Less, false) => 5,
+    match (tax, ordering, long_term) {
+        (_, Ordering::Greater, false) => 0,
+        (LongTermTax::ReducedRate, Ordering::Greater, true)
+        | (LongTermTax::Exempt, Ordering::Less, true) => 1,
+        (_, Ordering::Equal, false) => 2,
+        (_, Ordering::Equal, true) => 3,
+        (LongTermTax::ReducedRate, Ordering::Less, true)
+        | (LongTermTax::Exempt, Ordering::Greater, true) => 4,
+        (_, Ordering::Less, false) => 5,
     }
 }
 

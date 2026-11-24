@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::api::event_metadata::{EventAccountAdjustment, EventBtcFiatOverride, EventMetadata};
+use crate::api::event_metadata::{
+    EventAccountAdjustment, EventBtcFiatOverride, EventMetadata, EventTaxTreatment,
+};
 use crate::api::{PageLimit, StorageError};
 use clams_ledger::Revision;
 use clams_ledger::{Decimal, JournalId, LineId};
@@ -12,6 +14,67 @@ use rusqlite::{Connection, Transaction, params, params_from_iter, types::Value};
 use crate::codec::{
     account_blob, decode_account, decode_datetime, decode_i128, i128_blob, map_sql_error,
 };
+
+struct EncodedTreatment<'record> {
+    kind: Option<&'static str>,
+    basis_mantissa: Option<[u8; 16]>,
+    basis_precision: Option<i64>,
+    pair: Option<&'record str>,
+    acquired_seconds: Option<i64>,
+    acquired_nanos: Option<i64>,
+    loss_mantissa: Option<[u8; 16]>,
+    loss_precision: Option<i64>,
+}
+
+fn encode_treatment(treatment: Option<&EventTaxTreatment>) -> EncodedTreatment<'_> {
+    match treatment {
+        None => EncodedTreatment {
+            kind: None,
+            basis_mantissa: None,
+            basis_precision: None,
+            pair: None,
+            acquired_seconds: None,
+            acquired_nanos: None,
+            loss_mantissa: None,
+            loss_precision: None,
+        },
+        Some(EventTaxTreatment::NonRealization) => EncodedTreatment {
+            kind: Some("non_realization"),
+            basis_mantissa: None,
+            basis_precision: None,
+            pair: None,
+            acquired_seconds: None,
+            acquired_nanos: None,
+            loss_mantissa: None,
+            loss_precision: None,
+        },
+        Some(EventTaxTreatment::WriteOff) => EncodedTreatment {
+            kind: Some("write_off"),
+            basis_mantissa: None,
+            basis_precision: None,
+            pair: None,
+            acquired_seconds: None,
+            acquired_nanos: None,
+            loss_mantissa: None,
+            loss_precision: None,
+        },
+        Some(EventTaxTreatment::CarryoverBasis {
+            basis,
+            pair,
+            acquired_at,
+            loss_basis,
+        }) => EncodedTreatment {
+            kind: Some("carryover_basis"),
+            basis_mantissa: Some(i128_blob(basis.mantissa())),
+            basis_precision: Some(i64::from(basis.scale())),
+            pair: Some(pair.as_str()),
+            acquired_seconds: Some(acquired_at.timestamp()),
+            acquired_nanos: Some(i64::from(acquired_at.timestamp_subsec_nanos())),
+            loss_mantissa: loss_basis.map(|value| i128_blob(value.mantissa())),
+            loss_precision: loss_basis.map(|value| i64::from(value.scale())),
+        },
+    }
+}
 
 pub(crate) fn replace(
     transaction: &Transaction<'_>,
@@ -26,9 +89,10 @@ pub(crate) fn replace(
         ),
         None => (None, None, None),
     };
+    let treatment = encode_treatment(record.tax_treatment.as_ref());
     transaction
         .execute(
-            "INSERT INTO event_metadata(event_id, revision, note, note_search, excluded, btc_fiat_rate_mantissa, btc_fiat_rate_precision, btc_fiat_pair) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(event_id) DO UPDATE SET revision = excluded.revision, note = excluded.note, note_search = excluded.note_search, excluded = excluded.excluded, btc_fiat_rate_mantissa = excluded.btc_fiat_rate_mantissa, btc_fiat_rate_precision = excluded.btc_fiat_rate_precision, btc_fiat_pair = excluded.btc_fiat_pair",
+            "INSERT INTO event_metadata(event_id, revision, note, note_search, excluded, btc_fiat_rate_mantissa, btc_fiat_rate_precision, btc_fiat_pair, tax_treatment, carryover_basis_mantissa, carryover_basis_precision, carryover_pair, carryover_acquired_seconds, carryover_acquired_nanos, carryover_loss_basis_mantissa, carryover_loss_basis_precision) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) ON CONFLICT(event_id) DO UPDATE SET revision = excluded.revision, note = excluded.note, note_search = excluded.note_search, excluded = excluded.excluded, btc_fiat_rate_mantissa = excluded.btc_fiat_rate_mantissa, btc_fiat_rate_precision = excluded.btc_fiat_rate_precision, btc_fiat_pair = excluded.btc_fiat_pair, tax_treatment = excluded.tax_treatment, carryover_basis_mantissa = excluded.carryover_basis_mantissa, carryover_basis_precision = excluded.carryover_basis_precision, carryover_pair = excluded.carryover_pair, carryover_acquired_seconds = excluded.carryover_acquired_seconds, carryover_acquired_nanos = excluded.carryover_acquired_nanos, carryover_loss_basis_mantissa = excluded.carryover_loss_basis_mantissa, carryover_loss_basis_precision = excluded.carryover_loss_basis_precision",
             params![
                 record.event_id.as_str(),
                 record.revision.0,
@@ -38,6 +102,14 @@ pub(crate) fn replace(
                 rate,
                 precision,
                 pair,
+                treatment.kind,
+                treatment.basis_mantissa,
+                treatment.basis_precision,
+                treatment.pair,
+                treatment.acquired_seconds,
+                treatment.acquired_nanos,
+                treatment.loss_mantissa,
+                treatment.loss_precision,
             ],
         )
         .map_err(|error| map_sql_error("writing event metadata", error))?;

@@ -64,6 +64,12 @@ pub(super) fn header(fiat: &str) -> Vec<String> {
             "Acquisition Note",
             "Disposal Connections",
             "Acquisition Connections",
+            "Gross Proceeds",
+            "Selling Expense",
+            "Holding Period Start (UTC)",
+            "Treatment",
+            "Grandfathered",
+            "Activity Kind",
         ]
         .into_iter()
         .map(str::to_owned),
@@ -257,9 +263,32 @@ fn write_row_suffix<W: std::io::Write>(
     csv.write_field(&disp_conns)?;
     if let Some(source) = acq_src {
         let acq_conns = connections_json_cached(cache, source.connections());
-        csv.write_field(&acq_conns)
+        csv.write_field(&acq_conns)?;
     } else {
-        csv.write_field("null")
+        csv.write_field("null")?;
+    }
+    match row.gross_proceeds.known() {
+        Some(amount) => write_fmt(csv, buf, amount)?,
+        None => csv.write_field("")?,
+    }
+    match row.selling_expense {
+        Some(amount) => write_fmt(csv, buf, amount)?,
+        None => csv.write_field("")?,
+    }
+    match acq.and_then(|value| value.holding_period_start) {
+        Some(at) => write_time(csv, buf, at)?,
+        None => csv.write_field("")?,
+    }
+    csv.write_field(treatment_str(row.treatment))?;
+    csv.write_field(if row.grandfathered { "true" } else { "false" })?;
+    csv.write_field(row.disposal_source.activity_kind())
+}
+
+const fn treatment_str(treatment: clams_lots::DisposalTreatment) -> &'static str {
+    match treatment {
+        clams_lots::DisposalTreatment::Taxable => "taxable",
+        clams_lots::DisposalTreatment::NonRealization => "non_realization",
+        clams_lots::DisposalTreatment::WriteOff => "write_off",
     }
 }
 

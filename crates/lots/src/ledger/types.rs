@@ -1,10 +1,81 @@
 #![doc = r" Ledger inputs, settled outputs and errors."]
 
+use std::collections::BTreeMap;
+use std::str::FromStr;
+
 use clams_ledger::{Amount, DateTime, Utc};
 use thiserror::Error;
 
 use crate::realized_gains::{DisposalGains, DisposalLeg, GainsError, Proceeds};
-use crate::{Disposal, LotError, MatchingRule, Valuation};
+use crate::{
+    Basis, CustodyId, Disposal, LotError, LotTotals, MatchingRule, OpenLot, PolicyError, Valuation,
+};
+
+#[doc = r" Tax realization treatment of one disposal event."]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DisposalTreatment {
+    #[doc = r" Ordinary taxable sale, payment or exchange."]
+    #[default]
+    Taxable,
+    #[doc = r" Disposes of lots from inventory without realizing taxable gain or loss (e.g., gift"]
+    #[doc = r" given, charitable donation or spousal no-gain/no-loss transfer)."]
+    NonRealization,
+    #[doc = r" Lost, stolen or burned units removed from inventory at zero proceeds."]
+    WriteOff,
+}
+
+impl DisposalTreatment {
+    #[doc = r" Stable lowercase name used in storage, reports and plugins."]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Taxable => "taxable",
+            Self::NonRealization => "non_realization",
+            Self::WriteOff => "write_off",
+        }
+    }
+}
+
+impl FromStr for DisposalTreatment {
+    type Err = PolicyError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "taxable" => Ok(Self::Taxable),
+            "non_realization" => Ok(Self::NonRealization),
+            "write_off" => Ok(Self::WriteOff),
+            _ => Err(PolicyError::UnknownChoice {
+                kind: "disposal treatment",
+                value: value.to_owned(),
+                choices: "taxable, non_realization, write_off".to_owned(),
+            }),
+        }
+    }
+}
+
+#[doc = r" Per-cession French Form 2086 state for one proportional-portfolio row."]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortfolioTerms {
+    #[doc = r" Global portfolio market value immediately before the cession (Box 212), when known."]
+    pub portfolio_value: Option<Amount>,
+    #[doc = r" Remaining total acquisition cost (PTA) before the cession (Boxes 220/221)."]
+    pub pta_before: Basis,
+    #[doc = r" Remaining total acquisition cost (PTA) after subtracting this cession's fraction."]
+    pub pta_after: Basis,
+}
+
+#[doc = r" Point-in-time inventory state of a [`super::GainsLedger`], reconciled with its policy."]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerSnapshot {
+    #[doc = r" Total remaining quantity and known/unknown basis across active and grandfathered lots."]
+    pub totals: LotTotals,
+    #[doc = r" Open lots in key order (synthetic pool lots for average-cost positions)."]
+    pub lots: Vec<OpenLot>,
+    #[doc = r" Remaining quantity per custody, excluding zero balances."]
+    pub custody: BTreeMap<CustodyId, Amount>,
+    #[doc = r" Remaining proportional-portfolio acquisition cost (PTA) when that method is active."]
+    pub portfolio_cost: Option<Basis>,
+}
 
 #[doc = r" One disposal leg as the ledger receives it, with what its cost may depend on."]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,13 +86,13 @@ pub struct LedgerDisposal {
     pub leg: DisposalLeg,
     #[doc = r" Proceeds of this leg, known or unknown, in the pool's basis asset."]
     pub proceeds: Proceeds,
-    #[doc = r" Known value of the fee attached to this principal leg, already deducted from `proceeds`"]
-    #[doc = r" as a selling expense. The proportional portfolio method adds it back for the gross"]
-    #[doc = r" price; other methods ignore it."]
+    #[doc = r" Known value of the fee attached to this principal leg (fiat fee plus attached BTC fee)."]
     pub selling_expense: Option<Amount>,
     #[doc = r" Market price per bitcoin at the disposal, which values the whole portfolio for the"]
     #[doc = r" proportional portfolio method; other methods ignore it."]
     pub market: Option<Valuation>,
+    #[doc = r" Whether this disposal is taxable, non-realization, or a zero-proceeds write-off."]
+    pub treatment: DisposalTreatment,
 }
 
 #[doc = r" Whether a settled disposal's cost can still change."]
@@ -71,7 +142,7 @@ impl MatchedBy {
 }
 
 #[doc = r" Policy facts of one gain row, in the order of the disposal's rows."]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowTerms {
     #[doc = r" What matched the row."]
     pub matched_by: MatchedBy,
@@ -79,6 +150,10 @@ pub struct RowTerms {
     pub basis_adjustment: Option<Amount>,
     #[doc = r" The part of this row's loss that is disallowed because its units were replaced."]
     pub disallowed_loss: Option<Amount>,
+    #[doc = r" Whether this row came from a segregated grandfathered pre-cutover pool."]
+    pub grandfathered: bool,
+    #[doc = r" Proportional-portfolio cession state (Form 2086 boxes 212/220/221), when applicable."]
+    pub portfolio: Option<PortfolioTerms>,
 }
 
 #[doc = r" One disposal leg whose cost the policy decided."]
@@ -90,6 +165,10 @@ pub struct SettledDisposal {
     pub settlement: Settlement,
     #[doc = r" Policy facts of each row of `gains`, in the same order."]
     pub rows: Vec<RowTerms>,
+    #[doc = r" Tax realization treatment of this disposal leg."]
+    pub treatment: DisposalTreatment,
+    #[doc = r" Known total selling expense associated with this disposal leg, when any."]
+    pub selling_expense: Option<Amount>,
 }
 
 #[doc = r" Why a designation could not be applied when its disposal was processed."]

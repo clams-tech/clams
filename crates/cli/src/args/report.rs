@@ -7,7 +7,10 @@ use super::{Args, Subcommand};
 
 mod balance_history;
 mod gains;
-pub(crate) use gains::{GainsMethod, GainsPolicyArgs, HeldArg, HoldingArg, PeriodArg, ScopeArg};
+pub(crate) use gains::{
+    CutoverModeArg, FeePolicyArg, GainsMethod, GainsPolicyArgs, HeldArg, HoldingArg,
+    LongTermTaxArg, PeriodArg, ScopeArg,
+};
 mod export;
 pub(crate) use export::ExportArgs;
 mod lightning_pnl;

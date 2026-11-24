@@ -18,11 +18,13 @@ mod periodic;
 mod portfolio;
 mod position;
 mod settle;
+mod snapshot;
 mod types;
 
+pub use snapshot::snapshot_basis;
 pub use types::{
-    CutoverIssue, CutoverProblem, DesignationProblem, LedgerDisposal, LedgerError, MatchedBy,
-    RowTerms, SettledDisposal, Settlement,
+    CutoverIssue, CutoverProblem, DesignationProblem, DisposalTreatment, LedgerDisposal,
+    LedgerError, LedgerSnapshot, MatchedBy, PortfolioTerms, RowTerms, SettledDisposal, Settlement,
 };
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -40,7 +42,7 @@ use crate::{
 use entry::{Bucket, Entry, Pending};
 
 #[doc = r" Settles disposals under a schedule of gains policies for one owner pool."]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct GainsLedger {
     policy: GainsPolicy,
     #[doc = r" Later policies not yet in force, in time order."]
@@ -56,6 +58,10 @@ pub struct GainsLedger {
     unnamed: BTreeSet<(EventId, DisposalLeg)>,
     pools: BTreeMap<Option<CustodyId>, Pool>,
     transit: BTreeMap<TransferId, Vec<OpenLot>>,
+    grandfathered: BTreeMap<Option<CustodyId>, Pool>,
+    grandfathered_transit: BTreeMap<TransferId, Vec<OpenLot>>,
+    custody_balances: BTreeMap<CustodyId, Amount>,
+    custody_transit: BTreeMap<TransferId, Amount>,
     pooled: position::Pooled,
     deferred: deferral::Deferred,
     portfolio: Basis,
@@ -99,6 +105,10 @@ impl GainsLedger {
             unnamed,
             pools: BTreeMap::new(),
             transit: BTreeMap::new(),
+            grandfathered: BTreeMap::new(),
+            grandfathered_transit: BTreeMap::new(),
+            custody_balances: BTreeMap::new(),
+            custody_transit: BTreeMap::new(),
             pooled: position::Pooled::default(),
             deferred: deferral::Deferred::default(),
             portfolio,
@@ -249,6 +259,7 @@ impl GainsLedger {
         if let Some(holders) = &mut self.holders {
             holders.record(&entry)?;
         }
+        self.track_custody(&entry)?;
         self.cursor = Some(key);
         let Some(index) = self.bucket_index(at) else {
             settled.extend(self.process(entry, &mut VecDeque::new(), Settlement::Final)?);

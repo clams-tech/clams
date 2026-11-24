@@ -8,18 +8,19 @@ pub mod realized_gains;
 mod types;
 
 pub use fold::{
-    Disposed, FoldError, FoldEvent, Gap, JournalInput, Leg, LotFold, PostingInput, Valuation,
-    acquisition_journal_id, fiat_value, journal_evidence_id,
+    CarryoverBasis, Disposed, FoldError, FoldEvent, Gap, JournalInput, Leg, LotFold, PostingInput,
+    Valuation, acquisition_journal_id, fiat_value, journal_evidence_id,
 };
 pub use inventory::Inventory;
 pub use ledger::{
-    CutoverIssue, CutoverProblem, DesignationProblem, GainsLedger, LedgerDisposal, LedgerError,
-    MatchedBy, RowTerms, SettledDisposal, Settlement,
+    CutoverIssue, CutoverProblem, DesignationProblem, DisposalTreatment, GainsLedger,
+    LedgerDisposal, LedgerError, LedgerSnapshot, MatchedBy, PortfolioTerms, RowTerms,
+    SettledDisposal, Settlement, snapshot_basis,
 };
 pub use policy::{
-    AveragePeriod, Boundary, CostMethod, CustodyAllocation, Cutover, Designation, GainsPolicy,
-    HoldingPeriod, LossDeferral, MAX_DESIGNATED_LOTS, MAX_THRESHOLD_LENGTH, MAX_WINDOW_DAYS,
-    MatchingRule, PeriodUnit, PolicyError, PolicySchedule, ReplacementHeld, SelectionScope,
-    Threshold,
+    AveragePeriod, Boundary, CostMethod, CustodyAllocation, Cutover, CutoverMode, Designation,
+    FeePolicy, GainsPolicy, HoldingPeriod, LongTermTax, LossDeferral, MAX_DESIGNATED_LOTS,
+    MAX_THRESHOLD_LENGTH, MAX_WINDOW_DAYS, MatchingRule, PeriodUnit, PolicyError, PolicySchedule,
+    ReplacementHeld, SelectionScope, Threshold,
 };
 pub use types::*;

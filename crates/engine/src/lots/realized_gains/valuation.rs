@@ -22,6 +22,9 @@ pub(super) enum FeeMode {
     #[doc = r" Proportional portfolio (form 2086): fee Bitcoin is not a cession, so principal keeps its"]
     #[doc = r" net received value while the fee enters `selling_expense` to form the gross price."]
     Portfolio,
+    #[doc = r" Non-cession fee policy on a non-portfolio method: fee Bitcoin removes quantity with zero"]
+    #[doc = r" basis and zero proceeds without a rate lookup or deduction from principal proceeds."]
+    NonCession,
 }
 
 #[doc = r" Attached Bitcoin fee expense for one principal leg: known amount or unknown evidence."]
@@ -139,9 +142,30 @@ pub(super) fn journal_proceeds(
     })
 }
 
-#[doc = "Zero proceeds with journal evidence for a portfolio-method fee leg, which is not a cession."]
-pub(super) fn portfolio_fee_valuation(
+#[doc = "Zero proceeds with journal evidence for a non-cession fee leg."]
+pub(super) fn non_cession_fee_valuation(
     outcome: &DisposalOutcome,
+) -> Result<Valuation, RealizedGainsError> {
+    zero_journal_valuation(outcome, "fee-not-a-cession")
+}
+
+#[doc = "Zero proceeds with journal evidence for a non-realization disposal (gift out, donation)."]
+pub(super) fn non_realization_valuation(
+    outcome: &DisposalOutcome,
+) -> Result<Valuation, RealizedGainsError> {
+    zero_journal_valuation(outcome, "non-realization")
+}
+
+#[doc = "Zero proceeds with journal evidence for a write-off disposal (lost keys, worthless holding)."]
+pub(super) fn write_off_valuation(
+    outcome: &DisposalOutcome,
+) -> Result<Valuation, RealizedGainsError> {
+    zero_journal_valuation(outcome, "write-off-zero-proceeds")
+}
+
+fn zero_journal_valuation(
+    outcome: &DisposalOutcome,
+    evidence: &str,
 ) -> Result<Valuation, RealizedGainsError> {
     let precision = outcome.scope.basis_precision();
     Ok(Valuation {
@@ -149,7 +173,7 @@ pub(super) fn portfolio_fee_valuation(
             outcome.scope.basis_asset(),
             precision,
             Basis::Known(Amount::zero(precision)?),
-            EvidenceRef::try_new("portfolio-fee-not-a-cession")?,
+            EvidenceRef::try_new(evidence)?,
         )?,
         rate: DisposalRate::Journal,
     })

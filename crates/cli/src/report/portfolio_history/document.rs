@@ -42,7 +42,10 @@ pub(super) fn sections(
             .collect();
         let mut blocks = vec![fields([
             ("Fiat", receipt.fiat.as_str().to_owned()),
-            ("Lot method", receipt.method.as_str().to_owned()),
+            (
+                "Lot method",
+                crate::report::gains_policy::schedule_text(&receipt.policy),
+            ),
             (
                 "Source coverage",
                 receipt.generation.coverage.as_str().to_owned(),

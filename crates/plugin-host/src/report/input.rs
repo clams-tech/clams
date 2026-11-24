@@ -1,7 +1,7 @@
 #![doc = r" What one render call hands a report plugin: the tax year, currency, cost methods, options, each network's gain rows labelled with the manifest's holding-period terms, and the plugin's license when its manifest declares one."]
 
 use clams_ledger::{Amount, DateTime, ReportStatus, Utc};
-use clams_lots::{Basis, CostMethod, MatchedBy, Settlement};
+use clams_lots::{Basis, CostMethod, DisposalTreatment, MatchedBy, PortfolioTerms, Settlement};
 use clams_reports::realized_gains::{DisposalLeg, ProceedsValue, SignedAmount, SignedGain};
 use clams_reports::tax_year::TaxYear;
 
@@ -53,6 +53,28 @@ pub struct ReportRow {
     #[doc = r" The part of the row's loss the policy disallows, already carried into the replacement"]
     #[doc = r" lot's basis; `None` when none is."]
     pub disallowed_loss: Option<Amount>,
+    #[doc = r" Gross proceeds before deducting selling expenses."]
+    pub gross_proceeds: ProceedsValue,
+    #[doc = r" Selling expense (fiat fee plus attached BTC fee) allocated to this row."]
+    pub selling_expense: Option<Amount>,
+    #[doc = r" Disallowed loss from an earlier disposal carried into this row's cost basis."]
+    pub basis_adjustment: Option<Amount>,
+    #[doc = r" Effective holding-period start timestamp when different from `acquisition.acquired_at`."]
+    pub holding_period_start: Option<DateTime<Utc>>,
+    #[doc = r" Disposal tax treatment (`Taxable`, `NonRealization`, or `WriteOff`)."]
+    pub treatment: DisposalTreatment,
+    #[doc = r" Whether this row drew from a pre-cutover grandfathered pool."]
+    pub grandfathered: bool,
+    #[doc = r" Source journal activity kind."]
+    pub activity_kind: String,
+    #[doc = r" User note attached to the disposal event, if any."]
+    pub note: Option<String>,
+    #[doc = r" Applied fiat-per-BTC rate price text when proceeds came from a cached rate."]
+    pub rate_price: Option<String>,
+    #[doc = r" Applied rate source identifier when proceeds came from a cached rate."]
+    pub rate_source: Option<String>,
+    #[doc = r" Form 2086 portfolio-proportional cession terms, if applicable."]
+    pub portfolio: Option<PortfolioTerms>,
 }
 
 #[doc = r" A connection of the book, as a report plugin sees it."]
@@ -73,6 +95,28 @@ pub struct ReportNetwork {
     pub status: ReportStatus,
     #[doc = r" The rows, in causal order."]
     pub rows: Vec<ReportRow>,
+    #[doc = r" Known value of unattached fee bitcoin in the tax year."]
+    pub fee_cost: Amount,
+    #[doc = r" Total disallowed loss in the tax year carried into replacement lots."]
+    pub disallowed_loss: Amount,
+    #[doc = r" Disposal legs in the tax year whose proceeds lacked a usable rate."]
+    pub rate_gap_disposals: u64,
+    #[doc = r" Disposal legs in the tax year whose cost is provisional."]
+    pub provisional_disposals: u64,
+    #[doc = r" Unfunded spends (history gaps) in the network's history."]
+    pub history_gaps: u64,
+    #[doc = r" Opening bitcoin inventory at the start of the tax year, in millisatoshis."]
+    pub opening_quantity_msat: u64,
+    #[doc = r" Opening cost basis at the start of the tax year."]
+    pub opening_basis: Basis,
+    #[doc = r" Total bitcoin acquired during the tax year, in millisatoshis."]
+    pub acquired_quantity_msat: u64,
+    #[doc = r" Total cost basis acquired during the tax year."]
+    pub acquired_basis: Basis,
+    #[doc = r" Closing bitcoin inventory at the end of the tax year, in millisatoshis."]
+    pub closing_quantity_msat: u64,
+    #[doc = r" Closing cost basis at the end of the tax year."]
+    pub closing_basis: Basis,
 }
 
 #[doc = r" The complete input of one render call. The plugin sees exactly these facts, with each row's"]

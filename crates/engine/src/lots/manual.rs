@@ -199,6 +199,8 @@ impl ManualTransfers {
             input.settled = None;
             input.proceeds = None;
             input.fiat_fee = None;
+            input.treatment = clams_lots::DisposalTreatment::Taxable;
+            input.carryover = None;
         }
         Ok(Some((input, unknown)))
     }

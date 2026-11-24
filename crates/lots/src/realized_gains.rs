@@ -7,8 +7,8 @@ mod calculation;
 mod signed;
 mod types;
 
-pub(crate) use calculation::allocate;
 pub use calculation::calculate_disposal;
+pub(crate) use calculation::{allocate, allocate_non_realization, apply_dual_basis};
 pub use signed::{ProceedsValue, SignedAmount};
 pub use types::{
     DisposalGains, DisposalLeg, GainRow, GainsError, GainsLimits, GainsRange, Proceeds,

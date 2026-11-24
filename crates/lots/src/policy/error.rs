@@ -49,6 +49,11 @@ pub enum PolicyError {
         "average-cost loss deferral requires replacements held at the window end; pass replacement-held window-end"
     )]
     AverageDeferralHeld,
+    #[doc = r" Portfolio-proportional method treats fee legs as non-cessions."]
+    #[error(
+        "portfolio-proportional treats Bitcoin fees as non-cessions; use fee-policy non-cession or choose another cost method"
+    )]
+    PortfolioFeePolicy,
     #[doc = r" A text form names no known choice."]
     #[error("unknown {kind} {value}; choose one of {choices}")]
     UnknownChoice {

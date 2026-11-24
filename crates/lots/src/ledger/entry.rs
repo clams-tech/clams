@@ -4,13 +4,13 @@ use std::collections::VecDeque;
 
 use clams_ledger::{Amount, AmountError};
 
-use super::{LedgerDisposal, MatchedBy};
+use super::{LedgerDisposal, MatchedBy, PortfolioTerms};
 use crate::pool::Pool;
 use crate::realized_gains::RowSelection;
 use crate::{Acquisition, Basis, CustodyId, TransferId};
 
 #[doc = r" One input event, held until its bucket settles."]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) enum Entry {
     Acquired(Acquisition),
     Disposed(Box<Pending>),
@@ -44,7 +44,7 @@ impl Entry {
 }
 
 #[doc = r" A disposal leg with the quantity no rule has matched yet and the rows matched so far."]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Pending {
     pub(super) input: LedgerDisposal,
     pub(super) unmatched: Amount,
@@ -52,11 +52,14 @@ pub(super) struct Pending {
 }
 
 #[doc = r" One selected lot or pooled quantity and what matched it."]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Selected {
     pub(super) selection: RowSelection,
     pub(super) matched_by: MatchedBy,
     pub(super) adjustment: Option<Amount>,
+    pub(super) loss_basis: Option<Amount>,
+    pub(super) grandfathered: bool,
+    pub(super) portfolio: Option<PortfolioTerms>,
 }
 
 impl Selected {
@@ -71,7 +74,11 @@ impl Selected {
         };
         own.key() == other.key()
             && own.recognized_at() == other.recognized_at()
+            && own.holding_period_start() == other.holding_period_start()
             && self.matched_by == next.matched_by
+            && self.grandfathered == next.grandfathered
+            && self.portfolio.is_none()
+            && next.portfolio.is_none()
             && matches!(
                 (&self.selection.basis, &next.selection.basis),
                 (Basis::Known(_), Basis::Known(_)) | (Basis::Unknown { .. }, Basis::Unknown { .. })
@@ -94,12 +101,16 @@ impl Selected {
             (Some(own), Some(other)) => Some(own.checked_add(other)?),
             (own, other) => own.or(other),
         };
+        self.loss_basis = match (self.loss_basis, next.loss_basis) {
+            (Some(own), Some(other)) => Some(own.checked_add(other)?),
+            (own, other) => own.or(other),
+        };
         Ok(())
     }
 }
 
 #[doc = r" The events of one calendar day or period, in causal order."]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Bucket {
     pub(super) index: i64,
     pub(super) entries: VecDeque<Entry>,

@@ -136,7 +136,7 @@ impl SignedGain {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowSource {
     #[doc = r" One acquisition lot: identity, times, evidence, custody and original basis."]
-    Lot(Acquisition),
+    Lot(Box<Acquisition>),
     #[doc = r" The pooled position of the disposal's location under an average method. It names no"]
     #[doc = r" acquisition, so the row has no acquisition time and no holding period."]
     Pool,
@@ -145,7 +145,7 @@ pub enum RowSource {
 impl RowSource {
     #[doc = r" The acquisition lot, or `None` for a pooled row."]
     #[must_use]
-    pub const fn acquisition(&self) -> Option<&Acquisition> {
+    pub fn acquisition(&self) -> Option<&Acquisition> {
         match self {
             Self::Lot(acquisition) => Some(acquisition),
             Self::Pool => None,
@@ -167,7 +167,7 @@ pub struct RowSelection {
 impl From<LotSelection> for RowSelection {
     fn from(selection: LotSelection) -> Self {
         Self {
-            source: RowSource::Lot(selection.acquisition),
+            source: RowSource::Lot(Box::new(selection.acquisition)),
             quantity: selection.quantity,
             basis: selection.basis,
         }

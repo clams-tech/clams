@@ -2,9 +2,11 @@
 
 use clams_ledger::{Amount, AmountError, AssetId, Decimal, EntrySide, JournalGroup, PostingRole};
 use clams_lots::realized_gains::SignedAmount;
-use clams_lots::{JournalInput, PostingInput};
+use clams_lots::{CarryoverBasis, DisposalTreatment, JournalInput, PostingInput};
 use clams_rates::CurrencyPair;
-use clams_storage_sqlite::api::event_metadata::{EventBtcFiatOverride, EventMetadata};
+use clams_storage_sqlite::api::event_metadata::{
+    EventBtcFiatOverride, EventMetadata, EventTaxTreatment,
+};
 
 use super::{BASIS_PRECISION, LotsRequest};
 
@@ -35,11 +37,13 @@ pub(super) fn journal_input(
         return Ok(None);
     }
     let settlement = basis_settlement(journal, request)?;
+    let pair = CurrencyPair::btc_to(request.fiat.clone());
     let price = if metadata.btc_fiat_override.is_some() {
-        matching_rate(metadata, &CurrencyPair::btc_to(request.fiat.clone())).map(|value| value.rate)
+        matching_rate(metadata, &pair).map(|value| value.rate)
     } else {
         None
     };
+    let (treatment, carryover) = tax_treatment(metadata, &pair)?;
     Ok(Some(JournalInput {
         id: journal.id().as_str().to_owned(),
         at: journal.timestamp(),
@@ -49,7 +53,42 @@ pub(super) fn journal_input(
         settled: settlement.settled,
         proceeds: settlement.proceeds,
         fiat_fee: settlement.fiat_fee,
+        treatment,
+        carryover,
     }))
+}
+
+fn tax_treatment(
+    metadata: &EventMetadata,
+    pair: &CurrencyPair,
+) -> Result<(DisposalTreatment, Option<CarryoverBasis>), AmountError> {
+    let Some(treatment) = &metadata.tax_treatment else {
+        return Ok((DisposalTreatment::Taxable, None));
+    };
+    match treatment {
+        EventTaxTreatment::NonRealization => Ok((DisposalTreatment::NonRealization, None)),
+        EventTaxTreatment::WriteOff => Ok((DisposalTreatment::WriteOff, None)),
+        EventTaxTreatment::CarryoverBasis {
+            basis,
+            pair: treatment_pair,
+            acquired_at,
+            loss_basis,
+        } => {
+            if treatment_pair != &pair.to_string() {
+                return Ok((DisposalTreatment::Taxable, None));
+            }
+            let basis = trunc_amount(*basis)?;
+            let loss_basis = loss_basis.map(trunc_amount).transpose()?;
+            Ok((
+                DisposalTreatment::Taxable,
+                Some(CarryoverBasis {
+                    basis,
+                    acquired_at: *acquired_at,
+                    loss_basis,
+                }),
+            ))
+        }
+    }
 }
 
 pub(super) fn matching_rate<'metadata>(

@@ -17,7 +17,7 @@ impl GainsLedger {
         pending: &Pending,
         location: Option<CustodyId>,
         lots: &[(EventId, Amount)],
-    ) -> Result<Vec<LotSelection>, LedgerError> {
+    ) -> Result<Vec<(LotSelection, Option<Amount>)>, LedgerError> {
         let reject = |problem| LedgerError::Designation {
             disposal: pending.input.disposal.key().id().as_str().to_owned(),
             leg: leg_name(pending.input.leg),
@@ -54,7 +54,7 @@ impl GainsLedger {
         let pool = self.pool_mut(location);
         ordered
             .into_iter()
-            .map(|(key, quantity)| Ok(pool.take_from(&key, quantity)?))
+            .map(|(key, quantity)| Ok(pool.take_from_with_loss_basis(&key, quantity)?))
             .collect()
     }
 

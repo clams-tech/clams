@@ -64,6 +64,33 @@ pub(crate) enum HoldingArg {
     Inherited,
 }
 
+#[doc = r" How long-term holdings are taxed under tax-optimized selection."]
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum LongTermTaxArg {
+    #[doc = r" Long-term gains are taxed at a reduced rate (e.g. US, Australia)."]
+    ReducedRate,
+    #[doc = r" Long-term gains are tax-exempt and long-term losses are non-deductible (e.g. Germany)."]
+    Exempt,
+}
+
+#[doc = r" How Bitcoin fee legs are treated as disposals."]
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum FeePolicyArg {
+    #[doc = r" Each Bitcoin fee leg is a separate taxable disposal."]
+    SeparateDisposal,
+    #[doc = r" Bitcoin fee legs are non-taxable non-cessions whose basis stays in remaining inventory."]
+    NonCession,
+}
+
+#[doc = r" How lots transition across a dated policy cutover."]
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum CutoverModeArg {
+    #[doc = r" Carry open lots into the new policy (default)."]
+    CarryOver,
+    #[doc = r" Segregate pre-cutover lots in a grandfathered FIFO pool isolated from the new policy."]
+    Segregate,
+}
+
 #[doc = r" Gains policy building blocks besides the method."]
 #[derive(Args, Default)]
 pub(crate) struct GainsPolicyArgs {
@@ -76,6 +103,12 @@ pub(crate) struct GainsPolicyArgs {
     #[doc = r" Holding length from which a lot is long-term under tax-optimized, such as more-than:1y or at-least:12m."]
     #[arg(long, value_name = "THRESHOLD")]
     pub long_term: Option<String>,
+    #[doc = r" Long-term tax treatment under tax-optimized [default: reduced-rate]."]
+    #[arg(long, value_enum, value_name = "MODE")]
+    pub long_term_tax: Option<LongTermTaxArg>,
+    #[doc = r" How Bitcoin fee legs are treated as disposals [default: separate-disposal, or non-cession for portfolio-proportional]."]
+    #[arg(long, value_enum, value_name = "POLICY")]
+    pub fee_policy: Option<FeePolicyArg>,
     #[doc = r" Lots a disposal may consume [default: pool]. Choose custody to keep lots by spending location. Periodic-average, portfolio-proportional and --match require pool."]
     #[arg(long, value_enum, value_name = "SCOPE")]
     pub scope: Option<ScopeArg>,
@@ -102,6 +135,8 @@ impl GainsPolicyArgs {
         self.undesignated.is_some()
             || self.period.is_some()
             || self.long_term.is_some()
+            || self.long_term_tax.is_some()
+            || self.fee_policy.is_some()
             || self.scope.is_some()
             || !self.matching.is_empty()
             || self.loss_deferral.is_some()

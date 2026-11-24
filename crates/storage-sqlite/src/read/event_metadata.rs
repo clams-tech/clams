@@ -118,4 +118,34 @@ impl SqliteReadView {
     pub fn event_has_journal_or_issue(&self, event_id: &str) -> Result<bool, StorageError> {
         self.connection.query_row("SELECT EXISTS(SELECT 1 FROM journals WHERE canonical_entity_id=?1) OR EXISTS(SELECT 1 FROM issues WHERE event_id=?1)", [event_id], |row| row.get(0)).map_err(|error| map_sql_error("looking up retained event", error))
     }
+
+    #[doc = "Returns the earliest published journal timestamp for `event_id`, if any."]
+    #[doc = "# Errors"]
+    #[doc = "Returns SQLite read or timestamp decoding failures."]
+    pub fn earliest_event_journal_timestamp(
+        &self,
+        event_id: &str,
+    ) -> Result<Option<clams_ledger::DateTime<clams_ledger::Utc>>, StorageError> {
+        use rusqlite::OptionalExtension;
+        let row: Option<(i64, i64)> = self
+            .connection
+            .query_row(
+                "SELECT timestamp_seconds, timestamp_nanos FROM journals WHERE canonical_entity_id=?1 ORDER BY timestamp_seconds ASC, timestamp_nanos ASC LIMIT 1",
+                [event_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|error| map_sql_error("reading earliest event journal timestamp", error))?;
+        let Some((seconds, nanos)) = row else {
+            return Ok(None);
+        };
+        let nanos = u32::try_from(nanos).map_err(|error| {
+            StorageError::Corruption(format!(
+                "stored journal timestamp nanoseconds out of range: {error}"
+            ))
+        })?;
+        clams_ledger::DateTime::<clams_ledger::Utc>::from_timestamp(seconds, nanos)
+            .map(Some)
+            .ok_or_else(|| StorageError::Corruption("stored journal timestamp out of range".into()))
+    }
 }

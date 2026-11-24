@@ -4,8 +4,8 @@ use clams_ledger::Amount;
 
 use super::entry::{Bucket, Entry, Selected};
 use super::{GainsLedger, LedgerError, MatchedBy, SettledDisposal, Settlement};
-use crate::realized_gains::{RowSelection, RowSource};
-use crate::{AveragePeriod, Basis, EvidenceRef};
+use crate::realized_gains::{DisposalLeg, RowSelection, RowSource};
+use crate::{AveragePeriod, Basis, EvidenceRef, FeePolicy};
 
 impl GainsLedger {
     #[doc = r" Costs every disposal of the period at the period's average, rounding each cumulative"]
@@ -17,6 +17,12 @@ impl GainsLedger {
         settlement: Settlement,
     ) -> Result<Vec<SettledDisposal>, LedgerError> {
         let (quantity, cost) = self.period_totals(&bucket, period)?;
+        let non_cession_active = self.period_non_cession_active(&bucket)?;
+        let denominator = if quantity.value() >= non_cession_active.value() {
+            quantity.checked_sub(non_cession_active)?
+        } else {
+            Amount::from_msats(0)
+        };
         let mut disposed = Amount::from_msats(0);
         let mut allocated = self.scope.zero_basis();
         let mut settled = Vec::new();
@@ -24,29 +30,41 @@ impl GainsLedger {
             match entry {
                 Entry::Acquired(acquisition) => self.position_mut(None).receive(&acquisition)?,
                 Entry::Disposed(mut pending) => {
-                    let taken = pending.unmatched;
-                    self.position_mut(None).take(taken)?;
-                    disposed = disposed.checked_add(taken)?;
-                    let share = match &cost {
-                        Basis::Known(total) => {
-                            let (through, _) =
-                                total.split_proportional_floor(disposed, quantity)?;
-                            let share = through.checked_sub(allocated)?;
-                            allocated = through;
-                            Basis::Known(share)
-                        }
-                        unknown @ Basis::Unknown { .. } => unknown.clone(),
-                    };
-                    pending.unmatched = Amount::from_msats(0);
-                    pending.selected = vec![Selected {
-                        selection: RowSelection {
-                            source: RowSource::Pool,
-                            quantity: taken,
-                            basis: share,
-                        },
-                        matched_by: MatchedBy::Pool,
-                        adjustment: None,
-                    }];
+                    if self.policy.fee_policy() == FeePolicy::NonCession
+                        && pending.input.leg == DisposalLeg::Fee
+                    {
+                        settled.push(self.non_cession_fee(*pending, settlement)?);
+                        continue;
+                    }
+                    self.take_grandfathered(&mut pending)?;
+                    if !pending.unmatched.value().is_zero() {
+                        let taken = pending.unmatched;
+                        self.position_mut(None).take(taken)?;
+                        disposed = disposed.checked_add(taken)?;
+                        let share = match &cost {
+                            Basis::Known(total) => {
+                                let (through, _) =
+                                    total.split_proportional_floor(disposed, denominator)?;
+                                let share = through.checked_sub(allocated)?;
+                                allocated = through;
+                                Basis::Known(share)
+                            }
+                            unknown @ Basis::Unknown { .. } => unknown.clone(),
+                        };
+                        pending.unmatched = Amount::from_msats(0);
+                        pending.selected.push(Selected {
+                            selection: RowSelection {
+                                source: RowSource::Pool,
+                                quantity: taken,
+                                basis: share,
+                            },
+                            matched_by: MatchedBy::Pool,
+                            adjustment: None,
+                            loss_basis: None,
+                            grandfathered: false,
+                            portfolio: None,
+                        });
+                    }
                     settled.push(self.settle(*pending, settlement)?);
                 }
                 Entry::Moved { .. } | Entry::Departed { .. } | Entry::Arrived { .. } => {}
@@ -58,6 +76,33 @@ impl GainsLedger {
         };
         self.position_mut(None).restate(&remaining)?;
         Ok(settled)
+    }
+
+    #[doc = r" Active-pool quantity removed by non-cession fees during this period, after any"]
+    #[doc = r" grandfathered lots are consumed in chronological order."]
+    fn period_non_cession_active(&self, bucket: &Bucket) -> Result<Amount, LedgerError> {
+        if self.policy.fee_policy() != FeePolicy::NonCession {
+            return Ok(Amount::from_msats(0));
+        }
+        let mut gf_left = self.grandfathered_quantity(None);
+        let mut active_fees = Amount::from_msats(0);
+        for entry in &bucket.entries {
+            let Entry::Disposed(pending) = entry else {
+                continue;
+            };
+            let wanted = pending.unmatched;
+            let from_gf = if gf_left.value() < wanted.value() {
+                gf_left
+            } else {
+                wanted
+            };
+            gf_left = gf_left.checked_sub(from_gf)?;
+            let from_active = wanted.checked_sub(from_gf)?;
+            if pending.input.leg == DisposalLeg::Fee {
+                active_fees = active_fees.checked_add(from_active)?;
+            }
+        }
+        Ok(active_fees)
     }
 
     #[doc = r" Opening plus acquired quantity, and their total basis when every part of it is known."]

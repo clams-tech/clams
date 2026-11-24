@@ -3,17 +3,18 @@
 use clams_engine::{
     EventAnnotationEdit, EventAnnotationOutcome, EventAnnotationRequest, LocalEngine,
 };
+use clams_ledger::Decimal;
 use clams_rates::{CurrencyPair, FiatCode, parse_price};
 use clams_source::EventId;
 use clams_storage_sqlite::api::event_metadata::{
-    EventBtcFiatOverride, EventMetadata, EventNote, EventTag,
+    EventBtcFiatOverride, EventMetadata, EventNote, EventTag, EventTaxTreatment,
 };
 use serde_json::json;
 
 use crate::{
     args::event::{
         EventCommand, EventNoteCommand, EventRateCommand, EventRemovalArgs, EventTagCommand,
-        EventTargetArgs,
+        EventTargetArgs, EventTreatmentCommand, SetTreatmentArgs, TreatmentKindArg,
     },
     storage::{CliResult, Output, record_output},
     write_status::WriteStatus,
@@ -75,6 +76,19 @@ pub(crate) fn run(command: EventCommand) -> CliResult<Output> {
                 EventAnnotationEdit::ClearBtcFiatRate,
                 "clams.event-rate-clear.v1",
                 "clearing the manual rate",
+            )?,
+        },
+        EventCommand::Treatment(args) => match args.command {
+            EventTreatmentCommand::Set(args) => Planned::additive(
+                &args.target,
+                EventAnnotationEdit::SetTaxTreatment(build_treatment(&args)?),
+                "clams.event-treatment-set.v1",
+            )?,
+            EventTreatmentCommand::Clear(target) => Planned::removal(
+                &target,
+                EventAnnotationEdit::ClearTaxTreatment,
+                "clams.event-treatment-clear.v1",
+                "clearing the tax treatment override",
             )?,
         },
     };
@@ -203,6 +217,10 @@ pub(crate) fn metadata_json(
             rate_override_json(metadata.btc_fiat_override.as_ref()),
         ),
         (
+            "tax_treatment".to_owned(),
+            tax_treatment_json(metadata.tax_treatment.as_ref()),
+        ),
+        (
             "account_adjustments".to_owned(),
             json!(metadata.account_adjustments.iter().map(|adjustment| json!({
                 "journal_id": adjustment.journal_id.as_str(), "line_id": adjustment.line_id.as_str(),
@@ -210,6 +228,98 @@ pub(crate) fn metadata_json(
             })).collect::<Vec<_>>()),
         ),
     ])
+}
+
+fn build_treatment(args: &SetTreatmentArgs) -> CliResult<EventTaxTreatment> {
+    let has_carryover_flags = args.basis.is_some()
+        || args.fiat.is_some()
+        || args.acquired_at.is_some()
+        || args.loss_basis.is_some();
+    match args.kind {
+        TreatmentKindArg::NonRealization => {
+            if has_carryover_flags {
+                return Err(
+                    "--basis, --fiat, --acquired-at and --loss-basis apply only to --kind carryover-basis"
+                        .into(),
+                );
+            }
+            Ok(EventTaxTreatment::NonRealization)
+        }
+        TreatmentKindArg::WriteOff => {
+            if has_carryover_flags {
+                return Err(
+                    "--basis, --fiat, --acquired-at and --loss-basis apply only to --kind carryover-basis"
+                        .into(),
+                );
+            }
+            Ok(EventTaxTreatment::WriteOff)
+        }
+        TreatmentKindArg::CarryoverBasis => {
+            let basis = parse_non_negative_decimal(
+                "--basis",
+                args.basis
+                    .as_deref()
+                    .ok_or("--kind carryover-basis requires --basis AMOUNT")?,
+            )?;
+            let fiat = args
+                .fiat
+                .as_deref()
+                .ok_or("--kind carryover-basis requires --fiat CODE")?;
+            let pair = CurrencyPair::btc_to(FiatCode::parse(fiat)?).to_string();
+            let acquired_text = args
+                .acquired_at
+                .as_deref()
+                .ok_or("--kind carryover-basis requires --acquired-at RFC3339")?;
+            let acquired_at =
+                crate::report::journal_entries::parse_bound("--acquired-at", Some(acquired_text))?
+                    .ok_or("--acquired-at requires an RFC 3339 timestamp")?;
+            let loss_basis = args
+                .loss_basis
+                .as_deref()
+                .map(|text| parse_non_negative_decimal("--loss-basis", text))
+                .transpose()?;
+            Ok(EventTaxTreatment::CarryoverBasis {
+                basis,
+                pair,
+                acquired_at,
+                loss_basis,
+            })
+        }
+    }
+}
+
+fn parse_non_negative_decimal(flag: &str, text: &str) -> CliResult<Decimal> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.contains(['e', 'E', '+', '-', '_']) {
+        return Err(format!("{flag} must be a non-negative plain decimal, got {text}").into());
+    }
+    let value = trimmed
+        .parse::<Decimal>()
+        .map_err(|error| format!("{flag} is not a valid decimal: {error}"))?;
+    if value.is_sign_negative() {
+        return Err(format!("{flag} must be non-negative").into());
+    }
+    Ok(value)
+}
+
+fn tax_treatment_json(value: Option<&EventTaxTreatment>) -> serde_json::Value {
+    match value {
+        None => serde_json::Value::Null,
+        Some(EventTaxTreatment::NonRealization) => json!({"kind": "non_realization"}),
+        Some(EventTaxTreatment::WriteOff) => json!({"kind": "write_off"}),
+        Some(EventTaxTreatment::CarryoverBasis {
+            basis,
+            pair,
+            acquired_at,
+            loss_basis,
+        }) => json!({
+            "kind": "carryover_basis",
+            "basis": basis.to_string(),
+            "pair": pair,
+            "acquired_at": acquired_at.to_rfc3339(),
+            "loss_basis": loss_basis.map(|amount| amount.to_string()),
+        }),
+    }
 }
 
 #[doc = "Presents an optional manual rate with its exact decimal price as text."]

@@ -63,24 +63,36 @@ pub(super) fn apply<E: std::error::Error + 'static>(
         )?);
     }
     if !plan.acquisitions.is_empty() {
-        let valuation = match (journal.price_override, journal.settled) {
-            (Some(price), _) => Some(Valuation::Price(price)),
-            (None, Some(_)) => None,
-            (None, None) => Some(value().map_err(FoldError::Valuation)?),
+        let valuation = match (journal.carryover, journal.price_override, journal.settled) {
+            (None, Some(price), _) => Some(Valuation::Price(price)),
+            (Some(_), _, _) | (None, None, Some(_)) => None,
+            (None, None, None) => Some(value().map_err(FoldError::Valuation)?),
         };
         let quantities: Vec<i128> = plan.acquisitions.iter().map(|(_, qty)| *qty).collect();
-        let settled_shares = allocate_by_quantity(
-            journal.settled.filter(|_| journal.price_override.is_none()),
+        let settled_total = journal
+            .carryover
+            .map(|carryover| carryover.basis)
+            .or_else(|| journal.settled.filter(|_| journal.price_override.is_none()));
+        let settled_shares = allocate_by_quantity(settled_total, &quantities)?;
+        let loss_shares = allocate_by_quantity(
+            journal.carryover.and_then(|carryover| carryover.loss_basis),
             &quantities,
         )?;
         let fee_shares = allocate_signed_by_quantity(
-            journal
-                .fiat_fee
-                .filter(|_| journal.price_override.is_none() && journal.settled.is_none()),
+            journal.fiat_fee.filter(|_| {
+                journal.carryover.is_none()
+                    && journal.price_override.is_none()
+                    && journal.settled.is_none()
+            }),
             &quantities,
         )?;
-        for (((custody, quantity), settled_share), fee_share) in
-            plan.acquisitions.iter().zip(settled_shares).zip(fee_shares)
+        let holding_start = journal.carryover.map(|carryover| carryover.acquired_at);
+        for ((((custody, quantity), settled_share), fee_share), loss_share) in plan
+            .acquisitions
+            .iter()
+            .zip(settled_shares)
+            .zip(fee_shares)
+            .zip(loss_shares)
         {
             let basis = acquisition_basis(
                 fold,
@@ -89,7 +101,15 @@ pub(super) fn apply<E: std::error::Error + 'static>(
                 valuation.as_ref(),
                 amount(*quantity)?,
             )?;
-            acquire(fold, &mut sequence, custody, *quantity, basis)?;
+            acquire_with(
+                fold,
+                &mut sequence,
+                custody,
+                *quantity,
+                basis,
+                holding_start,
+                loss_share,
+            )?;
         }
     }
     Ok(disposed)
@@ -196,7 +216,19 @@ fn acquire(
     quantity: i128,
     basis: Basis,
 ) -> Result<(), LotError> {
-    let acquisition = Acquisition::try_new(
+    acquire_with(fold, sequence, custody, quantity, basis, None, None)
+}
+
+fn acquire_with(
+    fold: &mut LotFold,
+    sequence: &mut Sequence<'_>,
+    custody: &str,
+    quantity: i128,
+    basis: Basis,
+    holding_start: Option<clams_ledger::DateTime<clams_ledger::Utc>>,
+    loss_basis: Option<Amount>,
+) -> Result<(), LotError> {
+    let mut acquisition = Acquisition::try_new(
         sequence.key()?,
         fold.inventory.scope().id().clone(),
         sequence.evidence.clone(),
@@ -204,6 +236,12 @@ fn acquire(
         amount(quantity)?,
         basis,
     )?;
+    if let Some(start) = holding_start {
+        acquisition = acquisition.with_holding_period_start(start)?;
+    }
+    if let Some(floor) = loss_basis {
+        acquisition = acquisition.with_loss_basis(floor)?;
+    }
     fold.inventory.acquire(acquisition.clone())?;
     fold.record(|| FoldEvent::Acquired(acquisition));
     Ok(())
@@ -305,12 +343,14 @@ fn spend_custody(
             outcome: outcome.principal,
             proceeds,
             fiat_fee,
+            treatment: sequence.journal.treatment,
         }];
         if let Some(outcome) = outcome.fee {
             legs.push(Disposed {
                 leg: Leg::Fee,
                 proceeds: fee_proceeds(fold, sequence.journal, outcome.disposal.quantity())?,
                 fiat_fee: None,
+                treatment: crate::DisposalTreatment::Taxable,
                 outcome,
             });
         }
@@ -326,6 +366,7 @@ fn spend_custody(
                 leg: Leg::Fee,
                 proceeds: fee_proceeds(fold, sequence.journal, fee.disposal.quantity())?,
                 fiat_fee: None,
+                treatment: crate::DisposalTreatment::Taxable,
                 outcome: fee,
             })
         })

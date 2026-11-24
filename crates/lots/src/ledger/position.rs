@@ -1,15 +1,15 @@
 #![doc = r" Pooled positions of the average methods: one quantity and cost per location, never per lot."]
 
+mod dispatch;
+
 use std::collections::{BTreeMap, VecDeque};
 
 use clams_ledger::Amount;
 
-use super::entry::{Entry, Pending, Selected};
-use super::{GainsLedger, LedgerError, MatchedBy, SettledDisposal, Settlement};
+use super::LedgerError;
 use crate::realized_gains::{RowSelection, RowSource};
 use crate::{
-    Acquisition, Basis, CostMethod, CustodyId, EventId, EventKey, EvidenceRef, LotError, OpenLot,
-    SelectionPolicy, TransferId,
+    Acquisition, Basis, CustodyId, EventId, EventKey, EvidenceRef, LotError, OpenLot, TransferId,
 };
 
 #[doc = r" Known-basis units with their total cost, and unknown-basis parts in acquisition order."]
@@ -151,6 +151,15 @@ impl Position {
         Ok(taken)
     }
 
+    #[doc = r" Removes `quantity` units without reducing remaining `known_cost` (for non-cession fees)."]
+    pub(super) fn take_without_cost(&mut self, quantity: Amount) -> Result<(), LedgerError> {
+        let taken = self.take(quantity)?;
+        if !self.quantity()?.value().is_zero() {
+            self.known_cost = self.known_cost.checked_add(taken.known_cost)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn merge(&mut self, other: Self) -> Result<(), LedgerError> {
         if let Some(earliest) = &other.earliest {
             self.hold_since(earliest);
@@ -202,8 +211,11 @@ impl Position {
         let mut lots = Vec::with_capacity(2);
         if !self.known_quantity.value().is_zero() {
             lots.push(OpenLot::try_new(
-                earliest
-                    .with_quantity_and_basis(self.known_quantity, Basis::Known(self.known_cost))?,
+                earliest.with_quantity_basis_and_loss_basis(
+                    self.known_quantity,
+                    Basis::Known(self.known_cost),
+                    None,
+                )?,
                 self.known_quantity,
             )?);
         }
@@ -217,8 +229,11 @@ impl Position {
                 ))?)
             };
             lots.push(OpenLot::try_new(
-                acquisition
-                    .with_quantity_and_basis(self.unknown_quantity, Basis::Unknown { reference })?,
+                acquisition.with_quantity_basis_and_loss_basis(
+                    self.unknown_quantity,
+                    Basis::Unknown { reference },
+                    None,
+                )?,
                 self.unknown_quantity,
             )?);
         }
@@ -249,133 +264,10 @@ impl Position {
 
 #[doc = r" Pooled positions by location and in transit, and the recent acquisitions loss deferral"]
 #[doc = r" counts as replacements."]
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Pooled {
     pub(super) held: BTreeMap<Option<CustodyId>, Position>,
     pub(super) moving: BTreeMap<TransferId, Position>,
     #[doc = r" Calendar day, evidence and quantity of acquisitions inside the deferral window."]
     pub(super) recent: VecDeque<(i64, EvidenceRef, Amount)>,
-}
-
-impl GainsLedger {
-    #[doc = r" Whether the method costs disposals against pooled positions instead of lots."]
-    pub(super) const fn pooled(&self) -> bool {
-        matches!(
-            self.policy.method(),
-            CostMethod::Select(SelectionPolicy::AverageCost)
-                | CostMethod::PeriodicAverage(_)
-                | CostMethod::PortfolioProportional
-        )
-    }
-
-    pub(super) fn position_mut(&mut self, location: Option<CustodyId>) -> &mut Position {
-        let zero = self.scope.zero_basis();
-        self.pooled
-            .held
-            .entry(location)
-            .or_insert_with(|| Position::new(zero))
-    }
-
-    #[doc = r" Total quantity of every pooled position, held or in transit."]
-    pub(super) fn pooled_holdings(&self) -> Result<Amount, LedgerError> {
-        let mut total = Amount::from_msats(0);
-        for position in self.pooled.held.values().chain(self.pooled.moving.values()) {
-            total = total.checked_add(position.quantity()?)?;
-        }
-        Ok(total)
-    }
-
-    #[doc = r" Settles one event against pooled positions; `rest` holds the later events of its bucket."]
-    pub(super) fn process_pooled(
-        &mut self,
-        entry: Entry,
-        rest: &mut VecDeque<Entry>,
-        settlement: Settlement,
-    ) -> Result<Option<SettledDisposal>, LedgerError> {
-        match entry {
-            Entry::Acquired(acquisition) => {
-                self.add_to_portfolio(acquisition.basis())?;
-                self.receive_pooled(&acquisition)?;
-            }
-            Entry::Disposed(pending) => return self.process_disposal(*pending, rest, settlement),
-            Entry::Moved { from, to, quantity } => {
-                if let Some(moved) = self.take_position(&from, quantity)? {
-                    self.position_mut(self.location(&to)).merge(moved)?;
-                }
-            }
-            Entry::Departed {
-                transfer,
-                from,
-                quantity,
-            } => {
-                let moved = self
-                    .take_position(&from, quantity)?
-                    .unwrap_or_else(|| Position::new(self.scope.zero_basis()));
-                self.pooled.moving.insert(transfer, moved);
-            }
-            Entry::Arrived { transfer, to } => {
-                let moved = self
-                    .pooled
-                    .moving
-                    .remove(&transfer)
-                    .ok_or(LedgerError::MissingTransfer)?;
-                if let Some(location) = self.location(&to) {
-                    self.position_mut(Some(location)).merge(moved)?;
-                }
-            }
-        }
-        Ok(None)
-    }
-
-    fn receive_pooled(&mut self, acquisition: &Acquisition) -> Result<(), LedgerError> {
-        let location = self.location(acquisition.custody_id());
-        self.position_mut(location).receive(acquisition)?;
-        let Some(deferral) = self.policy.deferral() else {
-            return Ok(());
-        };
-        let day = self.policy.day(acquisition.key().at());
-        let first = day.saturating_sub(i64::from(deferral.days_before()));
-        while self
-            .pooled
-            .recent
-            .front()
-            .is_some_and(|(earlier, _, _)| *earlier < first)
-        {
-            self.pooled.recent.pop_front();
-        }
-        self.pooled
-            .recent
-            .push_back((day, acquisition.evidence().clone(), acquisition.quantity()));
-        Ok(())
-    }
-
-    #[doc = r" Takes units of a custody's position pro rata; nothing moves under pool scope."]
-    fn take_position(
-        &mut self,
-        from: &CustodyId,
-        quantity: Amount,
-    ) -> Result<Option<Position>, LedgerError> {
-        let Some(location) = self.location(from) else {
-            return Ok(None);
-        };
-        self.position_mut(Some(location)).take(quantity).map(Some)
-    }
-
-    #[doc = r" Takes the disposal's unmatched quantity from its location's pooled position."]
-    pub(super) fn take_pooled(&mut self, pending: &mut Pending) -> Result<(), LedgerError> {
-        if pending.unmatched.value().is_zero() {
-            return Ok(());
-        }
-        let location = self.location(pending.input.disposal.custody_id());
-        let taken = self.position_mut(location).take(pending.unmatched)?;
-        pending.unmatched = Amount::from_msats(0);
-        pending
-            .selected
-            .extend(taken.into_rows().into_iter().map(|selection| Selected {
-                selection,
-                matched_by: MatchedBy::Pool,
-                adjustment: None,
-            }));
-        Ok(())
-    }
 }

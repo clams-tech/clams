@@ -75,6 +75,15 @@ pub enum LotsError {
     #[doc = r" Holdings validation or arithmetic failed."]
     #[error(transparent)]
     Holdings(#[from] clams_reports::holdings::HoldingsError),
+    #[doc = r" The gains policy or a designation was rejected."]
+    #[error(transparent)]
+    Policy(#[from] clams_lots::PolicyError),
+    #[doc = r" The gains ledger could not settle the history under the policy."]
+    #[error(transparent)]
+    Ledger(#[from] clams_lots::LedgerError),
+    #[doc = r" Realized-gains calculation failed while settling policy-dependent costs."]
+    #[error(transparent)]
+    Gains(#[from] clams_reports::realized_gains::GainsError),
     #[doc = r" A lot custody identity does not start with the connection that holds it."]
     #[error(
         "lot custody {custody} does not name its connection; run journals process --full to rebuild lots"

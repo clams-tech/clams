@@ -5,12 +5,12 @@ use std::str::FromStr;
 use crate::SelectionPolicy;
 
 use super::{
-    AveragePeriod, Boundary, CostMethod, HoldingPeriod, MatchingRule, PeriodUnit, PolicyError,
-    ReplacementHeld, SelectionScope, Threshold,
+    AveragePeriod, Boundary, CostMethod, CutoverMode, FeePolicy, HoldingPeriod, LongTermTax,
+    MatchingRule, PeriodUnit, PolicyError, ReplacementHeld, SelectionScope, Threshold,
 };
 
 #[doc = r" Finds the choice whose name is `value`, or names every accepted choice."]
-fn choose<T: Copy>(
+pub(super) fn choose<T: Copy>(
     kind: &'static str,
     value: &str,
     all: &[T],
@@ -46,6 +46,7 @@ impl CostMethod {
         Self::PortfolioProportional.as_str(),
         Self::TaxOptimized {
             long_term: Threshold::MORE_THAN_ONE_YEAR,
+            long_term_tax: LongTermTax::ReducedRate,
         }
         .as_str(),
     ];
@@ -106,6 +107,39 @@ impl HoldingPeriod {
         match self {
             Self::Own => "own",
             Self::Inherited => "inherited",
+        }
+    }
+}
+
+impl LongTermTax {
+    #[doc = r" Stable lowercase name."]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ReducedRate => "reduced_rate",
+            Self::Exempt => "exempt",
+        }
+    }
+}
+
+impl FeePolicy {
+    #[doc = r" Stable lowercase name."]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SeparateDisposal => "separate_disposal",
+            Self::NonCession => "non_cession",
+        }
+    }
+}
+
+impl CutoverMode {
+    #[doc = r" Stable lowercase name."]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CarryOver => "carry_over",
+            Self::Segregate => "segregate",
         }
     }
 }

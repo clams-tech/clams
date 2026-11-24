@@ -1,12 +1,26 @@
 #![doc = r" Building the holdings report and valuing its locations."]
 
 use clams_ledger::Amount;
-use clams_lots::{Basis, CustodyBalance, Inventory, PendingTransfer};
+use clams_lots::{
+    Basis, CustodyBalance, EventKey, Inventory, InventoryOrigin, LedgerSnapshot, LotTotals,
+    OpenLot, PendingTransfer, PoolScope, SelectionPolicy,
+};
 
 use super::{
     HoldingGain, HoldingRow, HoldingsContext, HoldingsError, HoldingsLimits, HoldingsReport,
     HoldingsTotals, HoldingsValuation,
 };
+
+struct SnapshotParts<'a> {
+    scope: &'a PoolScope,
+    policy: SelectionPolicy,
+    origin: &'a InventoryOrigin,
+    cursor: Option<&'a EventKey>,
+    totals: &'a LotTotals,
+    lots: Vec<OpenLot>,
+    custody: Vec<CustodyBalance>,
+    pending: Vec<PendingTransfer>,
+}
 
 #[doc = r" Projects already validated remaining inventory without replay or mutation."]
 #[doc = r""]
@@ -21,9 +35,83 @@ pub fn build_holdings_report(
     valuation: Option<&HoldingsValuation>,
     limits: HoldingsLimits,
 ) -> Result<HoldingsReport, HoldingsError> {
-    validate(inventory, context, valuation, limits)?;
-    let source_totals = inventory.totals();
-    let zero = Amount::zero(inventory.scope().basis_precision())?;
+    build_from_parts(
+        SnapshotParts {
+            scope: inventory.scope(),
+            policy: inventory.policy(),
+            origin: inventory.origin(),
+            cursor: inventory.cursor(),
+            totals: &inventory.totals(),
+            lots: inventory.open_lots().cloned().collect(),
+            custody: inventory.custody_balances().collect(),
+            pending: inventory.pending_transfers().cloned().collect(),
+        },
+        context,
+        valuation,
+        limits,
+    )
+}
+
+#[doc = r" Settled holdings snapshot inputs from a [`clams_lots::GainsLedger`]."]
+pub struct HoldingsSnapshotInput<'a> {
+    #[doc = r" Owner pool scope and precision."]
+    pub scope: &'a PoolScope,
+    #[doc = r" Representative selection policy for the report metadata."]
+    pub policy: SelectionPolicy,
+    #[doc = r" Inventory inception or opening assertion."]
+    pub origin: &'a InventoryOrigin,
+    #[doc = r" Last applied event cursor through the cutoff."]
+    pub cursor: Option<&'a EventKey>,
+    #[doc = r" Settled snapshot of totals, open lots and custody balances."]
+    pub snapshot: &'a LedgerSnapshot,
+    #[doc = r" Transfers in flight across the cutoff."]
+    pub pending: &'a [PendingTransfer],
+}
+
+#[doc = r" Projects remaining holdings from a [`LedgerSnapshot`] settled under a [`clams_lots::PolicySchedule`]."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Rejects exceeded bounds, incompatible valuation/cutoff and exact overflow."]
+pub fn build_holdings_report_from_snapshot(
+    input: &HoldingsSnapshotInput<'_>,
+    context: &HoldingsContext,
+    valuation: Option<&HoldingsValuation>,
+    limits: HoldingsLimits,
+) -> Result<HoldingsReport, HoldingsError> {
+    build_from_parts(
+        SnapshotParts {
+            scope: input.scope,
+            policy: input.policy,
+            origin: input.origin,
+            cursor: input.cursor,
+            totals: &input.snapshot.totals,
+            lots: input.snapshot.lots.clone(),
+            custody: input
+                .snapshot
+                .custody
+                .iter()
+                .map(|(custody_id, &quantity)| CustodyBalance {
+                    custody_id: custody_id.clone(),
+                    quantity,
+                })
+                .collect(),
+            pending: input.pending.to_vec(),
+        },
+        context,
+        valuation,
+        limits,
+    )
+}
+
+fn build_from_parts(
+    parts: SnapshotParts<'_>,
+    context: &HoldingsContext,
+    valuation: Option<&HoldingsValuation>,
+    limits: HoldingsLimits,
+) -> Result<HoldingsReport, HoldingsError> {
+    validate(&parts, context, valuation, limits)?;
+    let source_totals = parts.totals;
+    let zero = Amount::zero(parts.scope.basis_precision())?;
     let mut totals = HoldingsTotals {
         quantity: source_totals.quantity,
         known_basis: source_totals.known_basis,
@@ -43,7 +131,7 @@ pub fn build_holdings_report(
     };
     let mut known_value = zero;
     let rows = project_open_lots(
-        inventory,
+        &parts.lots,
         &mut allocator,
         zero,
         &mut known_value,
@@ -52,86 +140,72 @@ pub fn build_holdings_report(
     if valuation.is_some() {
         totals.known_gain = Some(HoldingGain::difference(known_value, totals.known_basis)?);
     }
-    let locations = project_locations(inventory, &mut totals)?;
+    for position in &parts.custody {
+        totals.custody_quantity = totals.custody_quantity.checked_add(position.quantity)?;
+    }
+    for transfer in &parts.pending {
+        totals.in_transit_quantity = totals
+            .in_transit_quantity
+            .checked_add(transfer.plan().principal())?;
+    }
 
     totals
         .custody_quantity
         .checked_add(totals.in_transit_quantity)?;
     Ok(HoldingsReport {
-        scope: inventory.scope().clone(),
-        policy: inventory.policy(),
-        origin: inventory.origin().clone(),
-        cursor: inventory.cursor().cloned(),
+        scope: parts.scope.clone(),
+        policy: parts.policy,
+        origin: parts.origin.clone(),
+        cursor: parts.cursor.cloned(),
         context: context.clone(),
         valuation: valuation.cloned(),
         rows,
-        custody: locations.custody,
-        pending: locations.pending,
+        custody: parts.custody,
+        pending: parts.pending,
         totals,
     })
 }
 
-struct LocationProjection {
-    custody: Vec<CustodyBalance>,
-    pending: Vec<PendingTransfer>,
-}
-
-fn project_locations(
-    inventory: &Inventory,
-    totals: &mut HoldingsTotals,
-) -> Result<LocationProjection, HoldingsError> {
-    let custody: Vec<_> = inventory.custody_balances().collect();
-    for position in &custody {
-        totals.custody_quantity = totals.custody_quantity.checked_add(position.quantity)?;
-    }
-    let pending: Vec<_> = inventory.pending_transfers().cloned().collect();
-    for transfer in &pending {
-        totals.in_transit_quantity = totals
-            .in_transit_quantity
-            .checked_add(transfer.plan().principal())?;
-    }
-    Ok(LocationProjection { custody, pending })
-}
-
 fn validate(
-    inventory: &Inventory,
+    parts: &SnapshotParts<'_>,
     context: &HoldingsContext,
     valuation: Option<&HoldingsValuation>,
     limits: HoldingsLimits,
 ) -> Result<(), HoldingsError> {
-    if inventory.open_lots().len() > limits.lots
-        || inventory.custody_balances().len() > limits.custody
-        || inventory.pending_transfers().len() > limits.pending
+    if parts.lots.len() > limits.lots
+        || parts.custody.len() > limits.custody
+        || parts.pending.len() > limits.pending
         || context.coverage.issues().len() > limits.issues
     {
         return Err(HoldingsError::Limit);
     }
-    if inventory
-        .cursor()
+    if parts
+        .cursor
         .is_some_and(|cursor| cursor.at() > context.as_of)
-        || inventory
-            .pending_transfers()
+        || parts
+            .pending
+            .iter()
             .any(|pending| pending.plan().arrival().key().at() <= context.as_of)
     {
         return Err(HoldingsError::Cutoff);
     }
     if let Some(valuation) = valuation {
-        validate_valuation(inventory, context, valuation)?;
+        validate_valuation(parts, context, valuation)?;
     }
     Ok(())
 }
 
 fn validate_valuation(
-    inventory: &Inventory,
+    parts: &SnapshotParts<'_>,
     context: &HoldingsContext,
     valuation: &HoldingsValuation,
 ) -> Result<(), HoldingsError> {
-    if &valuation.scope != inventory.scope()
-        || valuation.total.precision() != inventory.scope().basis_precision()
+    if &valuation.scope != parts.scope
+        || valuation.total.precision() != parts.scope.basis_precision()
     {
         return Err(HoldingsError::Scope);
     }
-    let quantity = inventory.totals().quantity;
+    let quantity = parts.totals.quantity;
     if valuation.quantity != quantity
         || valuation.as_of != context.as_of
         || valuation.snapshot != context.snapshot
@@ -169,14 +243,14 @@ impl PoolValuationAllocator<'_> {
 }
 
 fn project_open_lots(
-    inventory: &Inventory,
+    lots: &[OpenLot],
     allocator: &mut PoolValuationAllocator<'_>,
     zero: Amount,
     known_value: &mut Amount,
     totals: &mut HoldingsTotals,
 ) -> Result<Vec<HoldingRow>, HoldingsError> {
-    let mut rows = Vec::with_capacity(inventory.open_lots().len());
-    for lot in inventory.open_lots() {
+    let mut rows = Vec::with_capacity(lots.len());
+    for lot in lots {
         let quantity = lot.remaining_quantity();
         allocator.advance_quantity(quantity)?;
         let basis = lot.remaining_basis()?;

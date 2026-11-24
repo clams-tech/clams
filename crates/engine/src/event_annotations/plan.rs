@@ -35,6 +35,10 @@ pub(super) fn edited(current: &EventMetadata, edit: &EventAnnotationEdit) -> Opt
         EventAnnotationEdit::SetExcluded(excluded) => next.excluded = *excluded,
         EventAnnotationEdit::SetBtcFiatRate(rate) => next.btc_fiat_override = Some(rate.clone()),
         EventAnnotationEdit::ClearBtcFiatRate => next.btc_fiat_override = None,
+        EventAnnotationEdit::SetTaxTreatment(treatment) => {
+            next.tax_treatment = Some(treatment.clone());
+        }
+        EventAnnotationEdit::ClearTaxTreatment => next.tax_treatment = None,
         EventAnnotationEdit::SetAccount {
             journal_id,
             line_id,

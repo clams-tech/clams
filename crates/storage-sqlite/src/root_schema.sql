@@ -22,11 +22,40 @@ CREATE TABLE event_metadata (
     btc_fiat_rate_mantissa BLOB,
     btc_fiat_rate_precision INTEGER,
     btc_fiat_pair TEXT,
+    tax_treatment TEXT,
+    carryover_basis_mantissa BLOB,
+    carryover_basis_precision INTEGER,
+    carryover_pair TEXT,
+    carryover_acquired_seconds INTEGER,
+    carryover_acquired_nanos INTEGER,
+    carryover_loss_basis_mantissa BLOB,
+    carryover_loss_basis_precision INTEGER,
     CHECK ((note IS NULL) = (note_search IS NULL)),
     CHECK (
         (btc_fiat_rate_mantissa IS NULL AND btc_fiat_rate_precision IS NULL AND btc_fiat_pair IS NULL)
         OR
         (length(btc_fiat_rate_mantissa) = 16 AND btc_fiat_rate_precision BETWEEN 0 AND 28 AND btc_fiat_pair IS NOT NULL)
+    ),
+    CHECK (
+        (tax_treatment IS NULL
+            AND carryover_basis_mantissa IS NULL AND carryover_basis_precision IS NULL
+            AND carryover_pair IS NULL
+            AND carryover_acquired_seconds IS NULL AND carryover_acquired_nanos IS NULL
+            AND carryover_loss_basis_mantissa IS NULL AND carryover_loss_basis_precision IS NULL)
+        OR (tax_treatment IN ('non_realization', 'write_off')
+            AND carryover_basis_mantissa IS NULL AND carryover_basis_precision IS NULL
+            AND carryover_pair IS NULL
+            AND carryover_acquired_seconds IS NULL AND carryover_acquired_nanos IS NULL
+            AND carryover_loss_basis_mantissa IS NULL AND carryover_loss_basis_precision IS NULL)
+        OR (tax_treatment = 'carryover_basis'
+            AND length(carryover_basis_mantissa) = 16 AND carryover_basis_precision BETWEEN 0 AND 28
+            AND carryover_pair IS NOT NULL
+            AND carryover_acquired_seconds IS NOT NULL
+            AND carryover_acquired_nanos BETWEEN 0 AND 999999999
+            AND (
+                (carryover_loss_basis_mantissa IS NULL AND carryover_loss_basis_precision IS NULL)
+                OR (length(carryover_loss_basis_mantissa) = 16 AND carryover_loss_basis_precision BETWEEN 0 AND 28)
+            ))
     )
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX event_metadata_excluded ON event_metadata(event_id) WHERE excluded = 1;

@@ -26,6 +26,9 @@ pub enum LotError {
     #[doc = r" Basis precision does not match pool scope."]
     #[error("basis precision does not match pool scope")]
     InvalidBasisPrecision,
+    #[doc = r" Basis amount is invalid for this acquisition (for example, loss basis exceeds gain basis)."]
+    #[error("basis amount is invalid for this acquisition")]
+    InvalidBasis,
     #[doc = r" Payment allocation changed a selection's known or unknown basis classification."]
     #[error("payment allocation basis classification does not match the selected lot")]
     BasisKindMismatch,

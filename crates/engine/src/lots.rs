@@ -18,9 +18,10 @@ pub use custody::ConnectionCustody;
 pub use holdings::{HoldingsBreakdown, HoldingsReceipt, HoldingsRequest};
 pub use portfolio_history::{PortfolioHistoryReceipt, PortfolioHistoryRequest};
 pub use realized_gains::{
-    DesignationUnused, DisposalRate, RealizedGainsAcquisition, RealizedGainsCsvNetwork,
-    RealizedGainsCsvReceipt, RealizedGainsCsvRequest, RealizedGainsError, RealizedGainsReceipt,
-    RealizedGainsRequest, RealizedGainsRow, RealizedGainsSource, RowStatus, UnusedDesignation,
+    DesignationUnused, DisposalRate, PeriodInventorySummary, RealizedGainsAcquisition,
+    RealizedGainsCsvNetwork, RealizedGainsCsvReceipt, RealizedGainsCsvRequest, RealizedGainsError,
+    RealizedGainsReceipt, RealizedGainsRequest, RealizedGainsRow, RealizedGainsSource, RowStatus,
+    UnusedDesignation,
 };
 pub use types::LotsError;
 use types::LotsRequest;

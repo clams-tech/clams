@@ -75,6 +75,7 @@ impl GainsLedger {
             acquired,
             ..
         } = bucket;
+        self.pool_same_day_proceeds(&mut entries)?;
         let matching = !self.policy.matching().is_empty();
         let mut settled = Vec::new();
         while let Some(entry) = entries.pop_front() {
@@ -83,9 +84,10 @@ impl GainsLedger {
                     let Some(lot) = acquired.get(acquisition.key()) else {
                         continue;
                     };
-                    Entry::Acquired(acquisition.with_quantity_and_basis(
+                    Entry::Acquired(acquisition.with_quantity_basis_and_loss_basis(
                         lot.remaining_quantity(),
                         lot.remaining_basis()?,
+                        lot.remaining_loss_basis()?,
                     )?)
                 }
                 (entry, _) => entry,

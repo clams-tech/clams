@@ -65,6 +65,21 @@ impl OpenLot {
             }),
         }
     }
+
+    #[doc = r" Returns remaining dual-basis FMV loss floor minus the cumulative floor allocated to"]
+    #[doc = r" already-consumed units, or `None` when the acquisition carries no loss-basis floor."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`LotError::Amount`] if exact quantity or basis arithmetic fails."]
+    pub fn remaining_loss_basis(&self) -> Result<Option<Amount>, LotError> {
+        let Some(original) = self.acquisition.loss_basis() else {
+            return Ok(None);
+        };
+        let quantity = self.acquisition.quantity();
+        let consumed = quantity.checked_sub(self.remaining_quantity)?;
+        let (_, remaining) = original.split_proportional_floor(consumed, quantity)?;
+        Ok(Some(remaining))
+    }
 }
 
 #[doc = r" A custody position asserted by an opening inventory or reported by inventory."]

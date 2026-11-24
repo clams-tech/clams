@@ -169,6 +169,7 @@ struct ReceiptHeader<'a> {
     next_command: Option<String>,
     history_gaps: u64,
     totals: Value,
+    summary: Value,
     unused_designations: Vec<Value>,
     rows: StreamingRows<'a>,
 }
@@ -196,6 +197,14 @@ impl<'a> ReceiptHeader<'a> {
                 .then(|| crate::rates::sync_command(&receipt.fiat)),
             history_gaps: receipt.history_gaps,
             totals: totals_json(receipt.report.totals(), receipt.fee_cost)?,
+            summary: json!({
+                "opening_quantity_sats": receipt.summary.opening_quantity.to_string(),
+                "opening_basis": basis_json(&receipt.summary.opening_basis),
+                "acquired_quantity_sats": receipt.summary.acquired_quantity.to_string(),
+                "acquired_basis": basis_json(&receipt.summary.acquired_basis),
+                "closing_quantity_sats": receipt.summary.closing_quantity.to_string(),
+                "closing_basis": basis_json(&receipt.summary.closing_basis),
+            }),
             unused_designations: receipt
                 .unused_designations
                 .iter()
@@ -258,9 +267,14 @@ fn row_json(row: &RealizedGainsRow) -> Value {
         "acquisition_note": source.and_then(RealizedGainsSource::note),
         "acquisition_connections": source.map(source_connections),
         "acquisition_at": acquisition.map(|acquisition| acquisition.at.to_rfc3339()),
+        "holding_period_start": acquisition
+            .and_then(|acquisition| acquisition.holding_period_start)
+            .map(|time| time.to_rfc3339()),
         "quantity_sats": row.quantity.to_string(),
         "cost_basis": basis_json(&row.cost_basis),
         "proceeds": proceeds_json(&row.proceeds),
+        "gross_proceeds": proceeds_json(&row.gross_proceeds),
+        "selling_expense": row.selling_expense.map(|amount| amount.to_string()),
         "gain": row.gain.map(signed_text),
         "status": row.status.as_str(),
         "rate": rate_json(&row.rate),
@@ -270,7 +284,23 @@ fn row_json(row: &RealizedGainsRow) -> Value {
         "basis_adjustment": row.basis_adjustment.map(|amount| amount.to_string()),
         "disallowed_loss": row.disallowed_loss.map(|amount| amount.to_string()),
         "designated_at": row.designated_at.map(|time| time.to_rfc3339()),
+        "treatment": treatment_name(row.treatment),
+        "grandfathered": row.grandfathered,
+        "activity_kind": row.disposal_source.activity_kind(),
+        "portfolio": row.portfolio.as_ref().map(|terms| json!({
+            "portfolio_value": terms.portfolio_value.map(|amount| amount.to_string()),
+            "pta_before": basis_json(&terms.pta_before),
+            "pta_after": basis_json(&terms.pta_after),
+        })),
     })
+}
+
+const fn treatment_name(treatment: clams_lots::DisposalTreatment) -> &'static str {
+    match treatment {
+        clams_lots::DisposalTreatment::Taxable => "taxable",
+        clams_lots::DisposalTreatment::NonRealization => "non_realization",
+        clams_lots::DisposalTreatment::WriteOff => "write_off",
+    }
 }
 
 fn source_connections(source: &RealizedGainsSource) -> Vec<Value> {

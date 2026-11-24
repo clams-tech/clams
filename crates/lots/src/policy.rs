@@ -10,7 +10,7 @@ mod term;
 pub use deferral::{HoldingPeriod, LossDeferral, ReplacementHeld};
 pub use designation::{Designation, MAX_DESIGNATED_LOTS};
 pub use error::PolicyError;
-pub use schedule::{CustodyAllocation, Cutover, PolicySchedule};
+pub use schedule::{CustodyAllocation, Cutover, CutoverMode, PolicySchedule};
 pub use term::{Boundary, MAX_THRESHOLD_LENGTH, PeriodUnit, Threshold};
 
 use clams_ledger::{DateTime, Datelike, Utc, Zone};
@@ -29,8 +29,59 @@ impl From<SelectionPolicy> for GainsPolicy {
             scope: SelectionScope::Pool,
             matching: Vec::new(),
             deferral: None,
+            fee_policy: FeePolicy::SeparateDisposal,
             time_zone: Zone::utc(),
         }
+    }
+}
+
+#[doc = r" How long-term holdings are taxed under [`CostMethod::TaxOptimized`]."]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LongTermTax {
+    #[doc = r" Long-term gains are taxed at a reduced rate and long-term losses are deductible"]
+    #[doc = r" (e.g., US / Australia): ST loss, LT loss, ST break-even, LT break-even, LT gain, ST gain."]
+    #[default]
+    ReducedRate,
+    #[doc = r" Long-term gains are tax-exempt and long-term losses are non-deductible (e.g., Germany"]
+    #[doc = r" s.23 EStG): ST loss, LT gain, ST break-even, LT break-even, LT loss, ST gain."]
+    Exempt,
+}
+
+impl std::str::FromStr for LongTermTax {
+    type Err = PolicyError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        names::choose(
+            "long-term tax treatment",
+            value,
+            &[Self::ReducedRate, Self::Exempt],
+            Self::as_str,
+        )
+    }
+}
+
+#[doc = r" How Bitcoin-denominated network or routing fees are treated as disposals."]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FeePolicy {
+    #[doc = r" Each BTC fee leg is a separate taxable disposal whose value reduces attached principal"]
+    #[doc = r" proceeds (default for non-portfolio methods)."]
+    #[default]
+    SeparateDisposal,
+    #[doc = r" Each BTC fee leg removes Bitcoin from holdings with zero proceeds, zero cost and zero"]
+    #[doc = r" realized gain (required for `PortfolioProportional`, optional for other methods)."]
+    NonCession,
+}
+
+impl std::str::FromStr for FeePolicy {
+    type Err = PolicyError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        names::choose(
+            "fee policy",
+            value,
+            &[Self::SeparateDisposal, Self::NonCession],
+            Self::as_str,
+        )
     }
 }
 
@@ -55,14 +106,14 @@ pub enum CostMethod {
     #[doc = r" later cost unknown with its evidence."]
     PortfolioProportional,
     #[doc = r" For each disposal with known proceeds, consume lots in the order that minimizes tax at"]
-    #[doc = r" its price: short-term losses, long-term losses, short-term break-even, long-term"]
-    #[doc = r" break-even, long-term gains, then short-term gains, each class highest unit cost first"]
-    #[doc = r" (largest loss or smallest gain per unit), then unknown-basis lots. A lot is long-term"]
-    #[doc = r" once its holding meets `long_term` in the policy's time zone. A disposal with unknown"]
-    #[doc = r" proceeds consumes lots highest unit cost first (HIFO)."]
+    #[doc = r" its price under `long_term_tax`. A lot is long-term once its holding meets `long_term`"]
+    #[doc = r" in the policy's time zone. A disposal with unknown proceeds consumes lots highest unit"]
+    #[doc = r" cost first (HIFO)."]
     TaxOptimized {
         #[doc = r" The holding length from which a lot is long-term."]
         long_term: Threshold,
+        #[doc = r" Whether long-term gains are taxed at a reduced rate or tax-exempt."]
+        long_term_tax: LongTermTax,
     },
 }
 
@@ -115,18 +166,21 @@ impl MatchingRule {
     }
 }
 
-#[doc = r" One validated combination of cost method, scope, matching rules, loss deferral and time zone."]
+#[doc = r" One validated combination of cost method, scope, matching rules, loss deferral, fee policy and time zone."]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GainsPolicy {
     method: CostMethod,
     scope: SelectionScope,
     matching: Vec<MatchingRule>,
     deferral: Option<LossDeferral>,
+    fee_policy: FeePolicy,
     time_zone: Zone,
 }
 
 impl GainsPolicy {
     #[doc = r" Validates one combination. Matching rules are applied in the given order."]
+    #[doc = r" Uses [`FeePolicy::NonCession`] for [`CostMethod::PortfolioProportional`] and"]
+    #[doc = r" [`FeePolicy::SeparateDisposal`] for every other method; override with [`Self::with_fee_policy`]."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns the [`PolicyError`] naming the rule or combination that cannot apply."]
@@ -159,13 +213,40 @@ impl GainsPolicy {
             return Err(PolicyError::CustodyScopeWithMethod);
         }
         validate_deferral(method, scope, deferral, lot_basis)?;
+        let fee_policy = if method == CostMethod::PortfolioProportional {
+            FeePolicy::NonCession
+        } else {
+            FeePolicy::SeparateDisposal
+        };
         Ok(Self {
             method,
             scope,
             matching,
             deferral,
+            fee_policy,
             time_zone,
         })
+    }
+
+    #[doc = r" Sets the policy's Bitcoin fee disposal treatment."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`PolicyError::PortfolioFeePolicy`] when [`CostMethod::PortfolioProportional`]"]
+    #[doc = r" is paired with [`FeePolicy::SeparateDisposal`]."]
+    pub fn with_fee_policy(mut self, fee_policy: FeePolicy) -> Result<Self, PolicyError> {
+        if matches!(self.method, CostMethod::PortfolioProportional)
+            && matches!(fee_policy, FeePolicy::SeparateDisposal)
+        {
+            return Err(PolicyError::PortfolioFeePolicy);
+        }
+        self.fee_policy = fee_policy;
+        Ok(self)
+    }
+
+    #[doc = r" How Bitcoin fee legs are treated as disposals."]
+    #[must_use]
+    pub const fn fee_policy(&self) -> FeePolicy {
+        self.fee_policy
     }
 
     #[doc = r" Cost method for quantity no matching rule claims."]
@@ -202,6 +283,14 @@ impl GainsPolicy {
                 self.method,
                 CostMethod::PortfolioProportional | CostMethod::TaxOptimized { .. }
             )
+    }
+
+    #[doc = r" Whether same-day taxable principal disposals pool their proceeds pro rata by quantity"]
+    #[doc = r" (UK TCGA 1992 s.105: `AverageCost` combined with `MatchingRule::SameDay`)."]
+    #[must_use]
+    pub fn pools_same_day_proceeds(&self) -> bool {
+        self.method == CostMethod::Select(SelectionPolicy::AverageCost)
+            && self.matching.contains(&MatchingRule::SameDay)
     }
 
     #[doc = r" Time zone that decides calendar days and periods."]

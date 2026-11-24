@@ -3,7 +3,8 @@
 use super::{
     AccountId, DateTime, Decimal, Deserialize, EventId, EventNote, JournalId, LineId,
     MAX_DURABLE_COUNTER, Revision, Serialize, StorageError, Utc, account_id_serde, canonical_pair,
-    datetime_serde, decimal_serde, invalid, journal_id_serde, line_id_serde, validate_tags,
+    datetime_serde, decimal_serde, invalid, journal_id_serde, line_id_serde,
+    optional_decimal_serde, validate_tags,
 };
 
 #[doc = r" Maximum UTF-8 bytes retained for one event note."]
@@ -40,6 +41,33 @@ pub struct EventBtcFiatOverride {
     pub rate: Decimal,
     #[doc = r" Canonical uppercase pair in `BTC-<FIAT>` form."]
     pub pair: String,
+}
+
+#[doc = r" Optional user-declared tax treatment for one source event."]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EventTaxTreatment {
+    #[doc = r" Disposals from this event remove inventory with zero realized gain or loss"]
+    #[doc = r" (for example, charitable donations, gifts out, or non-taxable transfers)."]
+    NonRealization,
+    #[doc = r" Disposals from this event settle with zero proceeds, realizing a capital loss"]
+    #[doc = r" equal to the removed basis (for example, lost keys, theft, or worthless holdings)."]
+    WriteOff,
+    #[doc = r" Acquisitions from this event carry a donor or transferor's cost basis and"]
+    #[doc = r" holding-period start date, with an optional FMV loss-basis floor (IRC s.1015)."]
+    CarryoverBasis {
+        #[doc = r" Non-negative exact total carryover cost basis in the pair's quote fiat."]
+        #[serde(with = "decimal_serde")]
+        basis: Decimal,
+        #[doc = r" Canonical uppercase pair in `BTC-<FIAT>` form."]
+        pair: String,
+        #[doc = r" Inherited original acquisition timestamp for holding-period classification."]
+        #[serde(with = "datetime_serde")]
+        acquired_at: DateTime<Utc>,
+        #[doc = r" Optional FMV loss-basis floor strictly no greater than `basis`."]
+        #[serde(default, with = "optional_decimal_serde")]
+        loss_basis: Option<Decimal>,
+    },
 }
 
 #[doc = r" One tag and the number of live metadata records carrying it."]
@@ -80,6 +108,9 @@ pub struct EventMetadata {
     pub account_adjustments: Vec<EventAccountAdjustment>,
     #[doc = r" Optional exact fiat valuation override."]
     pub btc_fiat_override: Option<EventBtcFiatOverride>,
+    #[doc = r" Optional user-declared tax treatment for acquisitions or disposals."]
+    #[serde(default)]
+    pub tax_treatment: Option<EventTaxTreatment>,
 }
 
 impl EventMetadata {
@@ -94,6 +125,7 @@ impl EventMetadata {
             tags: Vec::new(),
             account_adjustments: Vec::new(),
             btc_fiat_override: None,
+            tax_treatment: None,
         }
     }
 
@@ -108,7 +140,7 @@ impl EventMetadata {
     }
 
     #[doc = r" Reports whether the record holds any user decision that would be lost if the"]
-    #[doc = r" record were dropped: tags, note, exclusion, fiat override or account adjustments."]
+    #[doc = r" record were dropped: tags, note, exclusion, fiat override, tax treatment or account adjustments."]
     #[must_use]
     pub const fn carries_user_decisions(&self) -> bool {
         self.note.is_some()
@@ -116,6 +148,7 @@ impl EventMetadata {
             || !self.tags.is_empty()
             || !self.account_adjustments.is_empty()
             || self.btc_fiat_override.is_some()
+            || self.tax_treatment.is_some()
     }
 
     #[doc = r" Validates canonical ordering, field bounds, and exact override values."]
@@ -160,6 +193,34 @@ impl EventMetadata {
                 "journal BTC-fiat override must be positive and use canonical BTC-<FIAT>",
             ));
         }
+        if let Some(treatment) = &self.tax_treatment {
+            validate_tax_treatment(treatment)?;
+        }
         Ok(())
     }
+}
+
+fn validate_tax_treatment(treatment: &EventTaxTreatment) -> Result<(), StorageError> {
+    let EventTaxTreatment::CarryoverBasis {
+        basis,
+        pair,
+        loss_basis,
+        ..
+    } = treatment
+    else {
+        return Ok(());
+    };
+    if *basis < Decimal::ZERO || !canonical_pair(pair) {
+        return Err(invalid(
+            "carryover basis must be non-negative and use canonical BTC-<FIAT>",
+        ));
+    }
+    if let Some(loss) = loss_basis
+        && (*loss < Decimal::ZERO || *loss > *basis)
+    {
+        return Err(invalid(
+            "carryover loss basis must be non-negative and no greater than carryover basis",
+        ));
+    }
+    Ok(())
 }

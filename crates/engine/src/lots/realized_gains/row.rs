@@ -1,9 +1,13 @@
 #![doc = "Realized gains row and its status: why a row is or is not a complete gain or loss."]
 
 use chrono::{DateTime, Utc};
-use clams_ledger::{Amount, JournalId};
-use clams_lots::{Basis, CostMethod, MatchedBy, RowTerms, Settlement};
-use clams_reports::realized_gains::{DisposalLeg, GainRow, ProceedsValue, SignedGain};
+use clams_ledger::{Amount, AmountError, JournalId};
+use clams_lots::{
+    Basis, CostMethod, DisposalTreatment, MatchedBy, PortfolioTerms, RowTerms, Settlement,
+};
+use clams_reports::realized_gains::{
+    DisposalLeg, GainRow, ProceedsValue, SignedAmount, SignedGain,
+};
 use clams_source::EventId;
 use clams_storage_sqlite::api::journal::JournalConnectionMetadata;
 
@@ -72,6 +76,7 @@ pub struct RealizedGainsSource(std::sync::Arc<SourceRecord>);
 struct SourceRecord {
     journal_id: JournalId,
     event_id: EventId,
+    kind: String,
     note: Option<String>,
     connections: Vec<JournalConnectionMetadata>,
 }
@@ -80,12 +85,14 @@ impl RealizedGainsSource {
     pub(crate) fn new(
         journal_id: JournalId,
         event_id: EventId,
+        kind: String,
         note: Option<String>,
         connections: Vec<JournalConnectionMetadata>,
     ) -> Self {
         Self(std::sync::Arc::new(SourceRecord {
             journal_id,
             event_id,
+            kind,
             note,
             connections,
         }))
@@ -101,6 +108,12 @@ impl RealizedGainsSource {
     #[must_use]
     pub fn event_id(&self) -> &EventId {
         &self.0.event_id
+    }
+
+    #[doc = "Source journal activity kind (for example `trade`, `payment`, or `fee`)."]
+    #[must_use]
+    pub fn activity_kind(&self) -> &str {
+        &self.0.kind
     }
 
     #[doc = "Current source note in this immutable report snapshot."]
@@ -125,6 +138,9 @@ pub struct RealizedGainsAcquisition {
     pub source: Option<RealizedGainsSource>,
     #[doc = r" Economic recognition time of the acquisition."]
     pub at: DateTime<Utc>,
+    #[doc = r" Effective holding-period start time when different from `at` (wash-sale tacking or"]
+    #[doc = r" carryover basis)."]
+    pub holding_period_start: Option<DateTime<Utc>>,
     #[doc = r" Evidence reference of the acquisition."]
     pub evidence: String,
 }
@@ -152,6 +168,10 @@ pub struct RealizedGainsRow {
     #[doc = r" Allocated proceeds in the pool's basis units, net of any attached fee and so possibly"]
     #[doc = r" negative, or the missing-rate evidence."]
     pub proceeds: ProceedsValue,
+    #[doc = r" Gross proceeds allocated to this row before deducting selling expenses."]
+    pub gross_proceeds: ProceedsValue,
+    #[doc = r" Selling expense (fiat fee plus attached BTC fee) allocated to this row."]
+    pub selling_expense: Option<Amount>,
     #[doc = r" Exact gain or loss; present only when basis and proceeds are known."]
     pub gain: Option<SignedGain>,
     #[doc = r" Why the row is or is not complete."]
@@ -171,6 +191,12 @@ pub struct RealizedGainsRow {
     #[doc = r" When the user recorded the designation that matched this row; absent unless"]
     #[doc = r" `matched_by` is a designation."]
     pub designated_at: Option<DateTime<Utc>>,
+    #[doc = r" Tax realization treatment applied to this disposal leg."]
+    pub treatment: DisposalTreatment,
+    #[doc = r" Whether this row drew from a pre-cutover grandfathered pool."]
+    pub grandfathered: bool,
+    #[doc = r" Form 2086 portfolio-proportional cession terms, when applicable."]
+    pub portfolio: Option<PortfolioTerms>,
 }
 
 impl ValuedDisposal {
@@ -181,31 +207,39 @@ impl ValuedDisposal {
         disposal_source: RealizedGainsSource,
         acquisition_source: Option<RealizedGainsSource>,
         designated_at: Option<DateTime<Utc>>,
-    ) -> RealizedGainsRow {
+        selling_expense: Option<Amount>,
+    ) -> Result<RealizedGainsRow, AmountError> {
         let disposal = self.gains.disposal();
         let selection = row.selection();
-        let terms = self.terms.get(index).copied().unwrap_or(RowTerms {
+        let terms = self.terms.get(index).cloned().unwrap_or(RowTerms {
             matched_by: MatchedBy::Method,
             basis_adjustment: None,
             disallowed_loss: None,
+            grandfathered: false,
+            portfolio: None,
         });
-        RealizedGainsRow {
+        let gross_proceeds = add_expense_to_proceeds(row.proceeds(), selling_expense)?;
+        Ok(RealizedGainsRow {
             disposal_source,
             disposal_lot_id: disposal.key().id().as_str().to_owned(),
             disposal_at: disposal.recognized_at(),
             disposal_evidence: disposal.evidence().as_str().to_owned(),
             leg: self.gains.leg(),
             acquisition: selection.source.acquisition().map(|acquisition| {
+                let start = acquisition.holding_period_start();
                 RealizedGainsAcquisition {
                     lot_id: acquisition.key().id().as_str().to_owned(),
                     source: acquisition_source,
                     at: acquisition.recognized_at(),
+                    holding_period_start: (start != acquisition.recognized_at()).then_some(start),
                     evidence: acquisition.evidence().as_str().to_owned(),
                 }
             }),
             quantity: selection.quantity,
             cost_basis: selection.basis.clone(),
             proceeds: row.proceeds().clone(),
+            gross_proceeds,
+            selling_expense,
             gain: row.gain(),
             status: RowStatus::classify(
                 &self.rate,
@@ -219,8 +253,36 @@ impl ValuedDisposal {
             basis_adjustment: terms.basis_adjustment,
             disallowed_loss: terms.disallowed_loss,
             designated_at: designated_at.filter(|_| terms.matched_by == MatchedBy::Designation),
-        }
+            treatment: self.treatment,
+            grandfathered: terms.grandfathered,
+            portfolio: terms.portfolio,
+        })
     }
+}
+
+fn add_expense_to_proceeds(
+    proceeds: &ProceedsValue,
+    expense: Option<Amount>,
+) -> Result<ProceedsValue, AmountError> {
+    let Some(expense) = expense else {
+        return Ok(proceeds.clone());
+    };
+    let ProceedsValue::Known(net) = proceeds else {
+        return Ok(proceeds.clone());
+    };
+    let gross = match *net {
+        SignedAmount::NonNegative(amount) => {
+            SignedAmount::NonNegative(amount.checked_add(expense)?)
+        }
+        SignedAmount::Negative(amount) => {
+            if expense.value() >= amount.value() {
+                SignedAmount::NonNegative(expense.checked_sub(amount)?)
+            } else {
+                SignedAmount::Negative(amount.checked_sub(expense)?)
+            }
+        }
+    };
+    Ok(ProceedsValue::Known(gross))
 }
 
 impl RealizedGainsReceipt {

@@ -31,6 +31,7 @@ impl EngineRead<'_> {
             return Err(EventAnnotationError::EventAbsent(request.event_id.clone()));
         }
         self.validate_account_target(request)?;
+        self.validate_tax_treatment_target(request)?;
         let Some(next) = edited(&current, &request.edit) else {
             return Ok(EventAnnotationPlan {
                 changed: false,
@@ -88,6 +89,75 @@ impl EngineRead<'_> {
         }
         Ok(())
     }
+
+    fn validate_tax_treatment_target(
+        &self,
+        request: &EventAnnotationRequest,
+    ) -> Result<(), EventAnnotationError> {
+        let EventAnnotationEdit::SetTaxTreatment(
+            clams_storage_sqlite::api::event_metadata::EventTaxTreatment::CarryoverBasis {
+                acquired_at,
+                ..
+            },
+        ) = &request.edit
+        else {
+            return Ok(());
+        };
+        if let Some(event_at) = self
+            .view()
+            .earliest_event_journal_timestamp(request.event_id.as_str())?
+            && *acquired_at > event_at
+        {
+            return Err(EventAnnotationError::InvalidCarryoverDate {
+                acquired_at: *acquired_at,
+                event_at,
+            });
+        }
+        if let Some(stmt) = self.statement_event(request.event_id.as_str())? {
+            let stmt_at = statement_timestamp(&stmt.event.disposition)?;
+            if let Some(event_at) = stmt_at
+                && *acquired_at > event_at
+            {
+                return Err(EventAnnotationError::InvalidCarryoverDate {
+                    acquired_at: *acquired_at,
+                    event_at,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+fn statement_timestamp(
+    disposition: &clams_journal::statement::StatementDisposition,
+) -> Result<Option<clams_ledger::DateTime<clams_ledger::Utc>>, EventAnnotationError> {
+    use clams_journal::statement::StatementDisposition;
+    match disposition {
+        StatementDisposition::Trade(trade) => parse_statement_time(&trade.facts().settled_at),
+        StatementDisposition::Movement(movement) => {
+            parse_statement_time(&movement.facts().settled_at)
+        }
+        StatementDisposition::Endpoint(endpoint) => {
+            endpoint.settled_at().map(Some).map_err(|error| {
+                StorageError::Corruption(format!("invalid statement endpoint timestamp: {error}"))
+                    .into()
+            })
+        }
+        StatementDisposition::Onchain(_)
+        | StatementDisposition::LiquidChain(_)
+        | StatementDisposition::Review { .. }
+        | StatementDisposition::Unavailable { .. } => Ok(None),
+    }
+}
+
+fn parse_statement_time(
+    text: &str,
+) -> Result<Option<clams_ledger::DateTime<clams_ledger::Utc>>, EventAnnotationError> {
+    clams_ledger::DateTime::parse_from_rfc3339(text)
+        .map(|at| Some(at.with_timezone(&clams_ledger::Utc)))
+        .map_err(|error| {
+            StorageError::Corruption(format!("invalid statement timestamp: {error}")).into()
+        })
 }
 
 impl Engine {

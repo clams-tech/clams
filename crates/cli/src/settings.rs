@@ -34,7 +34,12 @@ fn set(args: &SettingsSetArgs) -> CliResult<Output> {
         Some(method) => {
             let policy = crate::report::gains_policy::build(method, &args.gains, "--gains-method")?;
             settings.gains = Some(match args.effective_from.as_deref() {
-                Some(at) => crate::report::gains_policy::dated(settings.gains.take(), at, policy)?,
+                Some(at) => crate::report::gains_policy::dated(
+                    settings.gains.take(),
+                    at,
+                    args.cutover_mode,
+                    policy,
+                )?,
                 None => policy.into(),
             });
         }

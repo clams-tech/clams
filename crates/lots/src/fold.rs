@@ -12,9 +12,20 @@ use clams_ledger::{Amount, DateTime, Decimal, EntrySide, Utc};
 
 use crate::realized_gains::SignedAmount;
 use crate::{
-    DisposalOutcome, EvidenceRef, Inventory, InventoryLimits, LotError, PoolScope, SelectionPolicy,
-    TransferOutcome, TransferPlan,
+    DisposalOutcome, DisposalTreatment, EvidenceRef, Inventory, InventoryLimits, LotError,
+    PoolScope, SelectionPolicy, TransferOutcome, TransferPlan,
 };
+
+#[doc = r" Carryover basis and original holding-period start for a gifted or transferred-in acquisition."]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CarryoverBasis {
+    #[doc = r" Donor's total basis carried into the acquired units."]
+    pub basis: Amount,
+    #[doc = r" Donor's original acquisition instant (preserved as holding-period start)."]
+    pub acquired_at: DateTime<Utc>,
+    #[doc = r" Optional FMV floor for IRC s.1015 dual-basis loss calculations (at most `basis`)."]
+    pub loss_basis: Option<Amount>,
+}
 
 #[doc = r" One Bitcoin posting of a journal, classified by the caller."]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +63,10 @@ pub struct JournalInput {
     pub price_override: Option<Decimal>,
     #[doc = "User-selected fiat price per BTC for the journal's fee legs, kept when its principal is valued another way."]
     pub fee_price: Option<Decimal>,
+    #[doc = r" Tax realization treatment for principal disposals of this journal."]
+    pub treatment: DisposalTreatment,
+    #[doc = r" Optional carryover basis and holding-period start for gifted acquisitions."]
+    pub carryover: Option<CarryoverBasis>,
 }
 
 #[doc = r" How the basis of newly acquired bitcoin is known."]
@@ -85,6 +100,8 @@ pub struct Disposed {
     #[doc = r" Signed basis-asset fee allocated to this principal leg (`NonNegative` fee expense or"]
     #[doc = r" `Negative` net fiat rebate); always absent on fee legs."]
     pub fiat_fee: Option<SignedAmount>,
+    #[doc = r" Tax realization treatment for this disposal leg (fee legs are always taxable unless policy sets non-cession)."]
+    pub treatment: DisposalTreatment,
 }
 
 #[doc = r" Bitcoin a journal spent that no earlier posting funded, recorded as unknown-basis inventory."]
@@ -193,6 +210,7 @@ impl LotFold {
                     outcome: fee.clone(),
                     proceeds: None,
                     fiat_fee: None,
+                    treatment: DisposalTreatment::Taxable,
                 })
             });
         }
@@ -225,6 +243,7 @@ impl LotFold {
                     outcome: fee.clone(),
                     proceeds: None,
                     fiat_fee: None,
+                    treatment: DisposalTreatment::Taxable,
                 })
             });
         }

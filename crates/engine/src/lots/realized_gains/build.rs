@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 
 use clams_lots::realized_gains::DisposalLeg;
 use clams_lots::{
-    CostMethod, Designation, Disposed, EvidenceRef, GainsLedger, InventoryOrigin, Leg,
-    PolicySchedule, SelectionPolicy,
+    Basis, CostMethod, Designation, Disposed, EvidenceRef, GainsLedger, InventoryOrigin,
+    LedgerSnapshot, Leg, PolicySchedule, SelectionPolicy,
 };
 use clams_rates::{CurrencyPair, UtcHour};
 use clams_reports::realized_gains::{GainsProjector, GainsRange};
@@ -15,13 +15,13 @@ use clams_storage_sqlite::api::cutover_allocations::CutoverAllocation;
 
 use super::other_assets::OtherAssets;
 use super::types::{
-    DesignationUnused, RealizedGainsError, RealizedGainsReceipt, RealizedGainsRequest,
-    UnusedDesignation, ValuedDisposal,
+    DesignationUnused, PeriodInventorySummary, RealizedGainsError, RealizedGainsReceipt,
+    RealizedGainsRequest, UnusedDesignation, ValuedDisposal,
 };
 use super::valuation::{Valuation, journal_proceeds, value_disposal};
 use crate::lots::cutover_allocations::attach;
 use crate::lots::designations::DesignatedTimes;
-use crate::lots::folded::{FoldRun, Replay, snapshot};
+use crate::lots::folded::{FoldRun, snapshot};
 use crate::lots::{LotsError, LotsRequest};
 use crate::rates::{RateLookup, RatesError};
 use crate::{CancellationToken, EngineRead};
@@ -32,12 +32,21 @@ pub(super) struct Stream<'read, 'engine> {
     pub(super) pair: CurrencyPair,
     pub(super) cached_rate: Option<(UtcHour, RateLookup)>,
     pub(super) range: GainsRange,
+    pub(super) record_disposals: bool,
     pub(super) projector: GainsProjector,
     pub(super) disposals: Vec<ValuedDisposal>,
     pub(super) rate_gap_disposals: u64,
     pub(super) provisional_disposals: u64,
     pub(super) disallowed_loss: Amount,
     pub(super) fee_cost: Amount,
+    #[doc = r" Opening ledger snapshot captured just before the first event at or after `range.start()`."]
+    pub(super) opening_snapshot: Option<LedgerSnapshot>,
+    #[doc = r" Closing ledger snapshot captured just before the first event at or after `range.end()`."]
+    pub(super) closing_snapshot: Option<LedgerSnapshot>,
+    #[doc = r" Bitcoin acquired inside `range`."]
+    pub(super) acquired_quantity: Amount,
+    #[doc = r" Cost basis acquired inside `range` (unknown if any period acquisition has unknown basis)."]
+    pub(super) acquired_basis: Basis,
     #[doc = r" Digital assets other than Bitcoin, tracked only for the proportional portfolio method."]
     pub(super) other: Option<OtherAssets<'read>>,
     #[doc = r" Whether the review issue for holding another digital asset has already been emitted."]
@@ -179,7 +188,7 @@ impl EngineRead<'_> {
             request.read_limits,
         )?;
         let cancellation = CancellationToken::default();
-        let mut run = FoldRun::start(self, &lots, &[], &cancellation, Replay::Events)?;
+        let mut run = FoldRun::start(self, &lots, &cancellation, true)?;
         let (schedule, unapplied) = attach(&request.policy, allocations, |custody| {
             run.holds_custody(custody)
         })?;
@@ -196,26 +205,24 @@ impl EngineRead<'_> {
             reference,
             request.limits,
         )?;
-        let other = if schedule
-            .policies()
-            .any(|policy| policy.method() == CostMethod::PortfolioProportional)
-        {
-            OtherAssets::load(self, &lots.owned_accounts, request.read_limits)?
-        } else {
-            None
-        };
+        let other = load_other_assets(self, schedule, &lots, request.read_limits)?;
         let mut stream = Stream {
             read: self,
             schedule: schedule.clone(),
             pair: CurrencyPair::btc_to(request.fiat.clone()),
             cached_rate: None,
             range: request.range,
+            record_disposals: true,
             projector,
             disposals: Vec::new(),
             rate_gap_disposals: 0,
             provisional_disposals: 0,
             disallowed_loss: Amount::zero(run.scope.basis_precision())?,
             fee_cost: Amount::zero(run.scope.basis_precision())?,
+            opening_snapshot: None,
+            closing_snapshot: None,
+            acquired_quantity: Amount::from_msats(0),
+            acquired_basis: Basis::Known(Amount::zero(run.scope.basis_precision())?),
             other,
             other_asset_issue_raised: false,
             issues: unapplied.issues()?,
@@ -226,7 +233,8 @@ impl EngineRead<'_> {
             designations.to_vec(),
             request.limits.rows(),
         )?;
-        let unused_designations = unused(schedule, stream.replay(&mut run, ledger)?);
+        let (unused_raw, summary): (_, PeriodInventorySummary) = stream.replay(&mut run, ledger)?;
+        let unused_designations = unused(schedule, unused_raw);
         let folded = run.finish()?;
         let coverage = ReportCoverage::new(
             folded.coverage.input(),
@@ -262,7 +270,24 @@ impl EngineRead<'_> {
             status,
             generation: folded.generation,
             root_revision: folded.root_revision,
+            summary,
         })
+    }
+}
+
+fn load_other_assets<'read>(
+    read: &'read EngineRead<'_>,
+    schedule: &PolicySchedule,
+    lots: &LotsRequest,
+    read_limits: clams_storage_sqlite::api::journal::JournalReadLimits,
+) -> Result<Option<OtherAssets<'read>>, RealizedGainsError> {
+    if schedule
+        .policies()
+        .any(|policy| policy.method() == CostMethod::PortfolioProportional)
+    {
+        OtherAssets::load(read, &lots.owned_accounts, read_limits)
+    } else {
+        Ok(None)
     }
 }
 

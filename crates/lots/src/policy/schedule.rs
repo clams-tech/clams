@@ -56,23 +56,56 @@ impl CustodyAllocation {
     }
 }
 
+#[doc = r" How existing open lots transition into the new policy at a cutover."]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CutoverMode {
+    #[doc = r" Carry open lots into the new policy's active pools or pooled average position."]
+    #[default]
+    CarryOver,
+    #[doc = r" Ring-fence pre-cutover open lots in a separate FIFO grandfathered pool so they do not"]
+    #[doc = r" mix with post-cutover acquisitions (e.g., Austria Altbestand/Neubestand grandfathering)."]
+    Segregate,
+}
+
+impl std::str::FromStr for CutoverMode {
+    type Err = PolicyError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        super::names::choose(
+            "cutover mode",
+            value,
+            &[Self::CarryOver, Self::Segregate],
+            Self::as_str,
+        )
+    }
+}
+
 #[doc = r" A policy that replaces the one before it at an instant."]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cutover {
     at: DateTime<Utc>,
     policy: GainsPolicy,
+    mode: CutoverMode,
     allocations: Vec<CustodyAllocation>,
 }
 
 impl Cutover {
-    #[doc = r" `policy` applies to every event at or after `at`, with no custody allocations."]
+    #[doc = r" `policy` applies to every event at or after `at`, carrying lots over with no custody allocations."]
     #[must_use]
     pub const fn new(at: DateTime<Utc>, policy: GainsPolicy) -> Self {
         Self {
             at,
             policy,
+            mode: CutoverMode::CarryOver,
             allocations: Vec::new(),
         }
+    }
+
+    #[doc = r" Sets whether pre-cutover lots carry into the new pool or are segregated as grandfathered."]
+    #[must_use]
+    pub const fn with_mode(mut self, mode: CutoverMode) -> Self {
+        self.mode = mode;
+        self
     }
 
     #[doc = r" The same cutover with the user's custody allocations, applied in the given order."]
@@ -92,6 +125,12 @@ impl Cutover {
     #[must_use]
     pub const fn policy(&self) -> &GainsPolicy {
         &self.policy
+    }
+
+    #[doc = r" How pre-cutover open lots transition at `at`."]
+    #[must_use]
+    pub const fn mode(&self) -> CutoverMode {
+        self.mode
     }
 
     #[doc = r" Custody allocations applied first when this cutover moves pool scope to custody scope."]

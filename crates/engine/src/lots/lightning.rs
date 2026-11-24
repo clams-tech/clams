@@ -61,6 +61,8 @@ pub(super) fn input(
     input.settled = None;
     input.proceeds = None;
     input.fiat_fee = None;
+    input.treatment = clams_lots::DisposalTreatment::Taxable;
+    input.carryover = None;
     if members.len() < 2 || !balanced(&members, request.bitcoin_asset)? {
         return Ok(Some((input, true)));
     }

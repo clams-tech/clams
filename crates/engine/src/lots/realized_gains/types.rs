@@ -10,7 +10,7 @@ use clams_storage_sqlite::api::PublishedGeneration;
 
 use crate::lots::LotsError;
 use crate::rates::RatesError;
-use clams_lots::{PolicySchedule, RowTerms, Settlement};
+use clams_lots::{Basis, DisposalTreatment, PolicySchedule, RowTerms, Settlement};
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 
 #[doc = r" Folds the active journal generation and selects the reporting period."]
@@ -69,6 +69,27 @@ pub(super) struct ValuedDisposal {
     pub settlement: Settlement,
     #[doc = r" Policy facts of each row, in row order; empty when the method alone selected every row."]
     pub terms: Vec<RowTerms>,
+    #[doc = r" Known total selling expense (fiat fee plus attached BTC fee) on this disposal leg."]
+    pub selling_expense: Option<clams_ledger::Amount>,
+    #[doc = r" Tax realization treatment applied to this disposal leg."]
+    pub treatment: DisposalTreatment,
+}
+
+#[doc = r" Opening, period-acquired and closing Bitcoin inventory quantities and basis for a reporting period."]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PeriodInventorySummary {
+    #[doc = r" Bitcoin held at the start of the reporting period (zero for an unbounded start)."]
+    pub opening_quantity: clams_ledger::Amount,
+    #[doc = r" Cost basis held at the start of the reporting period."]
+    pub opening_basis: Basis,
+    #[doc = r" Bitcoin acquired during the reporting period."]
+    pub acquired_quantity: clams_ledger::Amount,
+    #[doc = r" Cost basis of Bitcoin acquired during the reporting period."]
+    pub acquired_basis: Basis,
+    #[doc = r" Bitcoin held at the end of the reporting period (or end of history when unbounded)."]
+    pub closing_quantity: clams_ledger::Amount,
+    #[doc = r" Cost basis held at the end of the reporting period."]
+    pub closing_basis: Basis,
 }
 
 #[doc = r" Why a saved lot designation was not applied; it is kept and never an accounting issue."]
@@ -136,6 +157,8 @@ pub struct RealizedGainsReceipt {
     pub generation: PublishedGeneration,
     #[doc = r" Root revision observed by the repeatable report view."]
     pub root_revision: Revision,
+    #[doc = r" Opening, acquired and closing Bitcoin inventory for the reporting period."]
+    pub summary: PeriodInventorySummary,
     pub(super) rows: Vec<super::row::RealizedGainsRow>,
 }
 

@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use clams_ledger::{AssetId, ConnectionId, DateTime, EntrySide, JournalId, Utc};
-use clams_lots::{EvidenceRef, FoldEvent, InventoryLimits, LotFold, PoolScope, Valuation};
+use clams_lots::{
+    CarryoverBasis, EvidenceRef, FoldEvent, Gap, InventoryLimits, LotFold, PoolScope, Valuation,
+};
 use clams_rates::{CurrencyPair, UtcHour};
 use clams_storage_sqlite::api::PublishedGeneration;
 use clams_storage_sqlite::api::journal::{JournalEvent, JournalReportQuery};
@@ -12,8 +14,7 @@ use super::super::manual::ManualTransfers;
 use super::super::network::NetworkSelection;
 use super::super::pegs::PegValues;
 use super::{
-    Folded, JournalSourceFacts, LotsError, LotsRequest, Replay, coverage, reference, samples,
-    scope, snapshot,
+    Folded, JournalSourceFacts, LotsError, LotsRequest, coverage, reference, scope, snapshot,
 };
 use crate::effective_journal::effective_journal_cow;
 use crate::rates::{RateLookup, RatesError};
@@ -23,7 +24,6 @@ use crate::{CancellationToken, EngineJournalRead, EngineRead};
 pub(in crate::lots) struct FoldRun<'run, 'engine> {
     read: &'run EngineRead<'engine>,
     request: &'run LotsRequest,
-    cutoffs: &'run [DateTime<Utc>],
     cancellation: &'run CancellationToken,
     reader: EngineJournalRead<'run>,
     query: JournalReportQuery,
@@ -35,8 +35,10 @@ pub(in crate::lots) struct FoldRun<'run, 'engine> {
     cached_rate: Option<(UtcHour, RateLookup)>,
     network: NetworkSelection,
     fold: LotFold,
-    samples: Vec<samples::InventoryCutoff>,
+    gap_events: Vec<(DateTime<Utc>, Gap)>,
     unpaired: BTreeSet<JournalId>,
+    first_unpaired_at: Option<DateTime<Utc>>,
+    carryover_shares: HashMap<JournalId, CarryoverBasis>,
     collect_provenance: bool,
     provenance: HashMap<JournalId, JournalSourceFacts>,
     finished: bool,
@@ -49,9 +51,8 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
     pub(in crate::lots) fn start(
         read: &'run EngineRead<'engine>,
         request: &'run LotsRequest,
-        cutoffs: &'run [DateTime<Utc>],
         cancellation: &'run CancellationToken,
-        replay: Replay,
+        collect_provenance: bool,
     ) -> Result<Self, LotsError> {
         let generation =
             crate::Engine::select_active_generation_from_read(read.view(), cancellation)?;
@@ -60,12 +61,7 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
         let reference =
             EvidenceRef::try_new(&snapshot(&generation, request.method, &network.label))?;
         let limits = InventoryLimits::try_new(usize::MAX, usize::MAX, usize::MAX, usize::MAX)?;
-        let fold = match replay {
-            Replay::Inventory => LotFold::new(scope.clone(), request.method, reference, limits),
-            Replay::Events => {
-                LotFold::events_only(scope.clone(), request.method, reference, limits)
-            }
-        };
+        let fold = LotFold::events_only(scope.clone(), request.method, reference, limits);
         let query = JournalReportQuery {
             time_to: request
                 .as_of
@@ -81,7 +77,6 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
             cached_rate: None,
             read,
             request,
-            cutoffs,
             cancellation,
             query,
             slot_time: None,
@@ -89,9 +84,11 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
             manual,
             network,
             fold,
-            samples: Vec::new(),
+            gap_events: Vec::new(),
             unpaired: BTreeSet::new(),
-            collect_provenance: replay == Replay::Events,
+            first_unpaired_at: None,
+            carryover_shares: HashMap::new(),
+            collect_provenance,
             provenance: HashMap::new(),
             finished: false,
             generation,
@@ -130,7 +127,6 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
         while let Some(original) = events.next() {
             super::super::check_cancelled(self.cancellation)?;
             let at = original.journal.timestamp();
-            self.capture(Some(at))?;
             let slot = original.journal.id();
             let may_tie = events
                 .peek()
@@ -150,11 +146,29 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
             else {
                 continue;
             };
+            if let Some(carryover) = input.carryover.take() {
+                input.carryover = super::carryover::resolve_share(
+                    &self.reader,
+                    event,
+                    carryover,
+                    self.request,
+                    &self.network.assets,
+                    &mut self.carryover_shares,
+                )?;
+            }
             let unknown = unknown || self.pegs.apply(event, &mut input);
             if unknown {
                 self.unpaired.insert(event.journal.id().clone());
             }
+            if unknown || self.manual.unknown.contains(event.journal.id()) {
+                let event_at = event.journal.timestamp();
+                self.first_unpaired_at = Some(
+                    self.first_unpaired_at
+                        .map_or(event_at, |earlier| earlier.min(event_at)),
+                );
+            }
             let before_events = self.fold.recorded_len();
+            let before_gaps = self.fold.gaps().len();
             let (read, pair, cached_rate) = (self.read, &self.pair, &mut self.cached_rate);
             self.fold.apply_in_slot(&input, slot.as_str(), || {
                 if unknown {
@@ -175,6 +189,10 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
                 };
                 super::valuation_from_lookup(pair, hour, lookup)
             })?;
+            for gap in self.fold.gaps().iter().skip(before_gaps) {
+                self.gap_events
+                    .push((event.journal.timestamp(), gap.clone()));
+            }
             if self.collect_provenance && self.fold.recorded_len() > before_events {
                 self.capture_provenance(event)?;
             }
@@ -212,6 +230,7 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
             id.clone(),
             JournalSourceFacts {
                 event_id: event.metadata.event_id.clone(),
+                kind: event.kind.clone(),
                 note: event.metadata.note.clone(),
                 debit_connections: debit.into_iter().collect(),
                 credit_connections: credit.into_iter().collect(),
@@ -254,22 +273,25 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
         })
     }
 
-    fn capture(&mut self, before: Option<DateTime<Utc>>) -> Result<(), LotsError> {
-        let unknown = !self.unpaired.is_empty() || !self.manual.unknown.is_empty();
-        samples::capture(
-            &mut self.cutoffs,
-            &mut self.samples,
-            before,
-            &self.fold,
-            &self.generation,
-            unknown,
-        )
+    #[doc = r" Coverage state of the fold through `cutoff` (inclusive), independent of journal page size."]
+    pub(in crate::lots) fn coverage_through(
+        &self,
+        cutoff: DateTime<Utc>,
+        extra_issues: &[clams_reports::ReportIssue],
+    ) -> Result<clams_reports::ReportCoverage, LotsError> {
+        let gaps: Vec<Gap> = self
+            .gap_events
+            .iter()
+            .filter(|(at, _)| *at <= cutoff)
+            .map(|(_, gap)| gap.clone())
+            .collect();
+        let unknown = self.first_unpaired_at.is_some_and(|at| at <= cutoff);
+        coverage(&self.generation, &gaps, unknown, extra_issues.to_vec())
     }
 
-    #[doc = r" Folds any pages left and states the inventory, cutoffs and coverage of the whole run."]
+    #[doc = r" Folds any pages left and states the inventory and coverage of the whole run."]
     pub(in crate::lots) fn finish(mut self) -> Result<Folded, LotsError> {
         while self.next_page()?.is_some() {}
-        self.capture(None)?;
         let gaps = self.fold.gaps().to_vec();
         self.unpaired.extend(self.manual.unknown.iter().cloned());
         let assets: BTreeSet<AssetId> = self.network.assets.clone();
@@ -280,7 +302,6 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
                 !self.unpaired.is_empty(),
                 self.manual.issues()?,
             )?,
-            cutoffs: self.samples,
             network: self.network.label,
             assets,
             root_revision: self.read.root_info()?.data_revision,

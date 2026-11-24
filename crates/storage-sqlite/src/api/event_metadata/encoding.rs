@@ -76,6 +76,17 @@ pub(super) fn encoded_metadata_len(record: &EventMetadata) -> Result<u64, Storag
             .ok_or_else(|| limit(u64::MAX))?;
         bytes = bytes.saturating_add(pair_bytes);
     }
+    if let Some(treatment) = &record.tax_treatment {
+        let extra = match treatment {
+            super::EventTaxTreatment::NonRealization | super::EventTaxTreatment::WriteOff => 16,
+            super::EventTaxTreatment::CarryoverBasis { pair, .. } => {
+                crate::api::checked_size_u64(pair.len(), "carryover pair length")?
+                    .checked_add(64)
+                    .ok_or_else(|| limit(u64::MAX))?
+            }
+        };
+        bytes = bytes.saturating_add(extra);
+    }
     Ok(bytes)
 }
 

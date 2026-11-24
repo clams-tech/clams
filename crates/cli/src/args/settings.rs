@@ -54,6 +54,9 @@ pub(crate) struct SettingsSetArgs {
     #[doc = "Save the --gains-method policy from this RFC 3339 instant, after the saved policies, instead of replacing them."]
     #[arg(long, value_name = "RFC3339", requires = "gains_method")]
     pub effective_from: Option<String>,
+    #[doc = "How pre-cutover lots transition at --effective-from [default: carry-over]."]
+    #[arg(long, value_enum, value_name = "MODE", requires = "effective_from")]
+    pub cutover_mode: Option<crate::args::report::CutoverModeArg>,
     #[doc = "SOCKS5 proxy for onion targets, whose names are resolved remotely."]
     #[arg(long, value_name = "HOST:PORT")]
     pub tor_proxy: Option<String>,

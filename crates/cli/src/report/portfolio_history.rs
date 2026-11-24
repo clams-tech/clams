@@ -63,9 +63,13 @@ fn request(
     args: &PortfolioHistoryArgs,
     read: &EngineRead<'_>,
 ) -> CliResult<PortfolioHistoryRequest> {
+    let policy = match args.selection.method {
+        Some(method) => clams_lots::SelectionPolicy::from(method).into(),
+        None => read.settings()?.effective_gains(),
+    };
     Ok(PortfolioHistoryRequest {
         fiat: crate::setup::reporting_fiat(read, args.fiat.as_deref())?,
-        method: read.lot_method(args.selection.method.map(Into::into))?,
+        policy,
         network: None,
         from: parse_bound("--from", Some(&args.from))?.ok_or("--from is required")?,
         to: parse_bound("--to", Some(&args.to))?.ok_or("--to is required")?,

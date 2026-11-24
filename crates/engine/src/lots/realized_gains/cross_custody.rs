@@ -71,6 +71,14 @@ impl Stream<'_, '_> {
             if !self.range.contains(at) && !policy.costs_depend_on_proceeds() {
                 continue;
             }
+            if matches!(policy.fee_policy(), clams_lots::FeePolicy::NonCession)
+                && !matches!(
+                    policy.method(),
+                    clams_lots::CostMethod::PortfolioProportional
+                )
+            {
+                continue;
+            }
             let mut total: Option<AttachedExpense> = None;
             for fee in fees {
                 cross.attached.insert(fee.outcome.disposal.key().clone());

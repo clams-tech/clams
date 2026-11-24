@@ -25,6 +25,7 @@ pub(crate) struct Pool {
 pub(crate) struct PreparedConsumption {
     pub(crate) changes: Vec<(EventKey, Option<OpenLot>)>,
     pub(crate) selections: Vec<LotSelection>,
+    pub(crate) loss_bases: Vec<Option<Amount>>,
     pub(crate) selected_totals: LotTotals,
     pub(crate) totals: LotTotals,
 }
@@ -96,6 +97,7 @@ impl Pool {
         takes: Vec<Take<'_>>,
     ) -> Result<PreparedConsumption, LotError> {
         let mut selections = Vec::with_capacity(takes.len());
+        let mut loss_bases = Vec::with_capacity(takes.len());
         let mut changes = Vec::with_capacity(takes.len());
         let mut selected_totals = empty_totals(Amount::zero(self.totals.known_basis.precision())?);
         for (key, lot, quantity) in takes {
@@ -106,12 +108,14 @@ impl Pool {
                 Some(OpenLot::try_new(lot.acquisition().clone(), after)?)
             };
             let basis = selected_basis(lot, quantity)?;
+            let floor = selected_loss_basis(lot, quantity)?;
             selected_totals = add_totals(&selected_totals, quantity, &basis)?;
             selections.push(LotSelection {
                 acquisition: lot.acquisition().clone(),
                 quantity,
                 basis,
             });
+            loss_bases.push(floor);
             changes.push((key.clone(), updated));
         }
         let totals = LotTotals {
@@ -128,6 +132,7 @@ impl Pool {
         Ok(PreparedConsumption {
             changes,
             selections,
+            loss_bases,
             selected_totals,
             totals,
         })
@@ -141,12 +146,26 @@ impl Pool {
         Ok(selections)
     }
 
-    #[doc = r" Takes `quantity` from the lot with `key`, failing when it holds less."]
-    pub(crate) fn take_from(
+    #[doc = r" Takes `quantity` in policy order and returns each selection paired with its cumulative"]
+    #[doc = r" allocated dual-basis loss floor, when present."]
+    pub(crate) fn take_with_loss_basis(
+        &mut self,
+        quantity: Amount,
+    ) -> Result<Vec<(LotSelection, Option<Amount>)>, LotError> {
+        let mut prepared = self.prepare(quantity)?;
+        let selections = std::mem::take(&mut prepared.selections);
+        let loss_bases = std::mem::take(&mut prepared.loss_bases);
+        self.commit(prepared);
+        Ok(selections.into_iter().zip(loss_bases).collect())
+    }
+
+    #[doc = r" Takes `quantity` from the lot with `key`, returning the selection and its cumulative"]
+    #[doc = r" allocated dual-basis loss floor."]
+    pub(crate) fn take_from_with_loss_basis(
         &mut self,
         key: &EventKey,
         quantity: Amount,
-    ) -> Result<LotSelection, LotError> {
+    ) -> Result<(LotSelection, Option<Amount>), LotError> {
         let (key, lot) = self
             .lots
             .get_key_value(key)
@@ -159,8 +178,9 @@ impl Pool {
             .selections
             .pop()
             .ok_or(LotError::InsufficientInventory)?;
+        let loss_basis = prepared.loss_bases.pop().flatten();
         self.commit(prepared);
-        Ok(selection)
+        Ok((selection, loss_basis))
     }
 
     #[doc = r" Adds a lot, merging it with an open part of the same acquisition into one lot whose"]
@@ -179,8 +199,16 @@ impl Pool {
                 return Err(LotError::BasisKindMismatch);
             }
         };
+        let loss_basis = match (
+            existing.remaining_loss_basis()?,
+            lot.remaining_loss_basis()?,
+        ) {
+            (Some(left), Some(right)) => Some(left.checked_add(right)?),
+            (left, right) => left.or(right),
+        };
         let merged = OpenLot::try_new(
-            lot.acquisition().with_quantity_and_basis(quantity, basis)?,
+            lot.acquisition()
+                .with_quantity_basis_and_loss_basis(quantity, basis, loss_basis)?,
             quantity,
         )?;
         self.remove_open(lot.acquisition().key())?;
@@ -255,4 +283,20 @@ pub(crate) fn selected_basis(lot: &OpenLot, quantity: Amount) -> Result<Basis, L
             Ok(Basis::Known(after.checked_sub(before)?))
         }
     }
+}
+
+#[doc = r" The dual-basis loss floor of the next `quantity` of a lot under cumulative floor allocation."]
+pub(crate) fn selected_loss_basis(
+    lot: &OpenLot,
+    quantity: Amount,
+) -> Result<Option<Amount>, LotError> {
+    let Some(original_floor) = lot.acquisition().loss_basis() else {
+        return Ok(None);
+    };
+    let original_quantity = lot.acquisition().quantity();
+    let consumed = original_quantity.checked_sub(lot.remaining_quantity())?;
+    let through = consumed.checked_add(quantity)?;
+    let (before, _) = original_floor.split_proportional_floor(consumed, original_quantity)?;
+    let (after, _) = original_floor.split_proportional_floor(through, original_quantity)?;
+    Ok(Some(after.checked_sub(before)?))
 }

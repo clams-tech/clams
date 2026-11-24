@@ -16,6 +16,7 @@ pub(super) fn receipt(receipt: &clams_engine::HoldingsReceipt) -> Value {
         "next_command": (!matches!(receipt.market_rate, clams_engine::rates::RateLookup::Found(_))).then(|| crate::rates::sync_command(&receipt.fiat)),
         "scope": scope_json(report.scope()),
         "selection_policy": report.policy().as_str(),
+        "gains_policies": crate::report::gains_policy::schedule_json(&receipt.policy),
         "origin": origin_json(report.origin()),
         "cursor": report.cursor().map(key_json),
         "generation": receipt.generation.generation,

@@ -3,12 +3,16 @@
 use clams_engine::Settings;
 use clams_ledger::{DateTime, Utc};
 use clams_lots::{
-    AveragePeriod, CostMethod, Cutover, GainsPolicy, HoldingPeriod, LossDeferral, MatchingRule,
-    PolicySchedule, ReplacementHeld, SelectionPolicy, SelectionScope, Threshold,
+    AveragePeriod, CostMethod, Cutover, CutoverMode, FeePolicy, GainsPolicy, HoldingPeriod,
+    LongTermTax, LossDeferral, MatchingRule, PolicySchedule, ReplacementHeld, SelectionPolicy,
+    SelectionScope, Threshold,
 };
 use serde_json::{Value, json};
 
-use crate::args::report::{GainsMethod, GainsPolicyArgs, HeldArg, HoldingArg, PeriodArg, ScopeArg};
+use crate::args::report::{
+    CutoverModeArg, FeePolicyArg, GainsMethod, GainsPolicyArgs, HeldArg, HoldingArg,
+    LongTermTaxArg, PeriodArg, ScopeArg,
+};
 use crate::storage::CliResult;
 
 #[doc = "Validates one policy from `method` and the building-block flags; omitted blocks use their defaults."]
@@ -33,9 +37,14 @@ pub(crate) fn build(
         None | Some(ScopeArg::Pool) => SelectionScope::Pool,
         Some(ScopeArg::Custody) => SelectionScope::Custody,
     };
-    Ok(GainsPolicy::try_new(
-        method, scope, matching, deferral, time_zone,
-    )?)
+    let policy = GainsPolicy::try_new(method, scope, matching, deferral, time_zone)?;
+    match args.fee_policy {
+        Some(FeePolicyArg::SeparateDisposal) => {
+            Ok(policy.with_fee_policy(FeePolicy::SeparateDisposal)?)
+        }
+        Some(FeePolicyArg::NonCession) => Ok(policy.with_fee_policy(FeePolicy::NonCession)?),
+        None => Ok(policy),
+    }
 }
 
 #[doc = "The policies a report runs with: one built from `method` and the building-block flags for"]
@@ -58,6 +67,7 @@ pub(crate) fn effective(
 pub(crate) fn dated(
     saved: Option<PolicySchedule>,
     effective_from: &str,
+    cutover_mode: Option<CutoverModeArg>,
     policy: GainsPolicy,
 ) -> CliResult<PolicySchedule> {
     let at = super::journal_entries::parse_bound("--effective-from", Some(effective_from))?
@@ -65,13 +75,17 @@ pub(crate) fn dated(
     let saved = saved.ok_or(
         "--effective-from adds a policy after the saved one, and no gains policy is saved; save the policy that applies from the beginning with settings set --gains-method without --effective-from first; nothing was changed",
     )?;
+    let mode = match cutover_mode {
+        None | Some(CutoverModeArg::CarryOver) => CutoverMode::CarryOver,
+        Some(CutoverModeArg::Segregate) => CutoverMode::Segregate,
+    };
     let (first, mut later) = saved.into_parts();
     later.retain(|cutover| cutover.at() != at);
     let position = later
         .iter()
         .position(|cutover| cutover.at() > at)
         .unwrap_or(later.len());
-    later.insert(position, Cutover::new(at, policy));
+    later.insert(position, Cutover::new(at, policy).with_mode(mode));
     Ok(PolicySchedule::try_new(first, later)?)
 }
 
@@ -86,22 +100,32 @@ const fn lot_method(policy: SelectionPolicy) -> GainsMethod {
     }
 }
 
-fn cost_method(
+fn validate_method_flags(
     method: GainsMethod,
     args: &GainsPolicyArgs,
     method_flag: &str,
-) -> CliResult<CostMethod> {
-    let specific = matches!(method, GainsMethod::SpecificIdentification);
-    let periodic = matches!(method, GainsMethod::PeriodicAverage);
-    if args.undesignated.is_some() && !specific {
+) -> CliResult<()> {
+    if args.undesignated.is_some() && !matches!(method, GainsMethod::SpecificIdentification) {
         return Err(format!(
             "--undesignated applies only to {method_flag} specific-identification"
         )
         .into());
     }
-    if args.period.is_some() && !periodic {
+    if args.period.is_some() && !matches!(method, GainsMethod::PeriodicAverage) {
         return Err(format!("--period applies only to {method_flag} periodic-average").into());
     }
+    if args.long_term_tax.is_some() && !matches!(method, GainsMethod::TaxOptimized) {
+        return Err(format!("--long-term-tax applies only to {method_flag} tax-optimized").into());
+    }
+    Ok(())
+}
+
+fn cost_method(
+    method: GainsMethod,
+    args: &GainsPolicyArgs,
+    method_flag: &str,
+) -> CliResult<CostMethod> {
+    validate_method_flags(method, args, method_flag)?;
     let long_term = long_term(method, args, method_flag)?;
     Ok(match method {
         GainsMethod::Fifo => CostMethod::Select(SelectionPolicy::Fifo),
@@ -119,6 +143,10 @@ fn cost_method(
         GainsMethod::PortfolioProportional => CostMethod::PortfolioProportional,
         GainsMethod::TaxOptimized => CostMethod::TaxOptimized {
             long_term: long_term.ok_or_else(|| format!("{method_flag} tax-optimized needs --long-term, such as --long-term more-than:1y"))?,
+            long_term_tax: match args.long_term_tax {
+                None | Some(LongTermTaxArg::ReducedRate) => LongTermTax::ReducedRate,
+                Some(LongTermTaxArg::Exempt) => LongTermTax::Exempt,
+            },
         },
     })
 }
@@ -176,11 +204,11 @@ fn deferral(args: &GainsPolicyArgs) -> CliResult<Option<LossDeferral>> {
 #[doc = "Each policy in time order with `effective_from`, null for the first, which applies from the"]
 #[doc = "beginning."]
 pub(crate) fn schedule_json(schedule: &PolicySchedule) -> Value {
-    let first = policy_json(None, schedule.first());
+    let first = policy_json(None, None, schedule.first());
     let later = schedule
         .later()
         .iter()
-        .map(|cutover| policy_json(Some(cutover.at()), cutover.policy()));
+        .map(|cutover| policy_json(Some(cutover.at()), Some(cutover.mode()), cutover.policy()));
     Value::Array(std::iter::once(first).chain(later).collect())
 }
 
@@ -199,10 +227,15 @@ pub(crate) fn schedule_text(schedule: &PolicySchedule) -> String {
 }
 
 #[doc = "Every building block of a policy, with absent blocks as null."]
-fn policy_json(effective_from: Option<DateTime<Utc>>, policy: &GainsPolicy) -> Value {
+fn policy_json(
+    effective_from: Option<DateTime<Utc>>,
+    cutover_mode: Option<CutoverMode>,
+    policy: &GainsPolicy,
+) -> Value {
     let method = policy.method();
     json!({
         "effective_from": effective_from.map(|at| at.to_rfc3339()),
+        "cutover_mode": cutover_mode.map(CutoverMode::as_str),
         "method": method.as_str(),
         "undesignated": match method {
             CostMethod::SpecificIdentification { undesignated } => Some(undesignated.as_str()),
@@ -213,9 +246,14 @@ fn policy_json(effective_from: Option<DateTime<Utc>>, policy: &GainsPolicy) -> V
             CostMethod::Select(_) | CostMethod::SpecificIdentification { .. } | CostMethod::PortfolioProportional | CostMethod::TaxOptimized { .. } => None,
         },
         "long_term": match method {
-            CostMethod::TaxOptimized { long_term } => Some(long_term.to_string()),
+            CostMethod::TaxOptimized { long_term, .. } => Some(long_term.to_string()),
             CostMethod::Select(_) | CostMethod::SpecificIdentification { .. } | CostMethod::PeriodicAverage(_) | CostMethod::PortfolioProportional => None,
         },
+        "long_term_tax": match method {
+            CostMethod::TaxOptimized { long_term_tax, .. } => Some(long_term_tax.as_str()),
+            CostMethod::Select(_) | CostMethod::SpecificIdentification { .. } | CostMethod::PeriodicAverage(_) | CostMethod::PortfolioProportional => None,
+        },
+        "fee_policy": policy.fee_policy().as_str(),
         "scope": policy.scope().as_str(),
         "matching": policy.matching().iter().map(|rule| rule.as_text()).collect::<Vec<_>>(),
         "loss_deferral": policy.deferral().map(|deferral| json!({

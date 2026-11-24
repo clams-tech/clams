@@ -9,6 +9,8 @@ mod other_assets;
 mod provenance;
 mod publication;
 mod replay;
+pub(super) mod snapshots;
+mod summary;
 pub use publication::{RealizedGainsCsvNetwork, RealizedGainsCsvReceipt, RealizedGainsCsvRequest};
 mod row;
 mod types;
@@ -16,8 +18,8 @@ mod valuation;
 
 pub use row::{RealizedGainsAcquisition, RealizedGainsRow, RealizedGainsSource, RowStatus};
 pub use types::{
-    DesignationUnused, DisposalRate, RealizedGainsError, RealizedGainsReceipt,
-    RealizedGainsRequest, UnusedDesignation,
+    DesignationUnused, DisposalRate, PeriodInventorySummary, RealizedGainsError,
+    RealizedGainsReceipt, RealizedGainsRequest, UnusedDesignation,
 };
 
 use types::ValuedDisposal;

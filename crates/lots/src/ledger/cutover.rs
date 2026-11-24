@@ -22,12 +22,15 @@ use super::deferral::Deferred;
 use super::holdings::Holder;
 use super::position::Position;
 use super::{GainsLedger, LedgerError, SettledDisposal, Settlement};
-use crate::{Basis, CostMethod, Cutover, OpenLot, SelectionScope, TransferId};
+use crate::{Basis, CostMethod, Cutover, CutoverMode, OpenLot, SelectionScope, TransferId};
+
+pub(super) type HeldLot = (Holder, OpenLot);
+pub(super) type ScopedLots = (Vec<HeldLot>, Vec<HeldLot>);
 
 #[doc = r" Every open lot with what holds it, and the transfers in transit even when nothing moves with"]
 #[doc = r" them under pool scope."]
 struct Held {
-    lots: Vec<(Holder, OpenLot)>,
+    lots: Vec<HeldLot>,
     transfers: Vec<TransferId>,
 }
 
@@ -55,31 +58,100 @@ impl GainsLedger {
     fn switch(&mut self, cutover: &Cutover) -> Result<(), LedgerError> {
         let before = self.policy.scope();
         let Held { lots, transfers } = self.drain()?;
+        let grandfathered = self.drain_grandfathered();
         let at = cutover.at();
         self.policy = cutover.policy().clone();
         self.since = Some(at);
         self.pooled.recent.clear();
-        let lots = match (before, self.policy.scope()) {
-            (SelectionScope::Pool, SelectionScope::Custody) => {
-                self.allocate(lots, at, cutover.allocations())?
-            }
-            (SelectionScope::Custody, SelectionScope::Pool) => {
-                if self.tracks_holders() {
-                    self.holders = Some(Holders::from_lots(
-                        lots.iter().map(|(holder, lot)| (holder, lot)),
-                    )?);
-                }
-                lots.into_iter()
-                    .map(|(_, lot)| (Holder::Location(None), lot))
-                    .collect()
-            }
-            (SelectionScope::Pool, SelectionScope::Pool)
-            | (SelectionScope::Custody, SelectionScope::Custody) => lots,
+        let all_grandfathered = cutover.mode() == CutoverMode::Segregate;
+        let (active_lots, gf_lots) = if all_grandfathered {
+            let mut combined = grandfathered.lots;
+            combined.extend(lots);
+            (Vec::new(), combined)
+        } else {
+            (lots, grandfathered.lots)
         };
+        let mut all_transfers = transfers;
+        for transfer in grandfathered.transfers {
+            if !all_transfers.contains(&transfer) {
+                all_transfers.push(transfer);
+            }
+        }
+        let (active_lots, gf_lots) =
+            self.re_scope(before, active_lots, gf_lots, at, cutover.allocations())?;
         if !self.tracks_holders() {
             self.holders = None;
         }
-        self.load(lots, transfers)
+        self.load_grandfathered(gf_lots)?;
+        self.load(active_lots, all_transfers)
+    }
+
+    fn re_scope(
+        &mut self,
+        before: SelectionScope,
+        active_lots: Vec<HeldLot>,
+        gf_lots: Vec<HeldLot>,
+        at: DateTime<Utc>,
+        allocations: &[crate::CustodyAllocation],
+    ) -> Result<ScopedLots, LedgerError> {
+        if active_lots.is_empty() && gf_lots.is_empty() {
+            return Ok((active_lots, gf_lots));
+        }
+        match (before, self.policy.scope()) {
+            (SelectionScope::Pool, SelectionScope::Custody) => {
+                self.allocate(active_lots, gf_lots, at, allocations)
+            }
+            (SelectionScope::Custody, SelectionScope::Pool) => {
+                if self.tracks_holders() && self.holders.is_none() {
+                    self.holders = Some(Holders::from_lots(
+                        active_lots
+                            .iter()
+                            .chain(gf_lots.iter())
+                            .map(|(holder, lot)| (holder, lot)),
+                    )?);
+                }
+                let pool_holder = |lots: Vec<(Holder, OpenLot)>| {
+                    lots.into_iter()
+                        .map(|(_, lot)| (Holder::Location(None), lot))
+                        .collect()
+                };
+                Ok((pool_holder(active_lots), pool_holder(gf_lots)))
+            }
+            (SelectionScope::Pool, SelectionScope::Pool)
+            | (SelectionScope::Custody, SelectionScope::Custody) => Ok((active_lots, gf_lots)),
+        }
+    }
+
+    fn drain_grandfathered(&mut self) -> Held {
+        let mut lots = Vec::new();
+        let mut transfers = Vec::new();
+        for (location, pool) in std::mem::take(&mut self.grandfathered) {
+            for lot in pool.lots() {
+                lots.push((Holder::Location(location.clone()), lot.clone()));
+            }
+        }
+        for (transfer, moving) in std::mem::take(&mut self.grandfathered_transit) {
+            for lot in moving {
+                lots.push((Holder::Transit(transfer.clone()), lot));
+            }
+            transfers.push(transfer);
+        }
+        Held { lots, transfers }
+    }
+
+    fn load_grandfathered(&mut self, lots: Vec<(Holder, OpenLot)>) -> Result<(), LedgerError> {
+        for (holder, lot) in lots {
+            match holder {
+                Holder::Location(location) => self.grandfathered_mut(location).receive(lot)?,
+                Holder::Transit(transfer) => {
+                    self.grandfathered_transit
+                        .entry(transfer)
+                        .or_default()
+                        .push(lot);
+                }
+            }
+        }
+        Ok(())
     }
 
     #[doc = r" Whether the policy in force has pool scope and a later one custody scope, so the custody"]
@@ -155,9 +227,11 @@ impl GainsLedger {
             .map(|transfer| (transfer, Position::new(zero)))
             .collect();
         for (holder, lot) in lots {
-            let acquisition = lot
-                .acquisition()
-                .with_quantity_and_basis(lot.remaining_quantity(), lot.remaining_basis()?)?;
+            let acquisition = lot.acquisition().with_quantity_basis_and_loss_basis(
+                lot.remaining_quantity(),
+                lot.remaining_basis()?,
+                lot.remaining_loss_basis()?,
+            )?;
             match holder {
                 Holder::Location(location) => self.position_mut(location).receive(&acquisition)?,
                 Holder::Transit(transfer) => moving

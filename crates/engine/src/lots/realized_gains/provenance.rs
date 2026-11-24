@@ -60,12 +60,14 @@ fn from_facts(
         acquisition: RealizedGainsSource::new(
             id.clone(),
             facts.event_id.clone(),
+            facts.kind.clone(),
             facts.note.clone(),
             debit,
         ),
         disposal: RealizedGainsSource::new(
             id.clone(),
             facts.event_id.clone(),
+            facts.kind.clone(),
             facts.note.clone(),
             credit,
         ),
@@ -97,6 +99,7 @@ fn source(
     Ok(RealizedGainsSource::new(
         journal.id().clone(),
         event.metadata.event_id.clone(),
+        event.kind.clone(),
         event.metadata.note.clone(),
         resolve_connections(&ids, connections)?,
     ))
@@ -177,7 +180,8 @@ fn enrich(
                 disposal.gains.leg(),
             ))
             .copied();
-        for row in disposal.gains.rows().iter().enumerate() {
+        let expenses = allocate_row_expenses(disposal)?;
+        for (row, expense) in disposal.gains.rows().iter().enumerate().zip(expenses) {
             let acquisition = match row.1.selection().source.acquisition() {
                 Some(acquisition) => acquisition_journal_id(acquisition)?,
                 None => None,
@@ -190,8 +194,30 @@ fn enrich(
                 origin.disposal.clone(),
                 acquisition,
                 designated_at,
-            ));
+                expense,
+            )?);
         }
     }
     Ok(rows)
+}
+
+fn allocate_row_expenses(
+    disposal: &ValuedDisposal,
+) -> Result<Vec<Option<clams_ledger::Amount>>, LotsError> {
+    let count = disposal.gains.rows().len();
+    let Some(total_expense) = disposal.selling_expense else {
+        return Ok(vec![None; count]);
+    };
+    let total_quantity = disposal.gains.disposal().quantity();
+    let mut cumulative = clams_ledger::Amount::from_msats(0);
+    let mut allocated = clams_ledger::Amount::zero(total_expense.precision())?;
+    let mut shares = Vec::with_capacity(count);
+    for row in disposal.gains.rows() {
+        cumulative = cumulative.checked_add(row.selection().quantity)?;
+        let (through, _) = total_expense.split_proportional_floor(cumulative, total_quantity)?;
+        let share = through.checked_sub(allocated)?;
+        allocated = through;
+        shares.push((!share.value().is_zero()).then_some(share));
+    }
+    Ok(shares)
 }

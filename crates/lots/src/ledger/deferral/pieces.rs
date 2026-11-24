@@ -8,7 +8,7 @@ use super::{Candidate, Disallowed, Pairing, Source};
 use crate::ledger::entry::Entry;
 use crate::ledger::holdings::Holder;
 use crate::ledger::{GainsLedger, LedgerError};
-use crate::pool::selected_basis;
+use crate::pool::{selected_basis, selected_loss_basis};
 use crate::realized_gains::DisposalGains;
 use crate::{
     Acquisition, Basis, EventId, EventKey, EvidenceRef, HoldingPeriod, LotError, LotSelection,
@@ -16,7 +16,7 @@ use crate::{
 };
 
 #[doc = r" Pieces created by loss deferral and the disallowed loss each carries."]
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(in crate::ledger) struct Deferred {
     pieces: u64,
     adjustments: BTreeMap<EventId, Carried>,
@@ -26,7 +26,7 @@ pub(in crate::ledger) struct Deferred {
 
 #[doc = r" The disallowed loss a piece carries, its quantity when created, and how much of that quantity"]
 #[doc = r" disposals have already taken."]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Carried {
     loss: Amount,
     quantity: Amount,
@@ -95,6 +95,7 @@ impl Deferred {
         original: &Acquisition,
         quantity: Amount,
         own: Basis,
+        loss_basis: Option<Amount>,
         pairing: &Pairing,
         context: &Context<'_>,
     ) -> Result<Acquisition, LedgerError> {
@@ -131,7 +132,7 @@ impl Deferred {
         self.origins.insert(id.clone(), original.key().id().clone());
         let piece = original
             .with_id(id)
-            .with_quantity_and_basis(quantity, basis)?;
+            .with_quantity_basis_and_loss_basis(quantity, basis, loss_basis)?;
         if context.holding == HoldingPeriod::Own {
             return Ok(piece);
         }
@@ -140,16 +141,16 @@ impl Deferred {
             .rows()
             .get(pairing.row)
             .and_then(|row| row.selection().source.acquisition())
-            .map_or(disposal.recognized_at(), Acquisition::recognized_at);
+            .map_or(disposal.recognized_at(), Acquisition::holding_period_start);
         let disposed_at = disposal.recognized_at();
         let held_days = local_day(disposed_at, context.zone)
             .saturating_sub(local_day(replaced_at, context.zone));
         let inherited = if held_days <= 0 {
-            Some(original.recognized_at())
+            Some(original.holding_period_start())
         } else {
-            shift_local_days(original.recognized_at(), held_days, context.zone)
+            shift_local_days(original.holding_period_start(), held_days, context.zone)
         };
-        Ok(piece.with_recognition_time(inherited.ok_or(LotError::InvalidRecognitionTime)?)?)
+        Ok(piece.with_holding_period_start(inherited.ok_or(LotError::InvalidRecognitionTime)?)?)
     }
 }
 
@@ -208,11 +209,13 @@ impl GainsLedger {
                         .get_mut(location)
                         .ok_or(LotError::InsufficientInventory)?;
                     for pairing in group {
-                        let taken = pool.take_from(key, pairing.quantity)?;
+                        let (taken, loss_basis) =
+                            pool.take_from_with_loss_basis(key, pairing.quantity)?;
                         let piece = self.deferred.piece(
                             &taken.acquisition,
                             pairing.quantity,
                             taken.basis,
+                            loss_basis,
                             pairing,
                             &context,
                         )?;
@@ -228,11 +231,12 @@ impl GainsLedger {
                         .get_mut(transfer)
                         .ok_or(LotError::InsufficientInventory)?;
                     for pairing in group {
-                        let taken = take_in_transit(lots, key, pairing.quantity)?;
+                        let (taken, loss_basis) = take_in_transit(lots, key, pairing.quantity)?;
                         let piece = self.deferred.piece(
                             &taken.acquisition,
                             pairing.quantity,
                             taken.basis,
+                            loss_basis,
                             pairing,
                             &context,
                         )?;
@@ -267,7 +271,7 @@ fn take_in_transit(
     lots: &mut Vec<OpenLot>,
     key: &EventKey,
     quantity: Amount,
-) -> Result<LotSelection, LedgerError> {
+) -> Result<(LotSelection, Option<Amount>), LedgerError> {
     let index = lots
         .iter()
         .position(|lot| lot.acquisition().key() == key)
@@ -279,15 +283,19 @@ fn take_in_transit(
     let lot = lots.remove(index);
     let after = lot.remaining_quantity().checked_sub(quantity)?;
     let basis = selected_basis(&lot, quantity)?;
+    let loss_basis = selected_loss_basis(&lot, quantity)?;
     let acquisition = lot.acquisition().clone();
     if !after.value().is_zero() {
         lots.insert(index, OpenLot::try_new(acquisition.clone(), after)?);
     }
-    Ok(LotSelection {
-        acquisition,
-        quantity,
-        basis,
-    })
+    Ok((
+        LotSelection {
+            acquisition,
+            quantity,
+            basis,
+        },
+        loss_basis,
+    ))
 }
 
 #[doc = r" Splits a held acquisition into its remainder followed by its replacing pieces."]
@@ -304,6 +312,7 @@ fn split_held(
     let original = original.clone();
     let mut quantity = original.quantity();
     let mut basis = original.basis().clone();
+    let mut loss_floor = original.loss_basis();
     let mut pieces = Vec::with_capacity(group.len());
     for pairing in group {
         let own = match &basis {
@@ -314,11 +323,20 @@ fn split_held(
             }
             unknown @ Basis::Unknown { .. } => unknown.clone(),
         };
+        let loss_share = match loss_floor {
+            Some(total) => {
+                let (share, rest) = total.split_proportional_floor(pairing.quantity, quantity)?;
+                loss_floor = Some(rest);
+                Some(share)
+            }
+            None => None,
+        };
         quantity = quantity.checked_sub(pairing.quantity)?;
         pieces.push(Entry::Acquired(deferred.piece(
             &original,
             pairing.quantity,
             own,
+            loss_share,
             pairing,
             context,
         )?));
@@ -328,7 +346,9 @@ fn split_held(
         entries.remove(index);
     } else {
         if let Some(entry) = entries.get_mut(index) {
-            *entry = Entry::Acquired(original.with_quantity_and_basis(quantity, basis)?);
+            *entry = Entry::Acquired(
+                original.with_quantity_basis_and_loss_basis(quantity, basis, loss_floor)?,
+            );
         }
         at = index.saturating_add(1);
     }

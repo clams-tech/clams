@@ -241,6 +241,16 @@ interface report {
     pool,
   }
 
+  /// Form 2086 (France Art. 150 VH bis) portfolio-proportional cession terms.
+  record portfolio-cession {
+    /// Total market value of the digital-asset portfolio at the cession.
+    portfolio-value: amount,
+    /// Cumulative net acquisition price (prix total d'acquisition) before this cession.
+    pta-before: amount,
+    /// Remaining cumulative net acquisition price after this cession.
+    pta-after: amount,
+  }
+
   /// The units one disposal leg took from one acquisition lot, or from the
   /// pooled position of an average cost method.
   record gain-row {
@@ -298,6 +308,37 @@ interface report {
     /// a deductible loss. Only a plugin whose manifest sets
     /// `loss_deferral = true` receives rows computed with loss deferral.
     disallowed-loss: option<string>,
+    /// Gross proceeds allocated to this row before deducting selling expenses.
+    gross-proceeds: amount,
+    /// Selling expense (fiat fee plus attached BTC fee) allocated to this row;
+    /// `none` when zero or unknown.
+    selling-expense: option<string>,
+    /// Disallowed loss from an earlier disposal carried into this row's
+    /// `cost-basis`; `none` when none.
+    basis-adjustment: option<string>,
+    /// Effective holding-period start in Unix seconds (UTC), when different
+    /// from `acquisition.acquired-at` (for example, wash-sale tacking or
+    /// carryover gift basis).
+    holding-period-start: option<s64>,
+    /// Calendar date of `holding-period-start` in the report's time zone,
+    /// `YYYY-MM-DD`.
+    holding-period-start-date: option<string>,
+    /// Disposal tax treatment: `taxable`, `non_realization`, or `write_off`.
+    treatment: string,
+    /// Whether this row drew from a pre-cutover grandfathered pool.
+    grandfathered: bool,
+    /// Source journal activity kind (for example, `trade`, `payment`, `fee`).
+    activity-kind: string,
+    /// User note attached to the disposal event, if any.
+    note: option<string>,
+    /// Applied fiat-per-BTC rate price as decimal text when proceeds came from
+    /// a cached rate.
+    rate-price: option<string>,
+    /// Applied rate source identifier when proceeds came from a cached rate.
+    rate-source: option<string>,
+    /// Form 2086 portfolio-proportional terms when computed under
+    /// `portfolio_proportional`.
+    portfolio: option<portfolio-cession>,
   }
 
   /// The gains of one source network's lot pool. Networks keep separate pools.
@@ -309,6 +350,28 @@ interface report {
     status: report-status,
     /// Every row of every disposal in the tax year, in causal order.
     rows: list<gain-row>,
+    /// Known value of unattached fee bitcoin in the tax year.
+    fee-cost: string,
+    /// Total disallowed loss in the tax year carried into replacement lots.
+    disallowed-loss: string,
+    /// Disposal legs in the tax year whose proceeds lacked a usable rate.
+    rate-gap-disposals: u64,
+    /// Disposal legs in the tax year whose cost is provisional.
+    provisional-disposals: u64,
+    /// Unfunded spends (history gaps) in the network's history.
+    history-gaps: u64,
+    /// Opening bitcoin inventory at `tax-year.start`, in millisatoshis.
+    opening-quantity-msat: u64,
+    /// Opening cost basis at `tax-year.start`.
+    opening-basis: amount,
+    /// Total bitcoin acquired during the tax year, in millisatoshis.
+    acquired-quantity-msat: u64,
+    /// Total cost basis acquired during the tax year.
+    acquired-basis: amount,
+    /// Closing bitcoin inventory at `tax-year.end`, in millisatoshis.
+    closing-quantity-msat: u64,
+    /// Closing cost basis at `tax-year.end`.
+    closing-basis: amount,
   }
 
   /// The reported tax year.

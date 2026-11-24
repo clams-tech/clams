@@ -5,7 +5,7 @@ use clams_ledger::{AccountId, DateTime, JournalId, LineId, Utc};
 use clams_source::EventId;
 use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::api::event_metadata::{
-    EventBtcFiatOverride, EventMetadata, EventNote, EventTag,
+    EventBtcFiatOverride, EventMetadata, EventNote, EventTag, EventTaxTreatment,
 };
 use thiserror::Error;
 
@@ -38,6 +38,10 @@ pub enum EventAnnotationEdit {
     SetBtcFiatRate(EventBtcFiatOverride),
     #[doc = "Removes the event's manual BTC-fiat valuation, including on stored orphan decisions."]
     ClearBtcFiatRate,
+    #[doc = "Sets a tax treatment override (non-realization, write-off, or carryover basis)."]
+    SetTaxTreatment(EventTaxTreatment),
+    #[doc = "Removes the event's tax treatment override, including on stored orphan decisions."]
+    ClearTaxTreatment,
     #[doc = r" Re-accounts one posting line to a live chart account; the same account leaves the"]
     #[doc = r" record unchanged."]
     SetAccount {
@@ -66,12 +70,14 @@ impl EventAnnotationEdit {
             | Self::SetNote(_)
             | Self::SetAccount { .. }
             | Self::SetExcluded(true)
-            | Self::SetBtcFiatRate(_) => true,
+            | Self::SetBtcFiatRate(_)
+            | Self::SetTaxTreatment(_) => true,
             Self::RemoveTag(_) => !has_stored_metadata,
             Self::ClearNote
             | Self::ClearAccount { .. }
             | Self::SetExcluded(false)
-            | Self::ClearBtcFiatRate => false,
+            | Self::ClearBtcFiatRate
+            | Self::ClearTaxTreatment => false,
         }
     }
 }
@@ -136,5 +142,15 @@ pub enum EventAnnotationError {
     #[doc = r" The override target is not a live chart account."]
     #[error("account {0} is not a live chart account")]
     AccountNotLive(AccountId),
+    #[doc = r" A carryover-basis acquisition timestamp is later than the annotated event."]
+    #[error(
+        "carryover acquired-at ({acquired_at}) cannot be later than event timestamp ({event_at})"
+    )]
+    InvalidCarryoverDate {
+        #[doc = r" Supplied carryover acquisition timestamp."]
+        acquired_at: DateTime<Utc>,
+        #[doc = r" Timestamp of the annotated event."]
+        event_at: DateTime<Utc>,
+    },
 }
 

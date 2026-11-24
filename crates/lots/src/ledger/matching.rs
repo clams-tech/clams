@@ -3,8 +3,9 @@
 use clams_ledger::Amount;
 
 use super::entry::{Entry, Selected};
-use super::{GainsLedger, LedgerError, MatchedBy};
-use crate::MatchingRule;
+use super::{DisposalTreatment, GainsLedger, LedgerError, MatchedBy};
+use crate::realized_gains::{DisposalLeg, Proceeds, ProceedsValue, SignedAmount};
+use crate::{Basis, FeePolicy, MatchingRule};
 
 mod split;
 
@@ -109,6 +110,9 @@ impl GainsLedger {
                         selection: selection.into(),
                         matched_by: MatchedBy::Rule(matching),
                         adjustment: None,
+                        loss_basis: None,
+                        grandfathered: false,
+                        portfolio: None,
                     }));
             }
         }
@@ -141,7 +145,7 @@ impl GainsLedger {
             } else {
                 wanted
             };
-            let selections = pool.take(take)?;
+            let selections = pool.take_with_loss_basis(take)?;
             let Some(bucket) = self.buffer.get_mut(position) else {
                 return Ok(());
             };
@@ -149,17 +153,25 @@ impl GainsLedger {
                 pending.unmatched = pending.unmatched.checked_sub(take)?;
                 pending
                     .selected
-                    .extend(selections.into_iter().map(|selection| Selected {
-                        selection: selection.into(),
-                        matched_by: MatchedBy::Rule(matching),
-                        adjustment: None,
-                    }));
+                    .extend(
+                        selections
+                            .into_iter()
+                            .map(|(selection, loss_basis)| Selected {
+                                selection: selection.into(),
+                                matched_by: MatchedBy::Rule(matching),
+                                adjustment: None,
+                                loss_basis,
+                                grandfathered: false,
+                                portfolio: None,
+                            }),
+                    );
             }
         }
         Ok(())
     }
 
     fn unmatched_disposals(&self, position: usize) -> Vec<(usize, Amount)> {
+        let skip_non_cession_fees = self.policy.fee_policy() == FeePolicy::NonCession;
         self.buffer
             .get(position)
             .map(|bucket| {
@@ -170,6 +182,7 @@ impl GainsLedger {
                     .filter_map(|(entry, held)| {
                         if let Entry::Disposed(pending) = held
                             && !pending.unmatched.value().is_zero()
+                            && !(skip_non_cession_fees && pending.input.leg == DisposalLeg::Fee)
                         {
                             return Some((entry, pending.unmatched));
                         }
@@ -178,5 +191,61 @@ impl GainsLedger {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    #[doc = r" Under UK TCGA 1992 s.105 (`AverageCost` + `SameDay`), pools known nonnegative"]
+    #[doc = r" proceeds across all taxable principal disposals of the same day pro rata by quantity,"]
+    #[doc = r" conserving exact day proceeds to the minor unit."]
+    pub(super) fn pool_same_day_proceeds(
+        &self,
+        entries: &mut std::collections::VecDeque<Entry>,
+    ) -> Result<(), LedgerError> {
+        if !self.policy.pools_same_day_proceeds() {
+            return Ok(());
+        }
+        let mut indices = Vec::new();
+        let mut total_qty = Amount::from_msats(0);
+        let mut total_proceeds = self.scope.zero_basis();
+        for (index, entry) in entries.iter().enumerate() {
+            let Entry::Disposed(pending) = entry else {
+                continue;
+            };
+            if pending.input.leg != DisposalLeg::Principal
+                || pending.input.treatment != DisposalTreatment::Taxable
+            {
+                continue;
+            }
+            let ProceedsValue::Known(SignedAmount::NonNegative(amount)) =
+                pending.input.proceeds.value()
+            else {
+                return Ok(());
+            };
+            total_qty = total_qty.checked_add(pending.input.disposal.quantity())?;
+            total_proceeds = total_proceeds.checked_add(*amount)?;
+            indices.push((index, pending.input.disposal.quantity()));
+        }
+        if indices.len() < 2 || total_qty.value().is_zero() {
+            return Ok(());
+        }
+        let mut cumulative = Amount::from_msats(0);
+        let mut allocated = self.scope.zero_basis();
+        for (index, qty) in indices {
+            cumulative = cumulative.checked_add(qty)?;
+            let through = total_proceeds
+                .split_proportional_floor(cumulative, total_qty)?
+                .0;
+            let share = through.checked_sub(allocated)?;
+            allocated = through;
+            if let Some(Entry::Disposed(pending)) = entries.get_mut(index) {
+                let old = &pending.input.proceeds;
+                pending.input.proceeds = Proceeds::try_new(
+                    old.asset(),
+                    old.precision(),
+                    Basis::Known(share),
+                    old.evidence().clone(),
+                )?;
+            }
+        }
+        Ok(())
     }
 }

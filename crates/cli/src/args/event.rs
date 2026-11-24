@@ -22,6 +22,8 @@ pub(crate) enum EventCommand {
     Include(EventTargetArgs),
     #[doc = "Set or clear a manual BTC-fiat rate for a source event."]
     Rate(EventRateArgs),
+    #[doc = "Set or clear a tax treatment override (non-realization, write-off, or carryover basis) for a source event."]
+    Treatment(EventTreatmentArgs),
 }
 
 const DECISION_HELP: &str = "Examples:\n  clams-cli event exclude --event-id '<EVENT_ID>' --dry-run --json\n  clams-cli event include --event-id '<EVENT_ID>' --json\n\nCopy event_id from journals list or journals get. Exclusion belongs to the retained source event and applies to every journal it produces. Postings remain available in journals get; reports omit excluded events. These edits do not require journal processing and never alter original postings.\n\nJSON returns the event metadata with status (applied or unchanged) under schema clams.event-exclude.v1 or clams.event-include.v1. --dry-run returns the proposed metadata with status=dry_run, dry_run=true and would_change, without writing. Repeated edits report unchanged and do not advance revisions. Results go to stdout; errors go to stderr. Exit 0 means the decision was applied, unchanged or previewed; 1 means invalid values, an unknown event or a storage failure; 2 means invalid arguments.";
@@ -155,4 +157,56 @@ pub(crate) struct SetRateArgs {
     #[doc = "Positive plain decimal fiat units per BTC; no exponent or binary floating point."]
     #[arg(long, value_name = "PRICE")]
     pub rate: String,
+}
+
+#[derive(Args)]
+pub(crate) struct EventTreatmentArgs {
+    #[command(subcommand)]
+    pub command: EventTreatmentCommand,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum EventTreatmentCommand {
+    #[doc = "Set a tax treatment override on a retained source event."]
+    #[command(
+        after_help = "Examples:\n  clams-cli event treatment set --event-id '<EVENT_ID>' --kind non-realization\n  clams-cli event treatment set --event-id '<EVENT_ID>' --kind write-off\n  clams-cli event treatment set --event-id '<EVENT_ID>' --kind carryover-basis --basis 12000.00 --fiat USD --acquired-at 2023-01-15T00:00:00Z --loss-basis 9500.00\n\nCopy event_id from journals list or journals get. non-realization removes disposed inventory with zero realized gain (gifts out, charitable donations). write-off settles disposals at zero proceeds, realizing a loss equal to basis (lost keys, worthless holdings). carryover-basis assigns donor/transferor total cost basis, holding-period start timestamp and optional FMV loss-basis floor (IRC s.1015) to acquisitions in the matching BTC-fiat currency. JSON uses schema clams.event-treatment-set.v1."
+    )]
+    Set(SetTreatmentArgs),
+    #[doc = "Clear a source event's tax treatment override."]
+    #[command(
+        after_help = removal::help("Examples:\n  clams-cli event treatment clear --event-id '<EVENT_ID>' --dry-run --json\n  clams-cli event treatment clear --event-id '<EVENT_ID>' --yes --json\n\nJSON uses schema clams.event-treatment-clear.v1.")
+    )]
+    Clear(EventRemovalArgs),
+}
+
+#[doc = "Kind of user-declared tax treatment."]
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(crate) enum TreatmentKindArg {
+    #[doc = "Disposal removes inventory with zero realized gain or loss."]
+    NonRealization,
+    #[doc = "Disposal settles at zero proceeds, realizing a loss equal to basis."]
+    WriteOff,
+    #[doc = "Acquisition carries a donor/transferor basis and holding-period start date."]
+    CarryoverBasis,
+}
+
+#[derive(Args)]
+pub(crate) struct SetTreatmentArgs {
+    #[command(flatten)]
+    pub target: EventTargetArgs,
+    #[doc = "Tax treatment kind."]
+    #[arg(long, value_enum, value_name = "KIND")]
+    pub kind: TreatmentKindArg,
+    #[doc = "Non-negative total carryover basis in quote fiat (required for carryover-basis)."]
+    #[arg(long, value_name = "AMOUNT")]
+    pub basis: Option<String>,
+    #[doc = "Quote currency code for carryover-basis, such as USD."]
+    #[arg(long, value_name = "CODE")]
+    pub fiat: Option<String>,
+    #[doc = "RFC 3339 original acquisition timestamp for carryover-basis holding-period tracking."]
+    #[arg(long, value_name = "RFC3339")]
+    pub acquired_at: Option<String>,
+    #[doc = "Optional FMV loss-basis floor (IRC s.1015) no greater than --basis (carryover-basis only)."]
+    #[arg(long, value_name = "AMOUNT")]
+    pub loss_basis: Option<String>,
 }
