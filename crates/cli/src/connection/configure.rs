@@ -113,12 +113,11 @@ pub(super) fn configured_status_json(status: &ConfiguredStatus) -> Value {
 #[doc = r" Rejects settings or credential flags for a kind that has none, before anything is read."]
 #[doc = r""]
 #[doc = r" # Errors"]
-#[doc = r" Returns the import-only or plugin rejection, or a credential flag the kind does not accept."]
+#[doc = r" Returns the import-only rejection, or a flag the kind does not accept."]
 pub(super) fn check_flags(
     kind: ConnectionKind,
     pairing_file: bool,
     credentials: &CredentialArgs,
-    connection: Option<ConnectionId>,
 ) -> CliResult<()> {
     match kind {
         ConnectionKind::Phoenix | ConnectionKind::Custom | ConnectionKind::River => {
@@ -128,17 +127,8 @@ pub(super) fn check_flags(
             )
             .into());
         }
-        ConnectionKind::Plugin => {
-            let authorize = connection.map_or_else(
-                || "clams-cli connection authorize".to_owned(),
-                |id| format!("clams-cli connection authorize --connection {id}"),
-            );
-            return Err(format!(
-                "plugin connections have no settings to configure; authorize them with `{authorize}`"
-            )
-            .into());
-        }
-        ConnectionKind::CoreLn
+        ConnectionKind::Plugin
+        | ConnectionKind::CoreLn
         | ConnectionKind::Lnd
         | ConnectionKind::Nwc
         | ConnectionKind::Phoenixd
@@ -219,10 +209,8 @@ pub(super) fn configured(
         ConnectionKind::Descriptor => {
             wallet::configured(wallet::WalletKind::Descriptor, engine, connection)
         }
-        ConnectionKind::Phoenix
-        | ConnectionKind::Custom
-        | ConnectionKind::River
-        | ConnectionKind::Plugin => {
+        ConnectionKind::Plugin => super::plugin::configured(engine, connection),
+        ConnectionKind::Phoenix | ConnectionKind::Custom | ConnectionKind::River => {
             Err(format!("{} connections have no settings", kind.as_str()).into())
         }
     }
@@ -231,18 +219,24 @@ pub(super) fn configured(
 #[doc = r" Saves the settings, the credentials, or both of the connection `args` names."]
 #[doc = r""]
 #[doc = r" # Errors"]
-#[doc = r" Returns an error for an unknown connection, an import-only or plugin kind, a flag the stored"]
+#[doc = r" Returns an error for an unknown connection, an import-only kind, a flag the stored"]
 #[doc = r" kind does not accept, or rejected settings or credentials; nothing is written on error."]
 pub(super) fn run(args: &ConfigureArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
     let connection = resolve_connection(&engine, &args.connection)?;
     let kind = require_connection(&engine, connection)?.connection.kind;
-    check_flags(
-        kind,
-        args.pairing_file.is_some(),
-        &args.credentials,
-        Some(connection),
-    )?;
+    if kind == ConnectionKind::Plugin {
+        return super::plugin::configure(engine, connection, args);
+    }
+    if args.endpoint.is_some() || !args.options.is_empty() {
+        let flag = if args.endpoint.is_some() {
+            "--endpoint"
+        } else {
+            "--option"
+        };
+        return Err(super::not_accepted(flag, &[ConnectionKind::Plugin], kind));
+    }
+    check_flags(kind, args.pairing_file.is_some(), &args.credentials)?;
     let input = input_file(kind, args.config.as_deref(), args.pairing_file.as_deref())?;
     let settings = input.map(|input| setup(&engine, kind, input)).transpose()?;
     let credentials = credential_files::read(&args.credentials, kind)?;

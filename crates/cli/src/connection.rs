@@ -2,7 +2,7 @@
 
 mod add;
 mod address;
-mod authorize;
+pub(crate) mod authorize;
 pub(crate) mod config_file;
 mod configure;
 mod core_ln;
@@ -18,6 +18,7 @@ mod lnd;
 mod nwc;
 mod phoenix;
 mod phoenixd;
+mod plugin;
 mod policy;
 mod records;
 mod river;

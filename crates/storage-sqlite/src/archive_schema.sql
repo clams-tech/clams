@@ -320,11 +320,13 @@ CREATE TABLE plugin_records (
     trade_bought_asset BLOB CHECK (length(trade_bought_asset) = 16),
     trade_bought_amount BLOB CHECK (length(trade_bought_amount) = 16),
     trade_bought_precision INTEGER CHECK (trade_bought_precision BETWEEN 0 AND 28),
-    trade_charge_id TEXT,
-    trade_charge_kind INTEGER CHECK (trade_charge_kind IN (0, 1)),
-    trade_charge_asset BLOB CHECK (length(trade_charge_asset) = 16),
-    trade_charge_amount BLOB CHECK (length(trade_charge_amount) = 16),
-    trade_charge_precision INTEGER CHECK (trade_charge_precision BETWEEN 0 AND 28),
+    transfer_settled_at INTEGER,
+    transfer_settled_nanos INTEGER CHECK (transfer_settled_nanos BETWEEN 0 AND 999999999),
+    transfer_direction INTEGER CHECK (transfer_direction IN (0, 1)),
+    transfer_asset BLOB CHECK (length(transfer_asset) = 16),
+    transfer_principal_msat INTEGER CHECK (transfer_principal_msat > 0),
+    transfer_txid BLOB CHECK (length(transfer_txid) = 32),
+    transfer_payment_hash BLOB CHECK (length(transfer_payment_hash) = 32),
     PRIMARY KEY (connection_id, provider_id),
     CHECK ((trade_settled_at IS NOT NULL) = (trade_settled_nanos IS NOT NULL) AND
            (trade_settled_at IS NOT NULL) = (trade_sold_asset IS NOT NULL) AND
@@ -333,14 +335,30 @@ CREATE TABLE plugin_records (
            (trade_settled_at IS NOT NULL) = (trade_bought_asset IS NOT NULL) AND
            (trade_settled_at IS NOT NULL) = (trade_bought_amount IS NOT NULL) AND
            (trade_settled_at IS NOT NULL) = (trade_bought_precision IS NOT NULL)),
-    CHECK ((trade_charge_id IS NULL OR trade_settled_at IS NOT NULL) AND
-           (trade_charge_id IS NOT NULL) = (trade_charge_kind IS NOT NULL) AND
-           (trade_charge_id IS NOT NULL) = (trade_charge_asset IS NOT NULL) AND
-           (trade_charge_id IS NOT NULL) = (trade_charge_amount IS NOT NULL) AND
-           (trade_charge_id IS NOT NULL) = (trade_charge_precision IS NOT NULL))
+    CHECK ((transfer_settled_at IS NOT NULL) = (transfer_settled_nanos IS NOT NULL) AND
+           (transfer_settled_at IS NOT NULL) = (transfer_direction IS NOT NULL) AND
+           (transfer_settled_at IS NOT NULL) = (transfer_asset IS NOT NULL) AND
+           (transfer_settled_at IS NOT NULL) = (transfer_principal_msat IS NOT NULL) AND
+           (transfer_settled_at IS NOT NULL OR (transfer_txid IS NULL AND transfer_payment_hash IS NULL)) AND
+           (transfer_txid IS NULL OR transfer_payment_hash IS NULL) AND
+           (trade_settled_at IS NULL OR transfer_settled_at IS NULL))
 ) STRICT;
 CREATE INDEX plugin_records_trades ON plugin_records(connection_id, provider_id) WHERE trade_settled_at IS NOT NULL;
+CREATE INDEX plugin_records_transfers ON plugin_records(connection_id, provider_id) WHERE transfer_settled_at IS NOT NULL;
 CREATE INDEX plugin_records_by_revision ON plugin_records(connection_id, revision);
+
+CREATE TABLE plugin_trade_charges (
+    connection_id BLOB NOT NULL,
+    provider_id BLOB NOT NULL,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    charge_id TEXT NOT NULL CHECK (length(charge_id) BETWEEN 1 AND 128),
+    kind INTEGER NOT NULL CHECK (kind IN (0, 1)),
+    asset BLOB NOT NULL CHECK (length(asset) = 16),
+    amount BLOB NOT NULL CHECK (length(amount) = 16),
+    precision INTEGER NOT NULL CHECK (precision BETWEEN 0 AND 28),
+    PRIMARY KEY (connection_id, provider_id, position),
+    FOREIGN KEY (connection_id, provider_id) REFERENCES plugin_records(connection_id, provider_id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
 
 CREATE TABLE managed_activities (
     connection_id BLOB NOT NULL,

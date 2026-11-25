@@ -50,6 +50,9 @@ pub(super) fn render(result: &FamilySyncResult<'_>) -> CliResult<Output> {
             output.failure = Some(reason.into());
             return Ok(output);
         }
+        if stats.pages == 0 {
+            return Err(reason.into());
+        }
         return Err(format!(
             "{reason}; {} committed page(s) are retained and the next sync resumes from the stored cursor",
             stats.pages

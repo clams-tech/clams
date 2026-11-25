@@ -3,9 +3,8 @@
 use clams_reports::document::{Field, Table};
 
 use super::PdfError;
-use super::encoding::encode;
+use super::font::{Font, Style};
 use super::layout::{LEFT, Layout, line_height};
-use super::metrics::Font;
 use super::wrap;
 
 const CELL_SIZE: f32 = 8.0;
@@ -31,7 +30,7 @@ enum Alignment {
 }
 
 #[doc = r" The lines of each cell of one row."]
-type Row = Vec<Vec<Vec<u8>>>;
+type Row = Vec<Vec<String>>;
 
 #[doc = r" Column widths: each column's natural width when they all fit, otherwise the available"]
 #[doc = r" width shared evenly, with columns narrower than their share keeping their natural width."]
@@ -72,18 +71,26 @@ fn columns(widths: &[f32], alignments: &[Alignment]) -> Vec<Column> {
         .collect()
 }
 
-fn encoded(cells: &[String]) -> Result<Vec<Vec<u8>>, PdfError> {
-    cells.iter().map(|cell| encode(cell)).collect()
+#[doc = r" `cells` when each can be shown in the font of its column."]
+fn checked<'cells>(
+    cells: &'cells [String],
+    fonts: &[Font<'_>],
+) -> Result<Vec<&'cells str>, PdfError> {
+    cells
+        .iter()
+        .zip(fonts)
+        .map(|(cell, font)| font.check(cell))
+        .collect()
 }
 
-fn natural(cells: &[Vec<u8>], fonts: &[Font]) -> impl Iterator<Item = f32> {
+fn natural(cells: &[&str], fonts: &[Font<'_>]) -> impl Iterator<Item = f32> {
     cells
         .iter()
         .zip(fonts)
         .map(|(cell, font)| font.width(cell, CELL_SIZE) + 2.0 * PADDING + SLACK)
 }
 
-fn wrapped(cells: &[Vec<u8>], fonts: &[Font], columns: &[Column]) -> Row {
+fn wrapped(cells: &[&str], fonts: &[Font<'_>], columns: &[Column]) -> Row {
     cells
         .iter()
         .zip(fonts)
@@ -93,12 +100,12 @@ fn wrapped(cells: &[Vec<u8>], fonts: &[Font], columns: &[Column]) -> Row {
 }
 
 #[doc = r" The wrapped lines of `cell`, each keeping the cell's leading spaces, which indent account trees."]
-fn indented_lines(cell: &[u8], font: Font, width: f32) -> Vec<Vec<u8>> {
-    let indent = cell.iter().take_while(|byte| **byte == b' ').count();
-    let (prefix, text) = cell.split_at(indent);
+fn indented_lines(cell: &str, font: Font<'_>, width: f32) -> Vec<String> {
+    let text = cell.trim_start_matches(' ');
+    let prefix = cell.strip_suffix(text).unwrap_or_default();
     wrap::lines(text, font, CELL_SIZE, width - font.width(prefix, CELL_SIZE))
         .into_iter()
-        .map(|line| [prefix, &line].concat())
+        .map(|line| format!("{prefix}{line}"))
         .collect()
 }
 
@@ -111,11 +118,11 @@ fn height(row: &Row) -> f32 {
 }
 
 fn draw(
-    layout: &mut Layout,
+    layout: &mut Layout<'_>,
     row: &Row,
-    fonts: &[Font],
+    fonts: &[Font<'_>],
     columns: &[Column],
-    mut on_break: impl FnMut(&mut Layout),
+    mut on_break: impl FnMut(&mut Layout<'_>),
 ) {
     for index in 0..count(row) {
         if layout.ensure(line_height(CELL_SIZE)) {
@@ -139,15 +146,15 @@ fn draw(
 }
 
 #[doc = r" A laid-out grid: its columns, the font of each body column and its optional header."]
-struct Grid<'grid> {
+struct Grid<'grid, 'faces> {
     columns: Vec<Column>,
-    fonts: &'grid [Font],
-    header: Option<(Row, Vec<Font>)>,
+    fonts: &'grid [Font<'faces>],
+    header: Option<(Row, Vec<Font<'faces>>)>,
     width: f32,
 }
 
-impl Grid<'_> {
-    fn header(&self, layout: &mut Layout) {
+impl Grid<'_, '_> {
+    fn header(&self, layout: &mut Layout<'_>) {
         if let Some((header, bold)) = &self.header {
             draw(layout, header, bold, &self.columns, |_| ());
             layout.rule(self.width, HEADER_RULE);
@@ -160,7 +167,7 @@ impl Grid<'_> {
             .map_or(0.0, |(header, _)| height(header))
     }
 
-    fn rows(&self, layout: &mut Layout, rows: &[Vec<Vec<u8>>], rule: bool) {
+    fn rows(&self, layout: &mut Layout<'_>, rows: &[Vec<&str>], rule: bool) {
         let header_height = self.header_height();
         let repeat = header_height <= layout.page_room() / 2.0;
         layout.ensure(header_height + line_height(CELL_SIZE));
@@ -181,15 +188,23 @@ impl Grid<'_> {
 
 #[doc = r" Lays out `table`: a bold header, then each row under a thin rule, the header repeated on"]
 #[doc = r" each page the table continues onto."]
-pub(super) fn table(layout: &mut Layout, table: &Table) -> Result<(), PdfError> {
-    let header = encoded(&table.header)?;
+pub(super) fn table(layout: &mut Layout<'_>, table: &Table) -> Result<(), PdfError> {
+    let bold: Vec<Font<'_>> = table
+        .header
+        .iter()
+        .map(|_| layout.font(Style::Bold))
+        .collect();
+    let regular: Vec<Font<'_>> = table
+        .header
+        .iter()
+        .map(|_| layout.font(Style::Regular))
+        .collect();
+    let header = checked(&table.header, &bold)?;
     let rows = table
         .rows
         .iter()
-        .map(|row| encoded(row))
+        .map(|row| checked(row, &regular))
         .collect::<Result<Vec<_>, _>>()?;
-    let bold: Vec<Font> = header.iter().map(|_| Font::Bold).collect();
-    let regular: Vec<Font> = header.iter().map(|_| Font::Regular).collect();
     let mut natural_widths: Vec<f32> = natural(&header, &bold).collect();
     for row in &rows {
         for (slot, width) in natural_widths.iter_mut().zip(natural(row, &regular)) {
@@ -218,12 +233,15 @@ pub(super) fn table(layout: &mut Layout, table: &Table) -> Result<(), PdfError> 
 }
 
 #[doc = r" Lays out `fields` as two columns, bold labels beside their values."]
-pub(super) fn fields(layout: &mut Layout, fields: &[Field]) -> Result<(), PdfError> {
-    let fonts = [Font::Bold, Font::Regular];
+pub(super) fn fields(layout: &mut Layout<'_>, fields: &[Field]) -> Result<(), PdfError> {
+    let fonts = [layout.font(Style::Bold), layout.font(Style::Regular)];
     let text_width = layout.text_width();
     let rows = fields
         .iter()
-        .map(|field| Ok(vec![encode(&field.label)?, encode(&field.value)?]))
+        .map(|field| {
+            let [label, value] = fonts;
+            Ok(vec![label.check(&field.label)?, value.check(&field.value)?])
+        })
         .collect::<Result<Vec<_>, PdfError>>()?;
     let label = rows
         .iter()

@@ -1,17 +1,17 @@
 #![doc = r" Compiles a plugin component under the import rule of its world and runs each call in a fresh instance and store, bounded in wall time and memory."]
 
-use std::sync::Arc;
+use std::time::Instant;
 
 use clams_journal::plugin::PluginId;
 use wasmtime::component::{
     Component, ComponentExportIndex, ComponentNamedList, Instance, InstancePre, Lift, Linker, Lower,
 };
-use wasmtime::{Config, Engine, Store};
+use wasmtime::{Engine, Store, UpdateDeadline};
 
 use crate::error::{PluginError, plugin_text};
-use crate::fetch::OriginFetcher;
+use crate::fetch::{Fetchers, OriginFetcher};
 use crate::limits::{HostLimits, MAX_COMPONENT_BYTES};
-use crate::sandbox::{CallState, arm_watchdog};
+use crate::sandbox::{CallControl, CallState, shared_engine};
 
 #[doc = r" The imports a world allows and the sentence that states the rule in a refusal."]
 pub(crate) struct ImportRule {
@@ -25,7 +25,7 @@ pub(crate) struct Runner {
     limits: HostLimits,
     engine: Engine,
     instance: InstancePre<CallState>,
-    fetchers: Arc<[OriginFetcher]>,
+    fetchers: Fetchers,
 }
 
 impl Runner {
@@ -37,7 +37,7 @@ impl Runner {
         limits: HostLimits,
         rule: &ImportRule,
         link: impl FnOnce(&Engine) -> wasmtime::Result<Linker<CallState>>,
-        fetchers: Arc<[OriginFetcher]>,
+        fetchers: Fetchers,
     ) -> Result<(Self, Component), PluginError> {
         let load_error = |message: String| PluginError::Load {
             plugin: plugin.clone(),
@@ -48,9 +48,7 @@ impl Runner {
                 "the component is larger than {MAX_COMPONENT_BYTES} bytes"
             )));
         }
-        let mut config = Config::new();
-        config.epoch_interruption(true);
-        let engine = Engine::new(&config).map_err(|error| load_error(error.to_string()))?;
+        let engine = shared_engine().map_err(load_error)?;
         let component =
             Component::from_binary(&engine, wasm).map_err(|error| load_error(error.to_string()))?;
         let imports: Vec<String> = component
@@ -84,38 +82,75 @@ impl Runner {
         ))
     }
 
+    #[doc = r" The bounds every call runs under."]
+    pub(crate) const fn limits(&self) -> &HostLimits {
+        &self.limits
+    }
+
+    #[doc = r" Admits `endpoint` in every later call, in place of any earlier endpoint."]
+    pub(crate) fn set_endpoint(&mut self, endpoint: Option<OriginFetcher>) {
+        self.fetchers = self.fetchers.with_endpoint(endpoint);
+    }
+
     #[doc = r" The plugin the runner runs."]
     pub(crate) const fn plugin(&self) -> &PluginId {
         &self.plugin
     }
 
-    fn store(&self) -> Store<CallState> {
+    fn store(&self, control: &CallControl) -> Store<CallState> {
         let state = CallState::new(
-            Arc::clone(&self.fetchers),
+            self.fetchers.clone(),
             self.limits.wall_time(),
             self.limits.memory_bytes(),
+            control,
         );
         let mut store = Store::new(&self.engine, state);
         store.limiter(|state| state);
         store.set_epoch_deadline(1);
-        store.epoch_deadline_trap();
+        store.epoch_deadline_callback(|mut store| {
+            if store.data().is_cancelled() {
+                store.data_mut().mark_cancelled();
+                return Err(wasmtime::Error::msg("the plugin call was cancelled"));
+            }
+            if Instant::now() >= store.data().deadline() {
+                store.data_mut().mark_wall_time();
+                return Err(wasmtime::Error::msg("the plugin exceeded its wall time"));
+            }
+            Ok(UpdateDeadline::Continue(1))
+        });
         store
     }
 
-    #[doc = r" Runs `calls` against a fresh instance in a fresh store, under the wall-time watchdog."]
+    #[doc = r" Runs `calls` against a fresh instance in a fresh store, under the shared epoch deadline."]
     pub(crate) fn run<T>(
         &self,
         calls: impl FnOnce(&mut Store<CallState>, &Instance) -> Result<T, PluginError>,
     ) -> Result<T, PluginError> {
-        let mut store = self.store();
-        let disarm = arm_watchdog(&self.engine, self.limits.wall_time());
-        let called = self
-            .instance
+        self.run_with(&CallControl::default(), calls)
+    }
+
+    #[doc = r" Runs `calls` against a fresh instance in a fresh store, respecting `control`."]
+    pub(crate) fn run_with<T>(
+        &self,
+        control: &CallControl,
+        calls: impl FnOnce(&mut Store<CallState>, &Instance) -> Result<T, PluginError>,
+    ) -> Result<T, PluginError> {
+        let mut store = self.store(control);
+        if store.data().is_cancelled() {
+            return Err(PluginError::Cancelled {
+                plugin: self.plugin.clone(),
+            });
+        }
+        if Instant::now() >= store.data().deadline() {
+            return Err(PluginError::WallTime {
+                plugin: self.plugin.clone(),
+                limit: self.limits.wall_time(),
+            });
+        }
+        self.instance
             .instantiate(&mut store)
             .map_err(|error| self.stopped(&store, &error))
-            .and_then(|instance| calls(&mut store, &instance));
-        drop(disarm);
-        called
+            .and_then(|instance| calls(&mut store, &instance))
     }
 
     #[doc = r" Calls `export` with `params` in `instance`."]
@@ -141,7 +176,7 @@ impl Runner {
             .map_err(|error| self.stopped(store, &error))
     }
 
-    fn stopped(&self, store: &Store<CallState>, error: &wasmtime::Error) -> PluginError {
+    pub(crate) fn stopped(&self, store: &Store<CallState>, error: &wasmtime::Error) -> PluginError {
         store
             .data()
             .classify(&self.plugin, self.limits.wall_time(), error)

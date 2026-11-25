@@ -47,10 +47,10 @@ pub use connections::{
     MAX_LIQUID_DERIVED_SCRIPTS, MAX_LIQUID_DESCRIPTOR_MEMBERS, MAX_RESPONSE_BODY_BYTES,
     MAX_SOURCE_OVERRIDE_BYTES, MAX_WALLET_BATCH_SIZE, MAX_WALLET_DEFINITION_BYTES,
     MAX_WALLET_DEFINITIONS, MAX_WALLET_MEMBERS, NwcConnectionConfiguration, NwcSourceNamespace,
-    PhoenixdConnectionConfiguration, SourceOverride, SuppliedAddressConfiguration,
-    SuppliedDescriptorConfiguration, SuppliedLiquidDescriptorConfiguration,
-    SuppliedXpubConfiguration, WalletDiscoveryPolicy, WalletDiscoveryTarget, WalletScriptType,
-    XpubOrigin, XpubWalletDefinition, XpubWildcard,
+    PhoenixdConnectionConfiguration, PluginConnectionConfiguration, SourceOverride,
+    SuppliedAddressConfiguration, SuppliedDescriptorConfiguration,
+    SuppliedLiquidDescriptorConfiguration, SuppliedXpubConfiguration, WalletDiscoveryPolicy,
+    WalletDiscoveryTarget, WalletScriptType, XpubOrigin, XpubWalletDefinition, XpubWildcard,
 };
 pub use cursors::{AccountCursor, AssetCursor};
 pub use mutations::{AccountChildren, CatalogueChangeSet, CatalogueMutation};

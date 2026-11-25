@@ -1,16 +1,16 @@
-#![doc = "Loads raw or effective counterleg candidates for txid transfer correlation from SQLite."]
+#![doc = "Loads raw or effective statement and settlement counterleg candidates for linked transfer correlation from SQLite."]
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use clams_chart::{AccountKind, AssetAccount, ChartOfAccounts, StandardAccount};
-use clams_journal::decisions::{JournalLine, TxidTransferCandidate};
+use clams_journal::decisions::{JournalLine, LinkedTransferCandidate, TransferLinkKey};
 use clams_ledger::{AccountId, ConnectionId, JournalId, PostingRole};
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 
 use super::sql;
 use crate::api::StorageError;
 use crate::codec::{decode_account, decode_connection, decode_datetime};
-use crate::{UNIT_KIND_BITCOIN_TX, UNIT_KIND_STATEMENT_EVENT};
+use crate::{UNIT_KIND_BITCOIN_TX, UNIT_KIND_LIGHTNING_HASH};
 
 #[derive(Clone, Copy)]
 pub(super) enum CandidateMode {
@@ -42,53 +42,93 @@ pub(super) fn load_chart(
             .map(|record| record.definition.to_chart_account())
             .collect::<Result<Vec<_>, _>>()?,
     )
-    .map_err(StorageError::corrupt_because("invalid txid transfer chart"))?;
+    .map_err(StorageError::corrupt_because(
+        "invalid linked transfer chart",
+    ))?;
     let owned = chart.owned_asset_accounts();
     Ok((chart, owned))
 }
 
+#[doc = "Which journals a candidate query reads: the statement side by its link key, or the owned settlement"]
+#[doc = "side by its on-chain transaction entity or its Lightning payment-hash unit."]
+enum Side<'a> {
+    Statement(&'a [u8]),
+    Onchain(String),
+    Lightning(Vec<u8>),
+}
+
 pub(super) fn load_statement_candidates(
     connection: &Connection,
-    chart: &ChartOfAccounts,
-    owned: &BTreeSet<AccountId>,
+    (chart, owned): (&ChartOfAccounts, &BTreeSet<AccountId>),
     link_key: &[u8],
     mode: CandidateMode,
-) -> Result<Vec<TxidTransferCandidate>, StorageError> {
-    let query = candidate_query(false, matches!(mode, CandidateMode::EffectiveClearing(_)));
-    let mut statement = connection.prepare_cached(&query).map_err(sql)?;
-    let rows = statement
-        .query(params![UNIT_KIND_STATEMENT_EVENT, link_key])
-        .map_err(sql)?;
-    collect_candidates(rows, chart, owned, mode)
+) -> Result<Vec<LinkedTransferCandidate>, StorageError> {
+    load(connection, (chart, owned), &Side::Statement(link_key), mode)
 }
 
-pub(super) fn load_onchain_candidates(
+#[doc = "The owned on-chain or Lightning counterlegs of `key`, settled in one of the statement candidates' assets."]
+pub(super) fn load_settlement_candidates(
     connection: &Connection,
-    chart: &ChartOfAccounts,
-    owned: &BTreeSet<AccountId>,
-    network: &str,
-    txid: &str,
+    (chart, owned): (&ChartOfAccounts, &BTreeSet<AccountId>),
+    (key, statements): (TransferLinkKey<'_>, &[LinkedTransferCandidate]),
     mode: CandidateMode,
-) -> Result<Vec<TxidTransferCandidate>, StorageError> {
-    let entity = format!("ce:v1:{network}:onchain-transaction:{txid}");
-    let query = candidate_query(true, matches!(mode, CandidateMode::EffectiveClearing(_)));
+) -> Result<Vec<LinkedTransferCandidate>, StorageError> {
+    match key {
+        TransferLinkKey::Txid { network, txid } => load(
+            connection,
+            (chart, owned),
+            &Side::Onchain(format!("ce:v1:{network}:onchain-transaction:{txid}")),
+            mode,
+        ),
+        TransferLinkKey::PaymentHash { network, hash } => {
+            let assets = statements
+                .iter()
+                .map(|candidate| candidate.asset)
+                .collect::<BTreeSet<_>>();
+            let mut candidates = Vec::new();
+            for asset in assets {
+                let mut unit = crate::lightning_partition(network, asset).into_bytes();
+                unit.extend_from_slice(format!("hash:{hash}").as_bytes());
+                candidates.extend(load(
+                    connection,
+                    (chart, owned),
+                    &Side::Lightning(unit),
+                    mode,
+                )?);
+            }
+            Ok(candidates)
+        }
+    }
+}
+
+fn load(
+    connection: &Connection,
+    (chart, owned): (&ChartOfAccounts, &BTreeSet<AccountId>),
+    side: &Side<'_>,
+    mode: CandidateMode,
+) -> Result<Vec<LinkedTransferCandidate>, StorageError> {
+    let query = candidate_query(side, matches!(mode, CandidateMode::EffectiveClearing(_)));
     let mut statement = connection.prepare_cached(&query).map_err(sql)?;
-    let rows = statement
-        .query(params![UNIT_KIND_BITCOIN_TX, entity])
-        .map_err(sql)?;
+    let rows = match side {
+        Side::Statement(key) => statement.query(params![key]),
+        Side::Onchain(entity) => statement.query(params![entity, UNIT_KIND_BITCOIN_TX]),
+        Side::Lightning(unit) => statement.query(params![unit, UNIT_KIND_LIGHTNING_HASH]),
+    }
+    .map_err(sql)?;
     collect_candidates(rows, chart, owned, mode)
 }
 
-fn candidate_query(onchain: bool, effective: bool) -> String {
-    let custody_connection_filter = if onchain {
-        " AND ci.connection_id=i.connection_id"
-    } else {
-        ""
-    };
-    let key_column = if onchain {
-        "j.canonical_entity_id=?2"
-    } else {
-        "j.link_key=?2"
+fn candidate_query(side: &Side<'_>, effective: bool) -> String {
+    let (custody_connection_filter, filter) = match side {
+        Side::Statement(_) => ("", "j.link_key=?1"),
+        Side::Onchain(_) => (
+            " AND ci.connection_id=i.connection_id",
+            "j.unit_kind=?2 AND j.canonical_entity_id=?1",
+        ),
+        Side::Lightning(_) => (
+            " AND ci.connection_id=i.connection_id",
+            "j.unit_kind=?2 AND substr(j.unit_key,-16)=substr(?1,-16) AND j.unit_key=?1",
+        ),
     };
     if effective {
         format!(
@@ -108,7 +148,7 @@ fn candidate_query(onchain: bool, effective: bool) -> String {
              LEFT JOIN posting_lines cl ON cl.line_key=c.line_key \
              LEFT JOIN main.journal_account_adjustments ca ON ca.event_id=j.canonical_entity_id \
                  AND ca.journal_id=j.journal_id AND ca.line_id=cl.line_id \
-             WHERE j.unit_kind=?1 AND {key_column} AND COALESCE(m.excluded,0)=0"
+             WHERE {filter} AND COALESCE(m.excluded,0)=0"
         )
     } else {
         format!(
@@ -122,7 +162,7 @@ fn candidate_query(onchain: bool, effective: bool) -> String {
              JOIN instruments i ON i.instrument_key=p.instrument_key \
              LEFT JOIN postings c ON c.journal_key=j.journal_key AND c.asset_id=p.asset_id AND c.side<>p.side \
              LEFT JOIN instruments ci ON ci.instrument_key=c.instrument_key{custody_connection_filter} \
-             WHERE j.unit_kind=?1 AND {key_column}"
+             WHERE {filter}"
         )
     }
 }
@@ -140,7 +180,7 @@ fn collect_candidates(
     chart: &ChartOfAccounts,
     owned: &BTreeSet<AccountId>,
     mode: CandidateMode,
-) -> Result<Vec<TxidTransferCandidate>, StorageError> {
+) -> Result<Vec<LinkedTransferCandidate>, StorageError> {
     let mut by_line = BTreeMap::<JournalLine, PendingCandidate>::new();
     while let Some(row) = rows.next().map_err(sql)? {
         let posting = crate::journal::decode_posting(row, 3)
@@ -154,14 +194,14 @@ fn collect_candidates(
         }
         let line = JournalLine {
             journal_id: JournalId::new(&row.get::<_, String>(0).map_err(sql)?).map_err(
-                StorageError::corrupt_because("invalid txid transfer journal"),
+                StorageError::corrupt_because("invalid linked transfer journal"),
             )?,
             line_id: posting.line_id().clone(),
         };
         let at = decode_datetime(
             row.get(1).map_err(sql)?,
             row.get(2).map_err(sql)?,
-            "txid transfer journal",
+            "linked transfer journal",
         )?;
         let entry = by_line.entry(line).or_insert_with(|| PendingCandidate {
             at,
@@ -180,7 +220,7 @@ fn collect_candidates(
         let (Some(custody), None) = (iter.next(), iter.next()) else {
             continue;
         };
-        candidates.push(TxidTransferCandidate {
+        candidates.push(LinkedTransferCandidate {
             line,
             at: pending.at,
             side: pending.side,

@@ -11,7 +11,7 @@ use crate::args::plugin::InstallArgs;
 use crate::presentation::confirm_removal;
 use crate::storage::{CliResult, Output, record_output};
 use crate::write_status::WriteStatus;
-use clams_engine::plugins::{Signer, installed_plugins};
+use clams_engine::plugins::{Signer, installed_plugin};
 
 #[doc = "Where `plugin install` reads a plugin from."]
 enum Location {
@@ -19,6 +19,46 @@ enum Location {
     File(PathBuf),
     #[doc = "A component URL, and the plugin id the manifest must name when it came from a registry."]
     Remote(PluginSource, Option<PluginId>),
+}
+
+#[doc = "A manifest inspected before downloading or compiling the component."]
+enum PendingPackage {
+    Local {
+        file: PathBuf,
+        manifest_path: PathBuf,
+        manifest: Box<clams_engine::plugins::Manifest>,
+    },
+    Remote {
+        remote: Box<clams_engine::plugins::RemotePlugin>,
+        source: PluginSource,
+    },
+}
+
+impl PendingPackage {
+    fn manifest(&self) -> &clams_engine::plugins::Manifest {
+        match self {
+            Self::Local { manifest, .. } => manifest,
+            Self::Remote { remote, .. } => remote.manifest(),
+        }
+    }
+
+    const fn source(&self) -> Option<&PluginSource> {
+        match self {
+            Self::Local { .. } => None,
+            Self::Remote { source, .. } => Some(source),
+        }
+    }
+
+    fn load(self) -> CliResult<PluginPackage> {
+        match self {
+            Self::Local {
+                file,
+                manifest_path,
+                ..
+            } => Ok(PluginPackage::read(&file, &manifest_path)?),
+            Self::Remote { remote, .. } => Ok(remote.download()?),
+        }
+    }
 }
 
 #[doc = "Reads PLUGIN as a URL when it starts with `https://` or `http://`, as a registry name when it is a valid plugin id, and as a file path otherwise."]
@@ -42,15 +82,20 @@ fn locate(args: &InstallArgs) -> CliResult<Location> {
     ))
 }
 
-#[doc = "Reads or downloads the package and checks that a registry served the plugin it was asked for."]
-fn package(args: &InstallArgs, location: Location) -> CliResult<PluginPackage> {
+#[doc = "Inspects the manifest before downloading or compiling any WebAssembly component."]
+fn inspect(args: &InstallArgs, location: Location) -> CliResult<PendingPackage> {
     let (source, expected) = match location {
         Location::File(file) => {
-            let manifest = args
+            let manifest_path = args
                 .manifest
                 .clone()
                 .unwrap_or_else(|| file.with_extension("toml"));
-            return Ok(PluginPackage::read(&file, &manifest)?);
+            let manifest = Box::new(PluginPackage::read_manifest(&manifest_path)?);
+            return Ok(PendingPackage::Local {
+                file,
+                manifest_path,
+                manifest,
+            });
         }
         Location::Remote(source, expected) => (source, expected),
     };
@@ -78,29 +123,37 @@ fn package(args: &InstallArgs, location: Location) -> CliResult<PluginPackage> {
         )
         .into());
     }
-    Ok(remote.download()?)
+    Ok(PendingPackage::Remote {
+        remote: Box::new(remote),
+        source,
+    })
 }
 
 pub(super) fn run(args: &InstallArgs, directory: &Path) -> CliResult<Output> {
-    let package = package(args, locate(args)?)?;
-    let manifest = package.manifest();
-    let installed = installed_plugins(directory)?
-        .into_iter()
-        .find(|installed| installed.manifest().id() == manifest.id());
+    let pending = inspect(args, locate(args)?)?;
+    let claimed = Signer::claimed(pending.manifest())?;
+    let installed = installed_plugin(directory, pending.manifest().id())?;
     admit_signer(
-        manifest.id(),
+        pending.manifest().id(),
+        &claimed,
+        pending.source(),
+        installed.as_ref(),
+    )?;
+    let access = access(pending.manifest());
+    let subject = format!(
+        "plugin {} {} ({claimed})",
+        pending.manifest().id(),
+        pending.manifest().version()
+    );
+    confirm_removal(args.confirm, &format!("installing {subject}, {access}"))?;
+    let package = pending.load()?;
+    admit_signer(
+        package.manifest().id(),
         package.signer(),
         package.source(),
         installed.as_ref(),
     )?;
-    let access = access(manifest);
-    let subject = format!(
-        "plugin {} {} ({})",
-        manifest.id(),
-        manifest.version(),
-        package.signer()
-    );
-    confirm_removal(args.confirm, &format!("installing {subject}, {access}"))?;
+    let manifest = package.manifest();
     let (status, message) = if args.confirm.dry_run {
         (
             WriteStatus::DryRun { would_change: true },

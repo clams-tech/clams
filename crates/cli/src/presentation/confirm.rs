@@ -41,3 +41,20 @@ pub(crate) fn confirm_removal(removal: RemovalArgs, action: &str) -> CliResult<(
     }
     Ok(())
 }
+
+#[doc = "Prompts an interactive terminal to confirm `action`, returning `Ok(true)` for `yes` and `Ok(false)` when declined or at end of input."]
+#[doc = ""]
+#[doc = "# Errors"]
+#[doc = "Returns an error only when terminal output or input fails."]
+pub(crate) fn prompt_yes(action: &str) -> CliResult<bool> {
+    let mut stderr = io::stderr().lock();
+    write!(stderr, "Confirm {action}? Type yes to continue: ")?;
+    stderr.flush()?;
+    drop(stderr);
+    let limit = u64::try_from(ANSWER.len())?
+        .checked_add(2)
+        .ok_or("confirmation answer size overflows")?;
+    let mut answer = String::new();
+    let count = io::stdin().lock().take(limit).read_line(&mut answer)?;
+    Ok(count > 0 && answer.trim_end_matches(['\r', '\n']) == ANSWER)
+}

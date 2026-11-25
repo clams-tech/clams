@@ -67,7 +67,11 @@ pub(super) fn plugin_trade_user(
 ) -> Result<Option<ConnectionId>, StorageError> {
     db.query_row(
         "SELECT connection_id FROM plugin_records WHERE trade_settled_at IS NOT NULL AND \
-         (trade_sold_asset = ?1 OR trade_bought_asset = ?1 OR trade_charge_asset = ?1) \
+         (trade_sold_asset = ?1 OR trade_bought_asset = ?1 OR EXISTS(\
+            SELECT 1 FROM plugin_trade_charges c \
+            WHERE c.connection_id = plugin_records.connection_id \
+              AND c.provider_id = plugin_records.provider_id \
+              AND c.asset = ?1)) \
          ORDER BY connection_id LIMIT 1",
         [asset_blob(id)],
         |row| row.get::<_, Vec<u8>>(0),

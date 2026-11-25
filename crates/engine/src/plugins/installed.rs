@@ -125,6 +125,12 @@ pub fn installed_plugin(
     }))
 }
 
+#[doc = r" Whether a directory for `plugin` exists under `directory`, even if its manifest is damaged."]
+#[must_use]
+pub fn plugin_directory_exists(directory: &Path, plugin: &PluginId) -> bool {
+    plugin_directory(directory, plugin).is_dir()
+}
+
 #[doc = r" Removes every installed version of `plugin` and its stored licenses; returns whether one was"]
 #[doc = r" installed."]
 #[doc = r""]

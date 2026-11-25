@@ -4,8 +4,7 @@ use std::mem;
 
 use clams_reports::document::{Block, Document};
 
-use super::encoding::encode;
-use super::metrics::Font;
+use super::font::{Faces, Font, Style};
 use super::table;
 use super::wrap;
 use super::{Paper, PdfError};
@@ -25,13 +24,14 @@ const FOOTER_SIZE: f32 = 8.0;
 #[doc = r" One drawing operation on a page."]
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Op {
-    #[doc = r" A run of `WinAnsi` text with its baseline starting at `x`, `y`."]
+    #[doc = r" A run of text, every character of which the style's face can show, with its baseline"]
+    #[doc = r" starting at `x`, `y`."]
     Text {
-        font: Font,
+        style: Style,
         size: f32,
         x: f32,
         y: f32,
-        bytes: Vec<u8>,
+        text: String,
     },
     #[doc = r" A horizontal rule from `from` to `to` at height `y`, `weight` points thick."]
     Rule {
@@ -49,7 +49,8 @@ pub(super) struct Page {
 }
 
 #[doc = r" Pages laid out so far and the cursor on the current one."]
-pub(super) struct Layout {
+pub(super) struct Layout<'faces> {
+    faces: &'faces Faces,
     paper: Paper,
     pages: Vec<Page>,
     page: Page,
@@ -61,7 +62,12 @@ pub(super) fn line_height(size: f32) -> f32 {
     size * LEADING
 }
 
-impl Layout {
+impl<'faces> Layout<'faces> {
+    #[doc = r" The font text of `style` is measured with."]
+    pub(super) const fn font(&self, style: Style) -> Font<'faces> {
+        self.faces.font(style)
+    }
+
     #[doc = r" The width of the text area."]
     pub(super) fn text_width(&self) -> f32 {
         self.paper.width() - 2.0 * MARGIN
@@ -87,17 +93,21 @@ impl Layout {
         true
     }
 
-    #[doc = r" Places `runs`, each an x position, font and text, on one line at `size` points."]
-    pub(super) fn line(&mut self, size: f32, runs: impl IntoIterator<Item = (f32, Font, Vec<u8>)>) {
+    #[doc = r" Places `runs`, each an x position, font and checked text, on one line at `size` points."]
+    pub(super) fn line<'run>(
+        &mut self,
+        size: f32,
+        runs: impl IntoIterator<Item = (f32, Font<'run>, String)>,
+    ) {
         let y = self.y - size;
         self.page
             .ops
-            .extend(runs.into_iter().map(|(x, font, bytes)| Op::Text {
-                font,
+            .extend(runs.into_iter().map(|(x, font, text)| Op::Text {
+                style: font.style(),
                 size,
                 x,
                 y,
-                bytes,
+                text,
             }));
         self.y -= line_height(size);
     }
@@ -117,8 +127,9 @@ impl Layout {
         self.y -= height;
     }
 
-    fn text(&mut self, text: &str, font: Font, size: f32) -> Result<(), PdfError> {
-        for line in wrap::lines(&encode(text)?, font, size, self.text_width()) {
+    fn text(&mut self, text: &str, style: Style, size: f32) -> Result<(), PdfError> {
+        let font = self.font(style);
+        for line in wrap::lines(font.check(text)?, font, size, self.text_width()) {
             self.ensure(line_height(size));
             self.line(size, [(LEFT, font, line)]);
         }
@@ -127,13 +138,13 @@ impl Layout {
 
     fn heading(&mut self, text: &str, size: f32) -> Result<(), PdfError> {
         self.ensure(line_height(size) + 3.0 * line_height(BODY_SIZE));
-        self.text(text, Font::Bold, size)
+        self.text(text, Style::Bold, size)
     }
 
     fn block(&mut self, block: &Block) -> Result<(), PdfError> {
         match block {
             Block::Heading(text) => self.heading(text, HEADING_SIZE),
-            Block::Paragraph(text) => self.text(text, Font::Regular, BODY_SIZE),
+            Block::Paragraph(text) => self.text(text, Style::Regular, BODY_SIZE),
             Block::Fields(fields) => table::fields(self, fields),
             Block::Table(grid) => table::table(self, grid),
         }
@@ -141,17 +152,18 @@ impl Layout {
 
     fn finish(mut self) -> Vec<Page> {
         let right = LEFT + self.text_width();
+        let font = self.font(Style::Regular);
         self.pages.push(self.page);
         let total = self.pages.len();
         for (number, page) in (1_usize..).zip(&mut self.pages) {
-            let footer = format!("Page {number} of {total}").into_bytes();
-            let x = right - Font::Regular.width(&footer, FOOTER_SIZE);
+            let footer = format!("Page {number} of {total}");
+            let x = right - font.width(&footer, FOOTER_SIZE);
             page.ops.push(Op::Text {
-                font: Font::Regular,
+                style: Style::Regular,
                 size: FOOTER_SIZE,
                 x,
                 y: FOOTER,
-                bytes: footer,
+                text: footer,
             });
         }
         self.pages
@@ -159,8 +171,13 @@ impl Layout {
 }
 
 #[doc = r" Lays `document` out on `paper`: its title, then each section's heading and blocks in order."]
-pub(super) fn pages(document: &Document, paper: Paper) -> Result<Vec<Page>, PdfError> {
+pub(super) fn pages(
+    document: &Document,
+    paper: Paper,
+    faces: &Faces,
+) -> Result<Vec<Page>, PdfError> {
     let mut layout = Layout {
+        faces,
         paper,
         pages: Vec::new(),
         page: Page::default(),

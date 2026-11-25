@@ -1,4 +1,6 @@
-#![doc = r" Validates what a plugin returns into managed-balance activities and a plugin checkpoint, or rejects all of it."]
+#![doc = r" Validates what a plugin returns into managed-balance activities, trades, transfers, session state, rotated credentials and a plugin checkpoint, or rejects all of it."]
+
+mod transfer;
 
 use clams_journal::plugin::{
     ManagedAccount, PluginCheckpoint, PluginId, PluginOutcome, PluginRecord,
@@ -13,6 +15,7 @@ use clams_journal::transfer::managed_balance::{
 use clams_ledger::{Amount, AssetId, ConnectionId, DateTime, EntrySide, Utc};
 
 use crate::error::{PluginError, plugin_text, redacted};
+use crate::input::{Credential, MAX_ROTATED_CREDENTIAL_BYTES, MAX_SESSION_STATE_BYTES};
 use crate::wit;
 
 #[doc = r" A catalogue asset a plugin may name by code: its identity and precision in the book."]
@@ -24,7 +27,7 @@ pub struct CatalogueAsset {
     pub precision: u8,
 }
 
-#[doc = r" One validated page: the checkpoint to commit and whether the plugin is done or needs a full resync."]
+#[doc = r" One validated page: the checkpoint to commit, ephemeral session state, optional rotated credential, and whether the plugin is done or needs a full resync."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page {
     #[doc = r" Accounts, records with their activities, and the cursor, ready to commit in one transaction."]
@@ -33,6 +36,10 @@ pub struct Page {
     pub done: bool,
     #[doc = r" The plugin's cursor is no longer usable and the connection must resync in full."]
     pub full_resync_required: bool,
+    #[doc = r" Optional ephemeral in-memory state to pass to the next page of this sync."]
+    pub session_state: Option<Vec<u8>>,
+    #[doc = r" Optional rotated credential to persist atomically with this checkpoint."]
+    pub updated_credential: Option<Credential>,
 }
 
 #[doc = r" What the host needs to turn plugin output into book facts; none of it reaches the plugin."]
@@ -41,8 +48,21 @@ pub(crate) struct Validation<'a> {
     pub(crate) connection: ConnectionId,
     pub(crate) mapping_version: u32,
     pub(crate) assets: &'a dyn Fn(&str) -> Option<CatalogueAsset>,
-    #[doc = r" The credential and license the call was given, redacted from every rejection."]
+    #[doc = r" The credential, session state and license the call was given, redacted from every rejection."]
     pub(crate) secrets: &'a [&'a [u8]],
+}
+
+fn validate_rotated_credential(bytes: &[u8]) -> Result<Credential, String> {
+    let trimmed = bytes.trim_ascii();
+    let valid = trimmed
+        .iter()
+        .all(|byte| byte.is_ascii_graphic() || matches!(byte, b' ' | b'\t' | b'\n' | b'\r'));
+    if trimmed.is_empty() || trimmed.len() > MAX_ROTATED_CREDENTIAL_BYTES || !valid {
+        return Err(format!(
+            "updated-credential must be 1 to {MAX_ROTATED_CREDENTIAL_BYTES} bytes of printable ASCII"
+        ));
+    }
+    Ok(Credential::new(trimmed.to_vec()))
 }
 
 impl Validation<'_> {
@@ -54,7 +74,21 @@ impl Validation<'_> {
         }
     }
 
-    pub(crate) fn page(&self, output: wit::PageOutputV2) -> Result<Page, PluginError> {
+    pub(crate) fn page(&self, output: wit::PageOutput) -> Result<Page, PluginError> {
+        if let Some(session) = output.session_state.as_ref()
+            && session.len() > MAX_SESSION_STATE_BYTES
+        {
+            return Err(self.invalid(
+                None,
+                &format!("session-state exceeds {MAX_SESSION_STATE_BYTES} bytes"),
+            ));
+        }
+        let updated_credential = output
+            .updated_credential
+            .as_deref()
+            .map(validate_rotated_credential)
+            .transpose()
+            .map_err(|reason| self.invalid(None, &reason))?;
         let records = output
             .items
             .into_iter()
@@ -82,10 +116,12 @@ impl Validation<'_> {
             checkpoint,
             done: output.done,
             full_resync_required: output.full_resync_required,
+            session_state: output.session_state,
+            updated_credential,
         })
     }
 
-    fn record(&self, item: wit::ItemV2) -> Result<PluginRecord, PluginError> {
+    fn record(&self, item: wit::Item) -> Result<PluginRecord, PluginError> {
         let outcome = self.outcome(&item.provider_id, item.outcome)?;
         Ok(PluginRecord {
             provider_id: item.provider_id,
@@ -98,16 +134,17 @@ impl Validation<'_> {
     pub(crate) fn outcome(
         &self,
         provider_id: &str,
-        outcome: wit::OutcomeV2,
+        outcome: wit::Outcome,
     ) -> Result<PluginOutcome, PluginError> {
         match outcome {
-            wit::OutcomeV2::Activity(activity) => self
+            wit::Outcome::Activity(activity) => self
                 .activity(provider_id, activity)
                 .map(PluginOutcome::Activity),
-            wit::OutcomeV2::Trade(trade) => {
-                self.trade(provider_id, trade).map(PluginOutcome::Trade)
-            }
-            wit::OutcomeV2::ArchiveOnly | wit::OutcomeV2::Delete => Ok(PluginOutcome::ArchiveOnly),
+            wit::Outcome::Trade(trade) => self.trade(provider_id, trade).map(PluginOutcome::Trade),
+            wit::Outcome::Transfer(transfer) => self
+                .transfer(provider_id, transfer)
+                .map(PluginOutcome::Transfer),
+            wit::Outcome::ArchiveOnly | wit::Outcome::Delete => Ok(PluginOutcome::ArchiveOnly),
         }
         .map_err(|reason| self.invalid(Some(provider_id), &reason))
     }
@@ -131,12 +168,12 @@ impl Validation<'_> {
     }
 
     fn trade(&self, provider_id: &str, trade: wit::Trade) -> Result<ManagedTrade, String> {
-        let settled_at = DateTime::<Utc>::from_timestamp_millis(trade.settled_at)
-            .ok_or_else(|| "settled-at is outside the supported time range".to_owned())?;
+        let settled_at = DateTime::<Utc>::from_timestamp_millis(trade.settled_at_millis)
+            .ok_or_else(|| "settled-at-millis is outside the supported time range".to_owned())?;
         let sold = self.quantity(trade.sold)?;
         let bought = self.quantity(trade.bought)?;
-        let mut charges = Vec::new();
-        if let Some(charge) = trade.charge {
+        let mut charges = Vec::with_capacity(trade.charges.len());
+        for charge in trade.charges {
             charges.push(TradeCharge {
                 id: charge.id,
                 quantity: self.quantity(charge.quantity)?,
@@ -166,8 +203,11 @@ impl Validation<'_> {
         activity: wit::Activity,
     ) -> Result<ManagedBalanceActivity, String> {
         let asset = self.asset(&activity.asset)?;
-        let occurred_at = DateTime::<Utc>::from_timestamp(activity.occurred_at, 0)
-            .ok_or_else(|| "occurred-at is outside the supported time range".to_owned())?;
+        let occurred_at =
+            DateTime::<Utc>::from_timestamp(activity.occurred_at_millis.div_euclid(1000), 0)
+                .ok_or_else(|| {
+                    "occurred-at-millis is outside the supported time range".to_owned()
+                })?;
         let legs = activity
             .legs
             .into_iter()

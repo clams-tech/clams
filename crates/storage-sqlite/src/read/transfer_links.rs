@@ -304,8 +304,13 @@ fn endpoint(
         ) && row.get::<_, bool>(21).map_err(error)?)
             || (matches!(
                 unit,
-                crate::UNIT_KIND_STATEMENT_EVENT | crate::UNIT_KIND_BITCOIN_TX
-            ) && raw_clearing),
+                crate::UNIT_KIND_STATEMENT_EVENT
+                    | crate::UNIT_KIND_BITCOIN_TX
+                    | crate::UNIT_KIND_LIGHTNING_HASH
+            ) && raw_clearing)
+            || (unit == crate::UNIT_KIND_MANAGED_BALANCE
+                && raw_clearing
+                && row.get::<_, bool>(25).map_err(error)?),
         kind: match unit {
             crate::UNIT_KIND_STATEMENT_EVENT | crate::UNIT_KIND_MANAGED_BALANCE => {
                 TransferEndpointKind::Statement

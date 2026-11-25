@@ -82,7 +82,7 @@ impl ConnectionConfiguration {
             Some(ConnectionSettings::BitcoinDescriptor(_)) => {
                 Some(crate::api::ConnectionKind::Descriptor)
             }
-            Some(ConnectionSettings::Plugin) => Some(crate::api::ConnectionKind::Plugin),
+            Some(ConnectionSettings::Plugin(_)) => Some(crate::api::ConnectionKind::Plugin),
             None => None,
         };
         if expected.is_some_and(|expected| expected != kind) {

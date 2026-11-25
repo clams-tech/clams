@@ -6,7 +6,10 @@ use clams_ledger::{AssetId, ConnectionId};
 use clams_journal::artifact::DirtyUnits;
 use clams_journal::transfer::managed_balance::ManagedBalanceActivity;
 
-use super::{UNIT_KIND_BITCOIN_TX, UNIT_KIND_LIGHTNING_RECORD, UNIT_KIND_LIQUID_TRANSACTION};
+use super::{
+    UNIT_KIND_BITCOIN_TX, UNIT_KIND_LIGHTNING_RECORD, UNIT_KIND_LIQUID_TRANSACTION,
+    UNIT_KIND_MANAGED_BALANCE,
+};
 
 #[doc = "Prefix of the managed-balance unit key of every side of one transfer: the link key follows."]
 const MANAGED_LINK_PREFIX: &str = "link:";
@@ -28,10 +31,25 @@ pub fn managed_balance_unit(activity: &ManagedBalanceActivity) -> Vec<u8> {
     }
 }
 
-#[doc = "The per-connection managed unit of a connector's exchange fills."]
+const PLUGIN_EXCHANGE_PREFIX: &str = "exchange:";
+
+#[doc = "The per-connection managed unit of a connector's exchange fills and BTC transfers."]
 #[must_use]
-pub fn plugin_trade_unit(connection: ConnectionId) -> Vec<u8> {
-    format!("trade:{connection}").into_bytes()
+pub fn plugin_exchange_unit(connection: ConnectionId) -> Vec<u8> {
+    format!("{PLUGIN_EXCHANGE_PREFIX}{connection}").into_bytes()
+}
+
+#[doc = "The plugin connection whose exchange unit `unit` is; `None` for any other unit."]
+#[must_use]
+pub fn plugin_exchange_connection((kind, key): &(i64, Vec<u8>)) -> Option<ConnectionId> {
+    if *kind != UNIT_KIND_MANAGED_BALANCE {
+        return None;
+    }
+    let text = std::str::from_utf8(key.strip_prefix(PLUGIN_EXCHANGE_PREFIX.as_bytes())?);
+    let Ok(Ok(connection)) = text.map(str::parse::<ConnectionId>) else {
+        return None;
+    };
+    Some(connection)
 }
 
 #[doc = "The transfer link key a managed-balance unit key names; `None` for one activity's own unit."]

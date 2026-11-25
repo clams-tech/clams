@@ -13,7 +13,7 @@ pub(super) fn facts_cte() -> &'static str {
             EXISTS(SELECT 1 FROM journals peer WHERE peer.unit_kind=j.unit_kind
                 AND substr(peer.unit_key,-16)=substr(j.unit_key,-16)
                 AND peer.unit_key=j.unit_key AND peer.journal_key<>j.journal_key) unit_has_peers,config.record_json,
-            source.network reported_network,p.account_id raw_account_id
+            source.network reported_network,p.account_id raw_account_id,j.link_key IS NOT NULL linked
         FROM link_endpoints e LEFT JOIN journals j ON j.journal_id=e.journal_id
         LEFT JOIN posting_lines l ON l.line_id=e.line_id
         LEFT JOIN postings p ON p.journal_key=j.journal_key AND p.line_key=l.line_key

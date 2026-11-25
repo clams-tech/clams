@@ -62,6 +62,12 @@ pub enum PluginError {
         #[doc = r" The refused origin, or `a non-HTTPS URL`."]
         origin: String,
     },
+    #[doc = r" The call was cancelled by the caller."]
+    #[error("plugin {plugin} was cancelled")]
+    Cancelled {
+        #[doc = r" The plugin."]
+        plugin: PluginId,
+    },
     #[doc = r" The call ran longer than its wall-time bound."]
     #[error("plugin {plugin} ran longer than {} seconds and was stopped", limit.as_secs())]
     WallTime {
@@ -86,6 +92,38 @@ pub enum PluginError {
         #[doc = r" The runtime's reason."]
         message: String,
     },
+    #[doc = r" The plugin reports the saved credential was revoked, expired, or rejected."]
+    #[error("plugin {plugin} requires re-authorization: {message}")]
+    ReauthorizationRequired {
+        #[doc = r" The plugin."]
+        plugin: PluginId,
+        #[doc = r" The plugin's redacted message."]
+        message: String,
+    },
+    #[doc = r" The plugin reports its stored license is missing, expired, or invalid."]
+    #[error("plugin {plugin} license invalid: {message}")]
+    LicenseInvalid {
+        #[doc = r" The plugin."]
+        plugin: PluginId,
+        #[doc = r" The plugin's redacted message."]
+        message: String,
+    },
+    #[doc = r" The provider rate-limited the plugin."]
+    #[error("plugin {plugin} was rate-limited{}", retry_after_label(*retry_after_secs))]
+    RateLimited {
+        #[doc = r" The plugin."]
+        plugin: PluginId,
+        #[doc = r" Optional retry delay in seconds reported by the provider."]
+        retry_after_secs: Option<u32>,
+    },
+    #[doc = r" The plugin encountered a transient network or upstream error; retrying later is safe."]
+    #[error("plugin {plugin} transient failure: {message}")]
+    Transient {
+        #[doc = r" The plugin."]
+        plugin: PluginId,
+        #[doc = r" The plugin's redacted message."]
+        message: String,
+    },
     #[doc = r" The plugin reported its own failure, such as a provider or network error."]
     #[error("plugin {plugin} failed: {message}")]
     Failed {
@@ -108,6 +146,13 @@ pub enum PluginError {
 
 fn provider_label(provider: Option<&str>) -> String {
     provider.map_or_else(String::new, |id| format!(" for provider record {id}"))
+}
+
+fn retry_after_label(seconds: Option<u32>) -> String {
+    seconds.map_or_else(
+        || "; try again later".to_owned(),
+        |secs| format!("; retry after {secs} seconds"),
+    )
 }
 
 #[doc = r" What replaces a secret the plugin echoed in its own text."]

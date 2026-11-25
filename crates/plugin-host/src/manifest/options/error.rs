@@ -23,9 +23,16 @@ pub enum OptionDeclarationError {
         "report plugin option {0} needs a description of 1 to {MAX_OPTION_DESCRIPTION_BYTES} bytes of printable ASCII"
     )]
     Description(String),
-    #[doc = r" A kind is not `string`, `string-list` or `bool`."]
-    #[error("report plugin option {0} must have kind string, string-list or bool")]
+    #[doc = r" A kind is not one of the supported option kinds."]
+    #[error(
+        "plugin option {0} must have kind string, string-list, bool, choices, integer, decimal or date"
+    )]
     Kind(String),
+    #[doc = r" A `choices` option lacks valid distinct choices, or another kind declares `choices`."]
+    #[error(
+        "plugin option {0} must declare 1 to 32 distinct printable ASCII choices only when kind is choices"
+    )]
+    Choices(String),
     #[doc = r" An option is both required and defaulted."]
     #[error("report plugin option {0} cannot be required and have a default")]
     RequiredDefault(String),

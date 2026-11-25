@@ -2,6 +2,9 @@
 
 use clams_journal::plugin::PluginId;
 use clams_ledger::ConnectionId;
+use clams_storage_sqlite::api::catalogue::{
+    ConnectionConfiguration, ConnectionSettings, PluginConnectionConfiguration,
+};
 use clams_storage_sqlite::api::{ConnectionKind, ConnectionState, StorageError};
 use clams_storage_sqlite::{ConnectionMaterial, ConnectionMaterialBinding};
 
@@ -32,20 +35,52 @@ pub enum PluginConnectionError {
     Storage(#[from] StorageError),
 }
 
-#[doc = r" An active plugin connection: its label, its plugin, its credential if one is saved, and the"]
-#[doc = r" binding a new credential is saved under."]
+#[doc = r" An active plugin connection: its configuration and settings, its plugin, its credential and"]
+#[doc = r" CA if saved, and the binding new material is saved under."]
 pub(crate) struct PluginConnection {
-    pub(crate) label: String,
+    pub(crate) configuration: ConnectionConfiguration,
+    pub(crate) settings: PluginConnectionConfiguration,
     pub(crate) plugin: PluginId,
     pub(crate) credential: Option<Vec<u8>>,
-    binding: ConnectionMaterialBinding,
+    pub(crate) ca: Option<Vec<u8>>,
+    pub(crate) binding: ConnectionMaterialBinding,
 }
 
-#[doc = r" `bytes` trimmed of surrounding whitespace when 1 to `maximum` bytes of printable ASCII remain."]
+#[doc = r" The private material of a plugin connection: its credential and its endpoint's CA."]
+pub(crate) fn plugin_material(
+    binding: ConnectionMaterialBinding,
+    credential: Option<Vec<u8>>,
+    ca: Option<Vec<u8>>,
+) -> ConnectionMaterial {
+    ConnectionMaterial {
+        binding,
+        rune: None,
+        macaroon: None,
+        lnc_pairing: None,
+        client_secret: None,
+        password: None,
+        ca,
+        rpc_cookie: None,
+        liquid_viewing: None,
+        plugin_secret: credential,
+    }
+}
+
+#[doc = r" `bytes` trimmed of surrounding whitespace when 1 to `maximum` bytes of single-token graphic ASCII remain."]
 pub(crate) fn printable(bytes: &[u8], maximum: usize) -> Option<Vec<u8>> {
     let trimmed = bytes.trim_ascii();
     let printable = trimmed.iter().all(u8::is_ascii_graphic);
     (!trimmed.is_empty() && trimmed.len() <= maximum && printable).then(|| trimmed.to_vec())
+}
+
+#[doc = r" `bytes` trimmed of surrounding whitespace when 1 to `maximum` bytes of printable ASCII"]
+#[doc = r" (including spaces, tabs and line breaks for JSON or PEM credentials) remain."]
+pub(crate) fn printable_credential(bytes: &[u8], maximum: usize) -> Option<Vec<u8>> {
+    let trimmed = bytes.trim_ascii();
+    let valid = trimmed
+        .iter()
+        .all(|byte| byte.is_ascii_graphic() || matches!(byte, b' ' | b'\t' | b'\n' | b'\r'));
+    (!trimmed.is_empty() && trimmed.len() <= maximum && valid).then(|| trimmed.to_vec())
 }
 
 impl Engine {
@@ -64,25 +99,31 @@ impl Engine {
         if descriptor.connection.state != ConnectionState::Active {
             return Err(PluginConnectionError::InactiveConnection);
         }
-        let configuration = descriptor
+        let record = descriptor
             .configuration
             .ok_or(PluginConnectionError::MissingConnection)?;
+        let Some(ConnectionSettings::Plugin(settings)) = record.configuration.settings.clone()
+        else {
+            return Err(PluginConnectionError::WrongConnectionKind);
+        };
         let plugin = read
             .view()
             .connection_plugin(connection_id)?
             .ok_or(PluginConnectionError::WrongConnectionKind)?;
-        let credential = read
-            .view()
-            .connection_material(connection_id)?
-            .and_then(|material| material.plugin_secret);
+        let material = read.view().connection_material(connection_id)?;
+        let (credential, ca) = material.map_or((None, None), |material| {
+            (material.plugin_secret, material.ca)
+        });
         Ok(PluginConnection {
-            label: configuration.configuration.label,
+            configuration: record.configuration,
+            settings,
             plugin,
             credential,
+            ca,
             binding: ConnectionMaterialBinding {
                 connection_id,
                 generation: descriptor.connection.generation,
-                configuration_revision: configuration.revision,
+                configuration_revision: record.revision,
                 source: None,
             },
         })
@@ -101,24 +142,17 @@ impl Engine {
     }
 
     #[doc = r" Replaces the saved credential of `connection` with `credential`, or clears it, in one"]
-    #[doc = r" commit that keeps every record and journal."]
+    #[doc = r" commit that keeps its CA and every record and journal."]
     pub(crate) fn write_plugin_credential(
         &mut self,
         connection: &PluginConnection,
         credential: Option<Vec<u8>>,
     ) -> Result<(), PluginConnectionError> {
-        let material = ConnectionMaterial {
-            binding: connection.binding.clone(),
-            rune: None,
-            macaroon: None,
-            lnc_pairing: None,
-            client_secret: None,
-            password: None,
-            ca: None,
-            rpc_cookie: None,
-            liquid_viewing: None,
-            plugin_secret: credential,
-        };
+        let material = plugin_material(
+            connection.binding.clone(),
+            credential,
+            connection.ca.clone(),
+        );
         Ok(self
             .store
             .replace_connection_materials(std::slice::from_ref(&material))?)
@@ -136,7 +170,7 @@ impl Engine {
         connection_id: ConnectionId,
         credential: &[u8],
     ) -> Result<(), PluginConnectionError> {
-        let credential = printable(credential, MAX_PLUGIN_SECRET_BYTES)
+        let credential = printable_credential(credential, MAX_PLUGIN_SECRET_BYTES)
             .ok_or(PluginConnectionError::InvalidSecret)?;
         let connection = self.plugin_connection(connection_id)?;
         self.write_plugin_credential(&connection, Some(credential))

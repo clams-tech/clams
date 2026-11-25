@@ -181,11 +181,9 @@ impl RemotePlugin {
     pub fn download(self) -> Result<PluginPackage, PluginStoreError> {
         let has_component = self.manifest.kind() != PluginKind::CsvTemplate;
         let component = has_component
-            .then(|| {
-                self.source
-                    .get(&self.fetcher, COMPONENT_EXTENSION, MAX_COMPONENT_BYTES)
-            })
+            .then(|| self.download_component())
             .transpose()?;
+        let need_component_sig = has_component && self.manifest.component_sha256().is_none();
         let signatures = if self.manifest.publisher().is_some() {
             let signature = |extension: &str| {
                 self.source.get(
@@ -195,7 +193,7 @@ impl RemotePlugin {
                 )
             };
             Some(Signatures {
-                component: has_component
+                component: need_component_sig
                     .then(|| signature(COMPONENT_EXTENSION))
                     .transpose()?,
                 manifest: signature(MANIFEST_EXTENSION)?,
@@ -210,5 +208,25 @@ impl RemotePlugin {
             Some(self.source),
             signatures.as_ref(),
         )
+    }
+
+    fn download_component(&self) -> Result<Vec<u8>, PluginStoreError> {
+        let Some(url) = self.manifest.component_url() else {
+            return self
+                .source
+                .get(&self.fetcher, COMPONENT_EXTENSION, MAX_COMPONENT_BYTES);
+        };
+        let target = PluginSource::parse(url)?;
+        let limits = Limits::new(
+            DOWNLOAD_TIMEOUT,
+            MAX_COMPONENT_BYTES,
+            Ceiling {
+                max_timeout: None,
+                max_response_bytes: MAX_COMPONENT_BYTES,
+            },
+        )
+        .map_err(|source| target.download_error(COMPONENT_EXTENSION, source))?;
+        let fetcher = Fetcher::new(target.directory.clone(), limits, Tls::WebPki);
+        target.get(&fetcher, COMPONENT_EXTENSION, MAX_COMPONENT_BYTES)
     }
 }

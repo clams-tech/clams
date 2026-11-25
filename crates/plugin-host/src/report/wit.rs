@@ -1,6 +1,8 @@
 #![doc = r" Host-side mirror of the `clams:report` WIT world in `wit/report.wit`: the shared shapes and output here, the input in its own module; wasmtime checks them against the plugin's export when it binds it."]
 
+pub(crate) mod datasets;
 pub(crate) mod input;
+pub(crate) mod streaming;
 
 use wasmtime::component::{ComponentType, Lift, Lower};
 

@@ -6,6 +6,7 @@ use clams_ledger::{ConnectionId, Instrument, InstrumentKind};
 
 use super::error::PluginCheckpointError;
 use crate::trade::{ManagedTrade, TradeGranularity};
+use crate::transfer::ManagedTransferEndpoint;
 use crate::transfer::managed_balance::{
     MAX_SOURCE_ID_BYTES, ManagedAccountKind, ManagedBalanceActivity,
 };
@@ -25,6 +26,9 @@ pub const MAX_ACCOUNT_LABEL_BYTES: usize = 256;
 #[doc = r" Maximum bytes of a plugin's cursor; storage's source cursor bound must admit it."]
 pub const MAX_PLUGIN_CURSOR_BYTES: usize = 65_536;
 
+#[doc = r" Maximum explicit fees or rebates attached to a single plugin exchange fill, and fees to a single transfer."]
+pub const MAX_PLUGIN_TRADE_CHARGES: usize = 8;
+
 #[doc = r" The typed accounting facts a connector mapped from one provider record."]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PluginOutcome {
@@ -32,41 +36,55 @@ pub enum PluginOutcome {
     ArchiveOnly,
     #[doc = r" The record is an activity on a provider account."]
     Activity(ManagedBalanceActivity),
-    #[doc = r" The record is one settled exchange fill with an optional fee or rebate."]
+    #[doc = r" The record is one settled exchange fill with zero or more fees or rebates."]
     Trade(ManagedTrade),
+    #[doc = r" The record is one settled BTC deposit or withdrawal, optionally linked to its on-chain txid or"]
+    #[doc = r" Lightning payment hash."]
+    Transfer(ManagedTransferEndpoint),
 }
 
 impl PluginOutcome {
     #[doc = r" Requires the accounting facts to have the identity of their provider record."]
     #[doc = r" # Errors"]
-    #[doc = r" Rejects foreign facts, aggregate trades, or fills with more than one charge."]
+    #[doc = r" Rejects foreign facts, aggregate trades, or fills and transfers with more than"]
+    #[doc = r" [`MAX_PLUGIN_TRADE_CHARGES`] charges or fees."]
     pub fn validate_identity(
         &self,
         connection: ConnectionId,
         provider_id: &str,
     ) -> Result<(), PluginCheckpointError> {
+        let owned = |wallet_id: &str, source_id: &str| {
+            wallet_id == connection.to_string() && source_id == provider_id
+        };
+        let provider_id = provider_id.to_owned();
         match self {
             Self::ArchiveOnly => Ok(()),
-            Self::Activity(activity)
-                if activity.connection() == connection
-                    && activity.source_event_id() == provider_id =>
-            {
-                Ok(())
+            Self::Activity(activity) => {
+                if activity.connection() == connection && activity.source_event_id() == provider_id
+                {
+                    return Ok(());
+                }
+                Err(PluginCheckpointError::ForeignActivity { provider_id })
             }
-            Self::Trade(trade)
-                if trade.facts().wallet_id == connection.to_string()
-                    && trade.facts().source_id == provider_id
-                    && trade.facts().granularity == TradeGranularity::IndividualFill
-                    && trade.facts().charges.len() <= 1 =>
-            {
-                Ok(())
+            Self::Trade(trade) => {
+                let facts = trade.facts();
+                if owned(&facts.wallet_id, &facts.source_id)
+                    && facts.granularity == TradeGranularity::IndividualFill
+                    && facts.charges.len() <= MAX_PLUGIN_TRADE_CHARGES
+                {
+                    return Ok(());
+                }
+                Err(PluginCheckpointError::InvalidTrade { provider_id })
             }
-            Self::Activity(_) => Err(PluginCheckpointError::ForeignActivity {
-                provider_id: provider_id.to_owned(),
-            }),
-            Self::Trade(_) => Err(PluginCheckpointError::InvalidTrade {
-                provider_id: provider_id.to_owned(),
-            }),
+            Self::Transfer(transfer) => {
+                let facts = transfer.facts();
+                if owned(&facts.wallet_id, &facts.source_id)
+                    && facts.fees.len() <= MAX_PLUGIN_TRADE_CHARGES
+                {
+                    return Ok(());
+                }
+                Err(PluginCheckpointError::InvalidTransfer { provider_id })
+            }
         }
     }
 }

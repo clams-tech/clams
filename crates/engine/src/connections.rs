@@ -152,9 +152,11 @@ impl Engine {
         Ok(self.create_connection(&prepared)?)
     }
 
-    #[doc = r" Registers a plugin connection that syncs through the installed connector `plugin`,"]
-    #[doc = r" as [`Self::register_connection`] registers other kinds. The plugin need not be installed"]
-    #[doc = r" yet; sync names it when it is missing, and asks for authorization until a credential is saved."]
+    #[doc = r" Registers a plugin connection that syncs through the installed connector `plugin`, with no"]
+    #[doc = r" endpoint and no option choices, as [`Self::register_connection`] registers other kinds. The"]
+    #[doc = r" plugin need not be installed yet; sync names it when it is missing, checks the settings"]
+    #[doc = r" against its manifest, and asks for authorization until a credential is saved. Use"]
+    #[doc = r" [`Self::add_plugin_connection`] to give settings checked at registration."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns the errors of [`Self::register_connection`], and invalid input when `request`"]
@@ -166,9 +168,13 @@ impl Engine {
     ) -> Result<Revision, ConnectionRegistrationError> {
         let mut prepared = self.registration(request)?;
         if let Some(configuration) = prepared.configuration.as_mut() {
-            configuration.settings = Some(ConnectionSettings::Plugin);
+            configuration.settings = Some(ConnectionSettings::Plugin(
+                clams_storage_sqlite::api::catalogue::PluginConnectionConfiguration::default(),
+            ));
         }
-        Ok(self.store.create_plugin_connection(&prepared, plugin)?)
+        Ok(self
+            .store
+            .create_plugin_connection(&prepared, plugin, None)?)
     }
 
     fn registration(
@@ -282,6 +288,7 @@ pub use nwc::{
 
 pub(crate) mod plugin;
 pub use plugin::{
-    AUTHORIZATION_POLL_INTERVAL, MAX_PLUGIN_SECRET_BYTES, PendingAuthorization,
-    PluginAuthorizationError, PluginConnectionError, PluginSyncStats, Revocation,
+    AUTHORIZATION_POLL_INTERVAL, AuthorizationOutcome, MAX_PLUGIN_SECRET_BYTES,
+    PendingAuthorization, PluginAuthorizationError, PluginConnectionError, PluginSetup,
+    PluginSetupError, PluginSyncStats, PreviousRevocation, Revocation,
 };

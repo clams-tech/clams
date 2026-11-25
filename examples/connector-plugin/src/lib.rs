@@ -36,6 +36,7 @@ mod map;
 
 use crate::bindings::exports::clams::connector::connector::{
     AuthorizationStart, AuthorizationStatus, Guest, License, Mode, Outcome, PageInput, PageOutput,
+    SyncError,
 };
 
 #[doc = r" Bindings generated from `wit/connector.wit`."]
@@ -53,7 +54,10 @@ struct Connector;
 impl Guest for Connector {
     #[doc = r" This plugin's manifest declares no `[license]`, so it receives none and signs the user in"]
     #[doc = r" on the bank's own page."]
-    fn begin_authorization(_license: Option<License>) -> Result<AuthorizationStart, String> {
+    fn begin_authorization(
+        _license: Option<License>,
+        _existing_credential: Option<Vec<u8>>,
+    ) -> Result<AuthorizationStart, String> {
         let started = api::begin_authorization()?;
         Ok(AuthorizationStart {
             url: started.url,
@@ -77,22 +81,33 @@ impl Guest for Connector {
         }
     }
 
+    fn validate_credential(
+        _credential: Vec<u8>,
+        _license: Option<License>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
     fn revoke(credential: Vec<u8>) -> Result<(), String> {
         api::revoke(&credential)
     }
 
-    fn sync_page(input: PageInput) -> Result<PageOutput, String> {
+    fn sync_page(input: PageInput) -> Result<PageOutput, SyncError> {
         let cursor = match input.mode {
             Mode::Full => None,
             Mode::Incremental => input.cursor,
         };
-        let Some(page) = api::transactions(&input.credential, cursor.as_deref())? else {
+        let Some(page) = api::transactions(&input.credential, cursor.as_deref())
+            .map_err(SyncError::Failed)?
+        else {
             return Ok(PageOutput {
                 accounts: Vec::new(),
                 items: Vec::new(),
                 cursor: Vec::new(),
                 done: false,
                 full_resync_required: true,
+                session_state: None,
+                updated_credential: None,
             });
         };
         let accounts = page.accounts.iter().map(map::account).collect();
@@ -100,13 +115,16 @@ impl Guest for Connector {
             .transactions
             .iter()
             .map(|transaction| map::item(&page.accounts, transaction))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(SyncError::Failed)?;
         Ok(PageOutput {
             accounts,
             items,
             cursor: page.next_cursor.into_bytes(),
             done: !page.has_more,
             full_resync_required: false,
+            session_state: None,
+            updated_credential: None,
         })
     }
 

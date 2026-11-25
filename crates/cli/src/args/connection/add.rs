@@ -196,13 +196,41 @@ pub(crate) enum AddKind {
     River(Named),
     #[doc = "Provider history through an installed connector plugin."]
     #[command(
-        after_help = "Run clams-cli plugin list to find an installed connector. Use its ID with --plugin and choose a local --label. The registration receipt gives the authorization command for that connection."
+        after_help = "Example:\n  clams-cli connection add plugin --label Home --plugin acme --endpoint https://node.local:8443 --ca-file ca.pem --option account=main\n\nRun clams-cli plugin list to find an installed connector. Use its ID with --plugin and choose a local --label. A connector whose manifest sets user_endpoint = true syncs from a server you run: --endpoint is then required and names it, as an https:// URL or http:// to a literal loopback address such as http://127.0.0.1:8080; any other connector refuses --endpoint. --ca-file adds a PEM root for that endpoint's TLS certificate and requires --endpoint. Each --option NAME=VALUE sets one option the connector's manifest declares; an unknown name, an invalid value or a missing required option is refused naming the option and listing the declared ones, and omitted options take their declared defaults. The settings are checked against the installed manifest and nothing is contacted. A refused setting writes nothing. The plugin may contact the endpoint, as well as its approved origins, during authorization, sync and revocation. The CA is saved with the connection's credential, kept apart from the public settings and excluded from backups unless --include-credentials is selected. Change the settings later with clams-cli connection configure. The registration receipt gives the authorization command for that connection."
     )]
     Plugin {
         #[command(flatten)]
         name: Named,
-        #[doc = "Installed connector plugin ID from plugin list. After adding, run connection authorize."]
-        #[arg(long, value_name = "ID")]
-        plugin: String,
+        #[command(flatten)]
+        plugin: PluginArgs,
     },
+}
+
+#[doc = "The connector plugin a plugin connection syncs through, its endpoint, CA and options, and how it is authorized."]
+#[derive(Args)]
+pub(crate) struct PluginArgs {
+    #[doc = "Installed connector plugin ID from plugin list."]
+    #[arg(long, value_name = "ID")]
+    pub plugin: String,
+    #[doc = "The server the connector syncs from, when its manifest sets `user_endpoint = true`."]
+    #[arg(long, value_name = "URL")]
+    pub endpoint: Option<String>,
+    #[doc = "PEM authority certificate for a private --endpoint."]
+    #[arg(long, requires = "endpoint", value_name = "FILE")]
+    pub ca_file: Option<PathBuf>,
+    #[doc = "A connector option as NAME=VALUE, from the connector's manifest. Repeat for each option."]
+    #[arg(long = "option", value_name = "NAME=VALUE")]
+    pub options: Vec<String>,
+    #[doc = "Immediately run browser authorization after registering the connection."]
+    #[arg(long, conflicts_with = "credential_file")]
+    pub authorize: bool,
+    #[doc = "Immediately authorize the connection using a read-only API credential file."]
+    #[arg(long, value_name = "FILE", conflicts_with = "authorize")]
+    pub credential_file: Option<PathBuf>,
+    #[doc = "With --authorize, print the authorization URL instead of launching a browser."]
+    #[arg(long, requires = "authorize")]
+    pub no_open_browser: bool,
+    #[doc = "With --authorize, maximum seconds to wait for browser approval."]
+    #[arg(long, default_value_t = 300, value_name = "SECONDS")]
+    pub timeout_seconds: u64,
 }

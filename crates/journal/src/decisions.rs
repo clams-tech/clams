@@ -1,15 +1,14 @@
 #![doc = "Stable identifiers for user decisions over published journals."]
 
+mod linked_transfer;
 mod resolution;
-mod txid_link;
 
+pub use linked_transfer::{
+    LinkedTransferCandidate, LinkedTransferMatch, TransferLinkKey, match_linked_transfers,
+};
 pub use resolution::{
     MAX_STATEMENT_ONCHAIN_SKEW_SECONDS, TransferEndpointFacts, TransferEndpointKind,
     TransferLinkInactive, TransferLinkStatus, TransferTerms, resolve_transfer_link,
-};
-pub use txid_link::{
-    TXID_LINK_KEY_PREFIX, TxidTransferCandidate, TxidTransferMatch, match_txid_transfers,
-    parse_txid_link_key, txid_link_key,
 };
 
 use std::fmt;

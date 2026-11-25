@@ -5,7 +5,7 @@ mod files;
 use std::path::Path;
 
 use clams_engine::plugins::{
-    ExportedReport, PluginOption, ReportExportRequest, check_options, check_policy,
+    ExportedReport, PluginOption, ReportExportRequest, check_currency, check_options, check_policy,
     installed_report, plugin_tax_year, required_license,
 };
 use clams_journal::plugin::PluginId;
@@ -38,21 +38,20 @@ struct Summary<'summary> {
 }
 
 fn planned(
-    exported: &ExportedReport,
+    output: clams_engine::plugins::ReportOutput,
     args: &ExportArgs,
     plugin: &PluginId,
 ) -> CliResult<Vec<Planned>> {
-    let mut planned: Vec<Planned> = exported
-        .output
+    let mut planned: Vec<Planned> = output
         .files
-        .iter()
+        .into_iter()
         .map(|file| Planned {
             name: file.name().to_owned(),
             media_type: file.media_type(),
-            bytes: file.contents().as_bytes().to_vec(),
+            bytes: file.into_bytes(),
         })
         .collect();
-    if let Some(document) = &exported.output.document {
+    if let Some(document) = &output.document {
         planned.push(Planned {
             name: format!("{plugin}-{}.pdf", args.tax_year),
             media_type: "application/pdf",
@@ -72,11 +71,28 @@ pub(super) fn run(args: &ExportArgs, json_output: bool) -> CliResult<String> {
     let plugins = crate::args::plugins_dir();
     let (_, plugin) = installed_report(&plugins, &plugin_id)?;
     let license = required_license(&plugins, plugin.manifest(), Some(args.tax_year))?;
-    let policy = super::gains_policy::effective(&read.settings()?, args.method, &args.policy)?;
+    let settings = read.settings()?;
+    let mut policy = super::gains_policy::effective(&settings, args.method, &args.policy)?;
+    if args.policy.tz.is_none()
+        && settings.gains.is_none()
+        && let Some(default_zone) = plugin.requirements().default_time_zone()
+    {
+        let first = policy.first();
+        let updated = clams_lots::GainsPolicy::try_new(
+            first.method(),
+            first.scope(),
+            first.matching().to_vec(),
+            first.deferral(),
+            default_zone,
+        )?
+        .with_fee_policy(first.fee_policy())?;
+        policy = updated.into();
+    }
     let tax_year = plugin_tax_year(&plugin, args.tax_year, &policy)?;
     check_policy(&plugin, &policy, &tax_year)?;
     let options = check_options(&plugin, &args.options)?;
     let fiat = crate::setup::reporting_fiat(&read, args.fiat.as_deref())?;
+    check_currency(&plugin, &fiat)?;
     let summary = Summary {
         plugin: &plugin_id,
         version: plugin.manifest().version().to_string(),
@@ -88,7 +104,7 @@ pub(super) fn run(args: &ExportArgs, json_output: bool) -> CliResult<String> {
         license: license.is_some(),
         output: &args.output,
     };
-    let exported = read.export_report(
+    let ExportedReport { output, networks } = read.export_report(
         &plugin,
         &ReportExportRequest {
             fiat,
@@ -105,18 +121,22 @@ pub(super) fn run(args: &ExportArgs, json_output: bool) -> CliResult<String> {
             license,
         },
     )?;
-    let planned = planned(&exported, args, &plugin_id)?;
+    let planned = planned(output, args, &plugin_id)?;
     let (status, written) = files::write(&directory, &planned, args.confirm)?;
     if json_output {
         Ok(crate::presentation::format_json(
-            &status.with(json_value(&summary, &exported, &written)),
+            &status.with(json_value(&summary, &networks, &written)),
         )?)
     } else {
-        Ok(human(&summary, &exported, &written, status))
+        Ok(human(&summary, &networks, &written, status))
     }
 }
 
-fn json_value(summary: &Summary<'_>, exported: &ExportedReport, written: &[Written]) -> Value {
+fn json_value(
+    summary: &Summary<'_>,
+    networks: &[clams_engine::plugins::ExportedNetwork],
+    written: &[Written],
+) -> Value {
     json!({
         "schema": "clams.report-export.v1",
         "plugin": summary.plugin.as_str(),
@@ -140,7 +160,7 @@ fn json_value(summary: &Summary<'_>, exported: &ExportedReport, written: &[Writt
             "bytes": file.bytes,
             "replaced": file.replaced,
         })).collect::<Vec<_>>(),
-        "networks": exported.networks.iter().map(|network| json!({
+        "networks": networks.iter().map(|network| json!({
             "network": network.network,
             "status": network.status.as_str(),
             "rows": network.rows,
@@ -150,7 +170,7 @@ fn json_value(summary: &Summary<'_>, exported: &ExportedReport, written: &[Writt
 
 fn human(
     summary: &Summary<'_>,
-    exported: &ExportedReport,
+    networks: &[clams_engine::plugins::ExportedNetwork],
     written: &[Written],
     status: WriteStatus,
 ) -> String {
@@ -177,7 +197,7 @@ fn human(
             file.name, file.media_type, file.bytes
         )
     }));
-    lines.extend(exported.networks.iter().map(|network| {
+    lines.extend(networks.iter().map(|network| {
         format!(
             "Network {}: {}, {} rows",
             network.network,

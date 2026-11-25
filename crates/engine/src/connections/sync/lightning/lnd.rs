@@ -64,7 +64,7 @@ fn lnd_settings(
             | ConnectionSettings::BitcoinAddress(_)
             | ConnectionSettings::BitcoinXpub(_)
             | ConnectionSettings::BitcoinDescriptor(_)
-            | ConnectionSettings::Plugin => None,
+            | ConnectionSettings::Plugin(_) => None,
         })
         .ok_or(ConnectionSyncError::InvalidConfiguration)
 }

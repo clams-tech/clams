@@ -60,7 +60,7 @@ pub(super) fn display_descriptor(
                     ConnectionSettings::Lnd(_) => "lnd",
                     ConnectionSettings::Phoenixd(_) => "phoenixd",
                     ConnectionSettings::LiquidDescriptor(_) => "liquid_descriptor",
-                    ConnectionSettings::Plugin => "plugin",
+                    ConnectionSettings::Plugin(_) => "plugin",
                 }),
             };
             let mut configuration = ::serde_json::json!({

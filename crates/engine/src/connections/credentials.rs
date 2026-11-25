@@ -159,7 +159,7 @@ pub(super) fn check(
         | ConnectionSettings::BitcoinAddress(_)
         | ConnectionSettings::BitcoinXpub(_)
         | ConnectionSettings::BitcoinDescriptor(_)
-        | ConnectionSettings::Plugin => {}
+        | ConnectionSettings::Plugin(_) => {}
     }
     Ok(())
 }

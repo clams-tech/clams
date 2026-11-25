@@ -4,6 +4,7 @@ use super::{
     PreparedConnection, Revision, SqliteStorage, StorageError, begin_write, bump_revision,
     connection_blob, connection_state_code, map_sql_error, params, to_sql_u64,
 };
+use crate::ConnectionMaterial;
 use crate::api::ConnectionKind;
 use crate::api::catalogue::ConnectionConfigurationRecord;
 use clams_journal::plugin::PluginId;
@@ -18,29 +19,42 @@ impl SqliteStorage {
         &mut self,
         prepared: &PreparedConnection,
     ) -> Result<Revision, StorageError> {
-        self.insert_connection(prepared, None)
+        self.insert_connection(prepared, None, None)
     }
 
-    #[doc = r" Creates a never-before-used active plugin connection that syncs through `plugin`, and"]
-    #[doc = r" returns the new root revision."]
+    #[doc = r" Creates a never-before-used active plugin connection that syncs through `plugin`, saving"]
+    #[doc = r" `material` (its CA, bound to configuration revision 1) in the same commit, and returns the"]
+    #[doc = r" new root revision."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r" Returns the errors of `create_connection`, or invalid input when the kind is not plugin."]
+    #[doc = r" Returns the errors of `create_connection`, invalid input when the kind is not plugin, and"]
+    #[doc = r" invalid material or material for another connection."]
     pub fn create_plugin_connection(
         &mut self,
         prepared: &PreparedConnection,
         plugin: &PluginId,
+        material: Option<&ConnectionMaterial>,
     ) -> Result<Revision, StorageError> {
-        self.insert_connection(prepared, Some(plugin))
+        if material.is_some_and(|material| material.binding.connection_id != prepared.connection.id)
+        {
+            return Err(StorageError::InvalidInput(
+                "connection settings and private material name different connections".into(),
+            ));
+        }
+        self.insert_connection(prepared, Some(plugin), material)
     }
 
     fn insert_connection(
         &mut self,
         prepared: &PreparedConnection,
         plugin: Option<&PluginId>,
+        material: Option<&ConnectionMaterial>,
     ) -> Result<Revision, StorageError> {
         let transaction = begin_write(&mut self.connection, "creating connection")?;
         insert(&transaction, prepared, plugin)?;
+        if let Some(material) = material {
+            crate::connection_material::save_registered(&transaction, &self.path, material)?;
+        }
         let revision = bump_revision(&transaction)?;
         transaction
             .commit()

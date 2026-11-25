@@ -153,6 +153,7 @@ pub fn compose_river_row(
             }]
         },
         txid: None,
+        payment_hash: None,
     })?;
     Ok(RiverRowComposition::Supported(endpoint))
 }

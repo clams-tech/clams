@@ -1,8 +1,8 @@
 #![doc = r" Plans the plugin connections' managed-balance activities into journals and review issues, each under its transfer's or its own unit, a bounded page at a time."]
 
 mod emit;
+mod exchange;
 mod rules;
-mod trades;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +13,7 @@ use clams_journal::transfer::managed_balance::{
 use clams_ledger::{ConnectionId, Instrument};
 use clams_storage_sqlite::MAX_PLUGIN_PAGE_ROWS;
 
-use super::{CancellationToken, ProjectionError, PushJournal};
+use super::{CancellationToken, DirectJournals, ProjectionError, PushJournal};
 use crate::{Engine, EngineRead};
 
 #[doc = r" Which managed-balance activities a build replans."]
@@ -66,13 +66,6 @@ pub(super) fn plan(
     if active.is_empty() {
         return Ok(());
     }
-    let selected_connections = active.iter().copied().filter(|connection| match selection {
-        Selection::Every => true,
-        Selection::Units { connections, .. } => connections.contains(connection),
-    });
-    for connection in selected_connections {
-        trades::plan(engine, read, connection, sorter, cancellation)?;
-    }
     let mut planner = Planner {
         engine,
         known: engine
@@ -98,6 +91,29 @@ pub(super) fn plan(
             }
             let active = active.into_iter().collect::<BTreeSet<_>>();
             planner.transfers(link_keys, &active, cancellation)?;
+        }
+    }
+    Ok(())
+}
+
+#[doc = r" Plans the exchange fills and BTC transfers of the selected active plugin connections into `direct`."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Fails on cancellation, storage errors, invalid account rules or a stored fact the planner rejects."]
+pub(super) fn plan_exchange(
+    engine: &Engine,
+    read: &EngineRead<'_>,
+    selection: &Selection,
+    direct: &mut DirectJournals<'_>,
+    cancellation: &CancellationToken,
+) -> Result<(), ProjectionError> {
+    for connection in rules::plugin_connections(read)? {
+        let selected = match selection {
+            Selection::Every => true,
+            Selection::Units { connections, .. } => connections.contains(&connection),
+        };
+        if selected {
+            exchange::plan(engine, read, connection, direct, cancellation)?;
         }
     }
     Ok(())

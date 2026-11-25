@@ -94,7 +94,7 @@ pub(super) fn configured_source_id(
             | ConnectionSettings::Lnd(_)
             | ConnectionSettings::Phoenixd(_)
             | ConnectionSettings::LiquidDescriptor(_)
-            | ConnectionSettings::Plugin,
+            | ConnectionSettings::Plugin(_),
         )
         | None => None,
     }

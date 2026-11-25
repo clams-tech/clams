@@ -44,8 +44,6 @@ impl fmt::Display for PluginKind {
 pub enum World {
     #[doc = r" `clams:connector/connector-plugin@1.x`."]
     ConnectorV1,
-    #[doc = r" `clams:connector/connector-plugin@2.x` adds typed exchange fills."]
-    ConnectorV2,
     #[doc = r" `clams:report/report-plugin@1.x`."]
     ReportV1,
     #[doc = "Data-only `clams:csv-template/csv-template@1.x`."]
@@ -62,19 +60,12 @@ struct Supported {
 }
 
 #[doc = r" Every world major this host runs: the current and previous major of each interface."]
-const SUPPORTED: [Supported; 4] = [
+const SUPPORTED: [Supported; 3] = [
     Supported {
         world: World::ConnectorV1,
         package: "clams:connector",
         name: "connector-plugin",
         major: 1,
-        minor: 0,
-    },
-    Supported {
-        world: World::ConnectorV2,
-        package: "clams:connector",
-        name: "connector-plugin",
-        major: 2,
         minor: 0,
     },
     Supported {
@@ -98,7 +89,7 @@ impl World {
     #[must_use]
     pub const fn kind(self) -> PluginKind {
         match self {
-            Self::ConnectorV1 | Self::ConnectorV2 => PluginKind::Connector,
+            Self::ConnectorV1 => PluginKind::Connector,
             Self::ReportV1 => PluginKind::Report,
             Self::CsvTemplateV1 => PluginKind::CsvTemplate,
         }
@@ -108,7 +99,7 @@ impl World {
     #[must_use]
     pub const fn package(self) -> &'static str {
         match self {
-            Self::ConnectorV1 | Self::ConnectorV2 => "clams:connector",
+            Self::ConnectorV1 => "clams:connector",
             Self::ReportV1 => "clams:report",
             Self::CsvTemplateV1 => "clams:csv-template",
         }

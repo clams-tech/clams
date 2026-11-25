@@ -2,6 +2,7 @@
 
 mod error;
 mod license;
+mod metadata;
 mod options;
 mod origin;
 mod report;
@@ -13,13 +14,14 @@ use serde::Deserialize;
 
 pub use error::ManifestError;
 pub use license::{LicenseRequirement, LicenseScope, LicenseServer};
+pub(crate) use options::resolve as resolve_options;
 pub use options::{
-    Declared, MAX_OPTION_DESCRIPTION_BYTES, MAX_OPTION_ITEMS, MAX_OPTION_NAME_BYTES,
-    MAX_OPTION_TEXT_BYTES, MAX_OPTIONS, OptionDeclaration, OptionDeclarationError, OptionError,
-    OptionKind, OptionValue, PluginOption,
+    Declared, MAX_CHOICE_BYTES, MAX_OPTION_CHOICES, MAX_OPTION_DESCRIPTION_BYTES, MAX_OPTION_ITEMS,
+    MAX_OPTION_NAME_BYTES, MAX_OPTION_TEXT_BYTES, MAX_OPTIONS, OptionDeclaration,
+    OptionDeclarationError, OptionError, OptionKind, OptionValue, PluginOption,
 };
 pub use origin::Origin;
-pub use report::{MAX_LOT_METHODS, ReportRequirements};
+pub use report::{MAX_CURRENCIES, MAX_LOT_METHODS, ReportDataset, ReportRequirements};
 pub use version::PluginVersion;
 pub use world::{PluginKind, World};
 
@@ -40,9 +42,20 @@ struct RawManifest {
     id: String,
     version: String,
     world: String,
+    name: Option<String>,
+    description: Option<String>,
+    author: Option<String>,
+    homepage: Option<String>,
+    credential_help: Option<String>,
+    component_sha256: Option<String>,
+    component_url: Option<String>,
     publisher: Option<String>,
     origins: Option<Vec<String>>,
     credential_file: Option<bool>,
+    user_endpoint: Option<bool>,
+    inputs: Option<Vec<String>>,
+    currencies: Option<Vec<String>>,
+    default_time_zone: Option<String>,
     lot_methods: Option<Vec<String>>,
     selection_scopes: Option<Vec<String>>,
     loss_deferral: Option<bool>,
@@ -56,7 +69,11 @@ struct RawManifest {
 #[doc = r" What a plugin of its kind may do, as its manifest grants."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Grant {
-    Connector(Vec<Origin>),
+    Connector {
+        origins: Vec<Origin>,
+        options: Vec<OptionDeclaration>,
+        user_endpoint: bool,
+    },
     Report(ReportRequirements),
     CsvTemplate(String),
 }
@@ -68,15 +85,16 @@ pub struct Manifest {
     version: PluginVersion,
     world: World,
     interface_version: PluginVersion,
+    metadata: metadata::ManifestMetadata,
     publisher: Option<String>,
     license: Option<LicenseRequirement>,
     credential_file: bool,
     grant: Grant,
 }
 
-fn origins(texts: Option<Vec<String>>) -> Result<Vec<Origin>, ManifestError> {
+fn origins(texts: Option<Vec<String>>, allow_empty: bool) -> Result<Vec<Origin>, ManifestError> {
     let texts = texts.unwrap_or_default();
-    if texts.is_empty() || texts.len() > MAX_ORIGINS {
+    if (!allow_empty && texts.is_empty()) || texts.len() > MAX_ORIGINS {
         return Err(ManifestError::OriginCount);
     }
     let mut origins: Vec<Origin> = Vec::with_capacity(texts.len());
@@ -91,22 +109,27 @@ fn origins(texts: Option<Vec<String>>) -> Result<Vec<Origin>, ManifestError> {
 }
 
 impl RawManifest {
-    fn report_key(&self) -> Option<&'static str> {
+    fn report_only_key(&self) -> Option<&'static str> {
         [
+            ("inputs", self.inputs.is_some()),
+            ("currencies", self.currencies.is_some()),
+            ("default_time_zone", self.default_time_zone.is_some()),
             ("lot_methods", self.lot_methods.is_some()),
             ("selection_scopes", self.selection_scopes.is_some()),
             ("loss_deferral", self.loss_deferral.is_some()),
             ("holding_period", self.holding_period.is_some()),
             ("tax_year_start", self.tax_year_start.is_some()),
-            ("options", self.options.is_some()),
         ]
         .into_iter()
         .find_map(|(key, present)| present.then_some(key))
     }
 
     fn csv_template(self) -> Result<Grant, ManifestError> {
-        if let Some(key) = self.report_key() {
+        if let Some(key) = self.report_only_key() {
             return Err(ManifestError::CsvTemplateKey(key));
+        }
+        if self.options.is_some() {
+            return Err(ManifestError::CsvTemplateKey("options"));
         }
         if self.origins.is_some() {
             return Err(ManifestError::CsvTemplateKey("origins"));
@@ -123,10 +146,18 @@ fn grant(world: World, fields: RawManifest) -> Result<Grant, ManifestError> {
     }
     match world.kind() {
         PluginKind::Connector => {
-            if let Some(key) = fields.report_key() {
+            if let Some(key) = fields.report_only_key() {
                 return Err(ManifestError::ConnectorReportKey(key));
             }
-            origins(fields.origins).map(Grant::Connector)
+            let user_endpoint = fields.user_endpoint.unwrap_or_default();
+            let parsed_origins = origins(fields.origins, user_endpoint)?;
+            let parsed_options =
+                options::declarations(fields.options).map_err(ManifestError::Options)?;
+            Ok(Grant::Connector {
+                origins: parsed_origins,
+                options: parsed_options,
+                user_endpoint,
+            })
         }
         PluginKind::Report => {
             if fields.origins.is_some() {
@@ -135,6 +166,9 @@ fn grant(world: World, fields: RawManifest) -> Result<Grant, ManifestError> {
             ReportRequirements::parse(
                 &fields.id,
                 report::RawReportKeys {
+                    inputs: fields.inputs,
+                    currencies: fields.currencies,
+                    default_time_zone: fields.default_time_zone,
                     lot_methods: fields.lot_methods,
                     selection_scopes: fields.selection_scopes,
                     loss_deferral: fields.loss_deferral,
@@ -181,8 +215,23 @@ impl Manifest {
         if fields.credential_file.is_some() && world.kind() != PluginKind::Connector {
             return Err(ManifestError::ConnectorCredentialFile);
         }
+        if fields.user_endpoint.is_some() && world.kind() != PluginKind::Connector {
+            return Err(ManifestError::ConnectorUserEndpoint);
+        }
         let id = fields.id.parse().map_err(ManifestError::Id)?;
         let version = fields.version.parse()?;
+        let metadata = metadata::parse(
+            metadata::RawMetadata {
+                name: fields.name.take(),
+                description: fields.description.take(),
+                author: fields.author.take(),
+                homepage: fields.homepage.take(),
+                credential_help: fields.credential_help.take(),
+                component_sha256: fields.component_sha256.take(),
+                component_url: fields.component_url.take(),
+            },
+            world.kind(),
+        )?;
         let publisher = fields.publisher.take();
         if world.kind() == PluginKind::CsvTemplate && fields.license.is_some() {
             return Err(ManifestError::CsvTemplateKey("license"));
@@ -197,6 +246,7 @@ impl Manifest {
             version,
             world,
             interface_version,
+            metadata,
             publisher,
             license,
             credential_file: fields.credential_file.unwrap_or_default(),
@@ -235,6 +285,48 @@ impl Manifest {
         format!("{}@{}", self.world.package(), self.interface_version)
     }
 
+    #[doc = r" The plugin's optional human-readable display name."]
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        self.metadata.name.as_deref()
+    }
+
+    #[doc = r" The plugin's optional short description."]
+    #[must_use]
+    pub fn description(&self) -> Option<&str> {
+        self.metadata.description.as_deref()
+    }
+
+    #[doc = r" The plugin's optional author or publisher display name."]
+    #[must_use]
+    pub fn author(&self) -> Option<&str> {
+        self.metadata.author.as_deref()
+    }
+
+    #[doc = r" The plugin's optional HTTPS homepage URL."]
+    #[must_use]
+    pub fn homepage(&self) -> Option<&str> {
+        self.metadata.homepage.as_deref()
+    }
+
+    #[doc = r" Optional guidance for obtaining a connector's credential."]
+    #[must_use]
+    pub fn credential_help(&self) -> Option<&str> {
+        self.metadata.credential_help.as_deref()
+    }
+
+    #[doc = r" Optional lowercase hex SHA-256 digest of the plugin's WebAssembly component."]
+    #[must_use]
+    pub fn component_sha256(&self) -> Option<&str> {
+        self.metadata.component_sha256.as_deref()
+    }
+
+    #[doc = r" Optional explicit `.wasm` download URL for the plugin's WebAssembly component."]
+    #[must_use]
+    pub fn component_url(&self) -> Option<&str> {
+        self.metadata.component_url.as_deref()
+    }
+
     #[doc = r" The publisher's minisign public key, as written; `None` for an unsigned plugin."]
     #[must_use]
     pub fn publisher(&self) -> Option<&str> {
@@ -253,11 +345,29 @@ impl Manifest {
         self.credential_file
     }
 
+    #[doc = r" Whether the connector accepts a user-configured endpoint URL per connection (for self-hosted nodes or APIs)."]
+    #[must_use]
+    pub const fn user_endpoint(&self) -> bool {
+        match &self.grant {
+            Grant::Connector { user_endpoint, .. } => *user_endpoint,
+            Grant::Report(_) | Grant::CsvTemplate(_) => false,
+        }
+    }
+
+    #[doc = r" The per-connection options a connector plugin declares, or empty for other kinds."]
+    #[must_use]
+    pub fn connector_options(&self) -> &[OptionDeclaration] {
+        match &self.grant {
+            Grant::Connector { options, .. } => options,
+            Grant::Report(_) | Grant::CsvTemplate(_) => &[],
+        }
+    }
+
     #[doc = r" The origins the plugin may fetch from, in manifest order; empty for report plugins and CSV templates."]
     #[must_use]
     pub fn origins(&self) -> &[Origin] {
         match &self.grant {
-            Grant::Connector(origins) => origins,
+            Grant::Connector { origins, .. } => origins,
             Grant::Report(_) | Grant::CsvTemplate(_) => &[],
         }
     }
@@ -267,7 +377,7 @@ impl Manifest {
     pub fn csv_mapping(&self) -> Option<&str> {
         match &self.grant {
             Grant::CsvTemplate(mapping) => Some(mapping),
-            Grant::Connector(_) | Grant::Report(_) => None,
+            Grant::Connector { .. } | Grant::Report(_) => None,
         }
     }
 
@@ -276,7 +386,7 @@ impl Manifest {
     pub const fn report(&self) -> Option<&ReportRequirements> {
         match &self.grant {
             Grant::Report(requirements) => Some(requirements),
-            Grant::Connector(_) | Grant::CsvTemplate(_) => None,
+            Grant::Connector { .. } | Grant::CsvTemplate(_) => None,
         }
     }
 }

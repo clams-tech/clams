@@ -1,8 +1,4 @@
-#![doc = r" Host-side mirror of the connector worlds in `wit/`; wasmtime checks these shapes against the plugin's exports and imports when it binds them."]
-
-mod trade;
-
-pub(crate) use trade::{ItemV2, OutcomeV2, PageOutputV2, Quantity, Trade};
+#![doc = r" Host-side mirror of the unified `clams:connector@1.0.0` world in `wit/connector.wit`; wasmtime checks these shapes against the plugin's exports and imports when it binds them."]
 
 use wasmtime::component::{ComponentType, Lift, Lower};
 
@@ -10,10 +6,6 @@ use wasmtime::component::{ComponentType, Lift, Lower};
 pub(crate) const HTTP_INTERFACE: &str = "clams:connector/http@1.0.0";
 #[doc = r" The export interface every connector plugin provides."]
 pub(crate) const CONNECTOR_INTERFACE: &str = "clams:connector/connector@1.0.0";
-#[doc = r" The HTTP import for the second connector major."]
-pub(crate) const HTTP_INTERFACE_V2: &str = "clams:connector/http@2.0.0";
-#[doc = r" The export interface for the second connector major."]
-pub(crate) const CONNECTOR_INTERFACE_V2: &str = "clams:connector/connector@2.0.0";
 
 #[doc = r" `http.request`: one HTTP request a plugin asks the host to send."]
 #[derive(ComponentType, Lift)]
@@ -138,11 +130,63 @@ pub(crate) struct Leg {
 #[derive(ComponentType, Lift)]
 #[component(record)]
 pub(crate) struct Activity {
-    #[component(name = "occurred-at")]
-    pub(crate) occurred_at: i64,
+    #[component(name = "occurred-at-millis")]
+    pub(crate) occurred_at_millis: i64,
     pub(crate) asset: String,
     pub(crate) description: Option<String>,
     pub(crate) legs: Vec<Leg>,
+}
+
+#[doc = r" `connector.quantity`."]
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub(crate) struct Quantity {
+    pub(crate) asset: String,
+    pub(crate) amount: String,
+}
+
+#[doc = r" `connector.charge`."]
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub(crate) struct Charge {
+    pub(crate) id: String,
+    pub(crate) quantity: Quantity,
+    pub(crate) rebate: bool,
+}
+
+#[doc = r" `connector.trade`."]
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub(crate) struct Trade {
+    #[component(name = "settled-at-millis")]
+    pub(crate) settled_at_millis: i64,
+    pub(crate) sold: Quantity,
+    pub(crate) bought: Quantity,
+    pub(crate) charges: Vec<Charge>,
+}
+
+#[doc = r" `connector.transfer-direction`, a payload-free variant."]
+#[derive(ComponentType, Lift, Clone, Copy)]
+#[component(variant)]
+pub(crate) enum TransferDirection {
+    #[component(name = "deposit")]
+    Deposit,
+    #[component(name = "withdrawal")]
+    Withdrawal,
+}
+
+#[doc = r" `connector.transfer`."]
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub(crate) struct Transfer {
+    #[component(name = "settled-at-millis")]
+    pub(crate) settled_at_millis: i64,
+    pub(crate) direction: TransferDirection,
+    pub(crate) principal: String,
+    pub(crate) fees: Vec<Charge>,
+    pub(crate) txid: Option<String>,
+    #[component(name = "payment-hash")]
+    pub(crate) payment_hash: Option<String>,
 }
 
 #[doc = r" `connector.outcome`."]
@@ -155,6 +199,10 @@ pub(crate) enum Outcome {
     ArchiveOnly,
     #[component(name = "delete")]
     Delete,
+    #[component(name = "trade")]
+    Trade(Trade),
+    #[component(name = "transfer")]
+    Transfer(Transfer),
 }
 
 #[doc = r" `connector.item`."]
@@ -191,9 +239,13 @@ pub(crate) fn license(license: &crate::license::License, now: i64) -> License {
 pub(crate) struct PageInput {
     pub(crate) credential: Vec<u8>,
     pub(crate) cursor: Option<Vec<u8>>,
+    #[component(name = "session-state")]
+    pub(crate) session_state: Option<Vec<u8>>,
     pub(crate) mode: Mode,
     #[component(name = "now-millis")]
     pub(crate) now_millis: i64,
+    pub(crate) endpoint: Option<String>,
+    pub(crate) options: Vec<(String, String)>,
     pub(crate) license: Option<License>,
 }
 
@@ -207,6 +259,26 @@ pub(crate) struct PageOutput {
     pub(crate) done: bool,
     #[component(name = "full-resync-required")]
     pub(crate) full_resync_required: bool,
+    #[component(name = "session-state")]
+    pub(crate) session_state: Option<Vec<u8>>,
+    #[component(name = "updated-credential")]
+    pub(crate) updated_credential: Option<Vec<u8>>,
+}
+
+#[doc = r" `connector.sync-error`."]
+#[derive(ComponentType, Lift)]
+#[component(variant)]
+pub(crate) enum SyncError {
+    #[component(name = "reauthorization-required")]
+    ReauthorizationRequired(String),
+    #[component(name = "license-invalid")]
+    LicenseInvalid(String),
+    #[component(name = "rate-limited")]
+    RateLimited(Option<u32>),
+    #[component(name = "transient")]
+    Transient(String),
+    #[component(name = "failed")]
+    Failed(String),
 }
 
 #[doc = r" `connector.authorization-start`: the page the user opens and the opaque state to poll with."]

@@ -1,19 +1,22 @@
 #![doc = r" Runs an installed report plugin over one tax year of the book's realized gains: refuses a gains policy in force in the year or options the plugin does not accept, reads the tax year from the plugin's start day in the gains policy's time zone, maps each row to the plugin's input and validates what it returns."]
 
+mod datasets;
+mod error;
+
 use std::time::SystemTime;
 
-use clams_journal::plugin::PluginId;
 use clams_ledger::{Amount, DateTime, ReportStatus, Utc, Zone};
-use clams_lots::{CostMethod, GainsPolicy, PolicySchedule, SelectionScope};
+use clams_lots::{CostMethod, GainsPolicy, PolicySchedule};
 use clams_plugin_host::{
-    License, OptionError, PluginError, PluginOption, ReportAcquisition, ReportConnection,
-    ReportNetwork, ReportOutput, ReportPlugin, ReportRequest, ReportRow,
+    License, PluginOption, ReportAcquisition, ReportConnection, ReportDataset, ReportNetwork,
+    ReportOutput, ReportPlugin, ReportRequest, ReportRow, ReportUnusedDesignation,
 };
 use clams_rates::FiatCode;
 use clams_reports::realized_gains::{GainsLimits, GainsRange};
-use clams_reports::tax_year::{TaxYear, TaxYearError};
-use clams_storage_sqlite::api::StorageError;
+use clams_reports::tax_year::TaxYear;
 use clams_storage_sqlite::api::journal::JournalReadLimits;
+
+pub use error::ReportExportError;
 
 use crate::EngineRead;
 use crate::lots::{
@@ -39,72 +42,6 @@ pub struct ReportExportRequest {
     #[doc = r" The stored license from [`crate::plugins::required_license`], passed exactly when the"]
     #[doc = r" plugin's manifest declares `[license]`."]
     pub license: Option<License>,
-}
-
-#[doc = r" Why a report could not be exported."]
-#[derive(Debug, thiserror::Error)]
-pub enum ReportExportError {
-    #[doc = r" The plugin does not accept reports computed with a gains policy's cost method."]
-    #[error(
-        "plugin {plugin} accepts reports computed with the cost methods {accepted}, not {} of {policy}; pass --method with one of those or save one with settings set",
-        method.as_str()
-    )]
-    Method {
-        #[doc = r" The plugin."]
-        plugin: PluginId,
-        #[doc = r" Which policy of the schedule, as [`PolicyInForce`] names it."]
-        policy: PolicyInForce,
-        #[doc = r" The policy's cost method."]
-        method: CostMethod,
-        #[doc = r" The methods its manifest accepts, comma separated."]
-        accepted: String,
-    },
-    #[doc = r" The plugin does not accept reports computed with a gains policy's selection scope."]
-    #[error(
-        "plugin {plugin} accepts reports computed with the selection scopes {accepted}, not {} of {policy}; pass --scope with one of those or save one with settings set",
-        scope.as_str()
-    )]
-    Scope {
-        #[doc = r" The plugin."]
-        plugin: PluginId,
-        #[doc = r" Which policy of the schedule, as [`PolicyInForce`] names it."]
-        policy: PolicyInForce,
-        #[doc = r" The policy's selection scope."]
-        scope: SelectionScope,
-        #[doc = r" The scopes its manifest accepts, comma separated."]
-        accepted: String,
-    },
-    #[doc = r" A gains policy defers losses, and the plugin's manifest does not accept loss deferral."]
-    #[error(
-        "plugin {plugin} does not accept reports computed with loss deferral, which {policy} uses; export under a gains policy without --loss-deferral, or use a report plugin whose manifest sets loss_deferral = true"
-    )]
-    Deferral {
-        #[doc = r" The plugin."]
-        plugin: PluginId,
-        #[doc = r" Which policy of the schedule, as [`PolicyInForce`] names it."]
-        policy: PolicyInForce,
-    },
-    #[doc = r" The user's options do not suit the plugin's declared options."]
-    #[error(transparent)]
-    Options(#[from] OptionError),
-    #[doc = r" The tax year is outside the supported years."]
-    #[error(transparent)]
-    TaxYear(#[from] TaxYearError),
-    #[doc = r" The reporting currency is not a registered asset."]
-    #[error("fiat asset {0} is not registered; add it with asset add using native-fiat valuation")]
-    UnregisteredFiat(String),
-    #[doc = r" A row's quantity is not a whole number of millisatoshis that fits 64 bits."]
-    #[error("disposal {0} has a quantity that is not a whole number of millisatoshis")]
-    Quantity(String),
-    #[doc = r" Reading the book failed."]
-    #[error(transparent)]
-    Storage(#[from] StorageError),
-    #[doc = r" Computing the realized gains failed."]
-    #[error(transparent)]
-    Gains(#[from] RealizedGainsError),
-    #[doc = r" The plugin failed, broke the sandbox or returned invalid output."]
-    #[error(transparent)]
-    Plugin(#[from] PluginError),
 }
 
 #[doc = r" One network's part of an exported report."]
@@ -156,9 +93,28 @@ pub fn check_policy(
     schedule: &PolicySchedule,
     tax_year: &TaxYear,
 ) -> Result<(), ReportExportError> {
+    if !plugin.requirements().needs_gains_policy() {
+        return Ok(());
+    }
     schedule
         .in_force(tax_year.start(), tax_year.end())
         .try_for_each(|(from, policy)| check_one(plugin, PolicyInForce(from), policy))
+}
+
+#[doc = r" Refuses `fiat` when `plugin`'s manifest restricts `currencies` and omits it."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Returns [`ReportExportError::Currency`] naming the accepted currencies."]
+pub fn check_currency(plugin: &ReportPlugin, fiat: &FiatCode) -> Result<(), ReportExportError> {
+    let requirements = plugin.requirements();
+    if requirements.accepts_currency(fiat.as_str()) {
+        return Ok(());
+    }
+    Err(ReportExportError::Currency {
+        plugin: plugin.manifest().id().clone(),
+        currency: fiat.as_str().to_owned(),
+        accepted: requirements.currencies().unwrap_or_default().join(", "),
+    })
 }
 
 fn check_one(
@@ -258,6 +214,7 @@ fn report_row(row: &RealizedGainsRow) -> Result<ReportRow, ReportExportError> {
             .map(|acquisition| ReportAcquisition {
                 id: acquisition.lot_id.clone(),
                 acquired_at: acquisition.at,
+                evidence: acquisition.evidence.clone(),
             }),
         quantity_msat: qty_msat(row.quantity, &row.disposal_lot_id)?,
         disposed_at: row.disposal_at,
@@ -293,6 +250,9 @@ fn report_row(row: &RealizedGainsRow) -> Result<ReportRow, ReportExportError> {
         rate_price,
         rate_source,
         portfolio: row.portfolio.clone(),
+        cost_method: row.method,
+        disposal_evidence: row.disposal_evidence.clone(),
+        tags: row.disposal_source.tags().to_vec(),
     })
 }
 
@@ -331,18 +291,27 @@ fn network(receipt: &RealizedGainsReceipt) -> Result<ReportNetwork, ReportExport
         acquired_basis: receipt.summary.acquired_basis.clone(),
         closing_quantity_msat: qty_msat(receipt.summary.closing_quantity, &receipt.network)?,
         closing_basis: receipt.summary.closing_basis.clone(),
+        unused_designations: receipt
+            .unused_designations
+            .iter()
+            .map(|unused| ReportUnusedDesignation {
+                disposal_id: unused.disposal_lot_id.clone(),
+                leg: unused.leg,
+                reason: unused.reason.as_str().to_owned(),
+            })
+            .collect(),
     })
 }
 
 impl EngineRead<'_> {
-    #[doc = r" Computes the realized gains of `request.tax_year` under `request.policy` and renders them"]
+    #[doc = r" Computes the manifest-declared datasets of `request.tax_year` and renders them"]
     #[doc = r" through `plugin`, each row labelled with the plugin's holding-period terms."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r" Returns [`ReportExportError::Method`], [`ReportExportError::Scope`] or"]
-    #[doc = r" [`ReportExportError::Deferral`] before any computation when the plugin does not accept a"]
-    #[doc = r" policy, an unregistered currency, a gains failure, and the plugin's own"]
-    #[doc = r" failure or invalid output."]
+    #[doc = r" Returns [`ReportExportError::Method`], [`ReportExportError::Scope`],"]
+    #[doc = r" [`ReportExportError::Deferral`] or [`ReportExportError::Currency`] before any"]
+    #[doc = r" computation when the plugin rejects the policy or currency, an unregistered currency,"]
+    #[doc = r" a dataset failure, or the plugin's own failure or invalid output."]
     pub fn export_report(
         &self,
         plugin: &ReportPlugin,
@@ -350,21 +319,46 @@ impl EngineRead<'_> {
     ) -> Result<ExportedReport, ReportExportError> {
         let tax_year = request.tax_year;
         check_policy(plugin, &request.policy, &tax_year)?;
+        check_currency(plugin, &request.fiat)?;
         let fiat = self
             .asset_by_code(request.fiat.as_str())?
             .ok_or_else(|| ReportExportError::UnregisteredFiat(request.fiat.as_str().to_owned()))?;
-        let range = GainsRange::try_new(Some(tax_year.start()), Some(tax_year.end()))
-            .map_err(RealizedGainsError::from)?;
-        let receipts = self.realized_gains(&RealizedGainsRequest {
-            fiat: request.fiat.clone(),
-            policy: request.policy.clone(),
-            network: request.network.clone(),
-            read_limits: JournalReadLimits::default(),
-            range,
-            limits: request.limits,
-        })?;
-        let networks: Vec<ReportNetwork> =
-            receipts.iter().map(network).collect::<Result<_, _>>()?;
+        let requirements = plugin.requirements();
+        let networks: Vec<ReportNetwork> = if requirements.wants(ReportDataset::RealizedGains) {
+            let range = GainsRange::try_new(Some(tax_year.start()), Some(tax_year.end()))
+                .map_err(RealizedGainsError::from)?;
+            let receipts = self.realized_gains(&RealizedGainsRequest {
+                fiat: request.fiat.clone(),
+                policy: request.policy.clone(),
+                network: request.network.clone(),
+                read_limits: JournalReadLimits::default(),
+                range,
+                limits: request.limits,
+            })?;
+            receipts.iter().map(network).collect::<Result<_, _>>()?
+        } else {
+            Vec::new()
+        };
+        let holdings = if requirements.wants(ReportDataset::Holdings) {
+            Some(datasets::holdings(self, request)?)
+        } else {
+            None
+        };
+        let balance_sheet = if requirements.wants(ReportDataset::BalanceSheet) {
+            Some(datasets::balance_sheet(self, request)?)
+        } else {
+            None
+        };
+        let journal_entries = if requirements.wants(ReportDataset::JournalEntries) {
+            Some(datasets::journal_entries(self, request)?)
+        } else {
+            None
+        };
+        let lightning_pnl = if requirements.wants(ReportDataset::LightningPnl) {
+            Some(datasets::lightning_pnl(self, request)?)
+        } else {
+            None
+        };
         let exported = networks
             .iter()
             .map(|network| ExportedNetwork {
@@ -377,11 +371,19 @@ impl EngineRead<'_> {
             tax_year,
             currency: request.fiat.as_str().to_owned(),
             precision: fiat.definition.precision,
-            cost_methods: cost_methods(&request.policy, &tax_year),
+            cost_methods: if requirements.needs_gains_policy() {
+                cost_methods(&request.policy, &tax_year)
+            } else {
+                Vec::new()
+            },
             options: request.options.clone(),
             networks,
             license: request.license.clone(),
             now: DateTime::<Utc>::from(SystemTime::now()).timestamp(),
+            holdings,
+            balance_sheet,
+            journal_entries,
+            lightning_pnl,
         };
         Ok(ExportedReport {
             output: plugin.render(&input)?,

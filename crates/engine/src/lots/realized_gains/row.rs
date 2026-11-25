@@ -78,6 +78,7 @@ struct SourceRecord {
     event_id: EventId,
     kind: String,
     note: Option<String>,
+    tags: Vec<String>,
     connections: Vec<JournalConnectionMetadata>,
 }
 
@@ -87,6 +88,7 @@ impl RealizedGainsSource {
         event_id: EventId,
         kind: String,
         note: Option<String>,
+        tags: Vec<String>,
         connections: Vec<JournalConnectionMetadata>,
     ) -> Self {
         Self(std::sync::Arc::new(SourceRecord {
@@ -94,6 +96,7 @@ impl RealizedGainsSource {
             event_id,
             kind,
             note,
+            tags,
             connections,
         }))
     }
@@ -120,6 +123,12 @@ impl RealizedGainsSource {
     #[must_use]
     pub fn note(&self) -> Option<&str> {
         self.0.note.as_deref()
+    }
+
+    #[doc = "Current source tags in this immutable report snapshot."]
+    #[must_use]
+    pub fn tags(&self) -> &[String] {
+        &self.0.tags
     }
 
     #[doc = "Distinct owned Bitcoin posting connections on the relevant debit or credit side."]

@@ -6,7 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clams_journal::plugin::{PluginId, PluginOutcome};
 use clams_ledger::ConnectionId;
 use clams_plugin_host::{
-    CatalogueAsset, Credential, License, PageRequest, Plugin, PluginError, SyncMode,
+    CallControl, CatalogueAsset, ConnectorInput, Credential, License, PageRequest, Plugin,
+    PluginError, SyncMode,
 };
 use clams_storage_sqlite::api::catalogue::AssetCursor;
 use clams_storage_sqlite::api::{PageLimit, StorageError};
@@ -59,6 +60,7 @@ pub(crate) struct PluginSession<'p> {
     connection_id: ConnectionId,
     plugin: &'p mut Plugin,
     credential: Credential,
+    input: ConnectorInput,
     license: Option<License>,
     assets: BTreeMap<String, CatalogueAsset>,
 }
@@ -91,8 +93,8 @@ fn now_millis() -> Result<i64, PluginSyncError> {
 }
 
 impl<'p> PluginSession<'p> {
-    #[doc = r" Opens the sync of `connection_id` through `plugin` with the stored `secret` and the stored"]
-    #[doc = r" `license`, which every page receives."]
+    #[doc = r" Opens the sync of `connection_id` through `plugin` with the stored `secret`, the stored"]
+    #[doc = r" `license` and the connection's endpoint and options in `input`, which every page receives."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Fails when the asset catalogue cannot be read."]
@@ -101,41 +103,68 @@ impl<'p> PluginSession<'p> {
         connection_id: ConnectionId,
         (plugin, license): (&'p mut Plugin, Option<License>),
         secret: Vec<u8>,
+        input: ConnectorInput,
     ) -> Result<Self, PluginSyncError> {
         Ok(Self {
             connection_id,
             plugin,
             credential: Credential::new(secret),
+            input,
             license,
             assets: catalogue_assets(engine)?,
         })
     }
 
-    fn remap_record(
+    fn remap_page(
         &mut self,
-        stored: &StoredPluginRecord,
-    ) -> Result<PluginOutcome, PluginSyncError> {
+        page: &[StoredPluginRecord],
+        mapping_version: u32,
+        control: &CallControl,
+    ) -> Result<Vec<PluginOutcome>, PluginSyncError> {
         let assets = &self.assets;
-        Ok(self.plugin.remap(
-            &stored.provider_id,
-            &stored.record,
+        let records: Vec<(&str, &[u8])> = page
+            .iter()
+            .map(|stored| (stored.provider_id.as_str(), stored.record.as_slice()))
+            .collect();
+        Ok(self.plugin.remap_batch_with(
+            &records,
+            mapping_version,
             self.connection_id,
             &|code: &str| assets.get(code).copied(),
+            control,
         )?)
     }
 
-    #[doc = r" Re-maps, in one commit, every stored record whose mapping version is not the plugin's"]
-    #[doc = r" current one, from the stored provider bytes alone; returns how many were re-mapped."]
+    #[doc = r" Re-maps, one bounded page transaction at a time, every stored record whose mapping"]
+    #[doc = r" version is not the plugin's current one, from the stored provider bytes alone."]
+    #[doc = r" Returns `(remapped, stop)` when interrupted cleanly by cancellation or deadline."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r" Returns the plugin's or storage's failure; nothing is written on error."]
-    pub(crate) fn remap(&mut self, engine: &mut Engine) -> Result<usize, PluginSyncError> {
+    #[doc = r" Returns the plugin's or storage's failure; the failing page writes nothing."]
+    pub(crate) fn remap(
+        &mut self,
+        engine: &mut Engine,
+        stop: &dyn Fn() -> Option<SyncStop>,
+        control: &CallControl,
+    ) -> Result<(usize, Option<SyncStop>), PluginSyncError> {
+        if let Some(reason) = stop() {
+            return Ok((0, Some(reason)));
+        }
         let version = self.plugin.mapping_version()?;
-        engine
+        match engine
             .store
-            .remap_plugin_records(self.connection_id, version, |stored| {
-                self.remap_record(stored)
-            })
+            .remap_plugin_records(self.connection_id, version, |page| {
+                self.remap_page(page, version, control)
+            }) {
+            Ok(remapped) => Ok((remapped, None)),
+            Err(PluginSyncError::Plugin(PluginError::Cancelled { .. })) => {
+                Ok((0, Some(SyncStop::Cancelled)))
+            }
+            Err(PluginSyncError::Plugin(PluginError::WallTime { .. })) if stop().is_some() => {
+                Ok((0, stop()))
+            }
+            Err(error) => Err(error),
+        }
     }
 
     #[doc = r" Pages the plugin from the stored cursor, or from the start when `full`, committing each page"]
@@ -151,6 +180,7 @@ impl<'p> PluginSession<'p> {
         engine: &mut Engine,
         full: bool,
         stop: &dyn Fn() -> Option<SyncStop>,
+        control: &CallControl,
         stats: &mut PluginSyncStats,
     ) -> Result<Option<SyncStop>, PluginSyncError> {
         let mut pass = full.then(|| FullResync::begin(&engine.store)).transpose()?;
@@ -162,6 +192,7 @@ impl<'p> PluginSession<'p> {
                 .store
                 .source_cursor(self.connection_id, PLUGIN_STREAM)?
         };
+        let mut session_state: Option<Vec<u8>> = None;
         loop {
             if let Some(reason) = stop() {
                 return Ok(Some(reason));
@@ -169,20 +200,29 @@ impl<'p> PluginSession<'p> {
             let request = PageRequest {
                 credential: self.credential.clone(),
                 cursor: cursor.take(),
+                session_state: session_state.take(),
                 mode: if pass.is_some() {
                     SyncMode::Full
                 } else {
                     SyncMode::Incremental
                 },
                 now_millis: now_millis()?,
+                endpoint: self.input.endpoint.clone(),
+                options: self.input.options.clone(),
                 license: self.license.clone(),
             };
             let assets = &self.assets;
-            let page = self
-                .plugin
-                .sync_page(&request, self.connection_id, &|code: &str| {
-                    assets.get(code).copied()
-                })?;
+            let page = match self.plugin.sync_page_with(
+                &request,
+                self.connection_id,
+                &|code: &str| assets.get(code).copied(),
+                control,
+            ) {
+                Ok(page) => page,
+                Err(PluginError::Cancelled { .. }) => return Ok(Some(SyncStop::Cancelled)),
+                Err(PluginError::WallTime { .. }) if stop().is_some() => return Ok(stop()),
+                Err(error) => return Err(error.into()),
+            };
             if page.full_resync_required {
                 if pass.is_some() {
                     return Err(PluginSyncError::ResyncLoop {
@@ -191,13 +231,19 @@ impl<'p> PluginSession<'p> {
                 }
                 pass = Some(FullResync::begin(&engine.store)?);
                 stats.full_resync = true;
+                session_state = page.session_state;
                 continue;
             }
             let checkpoint = page.checkpoint;
-            engine.store.write_plugin_checkpoint(
+            engine.store.write_plugin_checkpoint_with_secret(
                 &checkpoint,
                 pass.as_ref().map(|pass| pass.pass(page.done)),
+                page.updated_credential.as_ref().map(Credential::as_bytes),
             )?;
+            if let Some(rotated) = page.updated_credential {
+                self.credential = rotated;
+            }
+            session_state = page.session_state;
             stats.pages = stats.pages.saturating_add(1);
             stats.records = stats.records.saturating_add(checkpoint.records.len());
             if page.done {

@@ -5,6 +5,7 @@ use std::fmt;
 use clams_journal::plugin::PluginId;
 use clams_plugin_host::Manifest;
 use minisign_verify::{PublicKey, Signature};
+use sha2::{Digest as _, Sha256};
 
 use super::PluginStoreError;
 
@@ -109,14 +110,41 @@ fn check(
     Ok(())
 }
 
-#[doc = r" Verifies a package: unsigned when its manifest names no publisher; otherwise a manifest signature and, for a component, its signature"]
-#[doc = r" must be present and valid for the publisher key and name this plugin id and version."]
+fn hex_char(nibble: u8) -> char {
+    if nibble < 10 {
+        char::from(b'0'.saturating_add(nibble))
+    } else {
+        char::from(b'a'.saturating_add(nibble.saturating_sub(10)))
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        hex.push(hex_char(byte >> 4));
+        hex.push(hex_char(byte & 0x0f));
+    }
+    hex
+}
+
+#[doc = r" Verifies a package: checks `component_sha256` whenever present; unsigned when its manifest names no publisher; otherwise a manifest signature and, for a component without `component_sha256`, its signature must be present and valid for the publisher key and name this plugin id and version."]
 pub(super) fn verify(
     manifest: &Manifest,
     manifest_text: &[u8],
     component: Option<&[u8]>,
     signatures: Option<&Signatures>,
 ) -> Result<Signer, PluginStoreError> {
+    if let (Some(expected), Some(bytes)) = (manifest.component_sha256(), component) {
+        let actual = sha256_hex(bytes);
+        if actual != expected {
+            return Err(PluginStoreError::ComponentDigest {
+                plugin: manifest.id().clone(),
+                expected: expected.to_owned(),
+                actual,
+            });
+        }
+    }
     let signer = Signer::claimed(manifest)?;
     let Signer::Publisher(publisher) = &signer else {
         return Ok(signer);
@@ -133,11 +161,13 @@ pub(super) fn verify(
     let key =
         PublicKey::from_base64(publisher.as_str()).map_err(|error| rejected(error.to_string()))?;
     if let Some(component) = component {
-        let signature = signatures
-            .component
-            .as_deref()
-            .ok_or_else(|| rejected("its signed component has no detached signature".to_owned()))?;
-        check(manifest, &key, "component", component, signature).map_err(rejected)?;
+        if let Some(signature) = signatures.component.as_deref() {
+            check(manifest, &key, "component", component, signature).map_err(rejected)?;
+        } else if manifest.component_sha256().is_none() {
+            return Err(rejected(
+                "its signed component has no detached signature".to_owned(),
+            ));
+        }
     }
     check(
         manifest,

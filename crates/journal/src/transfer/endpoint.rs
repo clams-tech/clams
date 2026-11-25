@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::ManagedTransferError;
 use crate::JournalPlan;
+use crate::decisions::TransferLinkKey;
 use crate::managed::{ManagedEvent, ManagedKind, plan_managed_event};
 use crate::movement::{Charge, ChargeKind, Custody, Holding, Quantity};
 
@@ -53,12 +54,15 @@ pub struct ManagedTransferEndpointInput {
     #[doc = r" Optional canonical lowercase 64-hex Bitcoin transaction ID linking this transfer to chain evidence."]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub txid: Option<String>,
+    #[doc = r" Optional canonical lowercase 64-hex Lightning payment hash linking this transfer to an owned Lightning settlement; never set together with `txid`."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_hash: Option<String>,
 }
 #[doc = r" Validated, canonical, serializable source snapshot; deserialization validates it."]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "ManagedTransferEndpointInput")]
 pub struct ManagedTransferEndpoint {
-    facts: ManagedTransferEndpointInput,
+    facts: Box<ManagedTransferEndpointInput>,
 }
 impl Serialize for ManagedTransferEndpoint {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -67,7 +71,7 @@ impl Serialize for ManagedTransferEndpoint {
 }
 impl From<ManagedTransferEndpoint> for ManagedTransferEndpointInput {
     fn from(value: ManagedTransferEndpoint) -> Self {
-        value.facts
+        *value.facts
     }
 }
 impl TryFrom<ManagedTransferEndpointInput> for ManagedTransferEndpoint {
@@ -92,6 +96,15 @@ impl TryFrom<ManagedTransferEndpointInput> for ManagedTransferEndpoint {
             .map_err(|error| ManagedTransferError::unparsable("network", &error))?
             .to_string();
         facts.settled_at = timestamp(&facts.settled_at)?.to_rfc3339();
+        if facts.txid.is_some() && facts.payment_hash.is_some() {
+            return Err(ManagedTransferError::InvalidEndpoint);
+        }
+        if let Some(hash) = &mut facts.payment_hash {
+            *hash = hash
+                .parse::<sha256::Hash>()
+                .map_err(|error| ManagedTransferError::unparsable("payment hash", &error))?
+                .to_string();
+        }
         if let Some(txid) = &mut facts.txid {
             *txid = txid
                 .parse::<bitcoin::Txid>()
@@ -102,7 +115,9 @@ impl TryFrom<ManagedTransferEndpointInput> for ManagedTransferEndpoint {
             bounded_id(&fee.id)?;
         }
         facts.fees.sort_by(|left, right| left.id.cmp(&right.id));
-        let value = Self { facts };
+        let value = Self {
+            facts: Box::new(facts),
+        };
         value.event()?;
         Ok(value)
     }
@@ -117,6 +132,22 @@ impl ManagedTransferEndpoint {
     #[must_use]
     pub fn txid(&self) -> Option<&str> {
         self.facts.txid.as_deref()
+    }
+    #[doc = r" Returns the canonical lowercase Lightning payment hash when reported by the source."]
+    #[must_use]
+    pub fn payment_hash(&self) -> Option<&str> {
+        self.facts.payment_hash.as_deref()
+    }
+    #[doc = r" Returns the `journals.link_key` naming the on-chain transaction or Lightning payment that settled"]
+    #[doc = r" this transfer, when the source reported one."]
+    #[must_use]
+    pub fn link_key(&self) -> Option<Vec<u8>> {
+        let network = self.facts.network.as_str();
+        match (self.txid(), self.payment_hash()) {
+            (Some(txid), _) => Some(TransferLinkKey::Txid { network, txid }.to_bytes()),
+            (None, Some(hash)) => Some(TransferLinkKey::PaymentHash { network, hash }.to_bytes()),
+            (None, None) => None,
+        }
     }
     #[doc = r" Returns the validated wallet identity."]
     #[doc = r" # Errors"]
@@ -163,10 +194,15 @@ impl ManagedTransferEndpoint {
             engine.input(fee.id.as_bytes());
             engine.input(&fee.amount_msat.to_be_bytes());
         }
-        if let Some(txid) = &self.facts.txid {
-            engine.input(b"txid");
-            engine.input(&fingerprint_len_bytes(txid.len()));
-            engine.input(txid.as_bytes());
+        for (tag, value) in [
+            (&b"txid"[..], &self.facts.txid),
+            (&b"payment-hash"[..], &self.facts.payment_hash),
+        ] {
+            if let Some(value) = value {
+                engine.input(tag);
+                engine.input(&fingerprint_len_bytes(value.len()));
+                engine.input(value.as_bytes());
+            }
         }
         sha256::Hash::from_engine(engine).to_byte_array()
     }

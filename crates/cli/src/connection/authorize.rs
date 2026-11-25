@@ -4,7 +4,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use clams_engine::connections::{
-    MAX_PLUGIN_SECRET_BYTES, PendingAuthorization, PluginAuthorizationError, Revocation,
+    MAX_PLUGIN_SECRET_BYTES, PendingAuthorization, PluginAuthorizationError, PreviousRevocation,
+    Revocation,
 };
 use clams_engine::plugins::InstalledPlugins;
 use clams_ledger::ConnectionId;
@@ -33,18 +34,20 @@ fn opener(url: &str) -> Command {
     }
 }
 
-#[doc = r" Prints the authorization page to stderr and, unless `no_open_browser`, opens it; a browser"]
-#[doc = r" that cannot be opened is reported and the printed page still works."]
-fn present(pending: &PendingAuthorization, no_open_browser: bool) -> CliResult<()> {
-    let page = pending.page();
+#[doc = r" Prints an approval URL to stderr and, unless `no_open_browser`, opens it in the default"]
+#[doc = r" browser; a browser that cannot be opened is reported and the printed URL still works."]
+pub(crate) fn present_browser_url(
+    subject: &str,
+    url: &str,
+    no_open_browser: bool,
+) -> CliResult<()> {
     presentation::write_stderr_text(&format!(
-        "Approve {} in your browser at:\n  {page}\nWaiting for approval; press Ctrl-C to stop.",
-        pending.label()
+        "Approve {subject} in your browser at:\n  {url}\nWaiting for approval; press Ctrl-C to stop."
     ))?;
     if no_open_browser {
         return Ok(());
     }
-    let opened = opener(page)
+    let opened = opener(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -60,6 +63,11 @@ fn present(pending: &PendingAuthorization, no_open_browser: bool) -> CliResult<(
     Ok(())
 }
 
+#[doc = r" Prints the authorization page to stderr and, unless `no_open_browser`, opens it."]
+fn present(pending: &PendingAuthorization, no_open_browser: bool) -> CliResult<()> {
+    present_browser_url(pending.label(), pending.page(), no_open_browser)
+}
+
 #[doc = r" The failed result of an authorization the user denied or did not answer in time."]
 fn unanswered(connection: &str, error: PluginAuthorizationError) -> CliResult<Output> {
     let (code, reason) = match &error {
@@ -70,7 +78,9 @@ fn unanswered(connection: &str, error: PluginAuthorizationError) -> CliResult<Ou
         PluginAuthorizationError::Connection(..)
         | PluginAuthorizationError::CredentialMethod { .. }
         | PluginAuthorizationError::Plugin(..)
-        | PluginAuthorizationError::Failed(..) => return Err(error.into()),
+        | PluginAuthorizationError::Settings(..)
+        | PluginAuthorizationError::Failed(..)
+        | PluginAuthorizationError::Cancelled => return Err(error.into()),
     };
     let mut output = record_output(
         format!("Authorization failed: {error}"),
@@ -86,6 +96,47 @@ fn unanswered(connection: &str, error: PluginAuthorizationError) -> CliResult<Ou
     output.failure = Some(error.into());
     output.diagnostic_outcome = DiagnosticOutcome::Failed;
     Ok(output)
+}
+
+#[doc = r" Authorizes an already-registered plugin connection from a credential file or via browser."]
+pub(super) fn run_immediate_authorization(
+    engine: &mut clams_engine::LocalEngine,
+    id: ConnectionId,
+    credential_file: Option<&std::path::Path>,
+    no_open_browser: bool,
+    timeout_seconds: u64,
+) -> CliResult<()> {
+    let mut plugins = InstalledPlugins::new(crate::args::plugins_dir());
+    if let Some(path) = credential_file {
+        let credential = super::config_file::read_bytes(
+            path,
+            "plugin credential file",
+            MAX_PLUGIN_SECRET_BYTES,
+        )?;
+        engine.authorize_plugin_from_file(id, &mut plugins, &credential)?;
+        return Ok(());
+    }
+    let pending = engine
+        .begin_plugin_authorization(id, &mut plugins)
+        .map_err(context(format!(
+            "connection {id} was registered, but starting browser authorization failed; authorize later with `clams-cli connection authorize --connection {id}`"
+        )))?;
+    present(&pending, no_open_browser)?;
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(timeout_seconds))
+        .ok_or("--timeout-seconds exceeds the representable deadline")?;
+    let outcome = engine
+        .finish_plugin_authorization(&pending, &mut plugins, deadline)
+        .map_err(context(format!(
+            "connection {id} was registered, but authorization did not complete; authorize later with `clams-cli connection authorize --connection {id}`"
+        )))?;
+    if let PreviousRevocation::Failed(reason) = outcome.previous_revocation {
+        presentation::write_stderr_text(&format!(
+            "Saved the new authorization for {}, but could not revoke the previous credential ({reason}).",
+            pending.label()
+        ))?;
+    }
+    Ok(())
 }
 
 pub(super) fn authorize(args: &AuthorizeArgs) -> CliResult<Output> {
@@ -110,8 +161,15 @@ pub(super) fn authorize(args: &AuthorizeArgs) -> CliResult<Output> {
     let deadline = Instant::now()
         .checked_add(Duration::from_secs(args.timeout_seconds))
         .ok_or("--timeout-seconds exceeds the representable deadline")?;
-    if let Err(error) = engine.finish_plugin_authorization(&pending, &mut plugins, deadline) {
-        return unanswered(&id.to_string(), error);
+    let outcome = match engine.finish_plugin_authorization(&pending, &mut plugins, deadline) {
+        Ok(outcome) => outcome,
+        Err(error) => return unanswered(&id.to_string(), error),
+    };
+    if let PreviousRevocation::Failed(reason) = outcome.previous_revocation {
+        presentation::write_stderr_text(&format!(
+            "Saved the new authorization for {}, but could not revoke the previous credential ({reason}).",
+            pending.label()
+        ))?;
     }
     authorized(id, pending.label())
 }

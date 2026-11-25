@@ -1,10 +1,12 @@
 #![doc = "Plugin adapter of generic connection sync: loads the connection's plugin once per invocation, re-maps, then pages."]
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use clams_journal::plugin::PluginId;
 use clams_ledger::ConnectionId;
-use clams_plugin_host::PluginError;
+use clams_plugin_host::{CallControl, PluginError};
+use clams_storage_sqlite::api::catalogue::{ConnectionSettings, PluginConnectionConfiguration};
 
 use super::lightning::base_outcome;
 use super::model::{
@@ -14,7 +16,7 @@ use super::model::{
 use super::prepare::SourceDrive;
 use super::run::FamilyDriveOutcome;
 use crate::Engine;
-use crate::connections::plugin::{PluginSession, PluginSyncError};
+use crate::connections::plugin::{PluginSession, PluginSyncError, admit};
 use crate::connections::{ConnectionDescriptor, PluginSyncStats, SyncExecution, SyncStop};
 use crate::plugins::PluginStoreError;
 
@@ -23,7 +25,9 @@ use crate::plugins::PluginStoreError;
 pub(super) struct PreparedPlugin {
     label: String,
     plugin: PluginId,
+    settings: PluginConnectionConfiguration,
     secret: Option<Vec<u8>>,
+    ca: Option<Vec<u8>>,
     full: bool,
 }
 
@@ -39,20 +43,27 @@ pub(super) fn prepare(
         .connection_plugin(connection_id)
         .or(Err(ConnectionSyncError::Storage))?
         .ok_or(ConnectionSyncError::InvalidConfiguration)?;
-    let secret = read
+    let (secret, ca) = read
         .view()
         .connection_material(connection_id)
         .or(Err(ConnectionSyncError::Storage))?
-        .and_then(|material| material.plugin_secret);
-    let label = descriptor
+        .map_or((None, None), |material| {
+            (material.plugin_secret, material.ca)
+        });
+    let configuration = &descriptor
         .configuration
         .as_ref()
-        .map(|record| record.configuration.label.clone())
-        .ok_or(ConnectionSyncError::InvalidConfiguration)?;
+        .ok_or(ConnectionSyncError::InvalidConfiguration)?
+        .configuration;
+    let Some(ConnectionSettings::Plugin(settings)) = &configuration.settings else {
+        return Err(ConnectionSyncError::InvalidConfiguration);
+    };
     Ok(PreparedPlugin {
-        label,
+        label: configuration.label.clone(),
         plugin,
+        settings: settings.clone(),
         secret,
+        ca,
         full: request.action == ConnectionSyncAction::Full,
     })
 }
@@ -81,9 +92,14 @@ const fn plugin_failure(error: &PluginError) -> PluginSyncFailure {
         | PluginError::Kind { .. }
         | PluginError::Interface { .. } => PluginSyncFailure::Unloadable,
         PluginError::OriginRefused { .. }
+        | PluginError::Cancelled { .. }
         | PluginError::WallTime { .. }
         | PluginError::Memory { .. }
         | PluginError::Trap { .. } => PluginSyncFailure::Sandbox,
+        PluginError::ReauthorizationRequired { .. } => PluginSyncFailure::ReauthorizationRequired,
+        PluginError::LicenseInvalid { .. } => PluginSyncFailure::LicenseRequired,
+        PluginError::RateLimited { .. } => PluginSyncFailure::RateLimited,
+        PluginError::Transient { .. } => PluginSyncFailure::Transient,
         PluginError::Failed { .. } => PluginSyncFailure::Failed,
         PluginError::InvalidOutput { .. } => PluginSyncFailure::InvalidOutput,
     }
@@ -119,6 +135,7 @@ const fn load_failure(error: &PluginStoreError) -> PluginSyncFailure {
         | PluginStoreError::DownloadStatus { .. }
         | PluginStoreError::PublisherKey { .. }
         | PluginStoreError::Signature { .. }
+        | PluginStoreError::ComponentDigest { .. }
         | PluginStoreError::PublisherRequired { .. }
         | PluginStoreError::PublisherChanged { .. }
         | PluginStoreError::PayloadMismatch { .. }
@@ -196,14 +213,38 @@ fn run(
             );
         }
     };
-    let mut session = match PluginSession::open(engine, connection_id, licensed, secret) {
-        Ok(session) => session,
-        Err(error) => return Ending::failed(sync_code(&error), error.to_string()),
+    let (loaded, license) = licensed;
+    let input = match admit(loaded, &prepared.settings, prepared.ca.as_deref()) {
+        Ok(input) => input,
+        Err(error) => {
+            return Ending::failed(
+                ConnectionSyncError::InvalidConfiguration,
+                format!(
+                    "{error}; update the settings with `clams-cli connection configure --connection {connection_id}`"
+                ),
+            );
+        }
     };
-    let synced = session.remap(engine).and_then(|remapped| {
-        stats.remapped = remapped;
-        session.sync(engine, prepared.full, &stop, stats)
-    });
+    let mut session =
+        match PluginSession::open(engine, connection_id, (loaded, license), secret, input) {
+            Ok(session) => session,
+            Err(error) => return Ending::failed(sync_code(&error), error.to_string()),
+        };
+    let token = observer.cancellation_token().clone();
+    let control = CallControl::new(
+        Some(observer.deadline()),
+        Some(Arc::new(move || token.is_cancelled())),
+    );
+    let synced = session
+        .remap(engine, &stop, &control)
+        .and_then(|(remapped, stopped)| {
+            stats.remapped = remapped;
+            if let Some(reason) = stopped {
+                Ok(Some(reason))
+            } else {
+                session.sync(engine, prepared.full, &stop, &control, stats)
+            }
+        });
     match synced {
         Ok(stop) => Ending::stopped(stop),
         Err(error) => Ending::failed(sync_code(&error), error.to_string()),

@@ -44,6 +44,12 @@ impl ReportFile {
     pub fn contents(&self) -> &str {
         &self.contents
     }
+
+    #[doc = r" Consumes the file and returns its UTF-8 bytes without cloning."]
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.contents.into_bytes()
+    }
 }
 
 #[doc = r" Everything a render returned, validated: at least one file or a document."]

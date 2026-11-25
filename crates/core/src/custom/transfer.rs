@@ -39,6 +39,7 @@ pub(super) fn compose(
             }]
         },
         txid: value.txid.clone(),
+        payment_hash: None,
     })?;
     Ok(CustomRowComposition::Endpoint(endpoint))
 }

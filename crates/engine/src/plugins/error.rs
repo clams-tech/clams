@@ -121,6 +121,18 @@ pub enum PluginStoreError {
         #[doc = r" What failed."]
         reason: String,
     },
+    #[doc = r" A plugin component's SHA-256 digest does not match `component_sha256` in its manifest."]
+    #[error(
+        "plugin {plugin} component SHA-256 {actual} does not match manifest component_sha256 {expected}; nothing was installed"
+    )]
+    ComponentDigest {
+        #[doc = r" The plugin."]
+        plugin: PluginId,
+        #[doc = r" The digest declared in the manifest."]
+        expected: String,
+        #[doc = r" The digest of the component bytes."]
+        actual: String,
+    },
     #[doc = r" A source that demands a publisher served a plugin not signed by it."]
     #[error(
         "plugin {plugin} must be signed by {required}, but this version is {found}; nothing was installed"

@@ -31,6 +31,8 @@ clams-lots = { path = "../lots" }
 clams-source = { path = "../source" }
 clams-storage-sqlite = { path = "../storage-sqlite" }
 pdf-writer.workspace = true
+subsetter.workspace = true
+ttf-parser.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true

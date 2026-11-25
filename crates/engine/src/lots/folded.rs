@@ -26,6 +26,7 @@ pub(super) struct JournalSourceFacts {
     pub(super) event_id: EventId,
     pub(super) kind: String,
     pub(super) note: Option<String>,
+    pub(super) tags: Vec<String>,
     pub(super) debit_connections: Vec<ConnectionId>,
     pub(super) credit_connections: Vec<ConnectionId>,
 }

@@ -124,7 +124,19 @@ pub(super) fn record_units(
     )?;
     let mut units = pending.units.clone();
     units.extend(unattributed_record_units(engine, &reached)?);
+    let mut payment_hashes = pending
+        .keys
+        .iter()
+        .filter(|(kind, _)| *kind == clams_storage_sqlite::MovementLinkKind::PaymentHash.code())
+        .filter_map(|(_, key)| super::links::movement_key_hash(key))
+        .collect::<BTreeSet<_>>();
     for movement in reached {
+        payment_hashes.extend(
+            movement
+                .payment_hash_keys
+                .iter()
+                .filter_map(|key| super::links::movement_key_hash(key)),
+        );
         units.extend(movement_units(
             movement.connection_id,
             movement.origin_kind == ONCHAIN_TRANSACTION_ORIGIN,
@@ -152,6 +164,7 @@ pub(super) fn record_units(
         lightning: of_kind(UNIT_KIND_LIGHTNING_RECORD),
         liquid: of_kind(clams_storage_sqlite::UNIT_KIND_LIQUID_TRANSACTION),
         bitcoin_txids,
+        payment_hashes,
     })
 }
 
@@ -184,7 +197,7 @@ pub(super) fn units(
         ));
     }
     node_networks.extend(closed_channel_networks(engine, &pending, contexts)?);
-    super::txid::expand_final(engine, &mut units, &networks)?;
+    super::links::expand_final(engine, &mut units, &networks)?;
     Ok(Dirty {
         units: DirtyUnits { units, networks },
         node_networks,

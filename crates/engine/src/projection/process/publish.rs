@@ -21,7 +21,8 @@ pub(super) struct Placed {
 
 #[doc = r" Places the planned journals and unit issues; `None` when the Lightning record units or the on-chain"]
 #[doc = r" units it redoes differ from those planning redid, which happens when a connection's context moved"]
-#[doc = r" after planning began."]
+#[doc = r" after planning began, or when a statement or plugin transfer linked to a redone counterleg was not"]
+#[doc = r" replanned with it."]
 pub(super) fn place(
     engine: &Engine,
     input: PlaceInput<'_>,
@@ -65,11 +66,14 @@ pub(super) fn place(
         dirty
             .units
             .extend(prepared.lightning_hash_units.iter().cloned());
+        if !projection::dirty::links_covered(engine, dirty)? {
+            return Ok(None);
+        }
     }
     direct.finish(dirty.as_ref())?;
     engine
         .store
-        .correlate_txid_transfers(dirty.as_ref())
+        .correlate_linked_transfers(dirty.as_ref())
         .map_err(ProjectionError::SourceStorage)?;
     engine
         .store

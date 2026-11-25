@@ -124,6 +124,6 @@ pub const fn watches_bitcoin_scripts(settings: &ConnectionSettings) -> bool {
         | ConnectionSettings::Lnd(_)
         | ConnectionSettings::Phoenixd(_)
         | ConnectionSettings::LiquidDescriptor(_)
-        | ConnectionSettings::Plugin => false,
+        | ConnectionSettings::Plugin(_) => false,
     }
 }

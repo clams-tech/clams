@@ -224,6 +224,8 @@ interface report {
     acquired-at: s64,
     /// The acquisition's calendar date in the report's time zone, `YYYY-MM-DD`.
     acquired-date: string,
+    /// Evidence reference of the acquisition (for example the journal id).
+    evidence: string,
   }
 
   /// What matched a row's units to its disposal.
@@ -339,6 +341,22 @@ interface report {
     /// Form 2086 portfolio-proportional terms when computed under
     /// `portfolio_proportional`.
     portfolio: option<portfolio-cession>,
+    /// Cost method of the gains policy in force at the disposal.
+    cost-method: string,
+    /// Evidence reference of the disposal (for example the journal id).
+    disposal-evidence: string,
+    /// User tags attached to the disposal event.
+    tags: list<string>,
+  }
+
+  /// A saved lot designation that no disposal in the reported network used.
+  record unused-designation {
+    /// Generated disposal lot identity the designation names.
+    disposal-id: string,
+    /// Principal or fee leg it names.
+    leg: leg,
+    /// Why it was not applied (for example `unknown_disposal` or `method`).
+    reason: string,
   }
 
   /// The gains of one source network's lot pool. Networks keep separate pools.
@@ -372,6 +390,8 @@ interface report {
     closing-quantity-msat: u64,
     /// Closing cost basis at `tax-year.end`.
     closing-basis: amount,
+    /// Saved lot designations not applied to any disposal in this network.
+    unused-designations: list<unused-designation>,
   }
 
   /// The reported tax year.
@@ -411,12 +431,18 @@ interface report {
 
   /// The value of one option, of the kind its manifest declares.
   variant option-value {
-    /// A `string` option.
+    /// A `string` or `choices` option.
     text(string),
     /// A `string-list` option, in the order the user gave its items.
     text-list(list<string>),
     /// A `bool` option.
     flag(bool),
+    /// An `integer` option.
+    integer(s64),
+    /// A `decimal` option as exact decimal text.
+    decimal(string),
+    /// A `date` option in `YYYY-MM-DD` format.
+    date(string),
   }
 
   /// One option the manifest declares, with its value.
@@ -425,6 +451,150 @@ interface report {
     name: string,
     /// The value the user gave, or the declared default.
     value: option-value,
+  }
+
+  /// One remaining open lot at the end of the tax year.
+  record holding-lot {
+    /// The lot's identity.
+    id: string,
+    /// When the lot was acquired, in Unix seconds (UTC).
+    acquired-at: s64,
+    /// Calendar date of acquisition in the report's time zone, `YYYY-MM-DD`.
+    acquired-date: string,
+    /// Remaining bitcoin in millisatoshis.
+    quantity-msat: u64,
+    /// Remaining cost basis in the report currency.
+    cost-basis: amount,
+    /// Allocated year-end market value, when a closing rate was cached.
+    market-value: amount,
+    /// Unrealized gain or loss, when both basis and value are known.
+    unrealized-gain: amount,
+    /// Effective holding-period start in Unix seconds when different from `acquired-at`.
+    holding-period-start: option<s64>,
+    /// Calendar date of `holding-period-start` in the report's time zone.
+    holding-period-start-date: option<string>,
+    /// Holding-period label at year end from the manifest's `holding_period`.
+    term: option<string>,
+    /// Evidence reference of the acquisition.
+    evidence: string,
+  }
+
+  /// Remaining custody held by one connection at year end.
+  record connection-holding {
+    /// The connection.
+    connection: connection,
+    /// Remaining bitcoin in millisatoshis.
+    quantity-msat: u64,
+  }
+
+  /// Year-end holdings for one source network (populated when `inputs` includes `holdings`).
+  record holdings-snapshot {
+    /// Cutoff instant in Unix seconds (UTC).
+    as-of: s64,
+    /// Cutoff calendar date in the report's time zone, `YYYY-MM-DD`.
+    as-of-date: string,
+    /// The source network.
+    network: string,
+    /// Overall holdings status.
+    status: report-status,
+    /// Total remaining bitcoin in millisatoshis.
+    total-quantity-msat: u64,
+    /// Known remaining cost basis subtotal.
+    known-basis: string,
+    /// Quantity with unknown basis, in millisatoshis.
+    unknown-basis-quantity-msat: u64,
+    /// Whole-pool market value at year end.
+    market-value: amount,
+    /// Unrealized gain subtotal over known-basis lots.
+    unrealized-gain: amount,
+    /// Remaining open lots in FIFO order.
+    lots: list<holding-lot>,
+    /// Per-connection custody breakdown.
+    connections: list<connection-holding>,
+  }
+
+  /// One account/asset row of the year-end balance sheet.
+  record balance-sheet-row {
+    /// Source network (`bitcoin`, `unscoped`, etc.).
+    network: string,
+    /// Account semantic key in the chart of accounts.
+    account-key: string,
+    /// Account display name.
+    account-name: string,
+    /// Account category (`asset`, `liability`, `equity`, `income`, `expense`).
+    category: string,
+    /// Asset code.
+    asset: string,
+    /// Asset display unit.
+    unit: string,
+    /// Observed net balance magnitude as exact decimal text.
+    balance: string,
+    /// Side of the net balance (`debit` or `credit`).
+    side: string,
+  }
+
+  /// Year-end balance sheet (populated when `inputs` includes `balance_sheet`).
+  record balance-sheet-data {
+    /// Cutoff instant in Unix seconds (UTC).
+    as-of: s64,
+    /// Cutoff calendar date in the report's time zone, `YYYY-MM-DD`.
+    as-of-date: string,
+    /// Overall balance-sheet status.
+    status: report-status,
+    /// Non-empty direct account/asset balances across networks.
+    rows: list<balance-sheet-row>,
+  }
+
+  /// One journal posting row within the tax year (populated when `inputs` includes `journal_entries`).
+  record journal-entry-row {
+    /// Journal identity.
+    journal-id: string,
+    /// Source event identity, when retained.
+    event-id: option<string>,
+    /// Journal timestamp in Unix seconds (UTC).
+    occurred-at: s64,
+    /// Calendar date in the report's time zone, `YYYY-MM-DD`.
+    occurred-date: string,
+    /// Account display name.
+    account-name: string,
+    /// Asset code.
+    asset: string,
+    /// Asset unit.
+    unit: string,
+    /// Posting side (`debit` or `credit`).
+    side: string,
+    /// Exact posting amount as decimal text.
+    amount: string,
+    /// Posting role (`principal`, `fee`, etc.).
+    role: string,
+    /// Posting connection.
+    connection: connection,
+    /// Source network, if retained.
+    network: option<string>,
+    /// User note on the journal, if any.
+    note: option<string>,
+    /// User tags on the journal.
+    tags: list<string>,
+  }
+
+  /// One Lightning node's operating P&L for the tax year (populated when `inputs` includes `lightning_pnl`).
+  record lightning-node-pnl {
+    /// The Lightning node connection.
+    connection: connection,
+    /// Combined profit and capital coverage status.
+    status: report-status,
+    /// External routing fee income in millisatoshis.
+    routing-income-msat: u64,
+    /// Attributed liquidity operating fees in millisatoshis.
+    liquidity-cost-msat: u64,
+    /// Attributed channel lifecycle mining fees in millisatoshis.
+    lifecycle-mining-cost-msat: u64,
+    /// Known net operating profit (negative for a deficit) in millisatoshis.
+    net-profit-msat: s64,
+    /// Observed time-weighted capital average in millisatoshis, if computable.
+    average-capital-msat: option<u64>,
+    /// Annualized yield ratio as exact decimal text (for example `0.0425`), if complete.
+    annualized-yield: option<string>,
   }
 
   /// Everything `render` receives, and nothing else.
@@ -444,12 +614,20 @@ interface report {
     /// is absent.
     options: list<plugin-option>,
     /// Each network's gains, in network order. Empty when the book has no
-    /// bitcoin activity.
+    /// bitcoin activity or `inputs` omits `realized_gains`.
     networks: list<network-gains>,
     /// The stored license, present exactly when the manifest declares
     /// `[license]`: for scope `tax-year` the license for `tax-year.year`, for
     /// scope `period` the period license. Verify it before you render.
     license: option<license>,
+    /// Year-end holdings snapshots, present when `inputs` includes `holdings`.
+    holdings: option<list<holdings-snapshot>>,
+    /// Year-end balance sheet, present when `inputs` includes `balance_sheet`.
+    balance-sheet: option<balance-sheet-data>,
+    /// Journal posting rows for the tax year, present when `inputs` includes `journal_entries`.
+    journal-entries: option<list<journal-entry-row>>,
+    /// Lightning node P&L summaries for the tax year, present when `inputs` includes `lightning_pnl`.
+    lightning-pnl: option<list<lightning-node-pnl>>,
   }
 
   /// One output file, written into the user's chosen directory.
@@ -529,7 +707,78 @@ interface report {
   render: func(input: report-input) -> result<report-output, string>;
 }
 
+/// Optional streaming report export interface for large books: receives gain rows
+/// and journal rows in bounded chunks inside one WebAssembly instance so linear
+/// memory scales with chunk size instead of total annual history.
+interface streaming {
+  use report.{
+    amount,
+    balance-sheet-data,
+    gain-row,
+    holdings-snapshot,
+    journal-entry-row,
+    license,
+    lightning-node-pnl,
+    plugin-option,
+    report-output,
+    report-status,
+    tax-year,
+    unused-designation,
+  };
+
+  /// Report metadata and compact datasets sent once at the start of a streaming export.
+  record report-header {
+    tax-year: tax-year,
+    currency: string,
+    precision: u8,
+    cost-methods: list<string>,
+    options: list<plugin-option>,
+    license: option<license>,
+    holdings: option<list<holdings-snapshot>>,
+    balance-sheet: option<balance-sheet-data>,
+    lightning-pnl: option<list<lightning-node-pnl>>,
+  }
+
+  /// Summary header for one network's realized gains before its rows are streamed.
+  record network-summary {
+    network: string,
+    status: report-status,
+    fee-cost: string,
+    disallowed-loss: string,
+    rate-gap-disposals: u64,
+    provisional-disposals: u64,
+    history-gaps: u64,
+    opening-quantity-msat: u64,
+    opening-basis: amount,
+    acquired-quantity-msat: u64,
+    acquired-basis: amount,
+    closing-quantity-msat: u64,
+    closing-basis: amount,
+    unused-designations: list<unused-designation>,
+  }
+
+  /// Begins one streaming report export inside a fresh instance.
+  begin-report: func(header: report-header) -> result<_, string>;
+
+  /// Announces the next network before its gain rows arrive via `push-gain-rows`.
+  begin-network: func(summary: network-summary) -> result<_, string>;
+
+  /// Delivers a bounded chunk of realized-gain rows for the current network.
+  push-gain-rows: func(rows: list<gain-row>) -> result<_, string>;
+
+  /// Delivers a bounded chunk of journal posting rows for the tax year.
+  push-journal-rows: func(rows: list<journal-entry-row>) -> result<_, string>;
+
+  /// Finishes the streaming export and returns the validated output files and document.
+  finish-report: func() -> result<report-output, string>;
+}
+
 /// A report plugin: imports nothing and exports `report`.
 world report-plugin {
   export report;
+}
+
+/// A streaming report plugin: imports nothing and exports `streaming`.
+world streaming-report-plugin {
+  export streaming;
 }

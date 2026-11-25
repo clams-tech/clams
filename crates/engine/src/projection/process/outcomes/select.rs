@@ -275,7 +275,7 @@ fn plugin(
     id: ConnectionId,
     settings: Option<&ConnectionSettings>,
 ) -> Result<Option<Row>, ProjectionError> {
-    let Some(ConnectionSettings::Plugin) = settings else {
+    let Some(ConnectionSettings::Plugin(_)) = settings else {
         return Ok(None);
     };
     if engine

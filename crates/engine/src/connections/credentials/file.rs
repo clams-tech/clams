@@ -70,6 +70,7 @@ impl CredentialFile {
                 ConnectionKind::Lnd,
                 ConnectionKind::Nwc,
                 ConnectionKind::Phoenixd,
+                ConnectionKind::Plugin,
             ],
         }
     }

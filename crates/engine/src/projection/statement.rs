@@ -7,7 +7,6 @@ mod policy;
 use super::{CancellationToken, DirectJournals, ProjectionError, process::JournalSourceCoverage};
 use bitcoin::hex::DisplayHex as _;
 use clams_journal::artifact::UnitIssue;
-use clams_journal::decisions::txid_link_key;
 use clams_journal::statement::{StatementDisposition, StatementEventRecord};
 use clams_journal::transfer::TransferEndpoint;
 use clams_storage_sqlite::api::PageLimit;
@@ -130,17 +129,15 @@ fn plan_event(
         StatementDisposition::Onchain(_) | StatementDisposition::LiquidChain(_)
     ) && let Some(journal) = archives.get(&event.event.archive_id)?.plan(&event.event)?
     {
-        let link_key = statement_txid_link_key(&event.event.disposition);
+        let link_key = statement_link_key(&event.event.disposition);
         direct.push_linked(journal, None, link_key)?;
     }
     Ok(())
 }
 
-fn statement_txid_link_key(disposition: &StatementDisposition) -> Option<Vec<u8>> {
+fn statement_link_key(disposition: &StatementDisposition) -> Option<Vec<u8>> {
     if let StatementDisposition::Endpoint(TransferEndpoint::Managed(endpoint)) = disposition {
-        return endpoint
-            .txid()
-            .map(|txid| txid_link_key(&endpoint.facts().network, txid));
+        return endpoint.link_key();
     }
     None
 }

@@ -23,6 +23,8 @@ lnd-rs = { git = "https://github.com/lnbc1QWFyb24/lnd-rs", rev = "b5b74ea027b598
 elements = { version = "0.26.1", default-features = false }
 elements-miniscript = { version = "0.4.0", default-features = false }
 pdf-writer = "0.15.0"
+subsetter = { version = "0.2.6", default-features = false }
+ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] }
 miniscript = { version = "12.3.7", default-features = false, features = ["std"] }
 rusqlite = { version = "0.32.1", features = ["bundled"] }
 rust_decimal = { version = "1.42", default-features = false, features = ["std"] }

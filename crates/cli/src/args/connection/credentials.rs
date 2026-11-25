@@ -20,7 +20,7 @@ pub(crate) struct CredentialArgs {
     #[doc = r" phoenixd: limited-access password file. Surrounding whitespace is trimmed."]
     #[arg(long = "password-file", value_name = "FILE")]
     pub password: Option<PathBuf>,
-    #[doc = r" core-ln, lnd, nwc, phoenixd: optional PEM CA for the provider's TLS endpoint."]
+    #[doc = r" core-ln, lnd, nwc, phoenixd, plugin: optional PEM CA for the provider's TLS endpoint."]
     #[arg(long = "ca-file", value_name = "FILE")]
     pub ca: Option<PathBuf>,
 }

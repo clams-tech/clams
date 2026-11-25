@@ -7,7 +7,7 @@ mod xpub;
 
 use clams_engine::{
     LocalEngine,
-    connections::{ConnectionSetup, RegisterConnectionRequest},
+    connections::{ConnectionSetup, PluginSetup, RegisterConnectionRequest},
 };
 use clams_journal::plugin::PluginId;
 use clams_ledger::{ConnectionId, Uuid};
@@ -18,7 +18,7 @@ use std::{fmt::Write as _, path::PathBuf};
 use super::{configure, credential_files};
 use crate::{
     args::connection::{
-        add::{AddKind, FileArgs, Named, XpubArgs},
+        add::{AddKind, FileArgs, Named, PluginArgs, XpubArgs},
         credentials::CredentialArgs,
     },
     storage::{CliResult, Output, record_output},
@@ -33,7 +33,7 @@ enum Input {
     Liquid(crate::args::connection::add::liquid::MemberArgs),
     File(Option<PathBuf>),
     Account(XpubArgs),
-    Plugin(String),
+    Plugin(PluginArgs),
 }
 
 fn file(kind: ConnectionKind, args: FileArgs) -> (ConnectionKind, Named, Input) {
@@ -66,7 +66,10 @@ pub(super) fn run(args: AddKind) -> CliResult<Output> {
         AddKind::Phoenix(name) => (ConnectionKind::Phoenix, name, Input::File(None)),
         AddKind::Custom(name) => (ConnectionKind::Custom, name, Input::File(None)),
         AddKind::River(name) => (ConnectionKind::River, name, Input::File(None)),
-        AddKind::Plugin { name, plugin } => (ConnectionKind::Plugin, name, Input::Plugin(plugin)),
+        AddKind::Plugin { name, plugin } => {
+            credentials.ca.clone_from(&plugin.ca_file);
+            (ConnectionKind::Plugin, name, Input::Plugin(plugin))
+        }
         AddKind::Nwc {
             name,
             pairing_file,
@@ -129,12 +132,24 @@ pub(super) fn run(args: AddKind) -> CliResult<Output> {
 
 enum Registration {
     Configured(ConnectionSetup),
-    Plugin(PluginId),
+    Plugin {
+        id: PluginId,
+        setup: PluginSetup,
+        authorize: bool,
+        credential_file: Option<PathBuf>,
+        no_open_browser: bool,
+        timeout_seconds: u64,
+    },
     Unconfigured,
 }
 
 impl Input {
-    fn resolve(self, engine: &LocalEngine, kind: ConnectionKind) -> CliResult<Registration> {
+    fn resolve(
+        self,
+        engine: &LocalEngine,
+        kind: ConnectionKind,
+        files: &CredentialArgs,
+    ) -> CliResult<Registration> {
         let setup = match self {
             Self::Settings(settings) => settings,
             Self::Node(node) => node.setup(engine)?,
@@ -143,7 +158,20 @@ impl Input {
             Self::Liquid(members) => liquid::setup(engine, members)?,
             Self::File(Some(path)) => configure::setup(engine, kind, &path)?,
             Self::Account(args) => xpub::setup(engine, args)?,
-            Self::Plugin(id) => return Ok(Registration::Plugin(id.parse()?)),
+            Self::Plugin(onboarding) => {
+                return Ok(Registration::Plugin {
+                    id: onboarding.plugin.parse()?,
+                    setup: PluginSetup {
+                        endpoint: onboarding.endpoint,
+                        options: onboarding.options,
+                        ca: credential_files::read(files, kind)?.ca,
+                    },
+                    authorize: onboarding.authorize,
+                    credential_file: onboarding.credential_file,
+                    no_open_browser: onboarding.no_open_browser,
+                    timeout_seconds: onboarding.timeout_seconds,
+                });
+            }
             Self::File(None) => return Ok(Registration::Unconfigured),
         };
         Ok(Registration::Configured(setup))
@@ -163,7 +191,7 @@ fn register(
         label: name.label,
     };
     let mut engine = crate::book::open()?;
-    let registration = input.resolve(&engine, kind)?;
+    let registration = input.resolve(&engine, kind, files)?;
     let configured = matches!(registration, Registration::Configured(_));
     let mut message = format!("Registered {} connection {connection}", kind.as_str());
     let mut discovery = None;
@@ -183,13 +211,36 @@ fn register(
             };
             (revision, next)
         }
-        Registration::Plugin(id) => {
-            let revision = engine.register_plugin_connection(&request, &id)?;
+        Registration::Plugin {
+            id,
+            setup,
+            authorize,
+            credential_file,
+            no_open_browser,
+            timeout_seconds,
+        } => {
+            let plugins_dir = crate::args::plugins_dir();
+            let revision = engine.add_plugin_connection(&request, &plugins_dir, &id, &setup)?;
+            let installed = clams_engine::plugins::installed_plugin(&plugins_dir, &id)?
+                .ok_or_else(|| clams_engine::plugins::PluginStoreError::NotInstalled {
+                    plugin: id.clone(),
+                })?;
+            let manifest = installed.manifest();
+            let next = if authorize || credential_file.is_some() {
+                super::authorize::run_immediate_authorization(
+                    &mut engine,
+                    connection,
+                    credential_file.as_deref(),
+                    no_open_browser,
+                    timeout_seconds,
+                )?;
+                message.push_str("\nConnection authorized.");
+                format!("clams-cli connection sync --connection {connection}")
+            } else {
+                plugin_next_command(&plugins_dir, manifest, connection)
+            };
             plugin = Some(id);
-            (
-                revision,
-                format!("clams-cli connection authorize --connection {connection}"),
-            )
+            (revision, next)
         }
         Registration::Unconfigured => {
             let next = if kind.has_configure_command() {
@@ -214,4 +265,25 @@ fn register(
     }
     write!(message, "\nNext: {next}")?;
     record_output(message, WriteStatus::Applied.with(receipt))
+}
+
+fn plugin_next_command(
+    plugins_dir: &std::path::Path,
+    manifest: &clams_engine::plugins::Manifest,
+    connection: ConnectionId,
+) -> String {
+    if matches!(
+        clams_engine::plugins::required_license(plugins_dir, manifest, None),
+        Err(clams_engine::plugins::PluginStoreError::LicenseRequired { .. })
+    ) {
+        return format!(
+            "clams-cli plugin license fetch --plugin {} --key-file FILE",
+            manifest.id()
+        );
+    }
+    if manifest.credential_file() {
+        format!("clams-cli connection authorize --connection {connection} --credential-file FILE")
+    } else {
+        format!("clams-cli connection authorize --connection {connection}")
+    }
 }

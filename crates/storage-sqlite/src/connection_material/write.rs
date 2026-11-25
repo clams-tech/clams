@@ -61,6 +61,23 @@ fn validate_replacements(
     Ok(())
 }
 
+#[doc = "Saves `material` of the connection `transaction` has just registered, keeping the database file private."]
+pub(crate) fn save_registered(
+    transaction: &Transaction<'_>,
+    database: &std::path::Path,
+    material: &ConnectionMaterial,
+) -> Result<(), StorageError> {
+    validate_shape(material)?;
+    #[cfg(unix)]
+    crate::private_file::restrict_database(database).map_err(|error| {
+        StorageError::backend(
+            "restricting application credential database permissions",
+            error,
+        )
+    })?;
+    write(transaction, material)
+}
+
 pub(super) fn validate_shape(material: &ConnectionMaterial) -> Result<(), StorageError> {
     if material.macaroon.is_some() && material.lnc_pairing.is_some() {
         return Err(StorageError::InvalidInput(

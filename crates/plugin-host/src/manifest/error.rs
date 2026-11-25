@@ -1,6 +1,7 @@
 #![doc = r" Why a plugin manifest was rejected, each reason naming the key and how to fix it."]
 
-use super::report::MAX_LOT_METHODS;
+use super::metadata::{MAX_COMPONENT_URL_BYTES, MAX_HOMEPAGE_BYTES, SHA256_HEX_LEN};
+use super::report::{MAX_CURRENCIES, MAX_LOT_METHODS, ReportDataset};
 use super::{MAX_MANIFEST_BYTES, MAX_ORIGINS, MAX_PUBLISHER_BYTES};
 
 #[doc = r" Why a manifest was rejected."]
@@ -11,7 +12,7 @@ pub enum ManifestError {
     TooLarge,
     #[doc = r" The manifest is not TOML with only the known keys."]
     #[error(
-        "a plugin manifest must be TOML with the keys id, version and world, an optional publisher and [license] table with exactly server and scope, origins and optionally credential_file for a connector plugin, or lot_methods and optionally selection_scopes, loss_deferral, holding_period, tax_year_start and options for a report plugin, mapping for a CSV template, and no others"
+        "a plugin manifest must be TOML with the keys id, version and world, optional name, description, author, homepage, publisher, component_sha256, component_url and [license] table with exactly server and scope, origins and optionally credential_file and credential_help for a connector plugin, or lot_methods and optionally selection_scopes, loss_deferral, holding_period, tax_year_start and options for a report plugin, mapping for a CSV template, and no others"
     )]
     Syntax(#[source] toml::de::Error),
     #[doc = r" The plugin identifier is invalid."]
@@ -42,6 +43,9 @@ pub enum ManifestError {
     #[doc = r" A non-connector manifest declares file-based credentials."]
     #[error("credential_file applies only to a connector plugin")]
     ConnectorCredentialFile,
+    #[doc = r" A non-connector manifest declares `user_endpoint`."]
+    #[error("user_endpoint applies only to a connector plugin")]
+    ConnectorUserEndpoint,
     #[doc = r" A report manifest names origins."]
     #[error(
         "a report plugin manifest must not name origins: report plugins cannot contact any host"
@@ -121,4 +125,69 @@ pub enum ManifestError {
     #[doc = r" The `[holding_period]` table is invalid."]
     #[error("the report plugin manifest holding_period is invalid")]
     HoldingPeriod(#[source] clams_reports::holding_period::HoldingPeriodError),
+    #[doc = r" A metadata text field is empty, too long or contains control characters."]
+    #[error(
+        "the plugin manifest {field} must be 1 to {max} bytes of non-empty text without control characters"
+    )]
+    MetadataText {
+        #[doc = r" The rejected manifest key."]
+        field: &'static str,
+        #[doc = r" Maximum allowed bytes."]
+        max: usize,
+    },
+    #[doc = r" The `homepage` URL is invalid."]
+    #[error(
+        "plugin manifest homepage {0} must be an https:// URL of at most {MAX_HOMEPAGE_BYTES} bytes with no user info"
+    )]
+    Homepage(String),
+    #[doc = r" A non-connector manifest declares `credential_help`."]
+    #[error("credential_help applies only to a connector plugin")]
+    ConnectorCredentialHelp,
+    #[doc = r" The `component_sha256` field is not 64 lowercase hexadecimal characters."]
+    #[error(
+        "the plugin manifest component_sha256 must be {SHA256_HEX_LEN} lowercase hexadecimal characters"
+    )]
+    ComponentSha256,
+    #[doc = r" A report manifest's `inputs` is empty or longer than the known datasets."]
+    #[error(
+        "a report plugin manifest's inputs, when present, must list 1 to {} datasets",
+        ReportDataset::NAMES.len()
+    )]
+    InputDatasetCount,
+    #[doc = r" An `inputs` name is not a supported dataset."]
+    #[error(
+        "report plugin input dataset {0} is not supported; use one of: {names}",
+        names = ReportDataset::NAMES.join(", ")
+    )]
+    InputDataset(String),
+    #[doc = r" An input dataset appears twice."]
+    #[error("report plugin input dataset {0} appears twice")]
+    DuplicateInputDataset(String),
+    #[doc = r" A report manifest's `currencies` is empty or longer than [`MAX_CURRENCIES`]."]
+    #[error(
+        "a report plugin manifest's currencies, when present, must list 1 to {MAX_CURRENCIES} currency codes"
+    )]
+    CurrencyCount,
+    #[doc = r" A `currencies` entry is not a 3-letter uppercase ASCII ISO code."]
+    #[error(
+        "report plugin currency {0} must be a 3-letter uppercase ASCII currency code such as USD"
+    )]
+    Currency(String),
+    #[doc = r" A currency code appears twice."]
+    #[error("report plugin currency {0} appears twice")]
+    DuplicateCurrency(String),
+    #[doc = r" The `default_time_zone` is not `UTC`, a fixed offset or an IANA zone."]
+    #[error("report plugin default_time_zone {zone} is invalid")]
+    DefaultTimeZone {
+        #[doc = r" The rejected zone string."]
+        zone: String,
+        #[doc = r" The parse error."]
+        #[source]
+        source: clams_ledger::ZoneError,
+    },
+    #[doc = r" The `component_url` field is not a valid `.wasm` URL."]
+    #[error(
+        "plugin manifest component_url {0} must be an https:// (or loopback http://) URL of at most {MAX_COMPONENT_URL_BYTES} bytes ending in NAME.wasm, with no query, fragment or user"
+    )]
+    ComponentUrl(String),
 }

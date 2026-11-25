@@ -51,6 +51,18 @@ impl<R> fmt::Debug for Response<R> {
     }
 }
 
+#[doc = r" Whether a fetcher hands back response bodies as received or decoded from gzip or deflate."]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BodyEncoding {
+    #[doc = r" Bodies are returned byte for byte as received; nothing is decompressed."]
+    #[default]
+    Exact,
+    #[doc = r" The client advertises `Accept-Encoding: gzip, deflate` and returns the decoded body,"]
+    #[doc = r" bounded by the response-size limit after decoding, without `Content-Encoding` or"]
+    #[doc = r" `Content-Length` headers."]
+    Decoded,
+}
+
 #[doc = r" One endpoint's lazily built, bounded blocking HTTP client."]
 pub struct Fetcher {
     http: Mutex<Option<blocking::Client>>,
@@ -58,6 +70,7 @@ pub struct Fetcher {
     limits: Limits,
     tls: Tls,
     proxy: Option<Box<reqwest::Proxy>>,
+    encoding: BodyEncoding,
 }
 
 impl fmt::Debug for Fetcher {
@@ -79,7 +92,16 @@ impl Fetcher {
             limits,
             tls,
             proxy: None,
+            encoding: BodyEncoding::Exact,
         }
+    }
+
+    #[doc = r" Uses `encoding` for every response this fetcher returns."]
+    #[must_use]
+    pub fn with_body_encoding(mut self, encoding: BodyEncoding) -> Self {
+        self.encoding = encoding;
+        self.http = Mutex::new(None);
+        self
     }
 
     #[doc = "Uses an explicit proxy for onion targets, resolving their names remotely."]
@@ -197,9 +219,9 @@ impl Fetcher {
         let builder = blocking::Client::builder()
             .redirect(redirect::Policy::none())
             .no_proxy()
-            .no_gzip()
+            .gzip(self.encoding == BodyEncoding::Decoded)
+            .deflate(self.encoding == BodyEncoding::Decoded)
             .no_brotli()
-            .no_deflate()
             .no_zstd()
             .timeout(self.limits.timeout())
             .retry(reqwest::retry::never());

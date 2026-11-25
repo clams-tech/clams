@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bitcoin::hashes::{Hash as _, HashEngine as _, sha256};
-use clams_journal::decisions::{TransferLinkStatus, TransferTerms, TxidTransferMatch};
+use clams_journal::decisions::{LinkedTransferMatch, TransferLinkStatus, TransferTerms};
 use clams_ledger::{Amount, EntrySide, JournalId, Uuid};
 use clams_lots::{
     CustodyId, EventId, EventKey, EvidenceRef, JournalInput, LotError, LotFold, PoolScope,
@@ -17,7 +17,7 @@ use clams_storage_sqlite::api::journal::JournalReportQuery;
 
 enum TransferOrigin {
     Manual(Uuid),
-    Txid(JournalId),
+    Linked(JournalId),
 }
 
 struct TransferSpec<'a> {
@@ -96,11 +96,11 @@ impl ManualTransfers {
                 }
             }
         }
-        for matched in view.txid_transfer_matches(network)? {
-            if !txid_match_relevant(&matched, query) {
+        for matched in view.linked_transfer_matches(network)? {
+            if !linked_match_relevant(&matched, query) {
                 continue;
             }
-            let id = txid_transfer_id(&matched);
+            let id = linked_transfer_id(&matched);
             transfers.insert_scheduled(
                 view,
                 network,
@@ -109,7 +109,7 @@ impl ManualTransfers {
                     id,
                     from: &matched.departure.journal_id,
                     to: &matched.arrival.journal_id,
-                    origin: TransferOrigin::Txid(matched.departure.journal_id.clone()),
+                    origin: TransferOrigin::Linked(matched.departure.journal_id.clone()),
                     terms: matched.terms,
                 },
             )?;
@@ -249,7 +249,7 @@ impl ManualTransfers {
     }
 }
 
-fn txid_match_relevant(matched: &TxidTransferMatch, query: &JournalReportQuery) -> bool {
+fn linked_match_relevant(matched: &LinkedTransferMatch, query: &JournalReportQuery) -> bool {
     (query.asset_ids.is_empty() || query.asset_ids.contains(&matched.terms.asset))
         && [matched.terms.departure_at, matched.terms.arrival_at]
             .into_iter()
@@ -259,7 +259,7 @@ fn txid_match_relevant(matched: &TxidTransferMatch, query: &JournalReportQuery) 
             })
 }
 
-fn txid_transfer_id(matched: &TxidTransferMatch) -> Uuid {
+fn linked_transfer_id(matched: &LinkedTransferMatch) -> Uuid {
     let mut engine = sha256::Hash::engine();
     for part in [
         "clams:txid-transfer:v1",
@@ -289,11 +289,11 @@ fn insufficient_balance_issue(origin: &TransferOrigin) -> Result<ReportIssue, Lo
                 "transfer link {id} has insufficient custody balance; import earlier funding history or choose a funded departure"
             ),
         )?),
-        TransferOrigin::Txid(journal_id) => Ok(ReportIssue::try_new(
-            &format!("txid-transfer:{journal_id}"),
+        TransferOrigin::Linked(journal_id) => Ok(ReportIssue::try_new(
+            &format!("linked-transfer:{journal_id}"),
             ReportIssueKind::NeedsReview,
             &format!(
-                "txid transfer from {journal_id} has insufficient custody balance; import earlier funding history"
+                "linked transfer from {journal_id} has insufficient custody balance; import earlier funding history"
             ),
         )?),
     }

@@ -1,4 +1,4 @@
-#![doc = r" Re-mapping a plugin connection's stored provider records under a new plugin mapping version, in one commit."]
+#![doc = r" Re-mapping a plugin connection's stored provider records under a new plugin mapping version, one bounded page transaction at a time without holding a write lock during plugin execution."]
 
 use clams_journal::plugin::PluginOutcome;
 use clams_ledger::ConnectionId;
@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 use super::{
     chain_write::record_removals,
     checkpoint_transaction::CheckpointTransaction,
-    plugin_checkpoint::store_outcome,
+    plugin_checkpoint::{next_revision, store_outcome},
     plugin_read::{MAX_PLUGIN_PAGE_ROWS, StoredPluginRecord, record},
     plugin_trade_rows,
 };
@@ -61,76 +61,100 @@ fn has_outdated(
 fn store_version(
     transaction: &Transaction<'_>,
     connection: [u8; 16],
-    (provider_id, mapping_version): (&str, u32),
+    (provider_id, mapping_version, revision): (&str, u32, i64),
 ) -> Result<usize, StorageError> {
     transaction
         .prepare_cached(
-            "UPDATE plugin_records SET mapping_version = ?3, \
-             revision = (SELECT data_revision + 1 FROM root_state WHERE singleton = 1) \
+            "UPDATE plugin_records SET mapping_version = ?3, revision = ?4 \
              WHERE connection_id = ?1 AND provider_id = ?2",
         )
         .and_then(|mut statement| {
-            statement.execute(params![connection, provider_id.as_bytes(), mapping_version])
+            statement.execute(params![
+                connection,
+                provider_id.as_bytes(),
+                mapping_version,
+                revision
+            ])
         })
         .map_err(|error| map_sql_error("storing a plugin record's mapping version", error))
 }
 
+fn commit_page(
+    connection: &mut Connection,
+    connection_id: ConnectionId,
+    mapping_version: u32,
+    page: &[StoredPluginRecord],
+    outcomes: Vec<PluginOutcome>,
+) -> Result<usize, StorageError> {
+    if outcomes.len() != page.len() {
+        return Err(StorageError::InvalidInput(
+            "remap returned a different number of outcomes than records".to_owned(),
+        ));
+    }
+    let mut writer =
+        CheckpointTransaction::begin(connection, "re-mapping plugin records", connection_id)?;
+    let transaction = writer.transaction();
+    let revision = next_revision(transaction)?;
+    let blob = connection_blob(connection_id);
+    plugin_trade_rows::validate_assets(transaction, &outcomes)?;
+    let (mut rows, mut removed) = (0_usize, 0_usize);
+    for (stored, outcome) in page.iter().zip(outcomes) {
+        let id = stored.provider_id.as_str();
+        outcome
+            .validate_identity(connection_id, id)
+            .map_err(|error| StorageError::InvalidInput(error.to_string()))?;
+        let (changed, deleted) = store_outcome(transaction, connection_id, id, &outcome, revision)?;
+        rows = rows
+            .saturating_add(store_version(
+                transaction,
+                blob,
+                (id, mapping_version, revision),
+            )?)
+            .saturating_add(changed);
+        removed = removed.saturating_add(deleted);
+    }
+    record_removals(transaction, blob, removed)?;
+    writer.record_rows(rows.saturating_add(removed));
+    writer.commit()?;
+    Ok(page.len())
+}
+
 impl SqliteStorage {
     #[doc = "Re-maps every stored record of the plugin connection whose mapping version is not"]
-    #[doc = "`mapping_version` through `remap`, and stores each result with that version in one commit:"]
-    #[doc = "the record's accounting facts are replaced or removed. Records are read"]
-    #[doc = "a bounded page at a time; the provider is never asked again. Returns how many records were"]
-    #[doc = "re-mapped; with none outdated nothing is written."]
+    #[doc = "`mapping_version` through `remap_page`, committing one bounded page per transaction"]
+    #[doc = "so Wasm execution never holds the write lock and large archives resume cleanly."]
+    #[doc = "Returns how many records were re-mapped; with none outdated nothing is written."]
     #[doc = ""]
     #[doc = "# Errors"]
-    #[doc = "Returns the first error of `remap`, a re-mapped activity that does not match its record, or a"]
-    #[doc = "storage failure; any error leaves every table unchanged."]
+    #[doc = "Returns the first error of `remap_page`, a re-mapped outcome that does not match its"]
+    #[doc = "record, or a storage failure; the failing page leaves every table unchanged."]
     pub fn remap_plugin_records<E: From<StorageError>>(
         &mut self,
         connection_id: ConnectionId,
         mapping_version: u32,
-        mut remap: impl FnMut(&StoredPluginRecord) -> Result<PluginOutcome, E>,
+        mut remap_page: impl FnMut(&[StoredPluginRecord]) -> Result<Vec<PluginOutcome>, E>,
     ) -> Result<usize, E> {
         if !has_outdated(&self.connection, connection_id, mapping_version)? {
             return Ok(0);
         }
-        let mut writer = CheckpointTransaction::begin(
-            &mut self.connection,
-            "re-mapping plugin records",
-            connection_id,
-        )?;
-        let transaction = writer.transaction();
-        let connection = connection_blob(connection_id);
-        let (mut remapped, mut rows, mut removed) = (0_usize, 0_usize, 0_usize);
+        let mut remapped = 0_usize;
         let mut after = Vec::new();
         loop {
-            let page = outdated_page(transaction, (connection_id, mapping_version), &after)?;
+            let page = outdated_page(&self.connection, (connection_id, mapping_version), &after)?;
             let Some(last) = page.last() else {
                 break;
             };
             after = last.provider_id.as_bytes().to_vec();
-            let outcomes = page.iter().map(&mut remap).collect::<Result<Vec<_>, _>>()?;
-            plugin_trade_rows::validate_assets(transaction, &outcomes)?;
-            for (stored, outcome) in page.iter().zip(outcomes) {
-                let id = stored.provider_id.as_str();
-                outcome
-                    .validate_identity(connection_id, id)
-                    .map_err(|error| StorageError::InvalidInput(error.to_string()))?;
-                let (changed, deleted) = store_outcome(transaction, connection_id, id, &outcome)?;
-                rows = rows
-                    .saturating_add(store_version(
-                        transaction,
-                        connection,
-                        (id, mapping_version),
-                    )?)
-                    .saturating_add(changed);
-                removed = removed.saturating_add(deleted);
-                remapped = remapped.saturating_add(1);
-            }
+            let outcomes = remap_page(&page)?;
+            let committed = commit_page(
+                &mut self.connection,
+                connection_id,
+                mapping_version,
+                &page,
+                outcomes,
+            )?;
+            remapped = remapped.saturating_add(committed);
         }
-        record_removals(transaction, connection, removed)?;
-        writer.record_rows(rows.saturating_add(removed));
-        writer.commit()?;
         Ok(remapped)
     }
 }

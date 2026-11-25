@@ -1,4 +1,4 @@
-#![doc = r" Persists exact plugin exchange fills as typed columns on their provider record."]
+#![doc = r" Persists exact plugin exchange fills as typed columns."]
 
 use std::collections::BTreeSet;
 
@@ -7,12 +7,13 @@ use clams_journal::trade::{
     ManagedTrade, ManagedTradeInput, TradeCharge, TradeChargeKind, TradeGranularity, TradeQuantity,
 };
 use clams_ledger::{Amount, AssetId, ConnectionId, DateTime, Uuid};
-use rusqlite::{Row, Transaction, params};
+use rusqlite::{Connection, Row, Transaction, params};
 use rust_decimal::Decimal;
 
 use super::{
     MAX_PLUGIN_PAGE_ROWS,
     keyed_page::{KeyedRows, read_keyed_page},
+    plugin_charge_rows::{ChargeColumns, QuantityColumns, replace_charges, stamp_charges},
 };
 use crate::SqliteStorage;
 use crate::api::StorageError;
@@ -20,21 +21,30 @@ use crate::codec::{
     asset_blob, column, connection_blob, decode_datetime, decode_i128, i128_blob, map_sql_error,
 };
 
-#[doc = r" Ensures the batch's exchange quantities still refer to live assets of the stated precision."]
+#[doc = r" Precision of a BTC amount in satoshis with millisatoshi digits, as plugin transfers store it."]
+pub(super) const MSAT_PRECISION: u8 = 3;
+
+#[doc = r" Ensures the batch's exchange and transfer quantities still refer to live assets of the stated precision."]
 pub(super) fn validate_assets<'a>(
     transaction: &Transaction<'_>,
     outcomes: impl IntoIterator<Item = &'a PluginOutcome>,
 ) -> Result<(), StorageError> {
     let mut quantities = BTreeSet::new();
     for outcome in outcomes {
-        if let PluginOutcome::Trade(trade) = outcome {
-            let facts = trade.facts();
-            for quantity in [&facts.sold, &facts.bought]
-                .into_iter()
-                .chain(facts.charges.iter().map(|charge| &charge.quantity))
-            {
-                quantities.insert((quantity.asset_id.as_str(), quantity.precision));
+        match outcome {
+            PluginOutcome::Trade(trade) => {
+                let facts = trade.facts();
+                for quantity in [&facts.sold, &facts.bought]
+                    .into_iter()
+                    .chain(facts.charges.iter().map(|charge| &charge.quantity))
+                {
+                    quantities.insert((quantity.asset_id.as_str(), quantity.precision));
+                }
             }
+            PluginOutcome::Transfer(transfer) => {
+                quantities.insert((transfer.facts().asset_id.as_str(), MSAT_PRECISION));
+            }
+            PluginOutcome::Activity(_) | PluginOutcome::ArchiveOnly => {}
         }
     }
     for (asset, precision) in quantities {
@@ -44,7 +54,7 @@ pub(super) fn validate_assets<'a>(
             .map_err(|error| map_sql_error("checking a plugin trade asset", error))?;
         if !registered {
             return Err(StorageError::InvalidInput(format!(
-                "plugin exchange fill requires live asset {asset} at precision {precision}; check the asset catalogue and sync again"
+                "plugin record requires live asset {asset} at precision {precision}; check the asset catalogue and sync again"
             )));
         }
     }
@@ -53,15 +63,8 @@ pub(super) fn validate_assets<'a>(
 
 const SELECT: &str = "SELECT provider_id, revision, trade_settled_at, trade_settled_nanos, \
     trade_sold_asset, trade_sold_amount, trade_sold_precision, \
-    trade_bought_asset, trade_bought_amount, trade_bought_precision, \
-    trade_charge_id, trade_charge_kind, trade_charge_asset, trade_charge_amount, trade_charge_precision \
+    trade_bought_asset, trade_bought_amount, trade_bought_precision \
     FROM plugin_records";
-
-struct QuantityColumns {
-    asset: [u8; 16],
-    amount: [u8; 16],
-    precision: u8,
-}
 
 impl TryFrom<&TradeQuantity> for QuantityColumns {
     type Error = StorageError;
@@ -84,12 +87,26 @@ impl TryFrom<&TradeQuantity> for QuantityColumns {
     }
 }
 
-#[doc = r" Replaces the stored trade and stamps the provider record only when a trade fact changed."]
+fn encode_charges(charges: &[TradeCharge]) -> Result<Vec<ChargeColumns>, StorageError> {
+    charges
+        .iter()
+        .map(|charge| {
+            Ok(ChargeColumns {
+                id: charge.id.clone(),
+                kind: kind_code(charge.kind),
+                quantity: QuantityColumns::try_from(&charge.quantity)?,
+            })
+        })
+        .collect()
+}
+
+#[doc = r" Replaces the stored trade and its charges, stamping the provider record only when a trade fact changed."]
 pub(super) fn replace(
     transaction: &Transaction<'_>,
     connection: ConnectionId,
     provider_id: &str,
     trade: &ManagedTrade,
+    next_revision: i64,
 ) -> Result<usize, StorageError> {
     let facts = trade.facts();
     let settled_at = DateTime::parse_from_rfc3339(&facts.settled_at).map_err(
@@ -97,27 +114,41 @@ pub(super) fn replace(
     )?;
     let sold = QuantityColumns::try_from(&facts.sold)?;
     let bought = QuantityColumns::try_from(&facts.bought)?;
-    let charge = facts.charges.first();
-    let charge_quantity = charge
-        .map(|charge| QuantityColumns::try_from(&charge.quantity))
-        .transpose()?;
-    transaction.prepare_cached(
-        "UPDATE plugin_records SET \
-         trade_settled_at = ?3, trade_settled_nanos = ?15, trade_sold_asset = ?4, trade_sold_amount = ?5, trade_sold_precision = ?6, \
-         trade_bought_asset = ?7, trade_bought_amount = ?8, trade_bought_precision = ?9, \
-         trade_charge_id = ?10, trade_charge_kind = ?11, trade_charge_asset = ?12, trade_charge_amount = ?13, trade_charge_precision = ?14, \
-         revision = (SELECT data_revision + 1 FROM root_state WHERE singleton = 1) \
-         WHERE connection_id = ?1 AND provider_id = ?2 AND \
-         (trade_settled_at, trade_settled_nanos, trade_sold_asset, trade_sold_amount, trade_sold_precision, trade_bought_asset, trade_bought_amount, trade_bought_precision, \
-          trade_charge_id, trade_charge_kind, trade_charge_asset, trade_charge_amount, trade_charge_precision) \
-         IS NOT (?3, ?15, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
-    ).and_then(|mut statement| statement.execute(params![
-        connection_blob(connection), provider_id.as_bytes(), settled_at.timestamp(),
-        sold.asset, sold.amount, sold.precision, bought.asset, bought.amount, bought.precision,
-        charge.map(|charge| charge.id.as_str()), charge.map(|charge| kind_code(charge.kind)),
-        charge_quantity.as_ref().map(|value| value.asset), charge_quantity.as_ref().map(|value| value.amount),
-        charge_quantity.as_ref().map(|value| value.precision), settled_at.timestamp_subsec_nanos()
-    ])).map_err(|error| map_sql_error("storing plugin exchange fill", error))
+    let charges = encode_charges(&facts.charges)?;
+    let conn_blob = connection_blob(connection);
+    let pid_bytes = provider_id.as_bytes();
+    let changed_trade = transaction
+        .prepare_cached(
+            "UPDATE plugin_records SET \
+             trade_settled_at = ?3, trade_settled_nanos = ?4, trade_sold_asset = ?5, trade_sold_amount = ?6, trade_sold_precision = ?7, \
+             trade_bought_asset = ?8, trade_bought_amount = ?9, trade_bought_precision = ?10, revision = ?11 \
+             WHERE connection_id = ?1 AND provider_id = ?2 AND \
+             (trade_settled_at, trade_settled_nanos, trade_sold_asset, trade_sold_amount, trade_sold_precision, trade_bought_asset, trade_bought_amount, trade_bought_precision) \
+             IS NOT (?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        )
+        .and_then(|mut statement| {
+            statement.execute(params![
+                conn_blob,
+                pid_bytes,
+                settled_at.timestamp(),
+                settled_at.timestamp_subsec_nanos(),
+                sold.asset,
+                sold.amount,
+                sold.precision,
+                bought.asset,
+                bought.amount,
+                bought.precision,
+                next_revision
+            ])
+        })
+        .map_err(|error| map_sql_error("storing plugin exchange fill", error))?;
+    let changed_charges = replace_charges(transaction, conn_blob, pid_bytes, &charges)?;
+    stamp_charges(
+        transaction,
+        (conn_blob, pid_bytes, next_revision),
+        changed_trade,
+        changed_charges,
+    )
 }
 
 const fn kind_code(kind: TradeChargeKind) -> i64 {
@@ -127,20 +158,23 @@ const fn kind_code(kind: TradeChargeKind) -> i64 {
     }
 }
 
-#[doc = r" Removes any trade facts of the record and stamps it when a trade was removed."]
+#[doc = r" Removes any trade facts of the record, keeping its charge rows, and stamps it when a trade was removed."]
 pub(super) fn clear(
     transaction: &Transaction<'_>,
     connection: ConnectionId,
     provider_id: &str,
+    next_revision: i64,
 ) -> Result<usize, StorageError> {
-    transaction.prepare_cached(
-        "UPDATE plugin_records SET trade_settled_at = NULL, trade_settled_nanos = NULL, trade_sold_asset = NULL, trade_sold_amount = NULL, trade_sold_precision = NULL, \
-         trade_bought_asset = NULL, trade_bought_amount = NULL, trade_bought_precision = NULL, \
-         trade_charge_id = NULL, trade_charge_kind = NULL, trade_charge_asset = NULL, trade_charge_amount = NULL, trade_charge_precision = NULL, \
-         revision = (SELECT data_revision + 1 FROM root_state WHERE singleton = 1) \
-         WHERE connection_id = ?1 AND provider_id = ?2 AND trade_settled_at IS NOT NULL"
-    ).and_then(|mut statement| statement.execute(params![connection_blob(connection), provider_id.as_bytes()]))
-    .map_err(|error| map_sql_error("clearing plugin exchange fill", error))
+    let conn_blob = connection_blob(connection);
+    let pid_bytes = provider_id.as_bytes();
+    transaction
+        .prepare_cached(
+            "UPDATE plugin_records SET trade_settled_at = NULL, trade_settled_nanos = NULL, trade_sold_asset = NULL, trade_sold_amount = NULL, trade_sold_precision = NULL, \
+             trade_bought_asset = NULL, trade_bought_amount = NULL, trade_bought_precision = NULL, revision = ?3 \
+             WHERE connection_id = ?1 AND provider_id = ?2 AND trade_settled_at IS NOT NULL",
+        )
+        .and_then(|mut statement| statement.execute(params![conn_blob, pid_bytes, next_revision]))
+        .map_err(|error| map_sql_error("clearing plugin exchange fill", error))
 }
 
 fn read_error(error: rusqlite::Error) -> StorageError {
@@ -163,28 +197,48 @@ fn quantity(row: &Row<'_>, start: usize) -> Result<TradeQuantity, StorageError> 
     })
 }
 
-fn charges(row: &Row<'_>) -> Result<Vec<TradeCharge>, StorageError> {
-    let Some(id) = row.get::<_, Option<String>>(10).map_err(read_error)? else {
-        return Ok(Vec::new());
-    };
-    let kind = match row.get::<_, i64>(11).map_err(read_error)? {
-        0 => TradeChargeKind::Fee,
-        1 => TradeChargeKind::Rebate,
-        other => {
-            return Err(StorageError::Corruption(format!(
-                "invalid plugin trade charge kind {other}"
-            )));
-        }
-    };
-    Ok(vec![TradeCharge {
-        id,
-        kind,
-        quantity: quantity(row, 12)?,
-    }])
+fn read_charges(
+    connection: &Connection,
+    connection_id: ConnectionId,
+    provider_id: &[u8],
+) -> Result<Vec<TradeCharge>, StorageError> {
+    let mut statement = connection
+        .prepare_cached(
+            "SELECT charge_id, kind, asset, amount, precision FROM plugin_trade_charges \
+             WHERE connection_id = ?1 AND provider_id = ?2 ORDER BY position",
+        )
+        .map_err(read_error)?;
+    let mut rows = statement
+        .query(params![connection_blob(connection_id), provider_id])
+        .map_err(read_error)?;
+    let mut charges = Vec::new();
+    while let Some(row) = rows.next().map_err(read_error)? {
+        let id: String = row.get(0).map_err(read_error)?;
+        let kind = match row.get::<_, i64>(1).map_err(read_error)? {
+            0 => TradeChargeKind::Fee,
+            1 => TradeChargeKind::Rebate,
+            other => {
+                return Err(StorageError::Corruption(format!(
+                    "invalid plugin trade charge kind {other}"
+                )));
+            }
+        };
+        charges.push(TradeCharge {
+            id,
+            kind,
+            quantity: quantity(row, 2)?,
+        });
+    }
+    Ok(charges)
 }
 
-fn decode(row: &Row<'_>, connection: ConnectionId) -> Result<ManagedTrade, StorageError> {
+fn decode(
+    db: &Connection,
+    row: &Row<'_>,
+    connection: ConnectionId,
+) -> Result<ManagedTrade, StorageError> {
     let provider_id: Vec<u8> = row.get(0).map_err(read_error)?;
+    let charges = read_charges(db, connection, &provider_id)?;
     let source_id = String::from_utf8(provider_id).map_err(StorageError::corrupt_because(
         "plugin trade provider id is not UTF-8",
     ))?;
@@ -201,7 +255,7 @@ fn decode(row: &Row<'_>, connection: ConnectionId) -> Result<ManagedTrade, Stora
         granularity: TradeGranularity::IndividualFill,
         sold: quantity(row, 4)?,
         bought: quantity(row, 7)?,
-        charges: charges(row)?,
+        charges,
     })
     .map_err(StorageError::corrupt_because(
         "invalid stored plugin exchange fill",
@@ -222,7 +276,7 @@ impl SqliteStorage {
             (SELECT, KeyedRows::Trades),
             (connection, after.map(str::as_bytes), MAX_PLUGIN_PAGE_ROWS),
             MAX_PLUGIN_PAGE_ROWS,
-            |row| decode(row, connection),
+            |row| decode(&self.connection, row, connection),
         )
     }
 }

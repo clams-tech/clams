@@ -17,7 +17,7 @@ pub const LICENSE_PATH: &str = "/v1/licenses";
 #[doc = r" Most bytes of the key a license server issued the user."]
 pub const MAX_LICENSE_KEY_BYTES: usize = 4 * 1024;
 #[doc = r" Longest one license request may take."]
-const LICENSE_TIMEOUT: Duration = Duration::from_secs(60);
+pub(super) const LICENSE_TIMEOUT: Duration = Duration::from_secs(60);
 #[doc = r" Most bytes a license server's answer may hold."]
 pub const MAX_LICENSE_RESPONSE_BYTES: usize = 16 * 1024;
 #[doc = r" Most bytes of a server's refusal message that are shown."]
@@ -113,6 +113,14 @@ pub enum LicenseFetchError {
         #[doc = r" The HTTP status."]
         status: u16,
     },
+    #[doc = r" Browser license login timed out before approval completed."]
+    #[error(
+        "timed out waiting for browser license login to complete; run plugin license login again"
+    )]
+    TimedOut,
+    #[doc = r" Browser license login was cancelled by the user."]
+    #[error("license login was cancelled before approval completed")]
+    Cancelled,
     #[doc = r" The plugin is not installed, or the license could not be stored."]
     #[error(transparent)]
     Store(#[from] PluginStoreError),
@@ -125,14 +133,14 @@ struct Issued {
 }
 
 #[derive(Deserialize)]
-struct Refusal {
-    error: String,
-    message: String,
+pub(super) struct Refusal {
+    pub(super) error: String,
+    pub(super) message: String,
 }
 
 #[doc = r" `text` with the key removed, then reduced to printable ASCII and bounded, so no prefix of the"]
 #[doc = r" key survives the bound."]
-fn shown(text: &str, key: &[u8]) -> String {
+pub(super) fn shown(text: &str, key: &[u8]) -> String {
     redacted(text, &[key])
         .chars()
         .map(|character| {

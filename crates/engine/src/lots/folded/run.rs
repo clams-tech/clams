@@ -232,6 +232,7 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
                 event_id: event.metadata.event_id.clone(),
                 kind: event.kind.clone(),
                 note: event.metadata.note.clone(),
+                tags: event.metadata.tags.clone(),
                 debit_connections: debit.into_iter().collect(),
                 credit_connections: credit.into_iter().collect(),
             },

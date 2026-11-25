@@ -62,6 +62,7 @@ fn from_facts(
             facts.event_id.clone(),
             facts.kind.clone(),
             facts.note.clone(),
+            facts.tags.clone(),
             debit,
         ),
         disposal: RealizedGainsSource::new(
@@ -69,6 +70,7 @@ fn from_facts(
             facts.event_id.clone(),
             facts.kind.clone(),
             facts.note.clone(),
+            facts.tags.clone(),
             credit,
         ),
     })
@@ -101,6 +103,7 @@ fn source(
         event.metadata.event_id.clone(),
         event.kind.clone(),
         event.metadata.note.clone(),
+        event.metadata.tags.clone(),
         resolve_connections(&ids, connections)?,
     ))
 }

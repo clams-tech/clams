@@ -9,7 +9,14 @@ use super::wit;
 use crate::license::License;
 use crate::manifest::PluginOption;
 
+mod datasets;
 mod lower;
+
+pub use datasets::{
+    ReportBalanceSheet, ReportBalanceSheetRow, ReportConnectionHolding, ReportHoldingLot,
+    ReportHoldings, ReportJournalRow, ReportLightningPnl, ReportUnusedDesignation,
+};
+pub(super) use lower::{lower_journal_chunk, lower_network_summary, lower_row};
 
 #[doc = r" The acquisition lot a row's units came from."]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +25,8 @@ pub struct ReportAcquisition {
     pub id: String,
     #[doc = r" When the lot was acquired."]
     pub acquired_at: DateTime<Utc>,
+    #[doc = r" Evidence reference of the acquisition."]
+    pub evidence: String,
 }
 
 #[doc = r" The units one disposal leg took from one acquisition lot or from a pooled position."]
@@ -75,6 +84,12 @@ pub struct ReportRow {
     pub rate_source: Option<String>,
     #[doc = r" Form 2086 portfolio-proportional cession terms, if applicable."]
     pub portfolio: Option<PortfolioTerms>,
+    #[doc = r" Cost method of the gains policy in force at the disposal."]
+    pub cost_method: CostMethod,
+    #[doc = r" Evidence reference of the disposal."]
+    pub disposal_evidence: String,
+    #[doc = r" User tags attached to the disposal event."]
+    pub tags: Vec<String>,
 }
 
 #[doc = r" A connection of the book, as a report plugin sees it."]
@@ -117,6 +132,8 @@ pub struct ReportNetwork {
     pub closing_quantity_msat: u64,
     #[doc = r" Closing cost basis at the end of the tax year."]
     pub closing_basis: Basis,
+    #[doc = r" Saved lot designations not applied to any disposal in this network."]
+    pub unused_designations: Vec<ReportUnusedDesignation>,
 }
 
 #[doc = r" The complete input of one render call. The plugin sees exactly these facts, with each row's"]
@@ -139,6 +156,14 @@ pub struct ReportRequest {
     pub license: Option<License>,
     #[doc = r" The current time in Unix seconds, handed to the plugin with its license."]
     pub now: i64,
+    #[doc = r" Year-end holdings snapshots, populated when manifest `inputs` includes `holdings`."]
+    pub holdings: Option<Vec<ReportHoldings>>,
+    #[doc = r" Year-end balance sheet, populated when manifest `inputs` includes `balance_sheet`."]
+    pub balance_sheet: Option<ReportBalanceSheet>,
+    #[doc = r" Tax-year journal rows, populated when manifest `inputs` includes `journal_entries`."]
+    pub journal_entries: Option<Vec<ReportJournalRow>>,
+    #[doc = r" Tax-year Lightning node P&L, populated when manifest `inputs` includes `lightning_pnl`."]
+    pub lightning_pnl: Option<Vec<ReportLightningPnl>>,
 }
 
 fn signed(negative: bool, amount: Amount) -> wit::Amount {

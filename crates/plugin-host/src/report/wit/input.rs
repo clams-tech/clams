@@ -2,6 +2,9 @@
 
 use wasmtime::component::{ComponentType, Lower};
 
+use super::datasets::{
+    BalanceSheetData, HoldingsSnapshot, JournalEntryRow, LightningNodePnl, UnusedDesignation,
+};
 use super::{Amount, Leg, License, ReportStatus};
 
 #[doc = r" The export interface a `clams:report@1.x` plugin provides."]
@@ -35,6 +38,7 @@ pub(crate) struct Acquisition {
     pub(crate) acquired_at: i64,
     #[component(name = "acquired-date")]
     pub(crate) acquired_date: String,
+    pub(crate) evidence: String,
 }
 
 #[doc = r" `report.matched-by`."]
@@ -111,6 +115,11 @@ pub(crate) struct GainRow {
     #[component(name = "rate-source")]
     pub(crate) rate_source: Option<String>,
     pub(crate) portfolio: Option<PortfolioCession>,
+    #[component(name = "cost-method")]
+    pub(crate) cost_method: String,
+    #[component(name = "disposal-evidence")]
+    pub(crate) disposal_evidence: String,
+    pub(crate) tags: Vec<String>,
 }
 
 #[doc = r" `report.network-gains`."]
@@ -142,6 +151,8 @@ pub(crate) struct NetworkGains {
     pub(crate) closing_quantity_msat: u64,
     #[component(name = "closing-basis")]
     pub(crate) closing_basis: Amount,
+    #[component(name = "unused-designations")]
+    pub(crate) unused_designations: Vec<UnusedDesignation>,
 }
 
 #[doc = r" `report.tax-year`."]
@@ -169,6 +180,12 @@ pub(crate) enum OptionValue {
     TextList(Vec<String>),
     #[component(name = "flag")]
     Flag(bool),
+    #[component(name = "integer")]
+    Integer(i64),
+    #[component(name = "decimal")]
+    Decimal(String),
+    #[component(name = "date")]
+    Date(String),
 }
 
 #[doc = r" `report.plugin-option`."]
@@ -192,4 +209,11 @@ pub(crate) struct ReportInput {
     pub(crate) options: Vec<PluginOption>,
     pub(crate) networks: Vec<NetworkGains>,
     pub(crate) license: Option<License>,
+    pub(crate) holdings: Option<Vec<HoldingsSnapshot>>,
+    #[component(name = "balance-sheet")]
+    pub(crate) balance_sheet: Option<BalanceSheetData>,
+    #[component(name = "journal-entries")]
+    pub(crate) journal_entries: Option<Vec<JournalEntryRow>>,
+    #[component(name = "lightning-pnl")]
+    pub(crate) lightning_pnl: Option<Vec<LightningNodePnl>>,
 }

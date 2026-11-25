@@ -77,6 +77,14 @@ pub struct PluginPackage {
 }
 
 impl PluginPackage {
+    #[doc = "Reads and validates only the manifest at `manifest` without touching or compiling a component."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns [`PluginStoreError`] when the manifest cannot be read, is too large, is not UTF-8 or is invalid."]
+    pub fn read_manifest(manifest: &Path) -> Result<Manifest, PluginStoreError> {
+        super::files::read_manifest(manifest)
+    }
+
     #[doc = "Reads a package manifest and its component for executable plugins."]
     #[doc = "Verifies detached signatures when the manifest names a publisher, then checks the sandbox"]
     #[doc = "linkage of a component or the mapping of a CSV template. Nothing is installed or run."]
@@ -88,10 +96,11 @@ impl PluginPackage {
         let manifest_text = read_bounded(manifest, clams_plugin_host::MAX_MANIFEST_BYTES)?;
         let parsed = super::files::parse_manifest(manifest, manifest_text.clone())?;
         let has_component = parsed.kind() != PluginKind::CsvTemplate;
+        let need_component_sig = has_component && parsed.component_sha256().is_none();
         let signatures = if parsed.publisher().is_some() {
             let read = |path: &Path| read_bounded(&signature_path(path), MAX_SIGNATURE_BYTES);
             Some(Signatures {
-                component: has_component.then(|| read(component)).transpose()?,
+                component: need_component_sig.then(|| read(component)).transpose()?,
                 manifest: read(manifest)?,
             })
         } else {

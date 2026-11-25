@@ -2,7 +2,7 @@
 
 use clams_ledger::InstrumentError;
 
-use super::checkpoint::MAX_ACCOUNT_LABEL_BYTES;
+use super::checkpoint::{MAX_ACCOUNT_LABEL_BYTES, MAX_PLUGIN_TRADE_CHARGES};
 use crate::transfer::managed_balance::MAX_SOURCE_ID_BYTES;
 
 #[doc = r" A plugin page that breaks a bound or a consistency rule; nothing in it may be committed."]
@@ -34,6 +34,14 @@ pub enum PluginCheckpointError {
         "the trade of plugin record {provider_id} must be one fill with at most one charge and carry its connection and provider id"
     )]
     InvalidTrade {
+        #[doc = r" The record's provider id."]
+        provider_id: String,
+    },
+    #[doc = r" A transfer uses a foreign identity or has too many fees."]
+    #[error(
+        "the transfer of plugin record {provider_id} must carry its connection and provider id and at most {MAX_PLUGIN_TRADE_CHARGES} fees"
+    )]
+    InvalidTransfer {
         #[doc = r" The record's provider id."]
         provider_id: String,
     },

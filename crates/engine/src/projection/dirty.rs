@@ -9,12 +9,13 @@ use clams_storage_sqlite::{ConnectionSource, StoredSource};
 use super::{Engine, ProjectionError};
 
 mod close;
+mod links;
 mod liquid;
 mod managed;
 mod seed;
 mod stale;
-mod txid;
 
+pub(crate) use links::links_covered;
 pub(crate) use stale::generation_is_stale;
 
 #[doc = r" The units a build redoes, with the networks whose node chain facts changed: the planner replans the"]
@@ -25,11 +26,13 @@ pub(crate) struct Dirty {
 }
 
 #[doc = r" The Lightning record, Liquid transaction and Bitcoin txid units an incremental build redoes,"]
-#[doc = r" read from one closure of its seeds over link keys before the build's source contexts are known."]
+#[doc = r" read from one closure of its seeds over link keys before the build's source contexts are known,"]
+#[doc = r" with the payment hashes whose Lightning groups it redoes."]
 pub(crate) struct RecordUnits {
     pub(crate) lightning: DirtyUnits,
     pub(crate) liquid: DirtyUnits,
     pub(crate) bitcoin_txids: BTreeSet<String>,
+    pub(crate) payment_hashes: BTreeSet<String>,
 }
 
 #[doc = r" What the next build redoes."]
@@ -125,17 +128,24 @@ impl Scope {
         }
     }
 
-    #[doc = r" Expands incremental statement and Bitcoin txid units across stored and current txid links."]
-    pub(super) fn expand_txid_links(
+    #[doc = r" The Lightning record and Liquid transaction units the seeds reach once movements are refreshed,"]
+    #[doc = r" closed across txid and payment-hash transfer links until no statement or plugin exchange unit"]
+    #[doc = r" joins; `None` when every unit is dirty."]
+    pub(super) fn close_transfer_links(
         &mut self,
         engine: &Engine,
         read: &crate::EngineRead<'_>,
-        bitcoin_txids: &BTreeSet<String>,
-    ) -> Result<(), ProjectionError> {
-        if let Self::Units(pending) = self {
-            txid::expand_pending(engine, read, pending, bitcoin_txids)?;
+    ) -> Result<Option<RecordUnits>, ProjectionError> {
+        let Self::Units(pending) = self else {
+            return Ok(None);
+        };
+        loop {
+            links::expand_counterlegs(engine, read, pending)?;
+            let records = close::record_units(engine, pending)?;
+            if !links::expand_linked(engine, pending, &records)? {
+                return Ok(Some(records));
+            }
         }
-        Ok(())
     }
 
     #[doc = r" The statement events a build replans: those of the dirty statement units; `None` when every event is."]
@@ -154,18 +164,6 @@ impl Scope {
             })
             .collect::<Result<Vec<_>, _>>()
             .map(Some)
-    }
-
-    #[doc = r" The Lightning record and Liquid transaction units the seeds reach once movements are refreshed,"]
-    #[doc = r" which their planning redoes; `None` when every unit is dirty."]
-    pub(super) fn record_units(
-        &self,
-        engine: &Engine,
-    ) -> Result<Option<RecordUnits>, ProjectionError> {
-        match self {
-            Self::Full => Ok(None),
-            Self::Units(pending) => close::record_units(engine, pending).map(Some),
-        }
     }
 
     #[doc = r" The dirty units once movements are refreshed and the build's source contexts are known;"]

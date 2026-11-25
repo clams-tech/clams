@@ -16,7 +16,7 @@ mod tls;
 
 pub use deadline::{bounded_deadline, ensure_unexpired, remaining};
 pub use error::{Error, Kind};
-pub use fetcher::{Fetcher, Reply, Response};
+pub use fetcher::{BodyEncoding, Fetcher, Reply, Response};
 pub use root::{ApiRoot, Ceiling, Cleartext, Limits};
 pub use setup::Setup;
 pub use tls::{Tls, Trust, parse_pem_bundle};

@@ -125,7 +125,7 @@ fn activity(account: &Account, transaction: &Transaction) -> Activity {
         instrument_ref: None,
     };
     Activity {
-        occurred_at: transaction.posted_at,
+        occurred_at_millis: transaction.posted_at.saturating_mul(1000),
         asset: USD.to_owned(),
         description: transaction.description.clone(),
         legs: vec![managed, offset],

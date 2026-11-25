@@ -30,6 +30,8 @@ pub struct ChangedMovement {
     pub origin_id: Vec<u8>,
     #[doc = "The transaction ids the movement exposes as link keys, in internal byte order."]
     pub transaction_keys: Vec<Vec<u8>>,
+    #[doc = "The payment-hash link keys the movement exposes, such as `hash:{payment hash}`."]
+    pub payment_hash_keys: Vec<Vec<u8>>,
 }
 
 type Key = (u32, Vec<u8>);
@@ -196,17 +198,20 @@ impl SqliteStorage {
         let Some((origin_kind, origin_id)) = origin else {
             return Ok(None);
         };
-        let transaction_keys = self
-            .link_keys_of(std::slice::from_ref(movement))?
-            .into_iter()
-            .filter(|(kind, _)| *kind == MovementLinkKind::Txid.code())
-            .map(|(_, key)| key)
-            .collect();
+        let (mut transaction_keys, mut payment_hash_keys) = (Vec::new(), Vec::new());
+        for (kind, key) in self.link_keys_of(std::slice::from_ref(movement))? {
+            if kind == MovementLinkKind::Txid.code() {
+                transaction_keys.push(key);
+            } else if kind == MovementLinkKind::PaymentHash.code() {
+                payment_hash_keys.push(key);
+            }
+        }
         Ok(Some(ChangedMovement {
             connection_id: movement.connection_id,
             origin_kind,
             origin_id,
             transaction_keys,
+            payment_hash_keys,
         }))
     }
 }

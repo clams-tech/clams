@@ -14,6 +14,7 @@ mod journal_counts;
 mod journal_members;
 
 mod journal_read;
+mod linked_transfers;
 mod private_file;
 mod rates;
 mod read;
@@ -22,7 +23,6 @@ mod review;
 mod schema;
 pub mod scratch;
 mod statement;
-mod txid_links;
 mod write;
 
 use std::{
@@ -74,9 +74,10 @@ pub use journal::{
     IssueCounts, UNIT_KIND_BITCOIN_TX, UNIT_KIND_LIGHTNING_HASH, UNIT_KIND_LIGHTNING_RECORD,
     UNIT_KIND_LIQUID_TRANSACTION, UNIT_KIND_MANAGED_BALANCE, UNIT_KIND_STATEMENT_EVENT,
     is_unit_issue_key, lightning_partition, managed_balance_link_key, managed_balance_unit,
-    movement_units, plugin_trade_unit,
+    movement_units, plugin_exchange_connection, plugin_exchange_unit,
 };
 pub use journal_read::{ActivitySpan, JournalChannelFacts, LightningChannel, SqliteJournalRead};
+pub use linked_transfers::lightning_payment_hash;
 #[doc = r" Current root-database schema version used by the `SQLite` adapter."]
 pub const SQLITE_SCHEMA_VERSION: u32 = schema::SQLITE_SCHEMA_VERSION;
 pub use read::SqliteReadView;

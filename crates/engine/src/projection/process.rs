@@ -120,12 +120,9 @@ impl Engine {
         };
         self.prepare_onchain_movements(&scope)?;
         self.prepare_record_movements(&scope)?;
-        let records = scope.record_units(self)?;
-        let lightning_dirty = records.as_ref().map(|records| &records.lightning);
         let read = self.read().map_err(ProjectionError::SourceStorage)?;
-        if let Some(records) = records.as_ref() {
-            scope.expand_txid_links(self, &read, &records.bitcoin_txids)?;
-        }
+        let records = scope.close_transfer_links(self, &read)?;
+        let lightning_dirty = records.as_ref().map(|records| &records.lightning);
         let statement_events = scope.statement_events()?;
         let captured = capture_sources(CaptureSourcesInput {
             engine: self,
@@ -175,11 +172,13 @@ fn capture_sources(input: CaptureSourcesInput<'_>) -> Result<CapturedSources<'_>
         statement_events,
         cancellation,
     )?;
+    let managed = scope.managed_balance();
+    super::managed_balance::plan_exchange(engine, read, &managed, &mut direct, cancellation)?;
     let mut sink = |journal, unit| direct.push(journal, unit);
     super::managed_balance::plan(
         engine,
         read,
-        &scope.managed_balance(),
+        &managed,
         &mut sink,
         &mut unit_issues,
         cancellation,

@@ -9,7 +9,7 @@ use std::path::Path;
 
 use clams_engine::plugins::{
     InstalledPlugin, Manifest, PluginKind, PluginSource, PublisherKey, Signer, admit,
-    installed_plugins, remove_plugin,
+    installed_plugins, plugin_directory_exists, remove_plugin,
 };
 use clams_journal::plugin::PluginId;
 use serde_json::{Value, json};
@@ -28,6 +28,8 @@ pub(crate) fn run(command: PluginCommand) -> CliResult<Output> {
         PluginCommand::Get { plugin } => get::run(&directory, &plugin),
         PluginCommand::License(args) => match args.command {
             LicenseCommand::Fetch(fetch) => license::fetch(&fetch, &directory),
+            LicenseCommand::Login(login) => license::login(&login, &directory),
+            LicenseCommand::Status(status) => license::inspect_status(&status, &directory),
         },
         PluginCommand::Remove(args) => remove(&args, &directory),
     }
@@ -78,6 +80,13 @@ fn describe(
         "version": manifest.version().to_string(),
         "kind": manifest.kind().as_str(),
         "interface": manifest.interface(),
+        "name": manifest.name(),
+        "description": manifest.description(),
+        "author": manifest.author(),
+        "homepage": manifest.homepage(),
+        "credential_help": manifest.credential_help(),
+        "component_sha256": manifest.component_sha256(),
+        "component_url": manifest.component_url(),
         "origins": origins(manifest),
         "source": source.map(ToString::to_string),
         "publisher": publisher.map(PublisherKey::as_str),
@@ -175,10 +184,7 @@ fn connections_using(plugin: &PluginId) -> CliResult<Vec<String>> {
 
 fn remove(args: &RemoveArgs, directory: &Path) -> CliResult<Output> {
     let plugin: PluginId = args.plugin.parse()?;
-    let installed = installed_plugins(directory)?
-        .iter()
-        .any(|installed| installed.manifest().id() == &plugin);
-    if !installed {
+    if !plugin_directory_exists(directory, &plugin) {
         return Err(format!(
             "plugin {plugin} is not installed; run plugin list to see installed plugins"
         )

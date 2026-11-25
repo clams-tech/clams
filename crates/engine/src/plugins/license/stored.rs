@@ -8,8 +8,20 @@ use clams_plugin_host::{
 };
 
 use super::LicenseTerm;
+use super::claims::{LicenseClaims, LicenseValidity, parse_license_claims};
 use crate::plugins::files::{plugin_directory, read_bounded, write_replacing};
 use crate::plugins::{PluginStoreError, SIGNATURE_EXTENSION};
+
+#[doc = r" Summary of one stored license file on disk with unverified parsed claims for status display."]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredLicenseInfo {
+    #[doc = r" License term (`period` or `tax-year YYYY`)."]
+    pub term: LicenseTerm,
+    #[doc = r" Unverified claim fields parsed from the license message, if standard `clams-license v1`."]
+    pub claims: Option<LicenseClaims>,
+    #[doc = r" Display-only validity classification evaluated against the current time."]
+    pub validity: LicenseValidity,
+}
 
 #[doc = r" The directory in a plugin's directory that holds its licenses."]
 pub const LICENSES_DIRECTORY: &str = "licenses";
@@ -95,4 +107,63 @@ pub fn required_license(
     stored_license(directory, plugin, term)?
         .ok_or_else(missing)
         .map(Some)
+}
+
+fn parse_term_filename(name: &str) -> Option<LicenseTerm> {
+    let stem = name.strip_suffix(".license")?;
+    if stem == "period" {
+        return Some(LicenseTerm::Period);
+    }
+    let year_text = stem.strip_prefix("tax-year-")?;
+    let Ok(year) = year_text.parse::<i32>() else {
+        return None;
+    };
+    Some(LicenseTerm::TaxYear(year))
+}
+
+#[doc = r" Lists every stored license for `plugin` in `directory` with unverified parsed claims and"]
+#[doc = r" display validity evaluated at Unix timestamp `now` (seconds)."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Returns [`PluginStoreError`] if the licenses directory or a stored license file cannot be read."]
+pub fn list_stored_licenses(
+    directory: &Path,
+    plugin: &PluginId,
+    now: i64,
+) -> Result<Vec<StoredLicenseInfo>, PluginStoreError> {
+    let folder = plugin_directory(directory, plugin).join(LICENSES_DIRECTORY);
+    if !folder.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut terms = Vec::new();
+    let entries = std::fs::read_dir(&folder).map_err(PluginStoreError::io("read", &folder))?;
+    for entry in entries {
+        let entry = entry.map_err(PluginStoreError::io("read", &folder))?;
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if let Some(term) = parse_term_filename(&name) {
+            terms.push(term);
+        }
+    }
+    terms.sort_by_key(|term| match term {
+        LicenseTerm::Period => (0_u8, 0_i32),
+        LicenseTerm::TaxYear(year) => (1_u8, *year),
+    });
+    let mut infos = Vec::with_capacity(terms.len());
+    for term in terms {
+        let Some(license) = stored_license(directory, plugin, term)? else {
+            continue;
+        };
+        let claims = parse_license_claims(license.message());
+        let validity = claims
+            .as_ref()
+            .map_or(LicenseValidity::Unparsed, |parsed| parsed.validity(now));
+        infos.push(StoredLicenseInfo {
+            term,
+            claims,
+            validity,
+        });
+    }
+    Ok(infos)
 }

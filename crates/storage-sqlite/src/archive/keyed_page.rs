@@ -16,6 +16,8 @@ pub enum KeyedRows {
     Unhashed,
     #[doc = "Only the plugin records with a trade."]
     Trades,
+    #[doc = "Only the plugin records with a transfer."]
+    Transfers,
 }
 
 impl KeyedRows {
@@ -24,6 +26,7 @@ impl KeyedRows {
             Self::All => "",
             Self::Unhashed => "AND payment_hash IS NULL ",
             Self::Trades => "AND trade_settled_at IS NOT NULL ",
+            Self::Transfers => "AND transfer_settled_at IS NOT NULL ",
         }
     }
 }
