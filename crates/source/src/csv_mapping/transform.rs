@@ -1,8 +1,9 @@
 #![doc = "Exact source-text conversions supported in declarative CSV columns."]
 
 use super::DecimalFormat;
-use crate::custom::CustomMappingError;
+use crate::custom::{CustomMappingError, MAX_CUSTOM_FIELD_BYTES};
 use crate::{Cause, native_json, rfc3339};
+use chrono::format::{Fixed, Item, Numeric, StrftimeItems};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -17,9 +18,9 @@ pub enum CsvTransform {
     Decimal(DecimalFormat),
     #[doc = "Convert a UTC date and time in YYYY-MM-DD HH:MM:SS with optional fractional seconds."]
     UtcDateTime,
-    #[doc = "Convert an English date such as May 6, 2025 05:35:40 PM, interpreted as UTC."]
-    #[serde(rename = "english_month_12_hour")]
-    EnglishMonth12Hour,
+    #[doc = "Convert a date and time in the declared chrono strftime format, such as"]
+    #[doc = "`%m/%d/%Y, %I:%M:%S %p`, interpreted as UTC. Numeric fields accept single digits."]
+    Format(String),
     #[doc = "Convert exact signed Unix seconds to RFC3339 UTC."]
     UnixSeconds,
     #[doc = "Convert exact signed Unix milliseconds to RFC3339 UTC."]
@@ -30,11 +31,10 @@ impl CsvTransform {
     pub(super) fn validate(&self) -> Result<(), CustomMappingError> {
         match self {
             Self::Decimal(format) => format.validate(),
-            Self::Identity
-            | Self::UtcDateTime
-            | Self::EnglishMonth12Hour
-            | Self::UnixSeconds
-            | Self::UnixMilliseconds => Ok(()),
+            Self::Format(format) => validate_format(format),
+            Self::Identity | Self::UtcDateTime | Self::UnixSeconds | Self::UnixMilliseconds => {
+                Ok(())
+            }
         }
     }
 
@@ -45,8 +45,8 @@ impl CsvTransform {
             Self::UtcDateTime => Ok(canonical_timestamp(
                 rfc3339::parse_naive(input).map_err(Cause::from)?.and_utc(),
             )),
-            Self::EnglishMonth12Hour => {
-                let date = rfc3339::parse_english_datetime(input)
+            Self::Format(format) => {
+                let date = rfc3339::parse_formatted(input, format)
                     .map_err(|error| Cause::from(rfc3339::TimestampTextError::from(error)))?;
                 Ok(canonical_timestamp(date.and_utc()))
             }
@@ -69,4 +69,41 @@ impl CsvTransform {
 
 fn canonical_timestamp(date: DateTime<Utc>) -> String {
     date.to_rfc3339_opts(SecondsFormat::AutoSi, true)
+}
+
+fn validate_format(format: &str) -> Result<(), CustomMappingError> {
+    if format.is_empty() || format.len() > MAX_CUSTOM_FIELD_BYTES {
+        return Err(CustomMappingError::Invalid("timestamp format length"));
+    }
+    if StrftimeItems::new(format).all(|item| naive_item(&item)) {
+        Ok(())
+    } else {
+        Err(CustomMappingError::Invalid(
+            "timestamp format must be valid strftime with no time zone, offset, epoch or variable-width %.f fraction",
+        ))
+    }
+}
+
+#[doc = "Whether a format item reads only local date or time text, exactly."]
+fn naive_item(item: &Item<'_>) -> bool {
+    match item {
+        Item::Literal(_) | Item::OwnedLiteral(_) | Item::Space(_) | Item::OwnedSpace(_) => true,
+        Item::Numeric(numeric, _) => !matches!(numeric, Numeric::Timestamp),
+        Item::Fixed(Fixed::Internal(_)) => {
+            StrftimeItems::new("%3f%6f%9f").any(|exact| exact == *item)
+        }
+        Item::Fixed(fixed) => matches!(
+            fixed,
+            Fixed::ShortMonthName
+                | Fixed::LongMonthName
+                | Fixed::ShortWeekdayName
+                | Fixed::LongWeekdayName
+                | Fixed::LowerAmPm
+                | Fixed::UpperAmPm
+                | Fixed::Nanosecond3
+                | Fixed::Nanosecond6
+                | Fixed::Nanosecond9
+        ),
+        Item::Error => false,
+    }
 }

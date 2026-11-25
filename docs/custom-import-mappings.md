@@ -56,7 +56,7 @@ When an export has preamble rows, split date/time columns, fallback ID columns, 
   - `{"join": ["Date", "Time (UTC)"], "separator": " ", "handling": "trim", "transform": ...}` — join two or more headers with `separator` (default `""`). If **any** component is empty, `join` yields `""`, allowing `ignore` rules to skip blank/footer rows cleanly while non-ignored rows report missing fields.
   - `{"first_non_empty": ["Trade ID", "TxHash"], "handling": "trim", "values": {...}, "transform": ...}` — select the first nonempty cell in order.
 - **Transforms (`transform`)**:
-  - Timestamps: `"utc_date_time"`, `"english_month_12_hour"`, `"unix_seconds"`, `"unix_milliseconds"`.
+  - Timestamps: `"utc_date_time"`, `"unix_seconds"`, `"unix_milliseconds"`, or `{"format": "..."}` with a [chrono strftime](https://docs.rs/chrono/latest/chrono/format/strftime/index.html) format read as UTC, e.g. `{"format": "%m/%d/%Y, %I:%M:%S %p"}` for `12/25/2019, 7:00:00 AM` or `{"format": "%B %e, %Y %I:%M:%S %p"}` for `May 6, 2025 05:35:40 PM`. Numeric fields accept single digits. Time zone, offset and epoch fields (`%z`, `%Z`, `%+`, `%s`) and the variable-width fraction `%.f` are rejected; use `%.3f`, `%.6f` or `%.9f` for fractional seconds.
   - Decimals: `{"decimal": { ... }}` converts formatted numbers into plain decimal text (e.g. `"-1234.56"`):
     - `prefix` (e.g. `"$"`), `suffix` (e.g. `" BTC"`), `group_separator` (e.g. `","`), `decimal_separator` (default `"."`), `minus_sign` (default `"-"`).
     - `positive`: subset of `["unmarked", "plus", "plus_after_prefix"]` (default `["unmarked"]`).

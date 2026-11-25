@@ -1,4 +1,4 @@
-#![doc = "Parsing of RFC 3339 UTC timestamps."]
+#![doc = "Parsing of RFC 3339, fixed UTC and declared-format timestamp text."]
 use crate::{Timestamp, TimestampError};
 use chrono::{DateTime, NaiveDateTime};
 
@@ -67,5 +67,13 @@ pub(crate) fn parse_naive(value: &str) -> Result<NaiveDateTime, TimestampTextErr
 
 #[doc = "Parses English month, date and twelve-hour time text without inferring an offset."]
 pub(crate) fn parse_english_datetime(value: &str) -> Result<NaiveDateTime, chrono::ParseError> {
-    NaiveDateTime::parse_from_str(value, "%B %e, %Y %I:%M:%S %p")
+    parse_formatted(value, "%B %e, %Y %I:%M:%S %p")
+}
+
+#[doc = "Parses date and time text in a declared strftime format without inferring an offset."]
+pub(crate) fn parse_formatted(
+    value: &str,
+    format: &str,
+) -> Result<NaiveDateTime, chrono::ParseError> {
+    NaiveDateTime::parse_from_str(value, format)
 }

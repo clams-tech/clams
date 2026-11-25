@@ -193,7 +193,7 @@ pub(super) fn layout_fields(required: bool) -> Vec<Field> {
             "layouts[].columns.*.transform",
             "string or object",
             false,
-            "Convert a selected value using utc_date_time, english_month_12_hour, unix_seconds, unix_milliseconds or a decimal object. The default is identity.",
+            "Convert a selected value using utc_date_time, unix_seconds, unix_milliseconds, a {\"format\": \"%m/%d/%Y, %I:%M:%S %p\"} strftime object read as UTC, or a decimal object. The default is identity.",
         ),
     ];
     fields.extend(decimal_fields());

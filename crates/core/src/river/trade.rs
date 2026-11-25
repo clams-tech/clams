@@ -7,7 +7,7 @@ use clams_journal::trade::{
     ManagedTrade, ManagedTradeInput, TradeCharge, TradeChargeKind, TradeGranularity, TradeQuantity,
 };
 use clams_ledger::{Amount, AssetId, DateTime, Utc};
-use clams_source::river::{RiverMoney, RiverRow, RiverTrade};
+use clams_source::river::{RiverMoney, RiverRow, RiverTrade, RiverTradeSide};
 use serde::{Deserialize, Serialize};
 
 #[doc = r" Explicit caller assertion of the USD asset that River's cash legs are denominated in."]
@@ -34,10 +34,11 @@ pub(super) fn compose(
     else {
         return Ok(review(Review::InvalidTimestamp));
     };
-    let (Some(sold), Some(bought)) = (
-        quantity(trade.sent, context),
-        quantity(trade.received, context),
-    ) else {
+    let Some(received) = gross_received(trade) else {
+        return Ok(review(Review::ContradictoryAmounts));
+    };
+    let (Some(sold), Some(bought)) = (quantity(trade.sent, context), quantity(received, context))
+    else {
         return Ok(review(Review::InvalidTradeBinding));
     };
     let charges = match trade.fee {
@@ -64,6 +65,16 @@ pub(super) fn compose(
         charges,
     })?;
     Ok(RiverRowComposition::Trade(snapshot))
+}
+
+#[doc = "River's Received Amount on a sell is net of a USD fee; adds it back, absent on overflow."]
+fn gross_received(trade: &RiverTrade) -> Option<RiverMoney> {
+    match (trade.side, trade.received, trade.fee) {
+        (RiverTradeSide::Sell, RiverMoney::UsdCents(net), Some(RiverMoney::UsdCents(fee))) => {
+            net.checked_add(fee).map(RiverMoney::UsdCents)
+        }
+        _ => Some(trade.received),
+    }
 }
 
 const fn units(money: RiverMoney) -> u64 {

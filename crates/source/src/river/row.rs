@@ -47,9 +47,10 @@ impl Fields<'_> {
             .ok_or_else(|| RiverReviewReason::InvalidAmount(format!("{prefix} Amount")))
     }
 
+    #[doc = "Reads a BTC amount; a zero amount in any currency, as River writes for absent fees, is none."]
     pub(super) fn bitcoin(&self, prefix: &str) -> Result<Option<u64>, RiverReviewReason> {
         match self.money(prefix)? {
-            None => Ok(None),
+            None | Some(RiverMoney::UsdCents(0)) => Ok(None),
             Some(RiverMoney::BtcMsat(value)) => Ok(Some(value)),
             Some(RiverMoney::UsdCents(_)) => Err(RiverReviewReason::UnsupportedCurrency(format!(
                 "{prefix} Currency"
