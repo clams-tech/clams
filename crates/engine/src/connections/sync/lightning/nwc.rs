@@ -55,10 +55,8 @@ pub(super) fn prepare(
     })
 }
 
-pub(in crate::connections::sync) const fn map_error(
-    error: &NwcConnectionError,
-) -> ConnectionSyncError {
-    match error {
+pub(in crate::connections::sync) fn map_error(error: &NwcConnectionError) -> ConnectionSyncError {
+    let code = match error {
         NwcConnectionError::MissingConnection
         | NwcConnectionError::WrongConnectionKind
         | NwcConnectionError::InactiveConnection
@@ -88,6 +86,8 @@ pub(in crate::connections::sync) const fn map_error(
         | NwcConnectionError::NestedRuntime
         | NwcConnectionError::SyncAdmission(_) => ConnectionSyncError::Internal,
         NwcConnectionError::Caused { error, .. } => map_error(error),
-    }
+    };
+    crate::logging::sync_failure(code.code(), error);
+    code
 }
 

@@ -1,5 +1,5 @@
 #![doc = r" Mapping of sync progress to diagnostic outcomes."]
-use crate::storage::DiagnosticOutcome;
+use crate::storage::CommandOutcome;
 use clams_engine::connections::SyncStop;
 
 #[doc = r" Where one sync invocation ended, as reported in the `progress` output field."]
@@ -37,14 +37,14 @@ impl SyncProgress {
             Self::TraversedPartial => "traversed_partial",
         }
     }
-    pub(super) fn diagnostic_outcome(self, stop: Option<SyncStop>) -> DiagnosticOutcome {
+    pub(super) fn outcome(self, stop: Option<SyncStop>) -> CommandOutcome {
         if stop == Some(SyncStop::Cancelled) || self == Self::Cancelled {
-            return DiagnosticOutcome::Cancelled;
+            return CommandOutcome::Cancelled;
         }
         if self == Self::Completed && stop.is_none() {
-            return DiagnosticOutcome::Succeeded;
+            return CommandOutcome::Succeeded;
         }
-        DiagnosticOutcome::Partial
+        CommandOutcome::Partial
     }
 }
 

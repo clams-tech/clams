@@ -36,17 +36,12 @@ pub(super) fn run(
     ConnectionSyncSummary,
     std::collections::BTreeMap<ConnectionId, bitcoin::secp256k1::PublicKey>,
 ) {
-    #[cfg(debug_assertions)]
     let span = tracing::info_span!(
-        target: "clams::diagnostics",
-        "clams_operation",
-        operation = "connection_sync",
-        stage = "dispatch",
-        outcome_class = tracing::field::Empty,
-        work_items = prepared.sources.len(),
+        "connection_sync",
+        full = matches!(request.action, ConnectionSyncAction::Full)
     );
-    #[cfg(debug_assertions)]
     let _entered = span.enter();
+    tracing::info!(selected_count = prepared.sources.len(), "sync started");
 
     let selected = prepared.sources.len();
     let mut rows = Vec::with_capacity(selected);
@@ -65,8 +60,10 @@ pub(super) fn run(
     }
 
     let disposition = disposition(&rows, stop_all, execution);
-    #[cfg(debug_assertions)]
-    span.record("outcome_class", disposition_outcome_class(disposition));
+    tracing::info!(
+        disposition = crate::logging::wire_name(disposition),
+        "sync finished"
+    );
     (
         ConnectionSyncSummary {
             selected,
@@ -84,6 +81,12 @@ fn run_source(
     execution: &mut SyncExecution<'_>,
 ) -> (ConnectionSyncRow, Option<bitcoin::secp256k1::PublicKey>) {
     let connection_id = source.descriptor.connection.id;
+    let span = tracing::info_span!(
+        "connection",
+        connection_id = %connection_id,
+        kind = source.descriptor.connection.kind.as_str()
+    );
+    let _entered = span.enter();
     let mut drive = SourceDrive::begin(execution, connection_id, request.invocation);
     let invocation_stop = drive.execution().time_stop(Instant::now());
     let (outcome, full_pass) = if invocation_stop.is_some() {
@@ -94,38 +97,13 @@ fn run_source(
     } else if let Some(outcome) = manual_outcome(&source) {
         (outcome, None)
     } else {
-        #[cfg(debug_assertions)]
-        {
-            let span = tracing::info_span!(
-                target: "clams::diagnostics",
-                "clams_operation",
-                operation = "connection_sync",
-                stage = "acquire",
-                outcome_class = tracing::field::Empty,
-                work_items = 1_u64,
-            );
-            let ran = span.in_scope(|| {
-                active::run_active_source(
-                    engine,
-                    source.family,
-                    source.native,
-                    &mut drive,
-                    request.action,
-                )
-            });
-            span.record("outcome_class", source_outcome_class(&ran.0));
-            ran
-        }
-        #[cfg(not(debug_assertions))]
-        {
-            active::run_active_source(
-                engine,
-                source.family,
-                source.native,
-                &mut drive,
-                request.action,
-            )
-        }
+        active::run_active_source(
+            engine,
+            source.family,
+            source.native,
+            &mut drive,
+            request.action,
+        )
     };
     let peer = outcome.authenticated_peer;
     (
@@ -145,7 +123,7 @@ pub(super) fn finished_row(
     let data_revision = match read_data_revision(engine, descriptor.connection.id) {
         Ok(revision) => Some(revision),
         Err(error) => {
-            tracing::warn!(target: "clams::diagnostics", %error, "reading the data revision after sync failed");
+            tracing::warn!(error = %error, "reading the data revision after sync failed");
             if outcome.error_code.is_none() {
                 outcome.status = ConnectionSyncStatus::Failed;
                 outcome.error_code = Some(ConnectionSyncError::Storage);
@@ -153,7 +131,14 @@ pub(super) fn finished_row(
             None
         }
     };
-    row_from_outcome(descriptor, outcome, data_revision, full_pass)
+    let row = row_from_outcome(descriptor, outcome, data_revision, full_pass);
+    tracing::info!(
+        status = crate::logging::wire_name(row.status),
+        error_code = row.error_code.map(ConnectionSyncError::code),
+        stop = row.stop.map(crate::logging::wire_name),
+        "connection synced"
+    );
+    row
 }
 
 #[doc = " The pass outcome of a source whose drive never started: incomplete under a full resync."]
@@ -169,43 +154,6 @@ fn read_data_revision(
         .read()?
         .view()
         .connection_data_revision(connection_id)
-}
-
-#[cfg(debug_assertions)]
-const fn disposition_outcome_class(disposition: ConnectionSyncDisposition) -> &'static str {
-    match disposition {
-        ConnectionSyncDisposition::Completed => "succeeded",
-        ConnectionSyncDisposition::Cancelled => "cancelled",
-        ConnectionSyncDisposition::Failed => "failed",
-        ConnectionSyncDisposition::NeedsReview | ConnectionSyncDisposition::Limited => "partial",
-    }
-}
-
-#[cfg(debug_assertions)]
-fn source_outcome_class(outcome: &FamilyDriveOutcome) -> &'static str {
-    if outcome
-        .stop
-        .as_ref()
-        .is_some_and(|stop| matches!(stop, SyncStop::Cancelled))
-    {
-        return "cancelled";
-    }
-    if outcome.status == ConnectionSyncStatus::Failed || outcome.error_code.is_some() {
-        return "failed";
-    }
-    if outcome.stop.is_some() {
-        return "partial";
-    }
-    match outcome.status {
-        ConnectionSyncStatus::Failed => "failed",
-        ConnectionSyncStatus::Completed => "succeeded",
-        ConnectionSyncStatus::ImportRequired
-        | ConnectionSyncStatus::Unconfigured
-        | ConnectionSyncStatus::AdvancedPartial
-        | ConnectionSyncStatus::NeedsReview
-        | ConnectionSyncStatus::Limited
-        | ConnectionSyncStatus::NotAttempted => "partial",
-    }
 }
 
 const fn manual_outcome(source: &super::prepare::PreparedSource) -> Option<FamilyDriveOutcome> {

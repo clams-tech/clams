@@ -6,6 +6,7 @@ pub(crate) mod connection;
 pub(crate) mod designation;
 pub(crate) mod event;
 pub(crate) mod journals;
+pub(crate) mod logs;
 pub(crate) mod onchain;
 mod parsing;
 pub(crate) mod plugin;
@@ -44,6 +45,8 @@ pub(crate) struct Cli {
     pub output: OutputFlags,
     #[command(flatten)]
     pub style: StyleFlags,
+    #[command(flatten)]
+    pub log: LogFlags,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -85,6 +88,13 @@ pub(crate) struct OutputFlags {
     #[doc = r" Suppress progress notices and automatic paging. Results and errors are still printed."]
     #[arg(short, long, global = true)]
     pub quiet: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct LogFlags {
+    #[doc = r" Also print this command's log lines to stderr; ignored with --json. `CLAMS_LOG` sets the level."]
+    #[arg(long, global = true)]
+    pub verbose: bool,
 }
 
 #[derive(Args)]
@@ -132,6 +142,8 @@ pub(crate) enum Command {
     Report(ReportArgs),
     #[doc = r" Download and inspect exchange rates used by gain reports."]
     Rates(RatesArgs),
+    #[doc = r" Show or export this machine's redacted log files, to attach when reporting a problem."]
+    Logs(logs::LogsArgs),
     #[command(flatten)]
     Book(BookCommand),
 }
@@ -208,7 +220,8 @@ fn default_root() -> PathBuf {
     clams_home().join("data")
 }
 
-fn clams_home() -> PathBuf {
+#[doc = r" The machine-level Clams directory: `$HOME/.clams`, else `./.clams`."]
+pub(crate) fn clams_home() -> PathBuf {
     home_dir().map_or_else(|| PathBuf::from(".clams"), |dir| dir.join(".clams"))
 }
 

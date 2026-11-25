@@ -8,40 +8,15 @@ use std::{
 
 use super::error::EsploraSyncError;
 
-#[cfg(debug_assertions)]
-#[doc = "Runs one batch of provider requests inside a diagnostics span on the calling thread."]
+#[doc = "Runs one batch of provider requests and logs its size, duration and outcome at debug level."]
 pub(super) fn traced<T>(
     items: usize,
     run: impl FnOnce() -> Result<T, EsploraSyncError>,
 ) -> Result<T, EsploraSyncError> {
-    let span = tracing::info_span!(
-        target: "clams::diagnostics",
-        "clams_operation",
-        operation = "provider_fetch",
-        stage = "acquire",
-        provider = "esplora",
-        outcome_class = tracing::field::Empty,
-        work_items = u64::try_from(items).unwrap_or(u64::MAX),
-    );
-    let outcome = span.in_scope(run);
-    span.record(
-        "outcome_class",
-        if outcome.is_ok() {
-            "succeeded"
-        } else {
-            "failed"
-        },
-    );
+    let started = std::time::Instant::now();
+    let outcome = run();
+    crate::logging::provider_batch("esplora", items, started, outcome.is_ok());
     outcome
-}
-
-#[cfg(not(debug_assertions))]
-#[doc = "Runs one batch of provider requests."]
-pub(super) fn traced<T>(
-    _items: usize,
-    run: impl FnOnce() -> Result<T, EsploraSyncError>,
-) -> Result<T, EsploraSyncError> {
-    run()
 }
 
 #[doc = "Runs `work` on every item with at most `width` calls in flight and returns the results in item order."]

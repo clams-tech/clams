@@ -22,10 +22,12 @@ pub(in crate::connections) trait ClassifySyncFailure {
     fn failure_class(&self) -> SyncFailureClass;
 }
 
-pub(in crate::connections::sync) fn map_error<E: ClassifySyncFailure>(
+pub(in crate::connections::sync) fn map_error<
+    E: ClassifySyncFailure + std::error::Error + 'static,
+>(
     error: &E,
 ) -> (Option<ConnectionSyncError>, Option<SyncStop>) {
-    match error.failure_class() {
+    let mapped = match error.failure_class() {
         SyncFailureClass::Stale => (Some(ConnectionSyncError::StaleSource), None),
         SyncFailureClass::Storage => (Some(ConnectionSyncError::Storage), None),
         SyncFailureClass::Gone | SyncFailureClass::Configuration => {
@@ -36,10 +38,16 @@ pub(in crate::connections::sync) fn map_error<E: ClassifySyncFailure>(
             Some(ConnectionSyncError::ResourceLimit { resource, maximum }),
             None,
         ),
+    };
+    if let (Some(code), _) = mapped {
+        crate::logging::sync_failure(code.code(), error);
     }
+    mapped
 }
 
-pub(in crate::connections::sync) fn map_preflight_error<E: ClassifySyncFailure>(
+pub(in crate::connections::sync) fn map_preflight_error<
+    E: ClassifySyncFailure + std::error::Error + 'static,
+>(
     error: &E,
 ) -> ConnectionSyncError {
     map_error(error)

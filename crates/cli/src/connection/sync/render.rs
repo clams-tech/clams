@@ -65,12 +65,16 @@ pub(super) fn every_summary(
     object.insert("schema".to_owned(), json!(SCHEMA));
     let mut result = record_output(message, value)?;
     result.exit_code = exit_code;
-    result.diagnostic_outcome = match summary.disposition {
-        ConnectionSyncDisposition::Completed => crate::storage::DiagnosticOutcome::Succeeded,
-        ConnectionSyncDisposition::Cancelled => crate::storage::DiagnosticOutcome::Cancelled,
-        ConnectionSyncDisposition::Failed => crate::storage::DiagnosticOutcome::Failed,
+    result.report_hint = summary.rows.iter().any(|row| {
+        row.error_code
+            .is_some_and(ConnectionSyncError::is_unexpected)
+    });
+    result.outcome = match summary.disposition {
+        ConnectionSyncDisposition::Completed => crate::storage::CommandOutcome::Succeeded,
+        ConnectionSyncDisposition::Cancelled => crate::storage::CommandOutcome::Cancelled,
+        ConnectionSyncDisposition::Failed => crate::storage::CommandOutcome::Failed,
         ConnectionSyncDisposition::NeedsReview | ConnectionSyncDisposition::Limited => {
-            crate::storage::DiagnosticOutcome::Partial
+            crate::storage::CommandOutcome::Partial
         }
     };
     Ok(result)
@@ -147,10 +151,10 @@ pub(super) fn setup_error(error_code: &'static str, cancelled: bool) -> CliResul
         value,
     )?;
     result.exit_code = if cancelled { 130 } else { 1 };
-    result.diagnostic_outcome = if cancelled {
-        crate::storage::DiagnosticOutcome::Cancelled
+    result.outcome = if cancelled {
+        crate::storage::CommandOutcome::Cancelled
     } else {
-        crate::storage::DiagnosticOutcome::Failed
+        crate::storage::CommandOutcome::Failed
     };
     Ok(result)
 }
@@ -236,10 +240,11 @@ pub(super) fn engine_error(error: ConnectionSyncError, cancelled: bool) -> CliRe
     };
     let mut result = record_output(message, value)?;
     result.exit_code = if cancelled { 130 } else { 1 };
-    result.diagnostic_outcome = if cancelled {
-        crate::storage::DiagnosticOutcome::Cancelled
+    result.outcome = if cancelled {
+        crate::storage::CommandOutcome::Cancelled
     } else {
-        crate::storage::DiagnosticOutcome::Failed
+        crate::storage::CommandOutcome::Failed
     };
+    result.report_hint = !cancelled && error.is_unexpected();
     Ok(result)
 }

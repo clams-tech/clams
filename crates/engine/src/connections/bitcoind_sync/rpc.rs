@@ -17,38 +17,15 @@ const HASHES_PER_BATCH: usize = 256;
 #[doc = "Blocks asked for in one verbose `getblock` batch."]
 pub(super) const BLOCKS_PER_BATCH: usize = 8;
 
-#[cfg(debug_assertions)]
+#[doc = "Sends one batch and logs its size, duration and outcome at debug level."]
 fn fetch_traced(
     client: &Client,
     requests: &[Request],
 ) -> Result<BatchResponse, clams_bitcoind::Error> {
-    let span = tracing::info_span!(
-        target: "clams::diagnostics",
-        "clams_operation",
-        operation = "provider_fetch",
-        stage = "acquire",
-        provider = "bitcoin_rpc",
-        outcome_class = tracing::field::Empty,
-        work_items = u64::try_from(requests.len()).unwrap_or(u64::MAX),
-    );
-    let answered = span.in_scope(|| client.fetch_batch(requests, None));
-    span.record(
-        "outcome_class",
-        if answered.is_ok() {
-            "succeeded"
-        } else {
-            "failed"
-        },
-    );
+    let started = std::time::Instant::now();
+    let answered = client.fetch_batch(requests, None);
+    crate::logging::provider_batch("bitcoin_rpc", requests.len(), started, answered.is_ok());
     answered
-}
-
-#[cfg(not(debug_assertions))]
-fn fetch_traced(
-    client: &Client,
-    requests: &[Request],
-) -> Result<BatchResponse, clams_bitcoind::Error> {
-    client.fetch_batch(requests, None)
 }
 
 #[doc = "The node's best chain and whether its block filter index can answer `scanblocks`."]

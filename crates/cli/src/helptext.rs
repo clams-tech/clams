@@ -81,13 +81,13 @@ Environment:
   COLUMNS, or else the stdout terminal's width, sets the table width; wider tables wrap their
   text columns. Only --plain prints tab-separated columns.
   A nonempty DEBUG permits progress notices outside a terminal unless --quiet is set.
-  Debug builds capture local diagnostics by default; release builds capture only with
-  CLAMS_DEBUG=on. CLAMS_DEBUG=off disables capture and CLAMS_DEBUG_ROOT overrides its
-  directory. Any other CLAMS_DEBUG value is rejected before the command runs.
+  Every command appends redacted log lines to $HOME/.clams/logs; the 14 newest daily files are
+  kept. CLAMS_LOG=debug|info|warn|error sets the level (default info) and any other value is
+  rejected before the command runs. --verbose also prints the lines to stderr, except with --json.
 
 Exit codes:
   0 success or requested help/version; 1 runtime failure; 2 invalid or missing arguments,
-  or an unsupported CLAMS_DEBUG value.
+  or an unsupported CLAMS_LOG value.
   130 interrupted by Ctrl-C: connection sync stops at the next safe boundary on the first
   interrupt and exits on the second; every other command exits on the first.
   74 failure to write diagnostic output.

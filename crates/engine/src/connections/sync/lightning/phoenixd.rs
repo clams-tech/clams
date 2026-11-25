@@ -89,10 +89,10 @@ fn runtime_access(
     ))
 }
 
-pub(in crate::connections::sync) const fn map_error(
+pub(in crate::connections::sync) fn map_error(
     error: &PhoenixdConnectionError,
 ) -> ConnectionSyncError {
-    match error {
+    let code = match error {
         PhoenixdConnectionError::MissingConnection
         | PhoenixdConnectionError::WrongConnectionKind
         | PhoenixdConnectionError::InactiveConnection
@@ -117,5 +117,7 @@ pub(in crate::connections::sync) const fn map_error(
         PhoenixdConnectionError::Storage(_) => ConnectionSyncError::Storage,
         PhoenixdConnectionError::SyncAdmission(_) => ConnectionSyncError::Internal,
         PhoenixdConnectionError::Caused { error, .. } => map_error(error),
-    }
+    };
+    crate::logging::sync_failure(code.code(), error);
+    code
 }

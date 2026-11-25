@@ -108,11 +108,19 @@ pub(crate) fn publish(
             .map(|previous| (file_bytes, previous))
     });
     match result {
-        Ok((file_bytes, preserved_previous)) => Ok(ReportFilePublication {
-            destination,
-            preserved_previous,
-            file_bytes,
-        }),
+        Ok((file_bytes, preserved_previous)) => {
+            tracing::info!(
+                path = %destination.display(),
+                file_bytes,
+                replaced = preserved_previous.is_some(),
+                "report file written"
+            );
+            Ok(ReportFilePublication {
+                destination,
+                preserved_previous,
+                file_bytes,
+            })
+        }
         Err(error) => {
             file_publish::cleanup_failed_staging(&staging, &error).map_err(|source| {
                 ProjectionError::Io {

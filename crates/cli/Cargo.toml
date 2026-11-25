@@ -15,8 +15,8 @@ name = "clams-cli"
 path = "src/main.rs"
 
 [dependencies]
-clams-diagnostics = { path = "../diagnostics" }
 bitcoin.workspace = true
+chrono.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 ctrlc = "=3.5.2"

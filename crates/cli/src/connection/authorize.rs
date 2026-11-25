@@ -12,7 +12,7 @@ use clams_ledger::ConnectionId;
 use serde_json::json;
 
 use crate::args::connection::authorize::{AuthorizeArgs, DeauthorizeArgs};
-use crate::storage::{CliResult, DiagnosticOutcome, Output, record_output};
+use crate::storage::{CliResult, CommandOutcome, Output, record_output};
 use crate::write_status::WriteStatus;
 use crate::{failure::context, presentation};
 
@@ -94,7 +94,7 @@ fn unanswered(connection: &str, error: PluginAuthorizationError) -> CliResult<Ou
     )?;
     output.exit_code = 1;
     output.failure = Some(error.into());
-    output.diagnostic_outcome = DiagnosticOutcome::Failed;
+    output.outcome = CommandOutcome::Failed;
     Ok(output)
 }
 

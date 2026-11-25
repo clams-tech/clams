@@ -119,7 +119,7 @@ pub(super) fn source(
         return Ok(Some(definition));
     };
     if existing.settings != definition.settings {
-        return Err(format!("Bitcoin source {} is already saved with other settings; change it with onchain update --source {}, or pass another --onchain-label", existing.label, existing.id).into());
+        return Err(format!("Bitcoin source \"{}\" is already saved with other settings; change it with onchain update --source {}, or pass another --onchain-label", existing.label, existing.id).into());
     }
     Ok(None)
 }

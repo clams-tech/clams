@@ -10,7 +10,6 @@ mod completions;
 mod config;
 mod connection;
 mod designation;
-mod diagnostics;
 mod display;
 mod event;
 mod failure;
@@ -18,6 +17,8 @@ mod helptext;
 mod interrupt;
 mod journals;
 mod limits;
+mod logging;
+mod logs;
 mod onchain;
 mod pdf;
 mod plugin;
@@ -49,7 +50,9 @@ const EXIT_INVALID_SETTING: u8 = 2;
 
 struct ExecutionResult {
     exit_code: ExitCode,
-    diagnostic_outcome: storage::DiagnosticOutcome,
+    outcome: storage::CommandOutcome,
+    #[doc = "Whether the failure was unexpected, so the user is told how to attach their logs."]
+    report_hint: bool,
 }
 
 impl ExecutionResult {
@@ -63,7 +66,8 @@ struct CommandOutput {
     status_on_stderr: bool,
     failure: Option<Box<dyn std::error::Error>>,
     exit_code: u8,
-    diagnostic_outcome: storage::DiagnosticOutcome,
+    outcome: storage::CommandOutcome,
+    report_hint: bool,
 }
 
 impl CommandOutput {
@@ -73,7 +77,8 @@ impl CommandOutput {
             status_on_stderr: false,
             failure: None,
             exit_code,
-            diagnostic_outcome: storage::DiagnosticOutcome::Succeeded,
+            outcome: storage::CommandOutcome::Succeeded,
+            report_hint: false,
         }
     }
 }
@@ -83,29 +88,47 @@ fn main() -> ExitCode {
         return presentation::concise_help_exit();
     }
     let (cli, matches) = args::parse();
-    match diagnostics::start(&matches) {
-        Ok(Some(session)) => session.dispatch(|| execute(cli, &matches)),
-        Ok(None) => execute(cli, &matches).into_exit_code(),
-        Err(error) => setting_error_exit(&error, cli.output.json),
-    }
-}
-
-#[doc = "Reports an unsupported environment setting before any command runs and exits 2."]
-fn setting_error_exit(error: &dyn std::error::Error, json: bool) -> ExitCode {
-    let written = if json {
-        presentation::write_json_error(error)
-    } else {
-        presentation::write_stderr_text(&format!("error: {error}"))
-    };
-    if written.is_err() {
-        return ExitCode::from(EXIT_DIAGNOSTIC_LOST);
-    }
-    ExitCode::from(EXIT_INVALID_SETTING)
+    execute(cli, &matches).into_exit_code()
 }
 
 fn execute(cli: Cli, matches: &clap::ArgMatches) -> ExecutionResult {
-    let connection_sync = is_connection_sync(&cli.command);
     let _session = presentation::install(&cli, matches);
+    let log = match logging::start(&cli, matches) {
+        Ok(log) => log,
+        Err(error) => return setting_error(&error),
+    };
+    let json = cli.output.json;
+    let result = run_command(cli);
+    let hinted = if result.report_hint && !json {
+        presentation::notice(logging::REPORT_HINT)
+    } else {
+        Ok(())
+    };
+    if log.finish(result.outcome).is_err() || hinted.is_err() {
+        return ExecutionResult {
+            exit_code: ExitCode::from(EXIT_DIAGNOSTIC_LOST),
+            ..result
+        };
+    }
+    result
+}
+
+#[doc = "Reports an unsupported environment setting before the command runs and exits 2."]
+fn setting_error(error: &dyn std::error::Error) -> ExecutionResult {
+    let exit_code = if presentation::write_error(error).is_err() {
+        ExitCode::from(EXIT_DIAGNOSTIC_LOST)
+    } else {
+        ExitCode::from(EXIT_INVALID_SETTING)
+    };
+    ExecutionResult {
+        exit_code,
+        outcome: storage::CommandOutcome::Failed,
+        report_hint: false,
+    }
+}
+
+fn run_command(cli: Cli) -> ExecutionResult {
+    let connection_sync = is_connection_sync(&cli.command);
     let json = cli.output.json;
     let cancellation = clams_engine::CancellationToken::default();
     let notice_lost = Arc::new(AtomicBool::new(false));
@@ -157,6 +180,7 @@ fn dispatch_command(
         Command::Plugin(options) => run_output(plugin::run(options.command), json),
         Command::Report(options) => rendered(report::run(options.command, json, cancellation)),
         Command::Rates(options) => run_output(rates::run(options.command), json),
+        Command::Logs(options) => run_output(logs::run(options.command), json),
         Command::Book(command) => run_output(book_command(command), json),
     }
 }
@@ -195,10 +219,10 @@ fn write_command_output(
     });
     match written {
         Ok(()) => {
-            let reported = output
-                .failure
-                .as_deref()
-                .map_or(Ok(()), presentation::write_error);
+            let reported = output.failure.as_deref().map_or(Ok(()), |failure| {
+                tracing::error!(target: "clams::command", error = %logging::failure_text(failure), "command failed");
+                presentation::write_error(failure)
+            });
             let cancelled = connection_sync && cancellation.is_cancelled();
             let code = if cancelled {
                 EXIT_CANCELLED
@@ -211,11 +235,17 @@ fn write_command_output(
                 } else {
                     exit_after_notice(code, notice_lost)
                 },
-                diagnostic_outcome: if cancelled {
-                    storage::DiagnosticOutcome::Cancelled
+                outcome: if cancelled {
+                    storage::CommandOutcome::Cancelled
                 } else {
-                    output.diagnostic_outcome
+                    output.outcome
                 },
+                report_hint: !cancelled
+                    && (output.report_hint
+                        || output
+                            .failure
+                            .as_deref()
+                            .is_some_and(logging::hint_after_error)),
             }
         }
         Err(error) => {
@@ -227,18 +257,20 @@ fn write_command_output(
                 } else {
                     ExitCode::FAILURE
                 },
-                diagnostic_outcome: storage::DiagnosticOutcome::Failed,
+                outcome: storage::CommandOutcome::Failed,
+                report_hint: false,
             }
         }
     }
 }
 
 fn report_command_error(
-    error: &dyn std::error::Error,
+    error: &(dyn std::error::Error + 'static),
     connection_sync: bool,
     cancellation: &clams_engine::CancellationToken,
     notice_lost: &AtomicBool,
 ) -> ExecutionResult {
+    tracing::error!(target: "clams::command", error = %logging::failure_text(error), "command failed");
     let reported = presentation::write_error(error);
     let cancelled = connection_sync && cancellation.is_cancelled();
     ExecutionResult {
@@ -249,11 +281,12 @@ fn report_command_error(
         } else {
             ExitCode::FAILURE
         },
-        diagnostic_outcome: if cancelled {
-            storage::DiagnosticOutcome::Cancelled
+        outcome: if cancelled {
+            storage::CommandOutcome::Cancelled
         } else {
-            storage::DiagnosticOutcome::Failed
+            storage::CommandOutcome::Failed
         },
+        report_hint: !cancelled && logging::hint_after_error(error),
     }
 }
 
@@ -262,8 +295,10 @@ fn run_output(
     json: bool,
 ) -> storage::CliResult<CommandOutput> {
     let result = result?;
-    let diagnostic_outcome = result.diagnostic_outcome;
-    let text = if json {
+    let outcome = result.outcome;
+    let text = if result.streamed {
+        None
+    } else if json {
         Some(presentation::format_json(&result.value)?)
     } else {
         result.failure.is_none().then_some(result.message)
@@ -273,7 +308,8 @@ fn run_output(
         status_on_stderr: result.status_on_stderr,
         failure: result.failure,
         exit_code: result.exit_code,
-        diagnostic_outcome,
+        outcome,
+        report_hint: result.report_hint,
     })
 }
 

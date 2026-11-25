@@ -198,6 +198,21 @@ impl ConnectionSyncError {
         }
     }
 
+    #[doc = "Whether the user cannot fix this failure by changing input, configuration or credentials:\n"]
+    #[doc = "a provider, chain source, plugin, evidence, storage or internal failure worth reporting.\n"]
+    #[must_use]
+    pub const fn is_unexpected(self) -> bool {
+        matches!(
+            self,
+            Self::ProviderFailure(_)
+                | Self::OnchainSourceFailure
+                | Self::InvalidEvidence(_)
+                | Self::PluginFailure(_)
+                | Self::Storage
+                | Self::Internal
+        )
+    }
+
     #[doc = "The request rejection reason, when this error rejects the request itself.\n"]
     #[must_use]
     pub const fn request_reason(self) -> Option<SyncRequestReason> {

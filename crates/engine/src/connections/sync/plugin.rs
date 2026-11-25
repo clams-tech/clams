@@ -161,6 +161,12 @@ impl Ending {
         }
     }
 
+    #[doc = "A failure whose error chain is logged before it is reduced to its sync code and message."]
+    fn failed_with(code: ConnectionSyncError, error: &(dyn std::error::Error + 'static)) -> Self {
+        crate::logging::sync_failure(code.code(), error);
+        Self::failed(code, error.to_string())
+    }
+
     const fn stopped(stop: Option<SyncStop>) -> Self {
         Self {
             status: match stop {
@@ -190,7 +196,7 @@ fn run(
         return Ending::failed(
             ConnectionSyncError::AuthorizationRequired,
             format!(
-                "{} is not authorized; run `clams-cli connection authorize --connection {connection_id}`",
+                "\"{}\" is not authorized; run `clams-cli connection authorize --connection {connection_id}`",
                 prepared.label
             ),
         );
@@ -207,9 +213,9 @@ fn run(
     let licensed = match plugins.licensed(&prepared.plugin) {
         Ok(licensed) => licensed,
         Err(error) => {
-            return Ending::failed(
+            return Ending::failed_with(
                 ConnectionSyncError::PluginFailure(load_failure(&error)),
-                error.to_string(),
+                &error,
             );
         }
     };
@@ -217,6 +223,10 @@ fn run(
     let input = match admit(loaded, &prepared.settings, prepared.ca.as_deref()) {
         Ok(input) => input,
         Err(error) => {
+            crate::logging::sync_failure(
+                ConnectionSyncError::InvalidConfiguration.code(),
+                crate::logging::as_error(&error),
+            );
             return Ending::failed(
                 ConnectionSyncError::InvalidConfiguration,
                 format!(
@@ -225,10 +235,11 @@ fn run(
             );
         }
     };
+    tracing::debug!(plugin = %prepared.plugin, full = prepared.full, "plugin session opening");
     let mut session =
         match PluginSession::open(engine, connection_id, (loaded, license), secret, input) {
             Ok(session) => session,
-            Err(error) => return Ending::failed(sync_code(&error), error.to_string()),
+            Err(error) => return Ending::failed_with(sync_code(&error), &error),
         };
     let token = observer.cancellation_token().clone();
     let control = CallControl::new(
@@ -247,7 +258,7 @@ fn run(
         });
     match synced {
         Ok(stop) => Ending::stopped(stop),
-        Err(error) => Ending::failed(sync_code(&error), error.to_string()),
+        Err(error) => Ending::failed_with(sync_code(&error), &error),
     }
 }
 

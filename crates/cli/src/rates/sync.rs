@@ -77,10 +77,11 @@ fn render(server: &str, receipt: &RateSyncReceipt) -> CliResult<Output> {
     )?;
     if failures > 0 {
         rendered.exit_code = 1;
-        rendered.diagnostic_outcome = if failures == attempts.len() {
-            crate::storage::DiagnosticOutcome::Failed
+        rendered.report_hint = true;
+        rendered.outcome = if failures == attempts.len() {
+            crate::storage::CommandOutcome::Failed
         } else {
-            crate::storage::DiagnosticOutcome::Partial
+            crate::storage::CommandOutcome::Partial
         };
     }
     Ok(rendered)

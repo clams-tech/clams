@@ -24,14 +24,31 @@ pub(crate) struct Output {
     pub failure: Option<Box<dyn Error>>,
     #[doc = r" The primary bytes were already written to stdout, so the status goes to stderr."]
     pub status_on_stderr: bool,
-    pub diagnostic_outcome: DiagnosticOutcome,
+    pub outcome: CommandOutcome,
+    #[doc = r" The command failed in a way the user cannot fix, so they are told how to attach logs."]
+    pub report_hint: bool,
+    #[doc = r" The command already streamed its result to stdout, so neither message nor value is printed."]
+    pub streamed: bool,
 }
+
+#[doc = r" How a command ended, as written on its log finish line."]
 #[derive(Clone, Copy)]
-pub(crate) enum DiagnosticOutcome {
+pub(crate) enum CommandOutcome {
     Succeeded,
     Partial,
     Failed,
     Cancelled,
+}
+
+impl CommandOutcome {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Succeeded => "succeeded",
+            Self::Partial => "partial",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
 }
 
 pub(crate) fn output(
@@ -44,7 +61,9 @@ pub(crate) fn output(
         exit_code: 0,
         failure: None,
         status_on_stderr: false,
-        diagnostic_outcome: DiagnosticOutcome::Succeeded,
+        outcome: CommandOutcome::Succeeded,
+        report_hint: false,
+        streamed: false,
     })
 }
 

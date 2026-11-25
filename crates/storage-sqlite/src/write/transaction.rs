@@ -60,41 +60,24 @@ pub(crate) fn begin_write<'a>(
     Ok(transaction)
 }
 
-#[doc = "Commits a write transaction inside a typed `sqlite_commit` diagnostic span."]
-#[doc = "Debug-assertion builds record the outcome class and `work_items`; release builds commit directly."]
-#[cfg(debug_assertions)]
+#[doc = "Commits a write transaction and logs its record count, duration and outcome at debug level."]
 pub(crate) fn commit_traced<'a>(
     transaction: impl Into<WriteScope<'a>>,
-    work_items: usize,
+    record_count: usize,
 ) -> rusqlite::Result<()> {
-    let span = tracing::info_span!(
-        target: "clams::diagnostics",
-        "clams_operation",
-        operation = "sqlite_commit",
-        stage = "commit",
-        outcome_class = tracing::field::Empty,
-        work_items = work_items,
-    );
-    let scope = transaction.into();
-    let result = span.in_scope(|| scope.commit());
-    span.record(
-        "outcome_class",
-        if result.is_ok() {
-            "succeeded"
+    let started = std::time::Instant::now();
+    let result = transaction.into().commit();
+    tracing::debug!(
+        record_count,
+        elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
+        outcome = if result.is_ok() {
+            "committed"
         } else {
             "failed"
         },
+        "sqlite commit"
     );
     result
-}
-
-#[doc = "Commits a write transaction; release builds compile diagnostic spans out."]
-#[cfg(not(debug_assertions))]
-pub(crate) fn commit_traced<'a>(
-    transaction: impl Into<WriteScope<'a>>,
-    _work_items: usize,
-) -> rusqlite::Result<()> {
-    transaction.into().commit()
 }
 
 pub(crate) fn bump_revision(transaction: &Transaction<'_>) -> Result<Revision, StorageError> {

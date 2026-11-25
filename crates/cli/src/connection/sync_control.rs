@@ -55,6 +55,6 @@ pub(super) fn sync_output(request: SyncOutput) -> CliResult<Output> {
     if stop == Some(SyncStop::Cancelled) {
         result.exit_code = 130;
     }
-    result.diagnostic_outcome = progress.diagnostic_outcome(stop);
+    result.outcome = progress.outcome(stop);
     Ok(result)
 }

@@ -75,14 +75,16 @@ impl From<std::num::TryFromIntError> for MaterialCaptureError {
     }
 }
 
-pub(super) const fn map_error(error: &MaterialCaptureError) -> ConnectionSyncError {
-    match error {
+pub(super) fn map_error(error: &MaterialCaptureError) -> ConnectionSyncError {
+    let code = match error {
         MaterialCaptureError::InvalidBase
         | MaterialCaptureError::DuplicateRole
         | MaterialCaptureError::FileMissing
         | MaterialCaptureError::FileRead
         | MaterialCaptureError::FileTooLarge => ConnectionSyncError::InvalidMaterial,
-    }
+    };
+    crate::logging::sync_failure(code.code(), error);
+    code
 }
 
 impl std::fmt::Debug for MaterialCaptureError {

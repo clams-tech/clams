@@ -2,7 +2,7 @@
 
 use std::{
     error::Error,
-    io::{self, IsTerminal as _, Write as _},
+    io::{self, IsTerminal as _, Write},
     process::{Command, ExitCode, Stdio},
 };
 
@@ -101,6 +101,38 @@ pub(super) fn error_text(error: &dyn Error) -> String {
         diagnostic.push_str(&command);
     }
     diagnostic
+}
+
+#[doc = r" Streams a result to stdout as `write` produces it, through the pager when a person reads"]
+#[doc = r" human output on a terminal, so output of any length never has to be held in memory. A"]
+#[doc = r" reader who quits the pager early ends the output without an error; a pager that exits"]
+#[doc = r" unsuccessfully is an error."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Returns the error of `write`, of writing stdout, or of waiting for the pager."]
+pub(crate) fn stream_stdout(
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<()> {
+    if !json_mode()
+        && !quiet()
+        && io::stdout().is_terminal()
+        && let Ok(mut child) = pager().stdin(Stdio::piped()).spawn()
+        && let Some(stdin) = child.stdin.take()
+    {
+        let mut stdin = io::BufWriter::new(stdin);
+        let written = write(&mut stdin).and_then(|()| stdin.flush());
+        drop(stdin);
+        if !child.wait()?.success() {
+            return Err(io::Error::other("pager exited unsuccessfully"));
+        }
+        return match written {
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+            written => written,
+        };
+    }
+    let mut stdout = io::BufWriter::new(io::stdout().lock());
+    write(&mut stdout)?;
+    stdout.flush()
 }
 
 fn should_page(text: &str) -> bool {

@@ -55,22 +55,29 @@ impl Engine {
         cancellation: &CancellationToken,
     ) -> Result<ProcessJournalsReceipt, ProjectionError> {
         let full = request.full;
+        let span = tracing::info_span!("journals_process", full);
+        let _entered = span.enter();
         if cancellation.is_cancelled() {
             return Err(ProjectionError::Cancelled { artifact: None });
         }
         if !full && let Some(receipt) = retry::unchanged(self)? {
+            log_receipt(&receipt);
             return Ok(receipt);
         }
         let attempt = self.process_attempt(full, cancellation)?;
-        match attempt {
-            Some(receipt) => Ok(receipt),
-            None => {
-                self.process_attempt(true, cancellation)?
-                    .ok_or(ProjectionError::InvalidRequest(
-                        "a full journal process redid fewer units than every unit",
-                    ))
-            }
-        }
+        let receipt = if let Some(receipt) = attempt {
+            receipt
+        } else {
+            tracing::info!(
+                "incremental plan was narrower than the rebuilt units; processing in full"
+            );
+            self.process_attempt(true, cancellation)?
+                .ok_or(ProjectionError::InvalidRequest(
+                    "a full journal process redid fewer units than every unit",
+                ))?
+        };
+        log_receipt(&receipt);
+        Ok(receipt)
     }
 
     #[doc = r" One attempt in one write transaction; `None` when an incremental plan proved narrower than the"]
@@ -147,6 +154,29 @@ impl Engine {
         drop(read);
         publish::run(self, &placed).map(Some)
     }
+}
+
+#[doc = r" Logs each source's counts and the generation the call published or kept."]
+fn log_receipt(receipt: &ProcessJournalsReceipt) {
+    for source in &receipt.sources {
+        tracing::info!(
+            source = crate::logging::wire_name(source.source),
+            connection_id = source.connection_id.map(|id| id.to_string()),
+            status = crate::logging::wire_name(source.status),
+            record_count = source.record_count,
+            journal_count = source.journal_count,
+            issue_count = source.issue_count,
+            coverage = crate::logging::wire_name(source.coverage),
+            pending = crate::logging::wire_name(source.pending),
+            "journal source processed"
+        );
+    }
+    tracing::info!(
+        publication = crate::logging::wire_name(receipt.publication),
+        generation = receipt.published.generation.0,
+        issue_count = receipt.published.issue_count,
+        "journals processed"
+    );
 }
 
 fn capture_sources(input: CaptureSourcesInput<'_>) -> Result<CapturedSources<'_>, ProjectionError> {

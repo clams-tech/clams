@@ -54,6 +54,15 @@ pub(super) fn import_output(
     imported_at_millis: i64,
     receipt: &StatementImportReceipt,
 ) -> CliResult<Output> {
+    tracing::info!(
+        target: "clams::import",
+        family,
+        source,
+        imported = receipt.imported,
+        event_count = receipt.event_ids.len(),
+        review_count = receipt.review_rows,
+        "statement imported"
+    );
     let coverage = if matches!(source, "mapped-onchain" | "mapped-liquid") {
         "unasserted"
     } else {

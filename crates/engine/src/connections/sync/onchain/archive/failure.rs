@@ -52,7 +52,7 @@ pub(in crate::connections::sync::onchain) fn limit(
 }
 
 pub(super) fn electrum(error: &ElectrumSyncError) -> ConnectionSyncError {
-    match error {
+    let code = match error {
         ElectrumSyncError::Transport(clams_electrum::Error::CertificateRejected) => {
             certificate(ELECTRUM)
         }
@@ -68,11 +68,13 @@ pub(super) fn electrum(error: &ElectrumSyncError) -> ConnectionSyncError {
         ElectrumSyncError::Derive(_) | ElectrumSyncError::InvalidLimits => {
             ConnectionSyncError::InvalidConfiguration
         }
-    }
+    };
+    crate::logging::sync_failure(code.code(), error);
+    code
 }
 
 pub(super) fn esplora(error: &EsploraSyncError) -> ConnectionSyncError {
-    match error {
+    let code = match error {
         EsploraSyncError::Transport(clams_esplora::Error::CertificateRejected) => {
             certificate(ESPLORA)
         }
@@ -91,11 +93,13 @@ pub(super) fn esplora(error: &EsploraSyncError) -> ConnectionSyncError {
             ..
         } => limit(resource, *maximum),
         EsploraSyncError::Storage(_) => ConnectionSyncError::Storage,
-    }
+    };
+    crate::logging::sync_failure(code.code(), error);
+    code
 }
 
 pub(super) fn bitcoind(error: &BitcoindSyncError) -> ConnectionSyncError {
-    match error {
+    let code = match error {
         BitcoindSyncError::Transport(_) => unreachable(BITCOIND),
         BitcoindSyncError::HttpStatus(status) => http_status(BITCOIND, *status),
         BitcoindSyncError::Rejected => rejected(BITCOIND),
@@ -109,5 +113,7 @@ pub(super) fn bitcoind(error: &BitcoindSyncError) -> ConnectionSyncError {
         BitcoindSyncError::Derive(_) | BitcoindSyncError::Derivation => {
             ConnectionSyncError::InvalidConfiguration
         }
-    }
+    };
+    crate::logging::sync_failure(code.code(), error);
+    code
 }

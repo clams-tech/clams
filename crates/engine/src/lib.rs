@@ -34,6 +34,7 @@ mod journal_read;
 pub mod lightning_pnl;
 mod liquid_csv;
 mod local;
+mod logging;
 pub mod lots;
 mod nwc_receipt_policy;
 mod onchain_admission;

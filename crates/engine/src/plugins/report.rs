@@ -385,8 +385,11 @@ impl EngineRead<'_> {
             journal_entries,
             lightning_pnl,
         };
+        let started = std::time::Instant::now();
+        let rendered = plugin.render(&input);
+        crate::logging::report_render(plugin.manifest().id(), started, rendered.as_ref().err());
         Ok(ExportedReport {
-            output: plugin.render(&input)?,
+            output: rendered?,
             networks: exported,
         })
     }

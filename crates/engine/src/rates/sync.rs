@@ -3,7 +3,8 @@
 use super::{RateCoverage, RatesError, lookup::coverage_of, store::SqliteRateStore};
 use crate::Engine;
 use clams_rates::{
-    Cancel, Client, CurrencyPair, Endpoints, Limits, SyncError, SyncReport, UtcHour,
+    Cancel, Client, CurrencyPair, Endpoints, Limits, Outcome, Request, SyncError, SyncReport,
+    UtcHour,
 };
 
 #[doc = r" Explicit inputs for one rate sync. Nothing here derives from transactions."]
@@ -75,6 +76,7 @@ impl Engine {
             SyncError::Model(model) => RatesError::Model(model),
             SyncError::Store(store) => store,
         })?;
+        log_outcomes(&report);
         let coverage = request
             .pairs
             .iter()
@@ -85,5 +87,28 @@ impl Engine {
             report,
             coverage,
         })
+    }
+}
+
+#[doc = r" Logs each rate request: stored counts at debug, failures with their error at warn."]
+fn log_outcomes(report: &SyncReport) {
+    for (request, outcome) in report.outcomes() {
+        let (kind, pair) = match request {
+            Request::Archive(archive) => ("archive", archive.pair().to_string()),
+            Request::Recent(recent) => ("recent", recent.pair().to_string()),
+        };
+        match outcome {
+            Outcome::Stored(rate_count) => {
+                tracing::debug!(kind, pair, rate_count, "rate request stored");
+            }
+            Outcome::Failed(error) => {
+                tracing::warn!(
+                    kind,
+                    pair,
+                    error = crate::logging::as_error(error),
+                    "rate request failed"
+                );
+            }
+        }
     }
 }

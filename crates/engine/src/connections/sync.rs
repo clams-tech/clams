@@ -155,7 +155,7 @@ fn remember_authorized(
             .or(Err(ConnectionSyncError::Storage))
     });
     if let Err(error) = saved {
-        tracing::warn!(target: "clams::diagnostics", %error, "remembering validated connection credentials failed");
+        tracing::warn!(error = %error, "remembering validated connection credentials failed");
         for row in &mut summary.rows {
             if accepted
                 .iter()

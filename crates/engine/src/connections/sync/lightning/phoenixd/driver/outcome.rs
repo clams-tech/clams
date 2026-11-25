@@ -18,7 +18,7 @@ impl PhoenixdDrive {
         Ok(())
     }
 
-    pub(super) const fn failure(
+    pub(super) fn failure(
         &mut self,
         error: &PhoenixdConnectionError,
         prior_stop: Option<crate::connections::SyncStop>,

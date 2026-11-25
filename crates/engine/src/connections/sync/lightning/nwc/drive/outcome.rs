@@ -17,7 +17,7 @@ impl NwcDrive {
         Ok(())
     }
 
-    pub(super) const fn failure(
+    pub(super) fn failure(
         &mut self,
         error: &NwcConnectionError,
         prior_stop: Option<SyncStop>,

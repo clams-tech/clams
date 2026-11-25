@@ -603,9 +603,9 @@ name = "clams-cli"
 version = "2.0.0"
 dependencies = [
  "bitcoin",
+ "chrono",
  "clams-chart",
  "clams-core",
- "clams-diagnostics",
  "clams-engine",
  "clams-journal",
  "clams-ledger",
@@ -658,16 +658,6 @@ dependencies = [
  "clams-source",
  "serde",
  "thiserror 2.0.20",
-]
-
-[[package]]
-name = "clams-diagnostics"
-version = "2.0.0"
-dependencies = [
- "fs4",
- "serde",
- "serde_json",
- "uuid",
 ]
 
 [[package]]

@@ -36,38 +36,15 @@ fn chain_header(height: u32, header: &Header) -> ChainHeader {
     }
 }
 
-#[cfg(debug_assertions)]
+#[doc = "Sends one batch and logs its size, duration and outcome at debug level."]
 fn fetch_traced(
     client: &Client,
     chunk: &[Request],
 ) -> Result<Vec<Response>, clams_electrum::Error> {
-    let span = tracing::info_span!(
-        target: "clams::diagnostics",
-        "clams_operation",
-        operation = "provider_fetch",
-        stage = "acquire",
-        provider = "electrum",
-        outcome_class = tracing::field::Empty,
-        work_items = u64::try_from(chunk.len()).unwrap_or(u64::MAX),
-    );
-    let answered = span.in_scope(|| client.fetch_many(chunk));
-    span.record(
-        "outcome_class",
-        if answered.is_ok() {
-            "succeeded"
-        } else {
-            "failed"
-        },
-    );
+    let started = std::time::Instant::now();
+    let answered = client.fetch_many(chunk);
+    crate::logging::provider_batch("electrum", chunk.len(), started, answered.is_ok());
     answered
-}
-
-#[cfg(not(debug_assertions))]
-fn fetch_traced(
-    client: &Client,
-    chunk: &[Request],
-) -> Result<Vec<Response>, clams_electrum::Error> {
-    client.fetch_many(chunk)
 }
 
 impl<'a> Rpc<'a> {

@@ -61,7 +61,7 @@ pub(super) fn prepare(
 pub(in crate::connections::sync) fn map_error(
     error: &CoreLnConnectionError,
 ) -> ConnectionSyncError {
-    match error {
+    let code = match error {
         CoreLnConnectionError::MissingConnection
         | CoreLnConnectionError::WrongConnectionKind
         | CoreLnConnectionError::InactiveConnection
@@ -96,7 +96,9 @@ pub(in crate::connections::sync) fn map_error(
                 ConnectionSyncError::CredentialAuthority,
             )
         }
-    }
+    };
+    crate::logging::sync_failure(code.code(), error);
+    code
 }
 
 fn rune_authority(

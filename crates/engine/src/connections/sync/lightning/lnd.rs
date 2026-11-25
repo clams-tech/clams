@@ -117,7 +117,7 @@ fn prepare_direct_session(
 }
 
 pub(in crate::connections::sync) fn map_error(error: &LndConnectionError) -> ConnectionSyncError {
-    match error {
+    let code = match error {
         LndConnectionError::Selection(_)
         | LndConnectionError::InvalidConfiguration
         | LndConnectionError::TransportChangeAfterEvidence
@@ -155,7 +155,9 @@ pub(in crate::connections::sync) fn map_error(error: &LndConnectionError) -> Con
                 ConnectionSyncError::CredentialAuthority,
             )
         }
-    }
+    };
+    crate::logging::sync_failure(code.code(), error);
+    code
 }
 
 fn macaroon_authority(
