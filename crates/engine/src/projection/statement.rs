@@ -4,10 +4,12 @@ mod compose;
 mod model;
 mod policy;
 
-use super::{CancellationToken, ProjectionError, PushJournal, process::JournalSourceCoverage};
+use super::{CancellationToken, DirectJournals, ProjectionError, process::JournalSourceCoverage};
 use bitcoin::hex::DisplayHex as _;
 use clams_journal::artifact::UnitIssue;
+use clams_journal::decisions::txid_link_key;
 use clams_journal::statement::{StatementDisposition, StatementEventRecord};
+use clams_journal::transfer::TransferEndpoint;
 use clams_storage_sqlite::api::PageLimit;
 use clams_storage_sqlite::{ISSUE_CODE_STATEMENT_REVIEW, UNIT_KIND_STATEMENT_EVENT};
 use compose::Composition;
@@ -54,10 +56,10 @@ impl Archives<'_, '_> {
 }
 
 #[doc = r" Plans the current statement events: all of them, or only those named by `only`. Journals go to"]
-#[doc = r" `sorter`, review events to `issues`."]
+#[doc = r" `direct`, review events to `issues`."]
 pub(super) fn plan(
     read: &crate::EngineRead<'_>,
-    sorter: &mut PushJournal<'_>,
+    direct: &mut DirectJournals<'_>,
     issues: &mut Vec<UnitIssue>,
     only: Option<&[String]>,
     cancellation: &CancellationToken,
@@ -76,7 +78,7 @@ pub(super) fn plan(
                 .statement_event(id)
                 .map_err(ProjectionError::SourceStorage)?
             {
-                plan_event(&mut archives, &event, sorter, issues)?;
+                plan_event(&mut archives, &event, direct, issues)?;
             }
         }
         return Ok(());
@@ -91,7 +93,7 @@ pub(super) fn plan(
             .statement_events(cursor.as_ref(), PageLimit::default())
             .map_err(ProjectionError::SourceStorage)?;
         for event in page.items {
-            plan_event(&mut archives, &event, sorter, issues)?;
+            plan_event(&mut archives, &event, direct, issues)?;
         }
         cursor = page.next;
         if cursor.is_none() {
@@ -103,7 +105,7 @@ pub(super) fn plan(
 fn plan_event(
     archives: &mut Archives<'_, '_>,
     event: &StatementEventRecord,
-    sorter: &mut PushJournal<'_>,
+    direct: &mut DirectJournals<'_>,
     issues: &mut Vec<UnitIssue>,
 ) -> Result<(), ProjectionError> {
     if let Some(reason) = review_reason(event)? {
@@ -128,9 +130,19 @@ fn plan_event(
         StatementDisposition::Onchain(_) | StatementDisposition::LiquidChain(_)
     ) && let Some(journal) = archives.get(&event.event.archive_id)?.plan(&event.event)?
     {
-        sorter(journal, None)?;
+        let link_key = statement_txid_link_key(&event.event.disposition);
+        direct.push_linked(journal, None, link_key)?;
     }
     Ok(())
+}
+
+fn statement_txid_link_key(disposition: &StatementDisposition) -> Option<Vec<u8>> {
+    if let StatementDisposition::Endpoint(TransferEndpoint::Managed(endpoint)) = disposition {
+        return endpoint
+            .txid()
+            .map(|txid| txid_link_key(&endpoint.facts().network, txid));
+    }
+    None
 }
 
 fn review_reason(event: &StatementEventRecord) -> Result<Option<String>, ProjectionError> {

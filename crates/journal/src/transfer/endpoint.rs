@@ -50,6 +50,9 @@ pub struct ManagedTransferEndpointInput {
     pub principal_msat: u64,
     #[doc = r" Complete separately identified BTC fee collection."]
     pub fees: Vec<TransferFee>,
+    #[doc = r" Optional canonical lowercase 64-hex Bitcoin transaction ID linking this transfer to chain evidence."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub txid: Option<String>,
 }
 #[doc = r" Validated, canonical, serializable source snapshot; deserialization validates it."]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -89,6 +92,12 @@ impl TryFrom<ManagedTransferEndpointInput> for ManagedTransferEndpoint {
             .map_err(|error| ManagedTransferError::unparsable("network", &error))?
             .to_string();
         facts.settled_at = timestamp(&facts.settled_at)?.to_rfc3339();
+        if let Some(txid) = &mut facts.txid {
+            *txid = txid
+                .parse::<bitcoin::Txid>()
+                .map_err(|error| ManagedTransferError::unparsable("txid", &error))?
+                .to_string();
+        }
         for fee in &facts.fees {
             bounded_id(&fee.id)?;
         }
@@ -103,6 +112,11 @@ impl ManagedTransferEndpoint {
     #[must_use]
     pub const fn facts(&self) -> &ManagedTransferEndpointInput {
         &self.facts
+    }
+    #[doc = r" Returns the canonical lowercase Bitcoin transaction ID when reported by the source."]
+    #[must_use]
+    pub fn txid(&self) -> Option<&str> {
+        self.facts.txid.as_deref()
     }
     #[doc = r" Returns the validated wallet identity."]
     #[doc = r" # Errors"]
@@ -148,6 +162,11 @@ impl ManagedTransferEndpoint {
             engine.input(&fingerprint_len_bytes(fee.id.len()));
             engine.input(fee.id.as_bytes());
             engine.input(&fee.amount_msat.to_be_bytes());
+        }
+        if let Some(txid) = &self.facts.txid {
+            engine.input(b"txid");
+            engine.input(&fingerprint_len_bytes(txid.len()));
+            engine.input(txid.as_bytes());
         }
         sha256::Hash::from_engine(engine).to_byte_array()
     }

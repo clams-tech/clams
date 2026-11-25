@@ -173,6 +173,12 @@ fn pattern_fields() -> Vec<Field> {
             "kind is managed_deposit, managed_withdrawal, managed_trade or paired_trade_leg",
             "Total fee in BTC or a declared quote asset, or BTC for deposits and withdrawals. Deposits with a positive fee below gross principal record the gross receipt and explicit BTC fee (net custody is gross minus fee). Use column_or_zero when blank cells represent zero fees, or literal_zero for a known zero fee.",
         ),
+        conditional(
+            "patterns[].event.txid",
+            "column selector",
+            "optional when kind is managed_deposit or managed_withdrawal",
+            "Optional Bitcoin transaction ID column (64 hex characters; empty cells are ignored). When present and unambiguous, Clams links the transfer to the matching on-chain Bitcoin transaction automatically.",
+        ),
     ]);
     fields
 }

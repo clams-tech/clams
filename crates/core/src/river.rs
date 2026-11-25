@@ -152,6 +152,7 @@ pub fn compose_river_row(
                 amount_msat: fee,
             }]
         },
+        txid: None,
     })?;
     Ok(RiverRowComposition::Supported(endpoint))
 }

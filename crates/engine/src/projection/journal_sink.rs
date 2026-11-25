@@ -9,7 +9,7 @@ use clams_ledger::{ConnectionId, Instrument, InstrumentKind};
 use super::ProjectionError;
 use clams_storage_sqlite::{JournalWriteCache, SqliteStore};
 
-type JournalPlacement = (JournalEnvelope, Option<(i64, Vec<u8>)>);
+type JournalPlacement = (JournalEnvelope, Option<(i64, Vec<u8>)>, Option<Vec<u8>>);
 
 #[doc = r" The journals one process build places directly in the journal tables."]
 #[doc = r""]
@@ -77,15 +77,25 @@ impl<'a> DirectJournals<'a> {
         journal: JournalEnvelope,
         unit: Option<(i64, Vec<u8>)>,
     ) -> Result<(), ProjectionError> {
+        self.push_linked(journal, unit, None)
+    }
+
+    pub(crate) fn push_linked(
+        &mut self,
+        journal: JournalEnvelope,
+        unit: Option<(i64, Vec<u8>)>,
+        link_key: Option<Vec<u8>>,
+    ) -> Result<(), ProjectionError> {
         let journal = journal.map_instruments(|instrument| place(&self.nodes, instrument));
         if let Some(held) = self.held.as_mut() {
-            held.push((journal, unit));
+            held.push((journal, unit, link_key));
             return Ok(());
         }
         self.store
-            .place_journal_cached(
+            .place_journal_linked(
                 &journal,
                 unit.as_ref().map(|(kind, key)| (*kind, key.as_slice())),
+                link_key.as_deref(),
                 None,
                 &mut self.cache,
             )
@@ -103,12 +113,13 @@ impl<'a> DirectJournals<'a> {
             self.store
                 .delete_dirty_journals(dirty)
                 .map_err(ProjectionError::SourceStorage)?;
-            for (journal, unit) in held {
+            for (journal, unit, link_key) in held {
                 let _: bool = self
                     .store
-                    .place_journal_cached(
+                    .place_journal_linked(
                         &journal,
                         unit.as_ref().map(|(kind, key)| (*kind, key.as_slice())),
+                        link_key.as_deref(),
                         Some(dirty),
                         &mut self.cache,
                     )

@@ -165,7 +165,7 @@ impl CustomMovementKind {
     }
 }
 
-#[doc = r" Exact managed BTC principal and complete explicit fee."]
+#[doc = r" Exact managed BTC principal, complete explicit fee and optional Bitcoin transaction ID."]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomTransfer {
@@ -175,6 +175,9 @@ pub struct CustomTransfer {
     pub principal_msat: u64,
     #[doc = r" Complete explicit fee in millisatoshis, including observed zero."]
     pub fee_msat: u64,
+    #[doc = r" Canonical lowercase 64-hex Bitcoin transaction ID when declared and nonempty."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub txid: Option<String>,
 }
 
 #[doc = r" Exact completed BTC/fiat exchange facts."]
@@ -280,6 +283,8 @@ pub enum CustomReviewReason {
     InvalidAmount(CustomAmountRole),
     #[doc = r" A principal or trade leg was exactly zero."]
     ZeroPrincipal(CustomAmountRole),
+    #[doc = r" A selected transaction ID was nonempty and not a valid 64-hex Bitcoin txid."]
+    InvalidTxid,
     #[doc = r" First row for a duplicated canonical source identity."]
     DuplicateSourceId(String),
     #[doc = r" Later row for a duplicated canonical source identity."]

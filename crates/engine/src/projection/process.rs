@@ -110,7 +110,7 @@ impl Engine {
         full: bool,
         cancellation: &CancellationToken,
     ) -> Result<Option<ProcessJournalsReceipt>, ProjectionError> {
-        let scope = {
+        let mut scope = {
             let read = self.read().map_err(ProjectionError::SourceStorage)?;
             let root = read.root_info().map_err(ProjectionError::SourceStorage)?;
             let active = read
@@ -123,6 +123,9 @@ impl Engine {
         let records = scope.record_units(self)?;
         let lightning_dirty = records.as_ref().map(|records| &records.lightning);
         let read = self.read().map_err(ProjectionError::SourceStorage)?;
+        if let Some(records) = records.as_ref() {
+            scope.expand_txid_links(self, &read, &records.bitcoin_txids)?;
+        }
         let statement_events = scope.statement_events()?;
         let captured = capture_sources(CaptureSourcesInput {
             engine: self,
@@ -138,6 +141,7 @@ impl Engine {
             publish::PlaceInput {
                 captured,
                 lightning_dirty,
+                statement_events: statement_events.as_deref(),
             },
         )?
         else {
@@ -163,21 +167,21 @@ fn capture_sources(input: CaptureSourcesInput<'_>) -> Result<CapturedSources<'_>
     } else {
         DirectJournals::incremental(&engine.store)?
     };
-    let mut sink = |journal, unit| direct.push(journal, unit);
     let mut unit_issues = Vec::new();
+    super::statement::plan(
+        read,
+        &mut direct,
+        &mut unit_issues,
+        statement_events,
+        cancellation,
+    )?;
+    let mut sink = |journal, unit| direct.push(journal, unit);
     super::managed_balance::plan(
         engine,
         read,
         &scope.managed_balance(),
         &mut sink,
         &mut unit_issues,
-        cancellation,
-    )?;
-    super::statement::plan(
-        read,
-        &mut sink,
-        &mut unit_issues,
-        statement_events,
         cancellation,
     )?;
     let mut prepared = sources::prepare(

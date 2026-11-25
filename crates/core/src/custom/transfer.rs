@@ -38,6 +38,7 @@ pub(super) fn compose(
                 amount_msat: value.fee_msat,
             }]
         },
+        txid: value.txid.clone(),
     })?;
     Ok(CustomRowComposition::Endpoint(endpoint))
 }

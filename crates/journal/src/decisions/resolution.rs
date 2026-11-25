@@ -6,6 +6,21 @@ use clams_ledger::{
 
 use super::{JournalLine, TransferDirection};
 
+#[doc = "Maximum seconds a statement or managed endpoint may trail an on-chain endpoint (or vice versa) in a manual transfer link."]
+pub const MAX_STATEMENT_ONCHAIN_SKEW_SECONDS: i64 = 24 * 60 * 60;
+
+#[doc = "Source family of a transfer endpoint, used to bound cross-source timestamp skew."]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TransferEndpointKind {
+    #[doc = "A Lightning or other endpoint requiring strict departure-at-or-before-arrival order."]
+    #[default]
+    Other,
+    #[doc = "A statement or managed-balance endpoint whose provider timestamp can skew against block time."]
+    Statement,
+    #[doc = "A Bitcoin or Liquid on-chain transaction dated by block time."]
+    Onchain,
+}
+
 #[doc = "Current source and user-decision facts for one selected transfer counterleg."]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransferEndpointFacts {
@@ -33,6 +48,8 @@ pub struct TransferEndpointFacts {
     pub account_override: Option<AccountId>,
     #[doc = "Whether a source-native relation already uses this line."]
     pub native_relation: bool,
+    #[doc = "Source family of this endpoint's journal."]
+    pub kind: TransferEndpointKind,
 }
 
 #[doc = "Current asset, principal and clearing account for an eligible asserted pair."]
@@ -86,7 +103,7 @@ pub enum TransferLinkInactive {
         "InternalTransferClearing account is missing; restore the standard chart from a book backup before activating transfer links"
     )]
     MissingClearingAccount,
-    #[doc = "Arrival precedes departure."]
+    #[doc = "Arrival precedes departure beyond the allowed cross-source skew."]
     #[error("transfer arrival precedes departure; choose a departure at or before arrival")]
     InvalidOrder,
 }
@@ -144,7 +161,7 @@ fn terms(
     if from.amount.precision() != to.amount.precision() || from.amount != to.amount {
         return Err(Inactive::AmountMismatch);
     }
-    if from.at > to.at {
+    if from.at > to.at && !allowed_skew(from, to) {
         return Err(Inactive::InvalidOrder);
     }
     let [departure_custody] = from.custodies.as_slice() else {
@@ -166,6 +183,26 @@ fn terms(
         departure_at: from.at,
         arrival_at: to.at,
     })
+}
+
+fn allowed_skew(from: &TransferEndpointFacts, to: &TransferEndpointFacts) -> bool {
+    let cross_chain = matches!(
+        (from.kind, to.kind),
+        (
+            TransferEndpointKind::Statement,
+            TransferEndpointKind::Onchain
+        ) | (
+            TransferEndpointKind::Onchain,
+            TransferEndpointKind::Statement
+        )
+    );
+    if !cross_chain {
+        return false;
+    }
+    let delta = from.at.signed_duration_since(to.at);
+    let seconds = delta.num_seconds();
+    seconds < MAX_STATEMENT_ONCHAIN_SKEW_SECONDS
+        || (seconds == MAX_STATEMENT_ONCHAIN_SKEW_SECONDS && delta.subsec_nanos() == 0)
 }
 
 fn conflict(

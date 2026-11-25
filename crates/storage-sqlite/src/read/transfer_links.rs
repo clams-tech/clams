@@ -5,7 +5,9 @@ mod sql;
 use std::collections::BTreeMap;
 
 use clams_chart::{AssetAccount, ChartOfAccounts, StandardAccount};
-use clams_journal::decisions::{JournalLine, TransferEndpointFacts, resolve_transfer_link};
+use clams_journal::decisions::{
+    JournalLine, TransferEndpointFacts, TransferEndpointKind, resolve_transfer_link,
+};
 use clams_ledger::{AccountId, JournalId, LineId, Uuid};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::BTreeSet;
@@ -272,6 +274,8 @@ fn endpoint(
     let network = configuration.as_ref().and_then(|record| {
         crate::journal_read::connection_network(record.configuration.settings.as_ref(), reported)
     });
+    let raw_clearing = crate::codec::decode_account(&row.get::<_, Vec<u8>>(24).map_err(error)?)?
+        == StandardAccount::Asset(AssetAccount::InternalTransferClearing).id();
     Ok(Some(TransferEndpointFacts {
         account_id: posting.account_id(),
         counterparty: account.kind() != clams_chart::AccountKind::Asset,
@@ -291,13 +295,26 @@ fn endpoint(
             .get::<_, bool>(14)
             .map_err(error)?
             .then_some(posting.account_id()),
-        native_relation: matches!(
+        native_relation: (matches!(
             unit,
             crate::UNIT_KIND_BITCOIN_TX
                 | crate::UNIT_KIND_LIQUID_TRANSACTION
                 | crate::UNIT_KIND_LIGHTNING_HASH
                 | crate::UNIT_KIND_LIGHTNING_RECORD
-        ) && row.get::<_, bool>(21).map_err(error)?,
+        ) && row.get::<_, bool>(21).map_err(error)?)
+            || (matches!(
+                unit,
+                crate::UNIT_KIND_STATEMENT_EVENT | crate::UNIT_KIND_BITCOIN_TX
+            ) && raw_clearing),
+        kind: match unit {
+            crate::UNIT_KIND_STATEMENT_EVENT | crate::UNIT_KIND_MANAGED_BALANCE => {
+                TransferEndpointKind::Statement
+            }
+            crate::UNIT_KIND_BITCOIN_TX | crate::UNIT_KIND_LIQUID_TRANSACTION => {
+                TransferEndpointKind::Onchain
+            }
+            _ => TransferEndpointKind::Other,
+        },
     }))
 }
 

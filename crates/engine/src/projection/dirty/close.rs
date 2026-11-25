@@ -140,9 +140,18 @@ pub(super) fn record_units(
             .collect(),
         ..DirtyUnits::default()
     };
+    let mut bitcoin_txids = BTreeSet::new();
+    for (unit, key) in &units {
+        if *unit == clams_storage_sqlite::UNIT_KIND_BITCOIN_TX
+            && let Ok(txid) = std::str::from_utf8(key)
+        {
+            bitcoin_txids.insert(txid.to_owned());
+        }
+    }
     Ok(RecordUnits {
         lightning: of_kind(UNIT_KIND_LIGHTNING_RECORD),
         liquid: of_kind(clams_storage_sqlite::UNIT_KIND_LIQUID_TRANSACTION),
+        bitcoin_txids,
     })
 }
 
@@ -175,6 +184,7 @@ pub(super) fn units(
         ));
     }
     node_networks.extend(closed_channel_networks(engine, &pending, contexts)?);
+    super::txid::expand_final(engine, &mut units, &networks)?;
     Ok(Dirty {
         units: DirtyUnits { units, networks },
         node_networks,

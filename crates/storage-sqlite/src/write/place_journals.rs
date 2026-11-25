@@ -155,6 +155,21 @@ impl SqliteStorage {
         dirty: Option<&DirtyUnits>,
         cache: &mut JournalWriteCache,
     ) -> Result<bool, StorageError> {
+        self.place_journal_linked(envelope, unit, None, dirty, cache)
+    }
+
+    #[doc = "Inserts one planned journal with an optional correlation `link_key`, reusing build caches."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns an error when the journal exceeds the frame limits or the insert fails."]
+    pub fn place_journal_linked(
+        &self,
+        envelope: &JournalEnvelope,
+        unit: Option<(i64, &[u8])>,
+        link_key: Option<&[u8]>,
+        dirty: Option<&DirtyUnits>,
+        cache: &mut JournalWriteCache,
+    ) -> Result<bool, StorageError> {
         let encoded_bytes =
             encoded_journal_frame_len(envelope, FRAME_LIMITS).map_err(|e| artifact(&e))?;
         let unit = if let Some((kind, key)) = unit {
@@ -182,6 +197,7 @@ impl SqliteStorage {
             envelope,
             encoded_bytes,
             &unit,
+            link_key,
         )?;
         Ok(true)
     }

@@ -93,6 +93,7 @@ pub(super) fn insert_journal(
     envelope: &JournalEnvelope,
     encoded_bytes: u64,
     unit: &Unit,
+    link_key: Option<&[u8]>,
 ) -> Result<(), StorageError> {
     let journal = envelope.journal();
     let journal_id = journal.id().as_str();
@@ -105,7 +106,7 @@ pub(super) fn insert_journal(
         .then_some(unit.key.as_slice());
     transaction
         .prepare_cached(
-            "INSERT INTO journals(journal_id,canonical_entity_override,canonical_kind,timestamp_seconds,timestamp_nanos,kind,encoded_bytes,row_count,unit_kind,unit_key_override) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            "INSERT INTO journals(journal_id,canonical_entity_override,canonical_kind,timestamp_seconds,timestamp_nanos,kind,encoded_bytes,row_count,unit_kind,unit_key_override,link_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         )
         .and_then(|mut statement| {
             statement.execute(params![
@@ -119,6 +120,7 @@ pub(super) fn insert_journal(
                 i64::try_from(journal.postings().len()).unwrap_or(i64::MAX),
                 unit.kind,
                 unit_override,
+                link_key,
             ])
         })
         .map_err(|error| map_sql_error("writing journal header", error))?;

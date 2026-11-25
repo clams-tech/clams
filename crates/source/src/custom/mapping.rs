@@ -147,6 +147,15 @@ impl CustomCsvMapping {
                     columns.insert(&value.column);
                 }
             }
+            if let CustomEventMapping::ManagedDeposit {
+                txid: Some(value), ..
+            }
+            | CustomEventMapping::ManagedWithdrawal {
+                txid: Some(value), ..
+            } = &pattern.event
+            {
+                columns.insert(&value.column);
+            }
         }
         columns.into_iter().collect()
     }
@@ -207,13 +216,18 @@ fn event(value: &CustomEventMapping) -> Result<(), CustomMappingError> {
         CustomEventMapping::ManagedDeposit {
             gross_principal,
             fee,
+            txid,
         }
         | CustomEventMapping::ManagedWithdrawal {
             principal_excluding_fee: gross_principal,
             fee,
+            txid,
         } => {
             principal(gross_principal)?;
             fee_mapping(fee)?;
+            if let Some(txid) = txid {
+                selector(txid)?;
+            }
             if !btc(gross_principal.unit) || !btc(fee.unit) {
                 return Err(invalid("managed transfer units"));
             }
@@ -265,10 +279,12 @@ pub(super) fn amounts(value: &CustomEventMapping) -> Vec<&CustomAmountMapping> {
         CustomEventMapping::ManagedDeposit {
             gross_principal,
             fee,
+            ..
         }
         | CustomEventMapping::ManagedWithdrawal {
             principal_excluding_fee: gross_principal,
             fee,
+            ..
         } => vec![gross_principal, fee],
         CustomEventMapping::ManagedTrade {
             gross_sold,

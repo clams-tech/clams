@@ -7,4 +7,5 @@ CREATE INDEX postings_account ON postings(account_id,journal_key);
 CREATE INDEX postings_instrument ON postings(instrument_key,journal_key);
 CREATE INDEX postings_asset ON postings(asset_id,journal_key);
 CREATE INDEX journals_by_unit ON journals(unit_kind,substr(unit_key,-16));
+CREATE INDEX journals_by_link_key ON journals(link_key) WHERE link_key IS NOT NULL;
 CREATE UNIQUE INDEX journals_id ON journals(journal_id);

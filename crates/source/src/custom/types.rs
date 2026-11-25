@@ -221,6 +221,9 @@ pub enum CustomEventMapping {
         gross_principal: CustomAmountMapping,
         #[doc = r" Complete explicit BTC fee."]
         fee: CustomAmountMapping,
+        #[doc = r" Optional Bitcoin transaction ID column for automatic transfer linking."]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        txid: Option<CustomColumnSelector>,
     },
     #[doc = r" Managed BTC send whose mapped principal excludes fees."]
     ManagedWithdrawal {
@@ -228,6 +231,9 @@ pub enum CustomEventMapping {
         principal_excluding_fee: CustomAmountMapping,
         #[doc = r" Complete explicit BTC fee."]
         fee: CustomAmountMapping,
+        #[doc = r" Optional Bitcoin transaction ID column for automatic transfer linking."]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        txid: Option<CustomColumnSelector>,
     },
     #[doc = r" One completed managed BTC/quote statement transaction."]
     ManagedTrade {

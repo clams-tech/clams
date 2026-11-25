@@ -13,6 +13,7 @@ mod liquid;
 mod managed;
 mod seed;
 mod stale;
+mod txid;
 
 pub(crate) use stale::generation_is_stale;
 
@@ -23,11 +24,12 @@ pub(crate) struct Dirty {
     pub(crate) node_networks: BTreeSet<String>,
 }
 
-#[doc = r" The Lightning record and Liquid transaction units an incremental build redoes, read from one closure of"]
-#[doc = r" its seeds over link keys before the build's source contexts are known."]
+#[doc = r" The Lightning record, Liquid transaction and Bitcoin txid units an incremental build redoes,"]
+#[doc = r" read from one closure of its seeds over link keys before the build's source contexts are known."]
 pub(crate) struct RecordUnits {
     pub(crate) lightning: DirtyUnits,
     pub(crate) liquid: DirtyUnits,
+    pub(crate) bitcoin_txids: BTreeSet<String>,
 }
 
 #[doc = r" What the next build redoes."]
@@ -123,6 +125,19 @@ impl Scope {
         }
     }
 
+    #[doc = r" Expands incremental statement and Bitcoin txid units across stored and current txid links."]
+    pub(super) fn expand_txid_links(
+        &mut self,
+        engine: &Engine,
+        read: &crate::EngineRead<'_>,
+        bitcoin_txids: &BTreeSet<String>,
+    ) -> Result<(), ProjectionError> {
+        if let Self::Units(pending) = self {
+            txid::expand_pending(engine, read, pending, bitcoin_txids)?;
+        }
+        Ok(())
+    }
+
     #[doc = r" The statement events a build replans: those of the dirty statement units; `None` when every event is."]
     pub(crate) fn statement_events(&self) -> Result<Option<Vec<String>>, ProjectionError> {
         let Self::Units(pending) = self else {
@@ -191,4 +206,17 @@ pub(super) fn same_lightning_records(planned: &DirtyUnits, dirty: &DirtyUnits) -
             .collect::<BTreeSet<_>>()
     };
     records(planned) == records(dirty)
+}
+
+#[doc = r" Whether `planned` includes every statement event unit the final `dirty` set replaces."]
+pub(super) fn same_statement_events(planned: &[String], dirty: &DirtyUnits) -> bool {
+    let planned = planned
+        .iter()
+        .map(|id| id.as_bytes().to_vec())
+        .collect::<BTreeSet<_>>();
+    dirty
+        .units
+        .iter()
+        .filter(|(kind, _)| *kind == clams_storage_sqlite::UNIT_KIND_STATEMENT_EVENT)
+        .all(|(_, key)| planned.contains(key))
 }

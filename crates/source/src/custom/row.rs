@@ -86,6 +86,7 @@ impl Fields<'_> {
             CustomEventMapping::ManagedDeposit {
                 gross_principal,
                 fee,
+                ..
             } => vec![
                 self.selected(CustomAmountRole::GrossDepositPrincipal, gross_principal),
                 self.selected(CustomAmountRole::Fee, fee),
@@ -93,6 +94,7 @@ impl Fields<'_> {
             CustomEventMapping::ManagedWithdrawal {
                 principal_excluding_fee,
                 fee,
+                ..
             } => vec![
                 self.selected(
                     CustomAmountRole::WithdrawalPrincipalExcludingFee,
@@ -170,25 +172,31 @@ impl Fields<'_> {
             CustomEventMapping::ManagedDeposit {
                 gross_principal,
                 fee,
-            } => self.transfer(
-                timestamp,
-                CustomAmountRole::GrossDepositPrincipal,
-                gross_principal,
-                fee,
-                csv_mapping,
-                CustomEvent::ManagedDeposit,
-            ),
+                txid,
+            } => self
+                .transfer(
+                    timestamp,
+                    CustomAmountRole::GrossDepositPrincipal,
+                    gross_principal,
+                    fee,
+                    txid.as_ref(),
+                    csv_mapping,
+                )
+                .map(CustomEvent::ManagedDeposit),
             CustomEventMapping::ManagedWithdrawal {
                 principal_excluding_fee,
                 fee,
-            } => self.transfer(
-                timestamp,
-                CustomAmountRole::WithdrawalPrincipalExcludingFee,
-                principal_excluding_fee,
-                fee,
-                csv_mapping,
-                CustomEvent::ManagedWithdrawal,
-            ),
+                txid,
+            } => self
+                .transfer(
+                    timestamp,
+                    CustomAmountRole::WithdrawalPrincipalExcludingFee,
+                    principal_excluding_fee,
+                    fee,
+                    txid.as_ref(),
+                    csv_mapping,
+                )
+                .map(CustomEvent::ManagedWithdrawal),
             CustomEventMapping::ManagedTrade {
                 gross_sold,
                 gross_bought,
@@ -204,9 +212,9 @@ impl Fields<'_> {
         role: CustomAmountRole,
         principal: &CustomAmountMapping,
         fee: &CustomAmountMapping,
+        txid_selector: Option<&super::CustomColumnSelector>,
         csv_mapping: &CustomCsvMapping,
-        construct: fn(CustomTransfer) -> CustomEvent,
-    ) -> Result<CustomEvent, CustomReviewReason> {
+    ) -> Result<CustomTransfer, CustomReviewReason> {
         let principal = value::amount(self.amount_text(principal), principal, role, csv_mapping)?;
         let fee = value::amount(
             self.amount_text(fee),
@@ -214,16 +222,21 @@ impl Fields<'_> {
             CustomAmountRole::Fee,
             csv_mapping,
         )?;
+        let txid = txid_selector
+            .map(|selector| value::txid(self.0.field(&selector.column), selector))
+            .transpose()?
+            .flatten();
         let (CustomMoney::BtcMsat(principal_msat), CustomMoney::BtcMsat(fee_msat)) =
             (principal, fee)
         else {
             return Err(CustomReviewReason::InvalidAmount(role));
         };
-        Ok(construct(CustomTransfer {
+        Ok(CustomTransfer {
             timestamp,
             principal_msat,
             fee_msat,
-        }))
+            txid,
+        })
     }
 
     fn trade(

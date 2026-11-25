@@ -10,6 +10,8 @@ pub(super) struct PlaceInput<'a> {
     pub captured: CapturedSources<'a>,
     #[doc = r" The Lightning record units planning redid; `None` when it redid every unit."]
     pub lightning_dirty: Option<&'a clams_journal::artifact::DirtyUnits>,
+    #[doc = r" The statement events planning redid; `None` when it redid every statement event."]
+    pub statement_events: Option<&'a [String]>,
 }
 
 #[doc = r" A build whose journals and unit issues are in the journal tables, awaiting its generation."]
@@ -27,6 +29,7 @@ pub(super) fn place(
     let PlaceInput {
         captured,
         lightning_dirty,
+        statement_events,
     } = input;
     let CapturedSources {
         direct,
@@ -37,6 +40,11 @@ pub(super) fn place(
     if let Some(dirty) = dirty.as_mut() {
         if let Some(planned) = lightning_dirty
             && !projection::dirty::same_lightning_records(planned, dirty)
+        {
+            return Ok(None);
+        }
+        if let Some(planned) = statement_events
+            && !projection::dirty::same_statement_events(planned, dirty)
         {
             return Ok(None);
         }
@@ -59,6 +67,10 @@ pub(super) fn place(
             .extend(prepared.lightning_hash_units.iter().cloned());
     }
     direct.finish(dirty.as_ref())?;
+    engine
+        .store
+        .correlate_txid_transfers(dirty.as_ref())
+        .map_err(ProjectionError::SourceStorage)?;
     engine
         .store
         .place_unit_issues(&unit_issues, dirty.as_ref())

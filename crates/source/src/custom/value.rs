@@ -18,6 +18,23 @@ pub(super) fn selected<'a>(
     })
 }
 
+pub(super) fn txid(
+    raw: Option<&str>,
+    selector: &CustomColumnSelector,
+) -> Result<Option<String>, CustomReviewReason> {
+    let Some(value) = selected(raw, selector).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let parsed = match value.parse::<bitcoin::Txid>() {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            let _: bitcoin::hex::HexToArrayError = error;
+            return Err(CustomReviewReason::InvalidTxid);
+        }
+    };
+    Ok(Some(parsed.to_string()))
+}
+
 pub(super) fn source_id(
     raw: Option<&str>,
     stream: &str,

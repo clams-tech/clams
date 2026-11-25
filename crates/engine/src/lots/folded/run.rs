@@ -134,7 +134,7 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
             let replacement = self.slot_replacement(original, may_tie)?;
             let event = replacement.as_ref().unwrap_or(original);
             let peers_cache = replacement.is_none().then_some(&page_peers);
-            self.manual.apply(event, &mut self.fold, &self.slots)?;
+            self.manual.apply(event, &mut self.fold)?;
             let Some((mut input, unknown)) = super::super::lightning::input(
                 &self.reader,
                 peers_cache,
@@ -300,7 +300,7 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
                 &self.generation,
                 &gaps,
                 !self.unpaired.is_empty(),
-                self.manual.issues()?,
+                self.manual.issues(),
             )?,
             network: self.network.label,
             assets,
