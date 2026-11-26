@@ -87,6 +87,11 @@ fn validate_amount_asset<'a>(
     declared: &BTreeSet<&str>,
     used: &mut BTreeSet<&'a str>,
 ) -> Result<(), CustomMappingError> {
+    if amount.rounding.is_some() && amount.unit != CustomAmountUnit::Quote {
+        return Err(CustomMappingError::Invalid(
+            "rounding applies only to quote units",
+        ));
+    }
     if !quote(amount.unit) {
         if amount.asset.is_some() {
             return Err(CustomMappingError::Invalid(

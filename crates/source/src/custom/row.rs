@@ -76,8 +76,13 @@ impl Fields<'_> {
     fn selected_amounts(&self, event: &CustomEventMapping) -> Vec<CustomSelectedAmount> {
         match event {
             CustomEventMapping::Ignore => Vec::new(),
-            CustomEventMapping::ManagedMovement { amount, .. } => {
-                vec![self.selected(CustomAmountRole::Movement, amount)]
+            CustomEventMapping::ManagedMovement { amount, fee, .. } => {
+                std::iter::once(self.selected(CustomAmountRole::Movement, amount))
+                    .chain(
+                        fee.iter()
+                            .map(|fee| self.selected(CustomAmountRole::Fee, fee)),
+                    )
+                    .collect()
             }
             CustomEventMapping::PairedTradeLeg { amount, fee } => vec![
                 self.selected(self.leg_role(amount), amount),
@@ -137,19 +142,11 @@ impl Fields<'_> {
     ) -> CustomRowOutcome {
         let result = match &pattern.event {
             CustomEventMapping::Ignore => return CustomRowOutcome::Skipped,
-            CustomEventMapping::ManagedMovement { movement, amount } => value::amount(
-                self.amount_text(amount),
+            CustomEventMapping::ManagedMovement {
+                movement,
                 amount,
-                CustomAmountRole::Movement,
-                csv_mapping,
-            )
-            .map(|amount| {
-                CustomEvent::ManagedMovement(super::CustomMovement {
-                    timestamp,
-                    kind: *movement,
-                    amount,
-                })
-            }),
+                fee,
+            } => self.movement(timestamp, *movement, amount, fee.as_ref(), csv_mapping),
             CustomEventMapping::PairedTradeLeg { amount, fee } => {
                 let role = self.leg_role(amount);
                 let quantity = value::amount(self.amount_text(amount), amount, role, csv_mapping);
@@ -204,6 +201,38 @@ impl Fields<'_> {
             } => self.trade(timestamp, gross_sold, gross_bought, fee, csv_mapping),
         };
         result.map_or_else(CustomRowOutcome::Review, CustomRowOutcome::Supported)
+    }
+
+    fn movement(
+        &self,
+        timestamp: crate::Timestamp,
+        kind: super::CustomMovementKind,
+        amount: &CustomAmountMapping,
+        fee: Option<&CustomAmountMapping>,
+        csv_mapping: &CustomCsvMapping,
+    ) -> Result<CustomEvent, CustomReviewReason> {
+        let amount = value::amount(
+            self.amount_text(amount),
+            amount,
+            CustomAmountRole::Movement,
+            csv_mapping,
+        )?;
+        let fee = fee
+            .map(|fee| {
+                value::amount(
+                    self.amount_text(fee),
+                    fee,
+                    CustomAmountRole::Fee,
+                    csv_mapping,
+                )
+            })
+            .transpose()?;
+        Ok(CustomEvent::ManagedMovement(super::CustomMovement {
+            timestamp,
+            kind,
+            amount,
+            fee,
+        }))
     }
 
     fn transfer(

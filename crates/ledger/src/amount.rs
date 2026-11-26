@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use rust_decimal::{Decimal, Error as DecimalError};
+use rust_decimal::{Decimal, Error as DecimalError, RoundingStrategy};
 use thiserror::Error;
 
 #[doc = r" The greatest fractional precision supported by [`Amount`]."]
@@ -22,8 +22,9 @@ pub const fn sats_to_msats(sats: u64) -> Option<u64> {
 #[doc = r" An exact, nonnegative quantity expressed at a fixed decimal precision."]
 #[doc = r""]
 #[doc = r" The stored decimal always has exactly [`Self::precision`] fractional digits."]
-#[doc = r" Construction, addition, and subtraction never round. Proportional allocation"]
-#[doc = r" floors only when explicitly requested by [`Self::split_proportional_floor`]."]
+#[doc = r" Construction, addition, and subtraction never round. Only"]
+#[doc = r" [`Self::parse_rounded`] rounds, and proportional allocation floors only when"]
+#[doc = r" explicitly requested by [`Self::split_proportional_floor`]."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Amount {
     value: Decimal,
@@ -153,6 +154,24 @@ impl Amount {
         let value =
             Decimal::from_str_exact(exact).map_err(|error| decimal_error(&error, precision))?;
         Self::new(value, precision)
+    }
+
+    #[doc = r" Parses a plain decimal amount with any scale up to 28 and rounds it to"]
+    #[doc = r" `precision`, with midpoints rounded away from zero."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r""]
+    #[doc = r" Returns the [`Self::parse`] errors for malformed or negative text, more"]
+    #[doc = r" than 28 significant fractional digits, a value outside the representable"]
+    #[doc = r" range, or a precision above 28."]
+    pub fn parse_rounded(encoded: &str, precision: u8) -> Result<Self, AmountError> {
+        validate_precision(precision)?;
+        let exact = exact_decimal_text(encoded, MAX_PRECISION)?;
+        let value =
+            Decimal::from_str_exact(exact).map_err(|error| decimal_error(&error, precision))?;
+        let rounded = value
+            .round_dp_with_strategy(u32::from(precision), RoundingStrategy::MidpointAwayFromZero);
+        Self::new(rounded, precision)
     }
 
     #[doc = r" Constructs an amount denominated in satoshis with three fractional"]

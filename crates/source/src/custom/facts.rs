@@ -121,7 +121,7 @@ pub enum CustomRowOutcome {
 #[doc = r" Supported source-native events; no accounting classification is implied."]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CustomEvent {
-    #[doc = "Fee-free fiat balance movement or Bitcoin payout."]
+    #[doc = "Fiat balance movement or fee-free Bitcoin payout."]
     ManagedMovement(CustomMovement),
     #[doc = r" Gross managed BTC receipt."]
     ManagedDeposit(CustomTransfer),
@@ -131,7 +131,7 @@ pub enum CustomEvent {
     ManagedTrade(CustomTrade),
 }
 
-#[doc = "Source facts for one fee-free balance movement."]
+#[doc = "Source facts for one balance movement and its optional fee."]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomMovement {
@@ -141,6 +141,9 @@ pub struct CustomMovement {
     pub kind: CustomMovementKind,
     #[doc = "Exact moved principal in the source denomination."]
     pub amount: CustomMoney,
+    #[doc = "Exact fee charged from the managed balance when the mapping declares one, including observed zero."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fee: Option<CustomMoney>,
 }
 
 #[doc = "Source-reported kind of standalone managed balance movement."]

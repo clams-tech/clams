@@ -201,12 +201,15 @@ impl CustomExactPredicate {
 pub enum CustomEventMapping {
     #[doc = "A non-economic row deliberately excluded by this rule."]
     Ignore,
-    #[doc = "Standalone fee-free fiat or stablecoin deposit or withdrawal, or a Bitcoin payout."]
+    #[doc = "Standalone fiat or stablecoin deposit or withdrawal, or a fee-free Bitcoin payout."]
     ManagedMovement {
         #[doc = "What this source row says happened to the managed balance."]
         movement: CustomMovementKind,
-        #[doc = "Positive principal magnitude with explicit source sign and denomination."]
+        #[doc = "Positive principal magnitude with explicit source sign and denomination: gross for a deposit, fee-exclusive for a withdrawal."]
         amount: CustomAmountMapping,
+        #[doc = "Fiat fee charged from the managed balance in the amount's asset. Omit when the source takes no fee from the balance."]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fee: Option<CustomAmountMapping>,
     },
     #[doc = "One signed side of a fill keyed by the common source ID. A debit is sold and a credit is bought."]
     PairedTradeLeg {
@@ -259,6 +262,17 @@ pub struct CustomAmountMapping {
     #[doc = r" Declared quote asset code for `quote` or `quote_minor` when the mapping declares multiple quote assets."]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[doc = "Rounding of `quote` decimal text that exceeds the quote asset's catalogue precision. Omit to reject over-precise text."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rounding: Option<CustomAmountRounding>,
+}
+
+#[doc = "How a `quote` amount reaches the quote asset's catalogue precision."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CustomAmountRounding {
+    #[doc = "Round to the nearest unit, with midpoints away from zero."]
+    HalfAwayFromZero,
 }
 
 #[doc = r" Closed source of one mapped amount."]

@@ -2,7 +2,7 @@
 use super::{
     CustomAmountMapping, CustomAmountSelector, CustomAmountSign, CustomAmountUnit,
     CustomColumnSelector, CustomCsvMapping, CustomEventMapping, CustomMappingError,
-    CustomQuoteAsset, MAX_CUSTOM_MAPPING_BYTES, MAX_CUSTOM_PATTERNS,
+    CustomMovementKind, CustomQuoteAsset, MAX_CUSTOM_MAPPING_BYTES, MAX_CUSTOM_PATTERNS,
     MAX_CUSTOM_PREDICATES_PER_PATTERN, MAX_CUSTOM_STREAM_ID_BYTES, validate,
 };
 use crate::Cause;
@@ -198,12 +198,11 @@ fn event(value: &CustomEventMapping) -> Result<(), CustomMappingError> {
     }
     match value {
         CustomEventMapping::Ignore => {}
-        CustomEventMapping::ManagedMovement { movement, amount } => {
-            principal(amount)?;
-            if movement.is_bitcoin() != btc(amount.unit) {
-                return Err(invalid("managed movement units"));
-            }
-        }
+        CustomEventMapping::ManagedMovement {
+            movement,
+            amount,
+            fee,
+        } => managed_movement(*movement, amount, fee.as_ref())?,
         CustomEventMapping::PairedTradeLeg { amount, fee } => {
             if amount.sign != CustomAmountSign::Signed || !same_asset(amount, fee) {
                 return Err(invalid(
@@ -248,6 +247,26 @@ fn event(value: &CustomEventMapping) -> Result<(), CustomMappingError> {
     Ok(())
 }
 
+fn managed_movement(
+    movement: CustomMovementKind,
+    amount: &CustomAmountMapping,
+    fee: Option<&CustomAmountMapping>,
+) -> Result<(), CustomMappingError> {
+    principal(amount)?;
+    if movement.is_bitcoin() != btc(amount.unit) {
+        return Err(invalid("managed movement units"));
+    }
+    if let Some(fee) = fee {
+        if movement.is_bitcoin() || !same_asset(amount, fee) {
+            return Err(invalid(
+                "managed movement fee requires a fiat movement and the amount's asset",
+            ));
+        }
+        fee_mapping(fee)?;
+    }
+    Ok(())
+}
+
 fn principal(value: &CustomAmountMapping) -> Result<(), CustomMappingError> {
     match &value.selector {
         CustomAmountSelector::Column(selector_value) => selector(selector_value),
@@ -274,7 +293,9 @@ fn fee_mapping(value: &CustomAmountMapping) -> Result<(), CustomMappingError> {
 pub(super) fn amounts(value: &CustomEventMapping) -> Vec<&CustomAmountMapping> {
     match value {
         CustomEventMapping::Ignore => Vec::new(),
-        CustomEventMapping::ManagedMovement { amount, .. } => vec![amount],
+        CustomEventMapping::ManagedMovement { amount, fee, .. } => {
+            std::iter::once(amount).chain(fee).collect()
+        }
         CustomEventMapping::PairedTradeLeg { amount, fee } => vec![amount, fee],
         CustomEventMapping::ManagedDeposit {
             gross_principal,

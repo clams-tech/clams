@@ -1,4 +1,4 @@
-#![doc = "Composition of mapped fiat or stablecoin balance movements and Bitcoin payouts."]
+#![doc = "Composition of mapped fiat or stablecoin balance movements, their fees, and Bitcoin payouts."]
 
 use super::trade::{quantity, quote_binding, valid_money_binding};
 use super::{
@@ -21,7 +21,11 @@ pub(super) fn compose(
         if quote_binding(&value.amount, context).is_none() {
             return Ok(review(Review::MissingUsdBinding));
         }
-        if !valid_money_binding(&value.amount, context) {
+        if !valid_money_binding(&value.amount, context)
+            || value.fee.as_ref().is_some_and(|fee| {
+                !valid_money_binding(fee, context) || !fee.same_asset(&value.amount)
+            })
+        {
             return Ok(review(Review::InvalidAssetBinding));
         }
     }
@@ -31,6 +35,12 @@ pub(super) fn compose(
     let Some(settled_at) = timestamp(value.timestamp) else {
         return Ok(review(Review::InvalidTimestamp));
     };
+    let fee = value
+        .fee
+        .as_ref()
+        .filter(|fee| !fee.is_zero())
+        .map(|fee| quantity(fee, context))
+        .transpose()?;
     let quantity = quantity(&value.amount, context)?;
     Ok(CustomRowComposition::Movement(ManagedMovement::try_from(
         ManagedMovementInput {
@@ -47,6 +57,7 @@ pub(super) fn compose(
             asset_id: quantity.asset_id,
             amount: quantity.amount,
             precision: quantity.precision,
+            fee: fee.map(|fee| fee.amount),
         },
     )?))
 }

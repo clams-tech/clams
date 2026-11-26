@@ -42,6 +42,7 @@ pub(super) fn compose(
             asset_id: quantity.asset_id,
             amount: quantity.amount,
             precision: quantity.precision,
+            fee: None,
         },
     )?))
 }

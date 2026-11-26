@@ -1,8 +1,8 @@
 #![doc = "Selected, identified and timestamped values of custom rows."]
 use super::{
-    CustomAmountMapping, CustomAmountRole, CustomAmountSelector, CustomAmountSign,
-    CustomAmountUnit, CustomAssetAmount, CustomColumnSelector, CustomCsvMapping, CustomMoney,
-    CustomQuoteAsset, CustomReviewReason, CustomTextHandling, CustomTimestampEncoding,
+    CustomAmountMapping, CustomAmountRole, CustomAmountRounding, CustomAmountSelector,
+    CustomAmountSign, CustomAmountUnit, CustomAssetAmount, CustomColumnSelector, CustomCsvMapping,
+    CustomMoney, CustomQuoteAsset, CustomReviewReason, CustomTextHandling, CustomTimestampEncoding,
     CustomTimestampMapping, MAX_CUSTOM_SOURCE_ID_BYTES,
 };
 use crate::{Timestamp, native_json, rfc3339};
@@ -186,7 +186,7 @@ fn parse_quote_amount(value: &str, mapping: &CustomAmountMapping, precision: u8)
         return None;
     }
     let parsed = match mapping.unit {
-        CustomAmountUnit::Quote => parse_exact_amount(magnitude, precision)?,
+        CustomAmountUnit::Quote => parse_decimal_amount(magnitude, precision, mapping.rounding)?,
         CustomAmountUnit::QuoteMinor => parse_minor_amount(magnitude, precision)?,
         CustomAmountUnit::Btc
         | CustomAmountUnit::Sat
@@ -200,8 +200,16 @@ fn parse_quote_amount(value: &str, mapping: &CustomAmountMapping, precision: u8)
     Some(parsed)
 }
 
-fn parse_exact_amount(text: &str, precision: u8) -> Option<Amount> {
-    match Amount::parse(text, precision) {
+fn parse_decimal_amount(
+    text: &str,
+    precision: u8,
+    rounding: Option<CustomAmountRounding>,
+) -> Option<Amount> {
+    let parsed = match rounding {
+        None => Amount::parse(text, precision),
+        Some(CustomAmountRounding::HalfAwayFromZero) => Amount::parse_rounded(text, precision),
+    };
+    match parsed {
         Ok(amount) => Some(amount),
         Err(error) => {
             let _: AmountError = error;
@@ -215,7 +223,7 @@ fn parse_minor_amount(digits: &str, precision: u8) -> Option<Amount> {
         return None;
     }
     if precision == 0 {
-        return parse_exact_amount(digits, 0);
+        return parse_decimal_amount(digits, 0, None);
     }
     let scale = usize::from(precision);
     let formatted = if digits.len() <= scale {
@@ -225,7 +233,7 @@ fn parse_minor_amount(digits: &str, precision: u8) -> Option<Amount> {
         let (whole, fraction) = digits.split_at_checked(digits.len().saturating_sub(scale))?;
         format!("{whole}.{fraction}")
     };
-    parse_exact_amount(&formatted, precision)
+    parse_decimal_amount(&formatted, precision, None)
 }
 
 fn parse_u64_units(value: &str, sign: CustomAmountSign, precision: u8) -> Option<u64> {

@@ -135,7 +135,7 @@ fn pattern_fields() -> Vec<Field> {
             "patterns[].event.movement",
             "string",
             "kind is managed_movement",
-            "Use deposit or withdrawal for standalone fee-free fiat, or mining_payout or interest_payout for a fee-free BTC credit.",
+            "Use deposit or withdrawal for standalone fiat, or mining_payout or interest_payout for a fee-free BTC credit. Add fee to a fiat movement when the source charges it from the managed balance; amount is then gross for a deposit and fee-exclusive for a withdrawal.",
         ),
         conditional(
             "patterns[].event.amount",
@@ -170,8 +170,8 @@ fn pattern_fields() -> Vec<Field> {
         conditional(
             "patterns[].event.fee",
             "amount",
-            "kind is managed_deposit, managed_withdrawal, managed_trade or paired_trade_leg",
-            "Total fee in BTC or a declared quote asset, or BTC for deposits and withdrawals. Deposits with a positive fee below gross principal record the gross receipt and explicit BTC fee (net custody is gross minus fee). Use column_or_zero when blank cells represent zero fees, or literal_zero for a known zero fee.",
+            "kind is managed_deposit, managed_withdrawal, managed_trade or paired_trade_leg; optional for a fiat managed_movement",
+            "Total fee in BTC or a declared quote asset, or BTC for deposits and withdrawals. A managed_movement fee uses the movement amount's unit and asset. Deposits with a positive fee below gross principal record the gross receipt and explicit BTC fee (net custody is gross minus fee). Use column_or_zero when blank cells represent zero fees, or literal_zero for a known zero fee.",
         ),
         conditional(
             "patterns[].event.txid",
@@ -262,6 +262,15 @@ fn amount_fields(fields: &mut Vec<Field>, role: &str) {
         false,
         "Quote asset code from quote_assets (required when quote_assets is declared, optional when quote_asset is declared).",
     ));
+    fields.push(Field {
+        choices: &["half_away_from_zero"],
+        ..field(
+            &format!("{path}.rounding"),
+            "string",
+            false,
+            "For unit quote only. Rounds decimal text with more places than the quote asset's catalogue precision, with midpoints away from zero. Omit to send over-precise rows to review.",
+        )
+    });
 }
 
 fn example() -> Value {

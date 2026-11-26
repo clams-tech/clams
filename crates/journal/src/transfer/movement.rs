@@ -1,12 +1,12 @@
 #![doc = "Single-asset managed movements without transfer matching: statement cash movements and income payouts."]
-use clams_ledger::{Amount, AssetId, ConnectionId, JournalId};
+use clams_ledger::{Amount, AssetId, ConnectionId, JournalId, LineId};
 use serde::{Deserialize, Serialize};
 
 use super::ManagedTransferError;
 use super::endpoint::{bounded_id, timestamp};
 use crate::JournalPlan;
 use crate::managed::{ManagedEvent, ManagedKind, plan_managed_event};
-use crate::movement::Quantity;
+use crate::movement::{Charge, ChargeKind, Custody, Holding, Quantity};
 
 #[doc = r" What the statement says happened to the managed balance of one asset."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,7 +21,7 @@ pub enum ManagedMovementKind {
     InterestPayout,
 }
 
-#[doc = r" Transport facts for one managed movement of one asset, with no fees."]
+#[doc = r" Transport facts for one managed movement of one asset and its optional fee."]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManagedMovementInput {
@@ -41,6 +41,9 @@ pub struct ManagedMovementInput {
     pub amount: String,
     #[doc = r" Declared decimal precision of the amount."]
     pub precision: u8,
+    #[doc = "Positive fee charged from the managed balance in the moved asset at `precision`, beyond a fee-exclusive withdrawal or within a gross deposit."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fee: Option<String>,
 }
 
 #[doc = r" Validated, canonical, serializable source snapshot; deserialization validates it."]
@@ -71,6 +74,9 @@ impl TryFrom<ManagedMovementInput> for ManagedMovement {
         facts.wallet_id = facts.wallet_id.parse::<ConnectionId>()?.to_string();
         facts.asset_id = facts.asset_id.parse::<AssetId>()?.to_string();
         facts.amount = Amount::parse(&facts.amount, facts.precision)?.to_string();
+        if let Some(fee) = &mut facts.fee {
+            *fee = Amount::parse(fee, facts.precision)?.to_string();
+        }
         facts.settled_at = timestamp(&facts.settled_at)?.to_rfc3339();
         let value = Self { facts };
         value.event()?;
@@ -92,7 +98,7 @@ impl ManagedMovement {
         Ok(self.facts.wallet_id.parse()?)
     }
 
-    #[doc = r" Plans the independent source journal: the principal against the managed rules' counterparty for its kind."]
+    #[doc = r" Plans the independent source journal: the principal against the managed rules' counterparty for its kind, plus any fee."]
     #[doc = r" # Errors"]
     #[doc = r" Returns an error if the managed event cannot be planned."]
     pub fn plan(&self) -> Result<JournalPlan, ManagedTransferError> {
@@ -100,9 +106,30 @@ impl ManagedMovement {
     }
 
     fn event(&self) -> Result<ManagedEvent, ManagedTransferError> {
+        let wallet = self.wallet()?;
+        let asset = self.facts.asset_id.parse()?;
+        let charges = self
+            .facts
+            .fee
+            .as_deref()
+            .map(|fee| {
+                Ok::<_, ManagedTransferError>(Charge {
+                    id: LineId::new("fee")?,
+                    holding: Holding {
+                        wallet,
+                        custody: Custody::Managed,
+                        quantity: Quantity {
+                            asset,
+                            amount: Amount::parse(fee, self.facts.precision)?,
+                        },
+                    },
+                    kind: ChargeKind::Fee,
+                })
+            })
+            .transpose()?;
         Ok(ManagedEvent::try_new(
             JournalId::new(&self.facts.source_id)?,
-            self.wallet()?,
+            wallet,
             timestamp(&self.facts.settled_at)?,
             match self.facts.kind {
                 ManagedMovementKind::Deposit => ManagedKind::Deposit,
@@ -111,10 +138,10 @@ impl ManagedMovement {
                 ManagedMovementKind::InterestPayout => ManagedKind::InterestPayout,
             },
             Quantity {
-                asset: self.facts.asset_id.parse()?,
+                asset,
                 amount: Amount::parse(&self.facts.amount, self.facts.precision)?,
             },
-            Vec::new(),
+            charges.into_iter().collect(),
         )?)
     }
 }
