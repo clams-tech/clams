@@ -28,6 +28,14 @@ pub enum CsvTransform {
 }
 
 impl CsvTransform {
+    #[doc = "Whether this transform outputs RFC 3339 UTC timestamp text."]
+    pub(crate) const fn yields_timestamp(&self) -> bool {
+        matches!(
+            self,
+            Self::UtcDateTime | Self::Format(_) | Self::UnixSeconds | Self::UnixMilliseconds
+        )
+    }
+
     pub(super) fn validate(&self) -> Result<(), CustomMappingError> {
         match self {
             Self::Decimal(format) => format.validate(),

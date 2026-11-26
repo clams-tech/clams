@@ -43,7 +43,7 @@ pub(in crate::config) fn custom() -> Reference {
                 "unix_milliseconds",
                 "utc_date_time",
             ],
-            "Match the text of the selected column. rfc3339 requires an explicit offset, such as 2025-01-01T00:00:00Z. utc_date_time reads YYYY-MM-DD HH:MM:SS with an optional fraction as UTC. unix_seconds and unix_milliseconds read signed integers. Use rfc3339 when the selected layout column has a timestamp transform; the transform supplies the offset.",
+            "Match the text of the selected column. rfc3339 requires an explicit offset, such as 2025-01-01T00:00:00Z. utc_date_time reads YYYY-MM-DD HH:MM:SS with an optional fraction as UTC. unix_seconds and unix_milliseconds read signed integers. A selected layout column with a timestamp transform requires rfc3339, because the transform outputs RFC 3339; other encodings reject the mapping.",
         ),
     ];
     fields.extend([

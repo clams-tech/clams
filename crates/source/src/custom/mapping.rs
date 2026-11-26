@@ -2,11 +2,13 @@
 use super::{
     CustomAmountMapping, CustomAmountSelector, CustomAmountSign, CustomAmountUnit,
     CustomColumnSelector, CustomCsvMapping, CustomEventMapping, CustomMappingError,
-    CustomMovementKind, CustomQuoteAsset, MAX_CUSTOM_MAPPING_BYTES, MAX_CUSTOM_PATTERNS,
-    MAX_CUSTOM_PREDICATES_PER_PATTERN, MAX_CUSTOM_STREAM_ID_BYTES, validate,
+    CustomMovementKind, CustomQuoteAsset, CustomTimestampEncoding, MAX_CUSTOM_MAPPING_BYTES,
+    MAX_CUSTOM_PATTERNS, MAX_CUSTOM_PREDICATES_PER_PATTERN, MAX_CUSTOM_STREAM_ID_BYTES, validate,
 };
 use crate::Cause;
-use crate::csv_mapping::{StatementMapping, decode_statement_mapping, validate_layouts};
+use crate::csv_mapping::{
+    CsvColumn, CsvLayout, StatementMapping, decode_statement_mapping, validate_layouts,
+};
 use clams_ledger::MAX_PRECISION;
 use std::collections::BTreeSet;
 use std::io::{self, Write};
@@ -78,6 +80,26 @@ impl CustomCsvMapping {
             {
                 return Err(invalid("CSV layout missing event selector"));
             }
+            self.check_transformed_timestamp(layout)?;
+        }
+        Ok(())
+    }
+
+    fn check_transformed_timestamp(&self, layout: &CsvLayout) -> Result<(), CustomMappingError> {
+        let transform = match layout.columns.get(&self.timestamp.selector.column) {
+            Some(
+                CsvColumn::Column { transform, .. }
+                | CsvColumn::Join { transform, .. }
+                | CsvColumn::FirstNonEmpty { transform, .. },
+            ) => transform,
+            Some(CsvColumn::Literal { .. } | CsvColumn::Composite { .. }) | None => return Ok(()),
+        };
+        if transform.yields_timestamp()
+            && self.timestamp.encoding != CustomTimestampEncoding::Rfc3339
+        {
+            return Err(invalid(
+                "timestamp.encoding must be rfc3339 because the timestamp layout column has a timestamp transform, which outputs RFC 3339",
+            ));
         }
         Ok(())
     }
