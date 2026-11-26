@@ -43,7 +43,7 @@ pub(in crate::config) fn custom() -> Reference {
                 "unix_milliseconds",
                 "utc_date_time",
             ],
-            "Match the encoding of the timestamp column. RFC 3339 requires an explicit offset, such as Z.",
+            "Match the text of the selected column. rfc3339 requires an explicit offset, such as 2025-01-01T00:00:00Z. utc_date_time reads YYYY-MM-DD HH:MM:SS with an optional fraction as UTC. unix_seconds and unix_milliseconds read signed integers. Use rfc3339 when the selected layout column has a timestamp transform; the transform supplies the offset.",
         ),
     ];
     fields.extend([
@@ -195,7 +195,7 @@ fn predicate_fields() -> Vec<Field> {
             "patterns[].all_of[].column",
             "string",
             true,
-            "Exact case-sensitive CSV header for this predicate.",
+            "Exact case-sensitive CSV header, or layout column name when layouts are declared.",
         ),
         field(
             "patterns[].all_of[].equals",
@@ -235,7 +235,7 @@ fn column_fields(fields: &mut Vec<Field>, path: &str) {
         &format!("{path}.column"),
         "string",
         true,
-        "Exact header name, including capitalization.",
+        "Exact case-sensitive CSV header, or layout column name when layouts are declared.",
     ));
     fields.push(choice(&format!("{path}.handling"), &["exact", "trim"], "Use exact to keep cell text as supplied or trim to remove surrounding whitespace before parsing."));
 }

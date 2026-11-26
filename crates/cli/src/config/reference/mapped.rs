@@ -145,13 +145,46 @@ pub(super) fn layout_fields(required: bool) -> Vec<Field> {
             "layouts",
             "array",
             required,
-            "Declare alternatives for different exports. Exactly one layout must match the header.",
+            "Declare alternatives for different exports. Exactly one layout must match the header. In a custom mapping, source_id, timestamp and pattern selectors then name layout columns, and every layout must define each column they use.",
         ),
         field(
             "layouts[].columns",
             "object",
             true,
-            "Map each canonical field to a column by name or to an explicit literal. A column can be optional, trim whitespace and substitute exact input values through values.",
+            "Map each canonical field name to a source column, a literal, or a composite, join or first_non_empty of several columns.",
+        ),
+        field(
+            "layouts[].columns.*.column",
+            "string",
+            false,
+            "Exact case-sensitive source header (or JSON key or Pointer) to read.",
+        ),
+        field(
+            "layouts[].columns.*.optional",
+            "boolean",
+            false,
+            "Set true when the header may be absent from the file. The default is false.",
+        ),
+        Field {
+            choices: &["exact", "trim"],
+            ..field(
+                "layouts[].columns.*.handling",
+                "string",
+                false,
+                "Use trim to remove surrounding whitespace before values and transform. The default is exact.",
+            )
+        },
+        field(
+            "layouts[].columns.*.values",
+            "object",
+            false,
+            "Replace exact cell values after handling, such as {\"Sell\": \"sell\"}. Unlisted values pass through.",
+        ),
+        field(
+            "layouts[].columns.*.literal",
+            "string",
+            false,
+            "Use this constant for every row instead of reading a column.",
         ),
         field(
             "layouts[].json_records",
@@ -181,7 +214,7 @@ pub(super) fn layout_fields(required: bool) -> Vec<Field> {
             "layouts[].columns.*.join",
             "array of column names",
             false,
-            "Join two or more headers with separator (default empty) after optional handling and transform. Any empty component yields empty text.",
+            "Join two or more headers with separator (default empty), applying handling to each cell and transform to the joined text. Any empty component yields empty text, such as joining Date and Time with separator \" \" for utc_date_time.",
         ),
         field(
             "layouts[].columns.*.first_non_empty",
@@ -193,7 +226,7 @@ pub(super) fn layout_fields(required: bool) -> Vec<Field> {
             "layouts[].columns.*.transform",
             "string or object",
             false,
-            "Convert a selected value using utc_date_time, unix_seconds, unix_milliseconds, a {\"format\": \"%m/%d/%Y, %I:%M:%S %p\"} strftime object read as UTC, or a decimal object. The default is identity.",
+            "Convert a selected value using utc_date_time (YYYY-MM-DD HH:MM:SS with optional fraction), unix_seconds, unix_milliseconds, a {\"format\": \"%m/%d/%Y, %I:%M:%S %p\"} strftime object without an offset, or a decimal object. The default is identity. Timestamp transforms read the time as UTC and output RFC 3339, so set timestamp.encoding to rfc3339 when the timestamp selector uses a transformed column.",
         ),
     ];
     fields.extend(decimal_fields());
