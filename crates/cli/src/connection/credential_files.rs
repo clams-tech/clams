@@ -42,7 +42,7 @@ pub(super) const fn lnd_auth(
 #[doc = r""]
 #[doc = r" # Errors"]
 #[doc = r" Returns the rejection before any file is read or anything is written."]
-pub(super) fn check(args: &CredentialArgs, kind: ConnectionKind) -> CliResult<()> {
+pub(in crate::connection) fn check(args: &CredentialArgs, kind: ConnectionKind) -> CliResult<()> {
     for file in CredentialFile::ALL {
         if supplied(args, file).is_some() && !file.kinds().contains(&kind) {
             return Err(super::not_accepted(flag_name(file), file.kinds(), kind));

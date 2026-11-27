@@ -120,14 +120,15 @@ pub(super) fn check_flags(
     credentials: &CredentialArgs,
 ) -> CliResult<()> {
     match kind {
-        ConnectionKind::Phoenix | ConnectionKind::Custom | ConnectionKind::River => {
+        ConnectionKind::Phoenix | ConnectionKind::River => {
             return Err(format!(
-                "{0} connections are import-only and have no settings; use connection import {0}",
+                "{0} connections are import-only and have no settings; use connection import",
                 kind.as_str()
             )
             .into());
         }
         ConnectionKind::Plugin
+        | ConnectionKind::Custom
         | ConnectionKind::CoreLn
         | ConnectionKind::Lnd
         | ConnectionKind::Nwc
@@ -210,7 +211,8 @@ pub(super) fn configured(
             wallet::configured(wallet::WalletKind::Descriptor, engine, connection)
         }
         ConnectionKind::Plugin => super::plugin::configured(engine, connection),
-        ConnectionKind::Phoenix | ConnectionKind::Custom | ConnectionKind::River => {
+        ConnectionKind::Custom => super::custom::settings::configured(engine, connection),
+        ConnectionKind::Phoenix | ConnectionKind::River => {
             Err(format!("{} connections have no settings", kind.as_str()).into())
         }
     }
@@ -225,6 +227,17 @@ pub(super) fn run(args: &ConfigureArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
     let connection = resolve_connection(&engine, &args.connection)?;
     let kind = require_connection(&engine, connection)?.connection.kind;
+    if kind == ConnectionKind::Custom {
+        return super::custom::settings::configure(engine, connection, args);
+    }
+    if args.mapping.is_given() {
+        let flag = if args.mapping.mapping.is_some() {
+            "--mapping"
+        } else {
+            "--template"
+        };
+        return Err(super::not_accepted(flag, &[ConnectionKind::Custom], kind));
+    }
     if kind == ConnectionKind::Plugin {
         return super::plugin::configure(engine, connection, args);
     }

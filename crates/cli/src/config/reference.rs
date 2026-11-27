@@ -59,12 +59,11 @@ pub(super) fn connection(kind: &str) -> CliResult<Reference> {
             "Use clams-cli plugin list to choose an installed connector, register it with --plugin ID, then run clams-cli connection authorize --connection LABEL.",
         ),
         Kind::Custom => without_config(
-            "Register the connection, then import the CSV and its mapping. Run clams-cli config connection import custom for the mapping fields and a matching CSV example.",
+            "Register the connection with --template ID or --mapping FILE, then import exports with clams-cli connection import. Run clams-cli config connection import for the mapping fields and a matching CSV example.",
         ),
-        Kind::Phoenix | Kind::River => without_config(&format!(
-            "Register the connection, then import an exported CSV. Run clams-cli connection import {} --help for its inputs.",
-            kind.as_str()
-        )),
+        Kind::Phoenix | Kind::River => without_config(
+            "Register the connection, then import an exported CSV. Run clams-cli connection import --help for its inputs.",
+        ),
     })
 }
 

@@ -1,79 +1,52 @@
 #![doc = r" Import of mapped Custom statements."]
 
 mod mapped;
+mod preview;
+pub(super) mod settings;
+pub(crate) mod template;
 
-use clams_core::custom::{CustomStatementContext, CustomTradeContext};
+use clams_core::custom::CustomStatementContext;
 use clams_engine::{
     CustomImportError, StandardCustomImportRequest, connections::UnregisteredBitcoinAsset,
 };
-use clams_ledger::AssetId;
 use clams_source::csv_mapping::{StatementMapping, decode_statement_mapping};
-use clams_source::custom::{CustomCsvMapping, CustomMappingError, MAX_CUSTOM_MAPPING_BYTES};
+use clams_source::custom::{CustomCsvMapping, CustomMappingError};
 
-use super::{config_file, now_millis, selector, statement};
+use super::{now_millis, selector, statement};
 use crate::{
-    args::connection::custom::CustomImportArgs,
+    args::connection::import::ImportArgs,
     storage::{CliResult, Output},
 };
 
-pub(super) fn import(args: &CustomImportArgs) -> CliResult<Output> {
-    let trade = args
-        .usd_asset
-        .as_deref()
-        .map(str::parse::<AssetId>)
-        .transpose()?
-        .map(|quote_asset| CustomTradeContext {
-            quote_asset,
-            quote_precision: 2,
-        });
+pub(super) fn import(args: &ImportArgs) -> CliResult<Output> {
     let corrections = args
         .corrections
         .iter()
         .map(|value| statement::correction(value))
         .collect::<Result<Vec<_>, _>>()?;
-    let mapping_json = mapping(args)?;
-    let format = decode_statement_mapping(mapping_json.as_bytes())
-        .map_err(|error| import_error(CustomImportError::Mapping(error), &mapping_json))?;
-    if args.hydrate.is_some()
-        && !matches!(
-            format,
-            StatementMapping::Onchain(_) | StatementMapping::Liquid(_)
-        )
-    {
-        return Err("--hydrate applies to an onchain or liquid mapping".into());
-    }
-    if trade.is_some()
-        && !matches!(
-            format,
-            StatementMapping::Custom(_) | StatementMapping::River(_)
-        )
-    {
-        return Err("--usd-asset applies to managed exchanges only".into());
-    }
     let imported_at_millis = now_millis()?;
     let mut engine = crate::book::open()?;
     let owner = selector::resolve_connection(&engine, &args.connection)?;
+    let (mapping_json, format) = mapping(&engine, owner, args)?;
+    let onchain = matches!(format, StatementMapping::Onchain(_));
     let bind_bitcoin = |engine: &clams_engine::Engine| -> CliResult<StandardCustomImportRequest> {
-        let bitcoin_asset = engine
-            .read()?
+        let read = engine.read()?;
+        let bitcoin_asset = read
             .native_bitcoin_asset()?
             .ok_or(UnregisteredBitcoinAsset)?;
-        if trade
-            .as_ref()
-            .is_some_and(|binding| binding.quote_asset == bitcoin_asset)
-        {
-            return Err("--usd-asset must differ from the built-in BTC asset".into());
-        }
+        let network = if onchain {
+            mapped::wallet_network(&read, owner)?
+        } else {
+            statement::network(&read, owner, args.network)?
+        };
         Ok(StandardCustomImportRequest {
             imported_at_millis,
             original: statement::read_bounded(&args.input)?,
             context: CustomStatementContext {
                 owned_connection: owner,
                 bitcoin_asset,
-                network: args
-                    .network
-                    .ok_or("supply --network for a Bitcoin or Lightning import")?,
-                trade,
+                network,
+                trade: None,
                 quote_assets: std::collections::BTreeMap::new(),
             },
             mapping_json,
@@ -118,28 +91,33 @@ pub(super) fn import(args: &CustomImportArgs) -> CliResult<Output> {
     }
 }
 
-fn mapping(args: &CustomImportArgs) -> CliResult<String> {
-    if let Some(path) = &args.mapping {
-        return config_file::read_text(path, "Custom mapping", MAX_CUSTOM_MAPPING_BYTES);
+#[doc = r" The mapping an import into `owner` reads, decoded, after rejecting flags it does not use:"]
+#[doc = r" a Custom connection's saved mapping, or a draft one for a preview, else the supplied one."]
+fn mapping(
+    engine: &clams_engine::Engine,
+    owner: clams_ledger::ConnectionId,
+    args: &ImportArgs,
+) -> CliResult<(String, StatementMapping)> {
+    let mapping_json = match settings::saved(&engine.read()?, owner)? {
+        Some(_) if args.mapping.is_given() && !args.preview => {
+            return Err(format!("Custom connection {owner} imports with its saved mapping; preview a draft with --preview --mapping FILE, then save it with clams-cli connection configure --connection {owner} --mapping FILE").into());
+        }
+        Some(saved) if !args.mapping.is_given() => saved,
+        Some(_) | None => template::mapping_text(&args.mapping)?,
+    };
+    let format = decode_statement_mapping(mapping_json.as_bytes())
+        .map_err(|error| import_error(CustomImportError::Mapping(error), &mapping_json))?;
+    let wallet = matches!(
+        format,
+        StatementMapping::Onchain(_) | StatementMapping::Liquid(_)
+    );
+    if args.hydrate && !wallet {
+        return Err("--hydrate applies to an onchain or liquid mapping".into());
     }
-    let id = args
-        .template
-        .as_ref()
-        .ok_or("supply --mapping FILE or --template ID")?;
-    let found = clams_engine::plugins::installed_plugin(&crate::args::plugins_dir(), id)?
-        .ok_or_else(|| {
-            format!(
-                "CSV template {id} is not installed; install its TOML with clams-cli plugin install"
-            )
-        })?;
-    let manifest = found.manifest();
-    manifest.csv_mapping().map(str::to_owned).ok_or_else(|| {
-        format!(
-            "plugin {id} is a {} plugin; use a CSV template from plugin list",
-            manifest.kind()
-        )
-        .into()
-    })
+    if args.network.is_some() && matches!(format, StatementMapping::Onchain(_)) {
+        return Err("an onchain import uses the wallet's network; omit --network".into());
+    }
+    Ok((mapping_json, format))
 }
 
 fn import_error(error: CustomImportError, mapping: &str) -> Box<dyn std::error::Error> {
@@ -152,13 +130,13 @@ fn import_error(error: CustomImportError, mapping: &str) -> Box<dyn std::error::
         && let Err(detail) = crate::config::decode::<CustomCsvMapping>(
             mapping.as_bytes(),
             "custom CSV mapping",
-            &["connection", "import", "custom"],
+            &["connection", "import"],
             None,
         )
     {
         return detail;
     }
     crate::failure::context(
-        "invalid custom CSV mapping; run clams-cli config connection import custom for the fields and a matching CSV example",
+        "invalid custom CSV mapping; run clams-cli config connection import for the fields and a matching CSV example",
     )(fault)
 }

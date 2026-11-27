@@ -40,7 +40,7 @@ pub(super) const NWC: NativeFamily = NativeFamily {
 pub(super) const PHOENIXD: NativeFamily = NativeFamily {
     name: "Phoenixd",
     records: "payments",
-    finished: "native payments publish whole-satoshi journals; use connection import phoenixd for exact millisatoshi accounting",
+    finished: "native payments publish whole-satoshi journals; import a CSV export with connection import for exact millisatoshi accounting",
 };
 
 #[doc = r" Render one native-family sync: the stop before its first request, or its final outcome."]

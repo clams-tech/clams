@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 mod known_networks;
 use known_networks::known_policy_asset;
+pub use known_networks::liquid_mainnet_genesis;
 
 #[doc = r" Maximum separately ranged public definitions in one connection."]
 pub const MAX_LIQUID_DESCRIPTOR_MEMBERS: usize = 4;

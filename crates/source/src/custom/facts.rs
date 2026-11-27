@@ -202,8 +202,6 @@ pub struct CustomTrade {
 pub enum CustomMoney {
     #[doc = r" Bitcoin millisatoshis."]
     BtcMsat(u64),
-    #[doc = r" US cents."]
-    UsdCents(u64),
     #[doc = r" Minor units of the mapping's single declared quote currency."]
     QuoteMinor(u64),
     #[doc = r" Exact fixed-precision decimal amount in a named fiat or stablecoin quote currency."]
@@ -233,8 +231,8 @@ impl CustomMoney {
     #[must_use]
     pub fn is_zero(&self) -> bool {
         match self {
-            Self::BtcMsat(0) | Self::UsdCents(0) | Self::QuoteMinor(0) => true,
-            Self::BtcMsat(_) | Self::UsdCents(_) | Self::QuoteMinor(_) => false,
+            Self::BtcMsat(0) | Self::QuoteMinor(0) => true,
+            Self::BtcMsat(_) | Self::QuoteMinor(_) => false,
             Self::Asset(value) => {
                 !value.amount.is_empty()
                     && value
@@ -249,14 +247,13 @@ impl CustomMoney {
     #[must_use]
     pub fn same_asset(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::BtcMsat(_), Self::BtcMsat(_))
-            | (Self::UsdCents(_), Self::UsdCents(_))
-            | (Self::QuoteMinor(_), Self::QuoteMinor(_)) => true,
+            (Self::BtcMsat(_), Self::BtcMsat(_)) | (Self::QuoteMinor(_), Self::QuoteMinor(_)) => {
+                true
+            }
             (Self::Asset(left), Self::Asset(right)) => left.code == right.code,
-            (Self::BtcMsat(_), Self::UsdCents(_) | Self::QuoteMinor(_) | Self::Asset(_))
-            | (Self::UsdCents(_), Self::BtcMsat(_) | Self::QuoteMinor(_) | Self::Asset(_))
-            | (Self::QuoteMinor(_), Self::BtcMsat(_) | Self::UsdCents(_) | Self::Asset(_))
-            | (Self::Asset(_), Self::BtcMsat(_) | Self::UsdCents(_) | Self::QuoteMinor(_)) => false,
+            (Self::BtcMsat(_), Self::QuoteMinor(_) | Self::Asset(_))
+            | (Self::QuoteMinor(_), Self::BtcMsat(_) | Self::Asset(_))
+            | (Self::Asset(_), Self::BtcMsat(_) | Self::QuoteMinor(_)) => false,
         }
     }
 }

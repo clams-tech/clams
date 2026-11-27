@@ -309,10 +309,6 @@ pub enum CustomAmountUnit {
     Sat,
     #[doc = r" Integer millisatoshis."]
     Msat,
-    #[doc = r" US dollar decimal text, normalized to cents at precision 2."]
-    Usd,
-    #[doc = r" Integer US cents."]
-    UsdCent,
     #[doc = r" Decimal text in a declared fiat or stablecoin quote currency."]
     Quote,
     #[doc = r" Integer minor units in a declared fiat or stablecoin quote currency."]

@@ -95,6 +95,32 @@ pub enum ConnectionSetupError {
     #[doc = "Liquid descriptor settings were rejected."]
     #[error(transparent)]
     LiquidDescriptor(#[from] LiquidDescriptorConnectionError),
+    #[doc = "The Custom mapping does not decode or exceeds its bound."]
+    #[error("invalid Custom mapping: {0}")]
+    CustomMapping(String),
+    #[doc = "A wallet mapping was supplied for a Custom connection."]
+    #[error(
+        "an {format} mapping imports into the {wallet} connection that owns the transactions, not a Custom connection; pass it to that wallet's import"
+    )]
+    WalletMapping {
+        #[doc = "The mapping's declared format."]
+        format: &'static str,
+        #[doc = "The connection kinds that import this format."]
+        wallet: &'static str,
+    },
+    #[doc = "A quote currency the mapping names is neither registered compatibly nor a supported fiat currency."]
+    #[error(
+        "the mapping quotes {code} at precision {precision}, which the book has no compatible fiat or stablecoin asset for; register {code} first"
+    )]
+    QuoteAsset {
+        #[doc = "The quote currency code."]
+        code: String,
+        #[doc = "The precision the mapping declares."]
+        precision: u8,
+    },
+    #[doc = "A generated asset identity was rejected."]
+    #[error("could not generate an identity for a quote currency asset")]
+    AssetIdentity(#[from] clams_ledger::IdError),
     #[doc = "The write failed; nothing was stored."]
     #[error(transparent)]
     Storage(#[from] StorageError),

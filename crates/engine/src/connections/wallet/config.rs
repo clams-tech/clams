@@ -80,7 +80,8 @@ pub(super) fn normalize_settings(
         | ConnectionSettings::Phoenixd(_)
         | ConnectionSettings::LiquidDescriptor(_)
         | ConnectionSettings::BitcoinAddress(_)
-        | ConnectionSettings::Plugin(_) => Err(WalletConnectionError::WrongConnectionKind),
+        | ConnectionSettings::Plugin(_)
+        | ConnectionSettings::Custom(_) => Err(WalletConnectionError::WrongConnectionKind),
     }
 }
 

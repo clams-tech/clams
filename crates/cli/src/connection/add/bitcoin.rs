@@ -164,7 +164,8 @@ pub(super) fn describe(setup: &ConnectionSetup, message: &mut String) -> CliResu
         ConnectionSetup::CoreLn(_)
         | ConnectionSetup::Lnd(_)
         | ConnectionSetup::Nwc(_)
-        | ConnectionSetup::Phoenixd(_) => return Ok(None),
+        | ConnectionSetup::Phoenixd(_)
+        | ConnectionSetup::Custom(_) => return Ok(None),
     }))
 }
 

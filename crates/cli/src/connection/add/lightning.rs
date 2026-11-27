@@ -76,7 +76,8 @@ pub(super) fn missing_auth(
         | ConnectionSetup::Address(_)
         | ConnectionSetup::XPub(_)
         | ConnectionSetup::Descriptor(_)
-        | ConnectionSetup::LiquidDescriptor(_) => return None,
+        | ConnectionSetup::LiquidDescriptor(_)
+        | ConnectionSetup::Custom(_) => return None,
     };
     supplied(files, auth).is_none().then_some(flag_name(auth))
 }

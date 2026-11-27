@@ -8,7 +8,9 @@ mod reason;
 pub use reason::{ConfigurationReason, ConfigurationRule, FieldProblem};
 pub(crate) use reason::{bounded_text, entries, within};
 mod core_ln;
+mod custom;
 pub use core_ln::{CoreLnConnectionConfiguration, CoreLnTransport};
+pub use custom::CustomConnectionConfiguration;
 mod lightning_node;
 pub use lightning_node::LightningNodeSourceNamespace;
 mod lnd;
@@ -22,7 +24,7 @@ pub use nwc::NwcConnectionConfiguration;
 mod liquid;
 pub use liquid::{
     LiquidDerivedScript, LiquidDescriptorConnectionConfiguration, LiquidDescriptorMember,
-    MAX_LIQUID_DERIVED_SCRIPTS, MAX_LIQUID_DESCRIPTOR_MEMBERS,
+    MAX_LIQUID_DERIVED_SCRIPTS, MAX_LIQUID_DESCRIPTOR_MEMBERS, liquid_mainnet_genesis,
 };
 mod plugin;
 pub use plugin::PluginConnectionConfiguration;
@@ -77,6 +79,8 @@ pub enum ConnectionSettings {
     BitcoinXpub(BitcoinXpubConnectionConfiguration),
     #[doc = r" Public Bitcoin descriptor wallet discovery."]
     BitcoinDescriptor(BitcoinDescriptorConnectionConfiguration),
+    #[doc = r" A Custom connection's saved statement mapping."]
+    Custom(CustomConnectionConfiguration),
     #[doc = r" A plugin connection's endpoint and options; its credential and CA are connection material"]
     #[doc = r" and its plugin is the connection's own `plugin_id`."]
     Plugin(PluginConnectionConfiguration),
@@ -94,6 +98,7 @@ impl ConnectionSettings {
             Self::BitcoinXpub(configuration) => configuration.validate()?,
             Self::BitcoinDescriptor(configuration) => configuration.validate()?,
             Self::Plugin(configuration) => configuration.check()?,
+            Self::Custom(configuration) => configuration.check()?,
         }
         let maximum = u64::try_from(MAX_CONNECTION_SETTINGS_BYTES).map_err(
             StorageError::invalid_because("connection settings byte bound is not representable"),
@@ -124,6 +129,7 @@ impl fmt::Debug for ConnectionSettings {
             Self::BitcoinXpub(_) => formatter.write_str("BitcoinXpub(<redacted>)"),
             Self::BitcoinDescriptor(_) => formatter.write_str("BitcoinDescriptor(<redacted>)"),
             Self::Plugin(_) => formatter.write_str("Plugin(<redacted>)"),
+            Self::Custom(configuration) => fmt::Debug::fmt(configuration, formatter),
         }
     }
 }

@@ -5,8 +5,7 @@ use clams_ledger::{AssetId, OnchainSourceId, Uuid};
 use clams_rates::{FiatCode, SUPPORTED_FIAT_CODES};
 use clams_storage_sqlite::api::MAX_PAGE_ROWS;
 use clams_storage_sqlite::api::catalogue::{
-    AssetClass, AssetDefinition, AssetReference, OnchainChain, OnchainSourceDefinition,
-    OnchainSourceKind, ValuationPolicy,
+    AssetDefinition, AssetReference, OnchainChain, OnchainSourceDefinition, OnchainSourceKind,
 };
 
 use crate::{args::setup::SetupArgs, onchain, storage::CliResult};
@@ -58,20 +57,7 @@ pub(crate) fn asset(
     {
         return Err(format!("fiat {code} is already registered as asset {} with code {}; correct its code with asset update before setup", owner.definition.id, owner.definition.code).into());
     }
-    let definition = AssetDefinition {
-        id: AssetId::try_from(Uuid::new_v4())?,
-        code: code.to_owned(),
-        label: code.to_owned(),
-        class: AssetClass::Fiat,
-        unit: code.parse()?,
-        precision: 2,
-        display_precision: 2,
-        valuation_policy: ValuationPolicy::NativeFiat,
-        issuer: None,
-        reference: Some(reference),
-        aliases: Vec::new(),
-    };
-    definition.validate()?;
+    let definition = AssetDefinition::reporting_fiat(AssetId::try_from(Uuid::new_v4())?, code)?;
     Ok((definition, true))
 }
 

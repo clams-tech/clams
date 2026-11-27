@@ -125,6 +125,33 @@ impl AssetDefinition {
             && matches!(self.valuation_policy, ValuationPolicy::NativeFiat)
     }
 
+    #[doc = r" Constructs the reporting fiat asset `id` for the three-letter currency `code`: currency"]
+    #[doc = r" units at precision two, valued natively, referenced by its code."]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns an error when `code` is not an uppercase three-letter fiat currency code."]
+    pub fn reporting_fiat(id: AssetId, code: &str) -> Result<Self, StorageError> {
+        let definition = Self {
+            id,
+            code: code.to_owned(),
+            label: code.to_owned(),
+            class: AssetClass::Fiat,
+            unit: code.parse()?,
+            precision: 2,
+            display_precision: 2,
+            valuation_policy: ValuationPolicy::NativeFiat,
+            issuer: None,
+            reference: Some(AssetReference::Fiat {
+                code: code.to_owned(),
+            }),
+            aliases: Vec::new(),
+        };
+        definition.validate()?;
+        if !definition.is_reporting_fiat() {
+            return Err(invalid(format!("{code} is not a fiat currency code")));
+        }
+        Ok(definition)
+    }
+
     #[doc = r" Canonical code of the single Bitcoin accounting asset across source networks."]
     pub const BITCOIN_CODE: &str = "BTC";
 

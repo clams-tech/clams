@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams-cli config connection add xpub\n  clams-cli config connection import custom --example > mapping.json\n  clams-cli config connection policy set --json\n  clams-cli config journals issues resolve --input allocation\n  clams-cli config asset add\n\nSupported paths are connection add KIND, connection import custom, connection policy set, journals issues resolve, asset add and asset update. For command flags and defaults, use clams-cli spec COMMAND. No book is needed. --json returns clams.config.v1. --example prints only the example input, ready to redirect to a file and edit. Replace placeholders before using it. For connection kinds, run clams-cli connection add --help."
+    after_help = "Examples:\n  clams-cli config connection add xpub\n  clams-cli config connection import --example > mapping.json\n  clams-cli config connection policy set --json\n  clams-cli config journals issues resolve --input allocation\n  clams-cli config asset add\n\nSupported paths are connection add KIND, connection import, connection policy set, journals issues resolve, asset add and asset update. For command flags and defaults, use clams-cli spec COMMAND. No book is needed. --json returns clams.config.v1. --example prints only the example input, ready to redirect to a file and edit. Replace placeholders before using it. For connection kinds, run clams-cli connection add --help."
 )]
 pub(crate) struct ConfigArgs {
     #[doc = "Command whose input you want to prepare, e.g. connection add xpub."]
@@ -39,7 +39,7 @@ enum Topic<'a> {
 fn topic<'a>(path: &[&'a str]) -> Option<Topic<'a>> {
     match path {
         ["connection", "add", kind] => Some(Topic::Connection(kind)),
-        ["connection", "import", "custom"] => Some(Topic::Mapping),
+        ["connection", "import"] => Some(Topic::Mapping),
         ["connection", "policy", "set"] => Some(Topic::Policy),
         ["journals", "issues", "resolve"] => Some(Topic::Issue),
         ["asset", "add" | "update"] => Some(Topic::Asset),

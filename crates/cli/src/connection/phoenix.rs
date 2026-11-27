@@ -7,14 +7,11 @@ use clams_engine::{
 
 use super::{now_millis, selector, statement};
 use crate::{
-    args::connection::phoenix::PhoenixImportArgs,
+    args::connection::import::ImportArgs,
     storage::{CliResult, Output},
 };
 
-pub(super) fn import(
-    producer: PhoenixStatementProducer,
-    args: &PhoenixImportArgs,
-) -> CliResult<Output> {
+pub(super) fn import(producer: PhoenixStatementProducer, args: &ImportArgs) -> CliResult<Output> {
     let (family, source) = match producer {
         PhoenixStatementProducer::Phoenix => ("Phoenix", "phoenix-payment-history"),
         PhoenixStatementProducer::Phoenixd => ("Phoenixd", "phoenixd-payment-history"),
@@ -27,14 +24,16 @@ pub(super) fn import(
     let original = statement::read_bounded(&args.input)?;
     let imported_at_millis = now_millis()?;
     let mut engine = crate::book::open()?;
+    let owned_connection = selector::resolve_connection(&engine, &args.connection)?;
+    let read = engine.read()?;
     let context = PhoenixStatementContext {
-        owned_connection: selector::resolve_connection(&engine, &args.connection)?,
-        bitcoin_asset: engine
-            .read()?
+        owned_connection,
+        bitcoin_asset: read
             .native_bitcoin_asset()?
             .ok_or(UnregisteredBitcoinAsset)?,
-        network: args.network,
+        network: statement::network(&read, owned_connection, args.network)?,
     };
+    drop(read);
     let receipt = engine.import_standard_phoenix_statement(&StandardPhoenixImportRequest {
         producer,
         imported_at_millis,

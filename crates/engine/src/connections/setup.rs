@@ -12,8 +12,8 @@ use clams_storage_sqlite::api::{
     catalogue::{
         AddressConnectionConfiguration, BitcoinDescriptorConnectionConfiguration,
         BitcoinXpubConnectionConfiguration, CoreLnConnectionConfiguration,
-        LiquidDescriptorConnectionConfiguration, LndConnectionConfiguration,
-        PhoenixdConnectionConfiguration,
+        CustomConnectionConfiguration, LiquidDescriptorConnectionConfiguration,
+        LndConnectionConfiguration, PhoenixdConnectionConfiguration,
     },
 };
 
@@ -39,6 +39,8 @@ pub enum ConnectionSetup {
     Descriptor(BitcoinDescriptorConnectionConfiguration),
     #[doc = "Watch-only confidential descriptors and their Liquid onchain source."]
     LiquidDescriptor(LiquidDescriptorConnectionConfiguration),
+    #[doc = "The statement mapping every import of a Custom connection reads."]
+    Custom(CustomConnectionConfiguration),
 }
 
 impl ConnectionSetup {
@@ -54,6 +56,7 @@ impl ConnectionSetup {
             Self::XPub(_) => ConnectionKind::XPub,
             Self::Descriptor(_) => ConnectionKind::Descriptor,
             Self::LiquidDescriptor(_) => ConnectionKind::LiquidDescriptor,
+            Self::Custom(_) => ConnectionKind::Custom,
         }
     }
 }
@@ -82,6 +85,7 @@ impl Engine {
             ConnectionSetup::LiquidDescriptor(settings) => {
                 self.plan_liquid_descriptor(target, settings)?
             }
+            ConnectionSetup::Custom(settings) => self.plan_custom(target, settings)?,
         })
     }
 }

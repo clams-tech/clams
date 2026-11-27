@@ -34,6 +34,7 @@ enum Input {
     File(Option<PathBuf>),
     Account(XpubArgs),
     Plugin(PluginArgs),
+    Mapping(crate::args::connection::custom::MappingArgs),
 }
 
 fn file(kind: ConnectionKind, args: FileArgs) -> (ConnectionKind, Named, Input) {
@@ -64,7 +65,9 @@ pub(super) fn run(args: AddKind) -> CliResult<Output> {
         } if account.xpub.is_some() => (ConnectionKind::XPub, args.name, Input::Account(account)),
         AddKind::Xpub { file: args, .. } => file(ConnectionKind::XPub, args),
         AddKind::Phoenix(name) => (ConnectionKind::Phoenix, name, Input::File(None)),
-        AddKind::Custom(name) => (ConnectionKind::Custom, name, Input::File(None)),
+        AddKind::Custom { name, mapping } => {
+            (ConnectionKind::Custom, name, Input::Mapping(mapping))
+        }
         AddKind::River(name) => (ConnectionKind::River, name, Input::File(None)),
         AddKind::Plugin { name, plugin } => {
             credentials.ca.clone_from(&plugin.ca_file);
@@ -158,6 +161,7 @@ impl Input {
             Self::Liquid(members) => liquid::setup(engine, members)?,
             Self::File(Some(path)) => configure::setup(engine, kind, &path)?,
             Self::Account(args) => xpub::setup(engine, args)?,
+            Self::Mapping(args) => super::custom::settings::setup(&args)?,
             Self::Plugin(onboarding) => {
                 return Ok(Registration::Plugin {
                     id: onboarding.plugin.parse()?,
@@ -200,10 +204,16 @@ fn register(
         Registration::Configured(settings) => {
             discovery = bitcoin::describe(&settings, &mut message)?;
             let credentials = credential_files::read(files, kind)?;
-            let revision = engine.add_connection(&request, &settings, &credentials)?;
+            let revision = engine
+                .add_connection(&request, &settings, &credentials)
+                .map_err(super::custom::settings::setup_error)?;
             let next = if let Some(flag) = lightning::missing_auth(&settings, files) {
                 message.push_str("\nSettings saved. Supply the node credential before syncing.");
                 format!("clams-cli connection configure --connection {connection} {flag} FILE")
+            } else if kind == ConnectionKind::Custom {
+                let status = configure::configured(&engine, kind, connection)?;
+                write!(message, "\n{}", status.message)?;
+                format!("clams-cli connection import --connection {connection} --input FILE")
             } else {
                 let status = configure::configured(&engine, kind, connection)?;
                 write!(message, "\n{}", status.message)?;
@@ -242,14 +252,7 @@ fn register(
             plugin = Some(id);
             (revision, next)
         }
-        Registration::Unconfigured => {
-            let next = if kind.has_configure_command() {
-                format!("clams-cli config connection add {}", kind.as_str())
-            } else {
-                format!("clams-cli connection import {} --help", kind.as_str())
-            };
-            (engine.register_connection(&request)?, next)
-        }
+        Registration::Unconfigured => register_unconfigured(&mut engine, &request)?,
     };
     let mut receipt = json!({
         "schema": "clams.connection-add.v1",
@@ -286,4 +289,26 @@ fn plugin_next_command(
     } else {
         format!("clams-cli connection authorize --connection {connection}")
     }
+}
+
+#[doc = "Registers a connection without settings, a River one with the book's USD asset, and names"]
+#[doc = "the command that comes next."]
+fn register_unconfigured(
+    engine: &mut LocalEngine,
+    request: &RegisterConnectionRequest,
+) -> CliResult<(clams_ledger::Revision, String)> {
+    let kind = request.kind;
+    if kind == ConnectionKind::River {
+        let next = format!(
+            "clams-cli connection import --connection {} --input FILE",
+            request.connection_id
+        );
+        return Ok((engine.add_river_connection(request)?, next));
+    }
+    let next = if kind.has_configure_command() {
+        format!("clams-cli config connection add {}", kind.as_str())
+    } else {
+        "clams-cli connection import --help".to_owned()
+    };
+    Ok((engine.register_connection(request)?, next))
 }

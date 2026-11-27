@@ -9,8 +9,8 @@ pub(crate) mod credentials;
 pub(crate) mod custom;
 pub(crate) mod delete;
 pub(crate) mod get;
+pub(crate) mod import;
 pub(crate) mod node_help;
-pub(crate) mod phoenix;
 pub(crate) mod policy;
 pub(crate) mod records;
 pub(crate) mod sync;
@@ -43,8 +43,8 @@ pub(crate) enum ConnectionCommand {
     Deauthorize(authorize::DeauthorizeArgs),
     #[doc = r" Acquire and retain data from a configured connection."]
     Sync(sync::SyncArgs),
-    #[doc = r" Retain source-native data for a registered connection."]
-    Import(ImportArgs),
+    #[doc = r" Read an exported statement or wallet CSV into a registered connection."]
+    Import(import::ImportArgs),
     #[doc = r" Inspect one connection's stored summary without network access."]
     Get(get::GetArgs),
     #[doc = r" Get or replace optional accounting choices for a connection."]
@@ -78,44 +78,4 @@ pub(crate) struct ListArgs {
     #[doc = r" JSON continuation returned by the previous page."]
     #[arg(long)]
     pub cursor: Option<String>,
-}
-
-#[derive(Args)]
-#[command(
-    after_help = "Each import prints a receipt with source, history_coverage, archive_id, imported, revision, imported_at_millis, event_ids, review_rows and outcomes. --json prints it as JSON with schema clams.connection-import.v1 and --plain as key/value lines (event_ids.0). Repeating an imported file changes nothing and reports imported=false."
-)]
-pub(crate) struct ImportArgs {
-    #[command(subcommand)]
-    pub command: ImportCommand,
-}
-
-#[derive(Subcommand)]
-pub(crate) enum ImportCommand {
-    #[doc = r" Retain a mapped Custom CSV and its explicit accounting context."]
-    Custom(custom::CustomImportArgs),
-    #[doc = r" Retain a River Account Activity CSV and its explicit accounting context."]
-    River(RiverImportArgs),
-    #[doc = r" Retain a Phoenix payment-history CSV and its explicit accounting context."]
-    Phoenix(phoenix::PhoenixImportArgs),
-    #[doc = r" Retain a Phoenixd server-exported payment-history CSV and its explicit context."]
-    Phoenixd(phoenix::PhoenixImportArgs),
-}
-
-#[derive(Args)]
-#[command(
-    after_help = "Uses the automatically registered BTC asset and Bitcoin mainnet. Supported activity is accounted for during journals process; malformed or unsupported rows remain for review."
-)]
-pub(crate) struct RiverImportArgs {
-    #[doc = r" Registered River connection UUID or case-sensitive exact label."]
-    #[arg(long, value_name = "UUID_OR_LABEL")]
-    pub connection: String,
-    #[doc = r" River Account Activity CSV. Exact original bytes are retained."]
-    #[arg(long)]
-    pub input: PathBuf,
-    #[doc = r" Optional USD asset UUID, denominated in USD at precision 2; without it every trade is retained for review."]
-    #[arg(long, value_name = "UUID")]
-    pub usd_asset: Option<String>,
-    #[doc = r" Explicit source correction in `EVENT_ID=REVISION` form; repeat as needed."]
-    #[arg(long = "correction", value_name = "EVENT_ID=REVISION")]
-    pub corrections: Vec<String>,
 }

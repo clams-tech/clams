@@ -49,7 +49,7 @@ pub(crate) fn connection_network(
         return reported;
     };
     Some(match settings {
-        ConnectionSettings::Nwc(_) => reported?,
+        ConnectionSettings::Nwc(_) | ConnectionSettings::Custom(_) => reported?,
         ConnectionSettings::CoreLn(value) => value.network.to_string(),
         ConnectionSettings::Lnd(value) => value.network.to_string(),
         ConnectionSettings::Phoenixd(value) => value.network.to_string(),

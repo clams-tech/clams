@@ -109,11 +109,9 @@ pub(super) fn amount(
         }
     };
     let money = match mapping.unit {
-        CustomAmountUnit::Btc
-        | CustomAmountUnit::Sat
-        | CustomAmountUnit::Msat
-        | CustomAmountUnit::Usd
-        | CustomAmountUnit::UsdCent => parse_fixed_unit(text, mapping, role)?,
+        CustomAmountUnit::Btc | CustomAmountUnit::Sat | CustomAmountUnit::Msat => {
+            parse_fixed_unit(text, mapping, role)?
+        }
         CustomAmountUnit::Quote | CustomAmountUnit::QuoteMinor => {
             let quote = csv_mapping
                 .quote_asset_for(mapping)
@@ -145,7 +143,6 @@ fn parse_fixed_unit(
         CustomAmountUnit::Btc | CustomAmountUnit::Sat | CustomAmountUnit::Msat => {
             CustomMoney::BtcMsat(units)
         }
-        CustomAmountUnit::Usd | CustomAmountUnit::UsdCent => CustomMoney::UsdCents(units),
         CustomAmountUnit::Quote | CustomAmountUnit::QuoteMinor => {
             return Err(CustomReviewReason::InvalidAmount(role));
         }
@@ -188,11 +185,7 @@ fn parse_quote_amount(value: &str, mapping: &CustomAmountMapping, precision: u8)
     let parsed = match mapping.unit {
         CustomAmountUnit::Quote => parse_decimal_amount(magnitude, precision, mapping.rounding)?,
         CustomAmountUnit::QuoteMinor => parse_minor_amount(magnitude, precision)?,
-        CustomAmountUnit::Btc
-        | CustomAmountUnit::Sat
-        | CustomAmountUnit::Msat
-        | CustomAmountUnit::Usd
-        | CustomAmountUnit::UsdCent => return None,
+        CustomAmountUnit::Btc | CustomAmountUnit::Sat | CustomAmountUnit::Msat => return None,
     };
     if mapping.sign == CustomAmountSign::Negative && parsed.value().is_zero() {
         return None;
@@ -260,10 +253,6 @@ const fn fixed_precision(unit: CustomAmountUnit) -> u8 {
     match unit {
         CustomAmountUnit::Btc => 11,
         CustomAmountUnit::Sat => 3,
-        CustomAmountUnit::Msat
-        | CustomAmountUnit::UsdCent
-        | CustomAmountUnit::Quote
-        | CustomAmountUnit::QuoteMinor => 0,
-        CustomAmountUnit::Usd => 2,
+        CustomAmountUnit::Msat | CustomAmountUnit::Quote | CustomAmountUnit::QuoteMinor => 0,
     }
 }

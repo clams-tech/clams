@@ -2,14 +2,13 @@
 
 use super::{now_millis, selector, statement};
 use crate::{
-    args::connection::RiverImportArgs,
+    args::connection::import::ImportArgs,
     storage::{CliResult, Output},
 };
-use clams_core::river::{RiverStatementContext, RiverTradeContext};
+use clams_core::river::RiverStatementContext;
 use clams_engine::{StandardRiverImportRequest, connections::UnregisteredBitcoinAsset};
-use clams_ledger::AssetId;
 
-pub(super) fn import(args: &RiverImportArgs) -> CliResult<Output> {
+pub(super) fn import(args: &ImportArgs) -> CliResult<Output> {
     let corrections = args
         .corrections
         .iter()
@@ -23,7 +22,7 @@ pub(super) fn import(args: &RiverImportArgs) -> CliResult<Output> {
         .read()?
         .native_bitcoin_asset()?
         .ok_or(UnregisteredBitcoinAsset)?;
-    let trade = trade_context(args, bitcoin_asset)?;
+    let trade = statement::usd_trade(&engine.read()?)?;
     let context = RiverStatementContext {
         owned_connection: connection,
         bitcoin_asset,
@@ -42,18 +41,4 @@ pub(super) fn import(args: &RiverImportArgs) -> CliResult<Output> {
         imported_at_millis,
         &receipt,
     )
-}
-
-fn trade_context(
-    args: &RiverImportArgs,
-    bitcoin_asset: AssetId,
-) -> CliResult<Option<RiverTradeContext>> {
-    let Some(usd) = args.usd_asset.as_deref() else {
-        return Ok(None);
-    };
-    let usd_asset: AssetId = usd.parse()?;
-    if usd_asset == bitcoin_asset {
-        return Err("--usd-asset must differ from the built-in BTC asset".into());
-    }
-    Ok(Some(RiverTradeContext { usd_asset }))
 }

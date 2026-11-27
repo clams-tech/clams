@@ -75,7 +75,7 @@ pub(super) fn lnd() -> Reference {
 
 pub(super) fn phoenixd() -> Reference {
     reference(
-        "Use --password-file for the daemon's limited-access password. For millisatoshi-exact CSV payments, use clams-cli connection import phoenixd.",
+        "Use --password-file for the daemon's limited-access password. For millisatoshi-exact CSV payments, import its CSV export with clams-cli connection import.",
         vec![
             network(),
             node_id(),

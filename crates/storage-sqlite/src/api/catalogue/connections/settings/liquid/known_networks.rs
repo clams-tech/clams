@@ -31,6 +31,13 @@ const LIQUID_TESTNET_POLICY_ASSET: AssetId = AssetId::from_inner(sha256::Midstat
     0x64, 0xe5, 0x90, 0xca, 0xc1, 0xbc, 0x3a, 0x6f, 0x6d, 0x71, 0xaa, 0x44, 0x43, 0x65, 0x4c, 0x14,
 ]));
 
+#[doc = r" The Liquid mainnet (`liquidv1`) genesis block hash, the network of a Liquid wallet that"]
+#[doc = r" has neither synced nor been imported on another network."]
+#[must_use]
+pub fn liquid_mainnet_genesis() -> BlockHash {
+    BlockHash::from_byte_array(LIQUID_MAINNET_GENESIS)
+}
+
 #[doc = r" The policy asset of Liquid mainnet or testnet, or `None` for any other genesis."]
 #[must_use]
 pub(super) fn known_policy_asset(genesis: &BlockHash) -> Option<AssetId> {

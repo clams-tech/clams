@@ -83,6 +83,7 @@ impl ConnectionConfiguration {
                 Some(crate::api::ConnectionKind::Descriptor)
             }
             Some(ConnectionSettings::Plugin(_)) => Some(crate::api::ConnectionKind::Plugin),
+            Some(ConnectionSettings::Custom(_)) => Some(crate::api::ConnectionKind::Custom),
             None => None,
         };
         if expected.is_some_and(|expected| expected != kind) {

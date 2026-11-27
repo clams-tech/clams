@@ -21,8 +21,10 @@ pub(crate) struct ConfigureArgs {
             "ca",
             "endpoint",
             "options",
+            "mapping",
+            "template",
         ],
-        conflicts_with = "pairing_file"
+        conflicts_with_all = ["pairing_file", "mapping", "template"]
     )]
     pub config: Option<PathBuf>,
     #[doc = r" nwc only: file holding the wallet's nostr+walletconnect:// pairing string."]
@@ -35,6 +37,8 @@ pub(crate) struct ConfigureArgs {
     #[arg(long = "option", value_name = "NAME=VALUE", conflicts_with_all = ["config", "pairing_file"])]
     pub options: Vec<String>,
     #[command(flatten)]
+    pub mapping: super::custom::MappingArgs,
+    #[command(flatten)]
     pub credentials: super::credentials::CredentialArgs,
 }
 
@@ -42,7 +46,7 @@ fn after_help() -> String {
     let rune = super::node_help::core_ln_rune();
     let macaroon = super::node_help::lnd_macaroon();
     format!(
-        "The connection's stored kind selects how the settings file is read. Configuration contacts no provider and rejects unknown fields. Credential files (--rune-file, --macaroon-file, --lnc-pairing-file, --password-file, --ca-file) are checked locally and saved with the settings in one write, kept apart from the public settings and excluded from backups unless --include-credentials is selected; connection sync uses only saved credentials. Credential files without --config or --pairing-file replace only the saved credentials, checked against the saved settings. An authentication file (rune, macaroon, LNC pairing or password) replaces the connection's whole saved set, including its optional CA, so supply a private CA again when required; --ca-file alone keeps the saved authentication. Settings that differ from the saved ones drop the saved credentials unless credential files come in the same command; liquid-descriptor and nwc save theirs from the settings. A flag the kind does not accept is rejected before anything is written, and a rejected setting or credential writes nothing. Run clams-cli config connection add KIND for the fields and an editable example.
+        "The connection's stored kind selects how the settings file is read. Configuration contacts no provider and rejects unknown fields. Credential files (--rune-file, --macaroon-file, --lnc-pairing-file, --password-file, --ca-file) are checked locally and saved with the settings in one write, kept apart from the public settings and excluded from backups unless --include-credentials is selected; connection sync uses only saved credentials. Credential files without --config or --pairing-file replace only the saved credentials, checked against the saved settings. An authentication file (rune, macaroon, LNC pairing or password) replaces the connection's whole saved set, including its optional CA, so supply a private CA again when required; --ca-file alone keeps the saved authentication. Settings that differ from the saved ones drop the saved credentials unless credential files come in the same command; liquid-descriptor and nwc save theirs from the settings. A flag the kind does not accept is rejected before anything is written, and a rejected setting or credential writes nothing. Run clams-cli config connection add KIND for the fields and an editable example. A custom connection is configured from --mapping FILE or --template ID alone; later imports read the new mapping, and records it identifies differently import as new records.
 
 source_id (address, xpub, descriptor, liquid-descriptor) is optional and names the onchain source the connection syncs through. When it is omitted, configure stores the only live onchain source on the connection's chain (bitcoin, or liquid for liquid-descriptor); with no such source it fails and asks for onchain add, and with several it fails listing each source's label and UUID. Either rejection writes nothing. The stored source never changes when sources are added later.
 
@@ -56,7 +60,7 @@ nwc:
   Configured with --pairing-file instead of --config: a file holding the wallet's nostr+walletconnect://<service-pubkey>?relay=<wss-url>&secret=<hex> pairing string, which may name up to 4 relays. The service key and relays become the settings and the client key is derived from the secret. The secret is stored as private connection material, excluded from backups unless --include-credentials is selected. Optionally --ca-file for the WSS relay. The network is not configured: each sync records the network the wallet reports.
 
 phoenixd:
-  Settings JSON requires endpoint, node_id, network and history_from_millis. Each sync pages until it reaches the end of history or its deadline, and the next sync continues where it stopped. Native sync journals completed Lightning payments from Phoenixd's whole-satoshi amounts; outgoing fees are truncated to whole satoshis. Liquidity, splice and channel-close payments and unrecognized records are kept and raised as journal issues. For millisatoshi-exact fees, use connection import phoenixd with a CSV export. Credentials: --password-file with Phoenixd's limited-access password (http-password-limited-access in phoenix.conf), never its full-access password; Phoenixd cannot prove that scope remotely. Optionally --ca-file for its HTTPS endpoint.
+  Settings JSON requires endpoint, node_id, network and history_from_millis. Each sync pages until it reaches the end of history or its deadline, and the next sync continues where it stopped. Native sync journals completed Lightning payments from Phoenixd's whole-satoshi amounts; outgoing fees are truncated to whole satoshis. Liquidity, splice and channel-close payments and unrecognized records are kept and raised as journal issues. For millisatoshi-exact fees, import a CSV export with connection import. Credentials: --password-file with Phoenixd's limited-access password (http-password-limited-access in phoenix.conf), never its full-access password; Phoenixd cannot prove that scope remotely. Optionally --ca-file for its HTTPS endpoint.
 
 plugin:
   Configured with flags instead of --config: --endpoint URL, --ca-file FILE and --option NAME=VALUE, repeated for each option. They replace the connection's whole settings, so repeat every option and the endpoint you keep. The endpoint is required when the connector's manifest sets user_endpoint = true and refused otherwise; it is an https:// URL or http:// to a literal loopback address. Options are checked against the manifest's declarations; omitted options take their declared defaults. --ca-file replaces the endpoint's CA; without it the saved CA is kept while the endpoint stays the same and cleared when the endpoint changes. The saved authorization is kept; authorize again with connection authorize if the new endpoint needs another credential.

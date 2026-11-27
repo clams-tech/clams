@@ -66,25 +66,19 @@ impl Engine {
             ));
         }
         let mapping = decode_custom_mapping(request.mapping_json.as_bytes())?;
+        if request.context.trade.is_some() || !request.context.quote_assets.is_empty() {
+            return Err(CustomImportError::Invalid(
+                "Custom quote assets come from the mapping's quote_asset or quote_assets",
+            ));
+        }
         let mut context = request.context.clone();
         if let Some(quote) = &mapping.quote_asset {
-            if context.trade.is_some() {
-                return Err(CustomImportError::Invalid(
-                    "Custom mapping declares its quote asset; omit --usd-asset",
-                ));
-            }
             context.trade = Some(bind_quote(&read, quote, &mapping)?);
-        } else if !mapping.quote_assets.is_empty() {
-            if context.trade.is_some() {
-                return Err(CustomImportError::Invalid(
-                    "Custom mapping declares its quote assets; omit --usd-asset",
-                ));
-            }
-            for quote in &mapping.quote_assets {
-                context
-                    .quote_assets
-                    .insert(quote.code.clone(), bind_quote(&read, quote, &mapping)?);
-            }
+        }
+        for quote in &mapping.quote_assets {
+            context
+                .quote_assets
+                .insert(quote.code.clone(), bind_quote(&read, quote, &mapping)?);
         }
         drop(read);
         let policy = CustomStatementPolicy { context, mapping };

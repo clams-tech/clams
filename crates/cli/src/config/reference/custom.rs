@@ -51,7 +51,7 @@ pub(in crate::config) fn custom() -> Reference {
             "quote_asset",
             "object",
             false,
-            "Single registered fiat or stablecoin quote asset. Required when an amount uses quote or quote_minor without quote_assets. Omit --usd-asset for mappings with quote_asset.",
+            "Single registered fiat or stablecoin quote asset. Required when an amount uses quote or quote_minor without quote_assets.",
         ),
         conditional(
             "quote_asset.code",
@@ -159,7 +159,7 @@ fn pattern_fields() -> Vec<Field> {
             "patterns[].event.gross_sold",
             "amount",
             "kind is managed_trade",
-            "Positive gross amount sold. Supply --usd-asset for mappings using usd or usd_cent.",
+            "Positive gross amount sold. One trade leg uses a BTC unit and the other uses the quote currency.",
         ),
         conditional(
             "patterns[].event.gross_bought",
@@ -255,7 +255,7 @@ fn amount_fields(fields: &mut Vec<Field>, role: &str) {
     ));
     column_fields(fields, &format!("{path}.selector.column"));
     fields.push(choice(&format!("{path}.sign"), &["unsigned", "negative", "signed"], "Match the text in the cell. unsigned accepts digits without a sign prefix. negative requires a leading minus and rejects negative zero. signed is for the amount of a paired trade leg."));
-    fields.push(choice(&format!("{path}.unit"), &["btc", "sat", "msat", "usd", "usd_cent", "quote", "quote_minor"], "Choose the denomination in the CSV. BTC accepts up to 11 decimal places, sat 3 and USD 2. quote uses the declared quote asset precision. msat, usd_cent and quote_minor use integers."));
+    fields.push(choice(&format!("{path}.unit"), &["btc", "sat", "msat", "quote", "quote_minor"], "Choose the denomination in the CSV. BTC accepts up to 11 decimal places and sat 3. quote uses the declared quote asset precision. msat and quote_minor use integers."));
     fields.push(field(
         &format!("{path}.asset"),
         "string",

@@ -7,7 +7,7 @@ pub(crate) mod config_file;
 mod configure;
 mod core_ln;
 mod credential_files;
-mod custom;
+pub(crate) mod custom;
 mod delete;
 mod display;
 mod get;
@@ -58,7 +58,7 @@ pub(crate) fn run(
             crate::presentation::notice("Syncing connections.")?;
             sync::run(&args, cancellation)
         }
-        ConnectionCommand::Import(args) => import::run(args.command),
+        ConnectionCommand::Import(args) => import::run(&args),
         ConnectionCommand::Get(args) => get::run(&args),
         ConnectionCommand::Policy(args) => policy::run(args),
     }

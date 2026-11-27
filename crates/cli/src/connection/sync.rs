@@ -86,7 +86,8 @@ fn configure_flag(
         ConnectionSettings::BitcoinAddress(_)
         | ConnectionSettings::BitcoinXpub(_)
         | ConnectionSettings::BitcoinDescriptor(_)
-        | ConnectionSettings::Plugin(_) => None,
+        | ConnectionSettings::Plugin(_)
+        | ConnectionSettings::Custom(_) => None,
     }
 }
 

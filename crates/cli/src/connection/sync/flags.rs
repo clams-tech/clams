@@ -18,7 +18,7 @@ pub(super) fn check(kind: ConnectionKind) -> Result<(), Box<dyn Error>> {
 #[doc = r" The rejection for syncing an import-only connection."]
 pub(super) fn import_only(kind: ConnectionKind) -> Box<dyn Error> {
     format!(
-        "{0} connections are import-only and have no provider sync; use connection import {0}",
+        "{0} connections are import-only and have no provider sync; use connection import",
         kind.as_str()
     )
     .into()

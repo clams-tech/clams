@@ -65,7 +65,7 @@ fn mapped_format_spec(format: &str) -> CliResult<(CsvMapping, &'static str, Opti
                     "prevouts",
                 ],
             ),
-            "Select an Address, Xpub or Descriptor connection for the owning Bitcoin wallet. Map the transaction ID and available consensus bytes, block hash, height and Unix block time. prevouts is an optional JSON array of txid, vout, sats and hex script_pubkey. For missing facts, --hydrate SOURCE selects a saved Bitcoin provider.",
+            "Select an Address, Xpub or Descriptor connection for the owning Bitcoin wallet. Map the transaction ID and available consensus bytes, block hash, height and Unix block time. prevouts is an optional JSON array of txid, vout, sats and hex script_pubkey. For missing facts, --hydrate fetches them from the wallet's configured onchain source.",
             Some("txid\n0000000000000000000000000000000000000000000000000000000000000001\n"),
         )),
         "liquid" => Ok((
@@ -86,9 +86,7 @@ fn mapped_format_spec(format: &str) -> CliResult<(CsvMapping, &'static str, Opti
         )),
         "lightning" => {
             let clams_source::csv_mapping::StatementMapping::Lightning(mapping) =
-                clams_source::csv_mapping::decode_statement_mapping(include_bytes!(
-                    "../mappings/node-invoices.json"
-                ))?
+                clams_source::csv_mapping::decode_statement_mapping(bundled("node-invoices")?)?
             else {
                 return Err("node invoice example must declare the lightning format".into());
             };
@@ -118,8 +116,7 @@ fn bundled_exchange(format: &str) -> CliResult<Option<Reference>> {
         "gemini" => {
             let mut guide = custom();
             guide.description = "Gemini transaction history CSV with split Date and Time (UTC) columns, bracketed debits, BTC/USD and BTC/DAI trades, ETHBTC sells as BTC deposits with BTC fees, and ignored non-BTC rows. Register DAI as a stablecoin with fixed-quote valuation to USD before importing.".into();
-            guide.example_configuration =
-                serde_json::from_slice(include_bytes!("../mappings/gemini-exchange.json"))?;
+            guide.example_configuration = serde_json::from_slice(bundled("gemini")?)?;
             guide.example_csv = Some(
                 "Date,Time (UTC),Type,Symbol,USD Amount USD,Fee (USD) USD,BTC Amount BTC,Fee (BTC) BTC,DAI Amount DAI,Fee (DAI) DAI,Trade ID,TxHash\n2026-09-01,12:00:00.100,Buy,BTCUSD,\"($600.00)\",\"($2.00)\",0.01000000 BTC,,,,trade-1,\n",
             );
@@ -128,8 +125,7 @@ fn bundled_exchange(format: &str) -> CliResult<Option<Reference>> {
         "kraken" => {
             let mut guide = custom();
             guide.description = "BTC/USD spot trades in Kraken ledger exports. Each fill must contain a matching debit and credit with the same refid and time. The fee stays in the asset charged on that leg. Other assets or ledger operations remain in review.".into();
-            guide.example_configuration =
-                serde_json::from_slice(include_bytes!("../mappings/kraken-btc-usd-ledger.json"))?;
+            guide.example_configuration = serde_json::from_slice(bundled("kraken")?)?;
             guide.example_csv = Some(
                 "refid,time,type,asset,amount,fee\nfill-7,2025-08-02 15:26:01,trade,ZUSD,-100.0000,0.2500\nfill-7,2025-08-02 15:26:01,trade,XXBT,0.001,0\n",
             );
@@ -349,4 +345,9 @@ fn lightning_fields() -> Vec<Field> {
             "Map created_index, timestamp (Unix seconds), account_id, primary_tag, credit_msat and debit_msat. Chain evidence can also identify the utxo and spending_txid.",
         ),
     ]
+}
+
+fn bundled(id: &str) -> CliResult<&'static [u8]> {
+    Ok(crate::connection::custom::template::bundled(id)
+        .ok_or_else(|| format!("bundled template {id} is missing"))?)
 }

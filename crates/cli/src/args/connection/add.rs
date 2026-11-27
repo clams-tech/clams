@@ -107,7 +107,7 @@ pub(crate) enum AddKind {
     },
     #[doc = "Phoenixd node via its read-only HTTP API or payment-history CSV imports."]
     #[command(
-        after_help = "Example:\n  clams-cli connection add phoenixd --label Home --endpoint http://127.0.0.1:9740 --node-id '<nodeId>' --password-file limited-password.txt\n\nCopy the node public key from your daemon's getinfo response. Save the http-password-limited-access value from phoenix.conf in the password file. Registration is offline. History starts at Unix millisecond 0 unless --history-from-millis sets a later inclusive start. Native sync uses whole-satoshi payment history. For millisatoshi-exact CSV payments, run clams-cli connection import phoenixd --help. Run clams-cli config connection add phoenixd for JSON settings."
+        after_help = "Example:\n  clams-cli connection add phoenixd --label Home --endpoint http://127.0.0.1:9740 --node-id '<nodeId>' --password-file limited-password.txt\n\nCopy the node public key from your daemon's getinfo response. Save the http-password-limited-access value from phoenix.conf in the password file. Registration is offline. History starts at Unix millisecond 0 unless --history-from-millis sets a later inclusive start. Native sync uses whole-satoshi payment history. For millisatoshi-exact CSV payments, run clams-cli connection import --help. Run clams-cli config connection add phoenixd for JSON settings."
     )]
     Phoenixd {
         #[command(flatten)]
@@ -179,19 +179,24 @@ pub(crate) enum AddKind {
         #[command(flatten)]
         members: liquid::MemberArgs,
     },
-    #[doc = "Import Phoenix payment-history CSV files with connection import phoenix."]
+    #[doc = "Import Phoenix payment-history CSV files with connection import."]
     #[command(
-        after_help = "Register the wallet with --label Mobile. Then import its payment-history export with clams-cli connection import phoenix --connection Mobile --input payments.csv --network bitcoin. Choose the network used by the wallet."
+        after_help = "Register the wallet with --label Mobile. Then import its payment-history export with clams-cli connection import --connection Mobile --input payments.csv --network bitcoin. Choose the network used by the wallet."
     )]
     Phoenix(Named),
-    #[doc = "Import mapped CSV files with connection import custom."]
+    #[doc = "Exchange, wallet or node exports read through a saved statement mapping."]
     #[command(
-        after_help = "Register a statement source with --label Exchange. Run clams-cli config connection import custom --example > mapping.json and edit the mapping for your CSV. Run clams-cli connection import custom --help for the import flags."
+        after_help = "Examples:\n  clams-cli connection add custom --label Gemini --template gemini\n  clams-cli connection add custom --label Exchange --mapping mapping.json\n\nSupply exactly one of --template or --mapping. Every import of the connection reads its exports with this mapping, so their records keep the same identities; change it later with clams-cli connection configure --connection LABEL --mapping FILE. Bundled templates are gemini, kraken and node-invoices; plugin list shows installed CSV templates. Run clams-cli config connection import --example > mapping.json for an editable mapping. Each fiat quote currency the mapping names that the book lacks is registered with it when the rates service supports it; register a stablecoin with asset add first. Onchain and Liquid mappings import into their wallet connections instead. Then run clams-cli connection import --connection LABEL --input FILE."
     )]
-    Custom(Named),
-    #[doc = "Import River Account Activity CSV files with connection import river."]
+    Custom {
+        #[command(flatten)]
+        name: Named,
+        #[command(flatten)]
+        mapping: super::custom::MappingArgs,
+    },
+    #[doc = "Import River Account Activity CSV files with connection import."]
     #[command(
-        after_help = "Register the account with --label River. Then run clams-cli connection import river --connection River --input activity.csv using the Account Activity export. For USD trades, see --usd-asset in the import help."
+        after_help = "Register the account with --label River. Then run clams-cli connection import --connection River --input activity.csv using the Account Activity export. USD trades use the book's USD fiat asset, which registration adds when the book has none."
     )]
     River(Named),
     #[doc = "Provider history through an installed connector plugin."]

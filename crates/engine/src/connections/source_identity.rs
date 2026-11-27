@@ -83,7 +83,8 @@ const fn identity_kind(settings: &ConnectionSettings) -> Option<IdentityKind> {
         | ConnectionSettings::Lnd(_)
         | ConnectionSettings::Phoenixd(_)
         | ConnectionSettings::LiquidDescriptor(_)
-        | ConnectionSettings::Plugin(_) => None,
+        | ConnectionSettings::Plugin(_)
+        | ConnectionSettings::Custom(_) => None,
     }
 }
 

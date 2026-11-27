@@ -12,7 +12,7 @@ use clams_storage_sqlite::api::{
     catalogue::{ConnectionSettings, OnchainChain},
 };
 
-pub(super) const NEEDS_WALLET: &str = "use a configured Address, xpub or descriptor connection to supply Bitcoin wallet ownership for this transaction";
+pub(super) const NEEDS_WALLET: &str = "import an onchain CSV into the Address, xpub or descriptor connection that owns its scripts, not a Custom connection";
 
 pub(super) const NEEDS_SYNC: &str =
     "sync the xpub or descriptor connection to establish which scripts it owns";
@@ -35,24 +35,7 @@ impl Wallet {
                 "select an active Bitcoin wallet connection",
             ))?;
         if descriptor.connection.kind == ConnectionKind::Custom {
-            if request.hydrate.is_some() {
-                return Err(OnchainCsvError::Invalid(NEEDS_WALLET));
-            }
-            if read
-                .engine()
-                .store
-                .custom_import_network(request.connection_id)?
-                .is_some_and(|network| network != request.network)
-            {
-                return Err(OnchainCsvError::Invalid(
-                    "onchain CSV network differs from this connection's existing imports",
-                ));
-            }
-            return Ok(Self {
-                review_reason: Some(NEEDS_WALLET),
-                address_scripts: Vec::new(),
-                source: None,
-            });
+            return Err(OnchainCsvError::Invalid(NEEDS_WALLET));
         }
         let settings = descriptor
             .configuration
@@ -77,7 +60,8 @@ impl Wallet {
             | ConnectionSettings::Lnd(_)
             | ConnectionSettings::Phoenixd(_)
             | ConnectionSettings::LiquidDescriptor(_)
-            | ConnectionSettings::Plugin(_) => {
+            | ConnectionSettings::Plugin(_)
+            | ConnectionSettings::Custom(_) => {
                 return Err(OnchainCsvError::Invalid(
                     "select an Address, xpub or descriptor connection for onchain CSV",
                 ));

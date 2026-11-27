@@ -6,7 +6,7 @@ A mapping is a JSON file that tells Clams how to read a wallet, exchange or node
 
 Follow this loop when creating a mapping for a new exchange or wallet export:
 
-1. **Read the live schema from the CLI.** Run `clams-cli config connection import custom --json` for the complete field reference, and print a close starting point with `--input <format> --example`.
+1. **Read the live schema from the CLI.** Run `clams-cli config connection import --json` for the complete field reference, and print a close starting point with `--input <format> --example`.
 2. **Inspect the raw export before writing JSON.** Check:
    - Leading title/metadata lines before the header row (`dialect.skip_rows`).
    - Delimiter and quoting (`dialect.delimiter`, `dialect.quote`).
@@ -15,16 +15,16 @@ Follow this loop when creating a mapping for a new exchange or wallet export:
    - How amounts and signs are spelled: currency prefixes (`$`), unit suffixes (` BTC`), thousands separators (`,`), bracketed negatives (`($12.50)`), or blank cells for zero fees (`column_or_zero`).
    - Whether each amount is gross or net of fees, and whether summary/footer or non-BTC rows should be skipped (`ignore`).
 3. **Set `"version": "1.0"`** (the default schema version). Clams validates `version` before parsing fields so unsupported future versions fail with a clear upgrade error instead of syntax errors.
-4. **Register any non-default fiat or stablecoin quote assets** in the book before importing (see [Quote currencies and stablecoins](#quote-currencies-and-stablecoins)).
-5. **Iterate with `--preview --json` until clean.** Preview validates the mapping and returns every decoded row's outcome without writing to the book. Keep adjusting `layouts` and `patterns` until `review_rows` is `0` (or only intentionally flagged rows remain) and every interpreted event, timestamp, amount, asset and fee matches the source.
-6. **Import, process and check reports.** Run the import without `--preview`, run `clams-cli journals process`, and verify `clams-cli report journal-entries` (and `holdings` / `realized-gains` for trades).
+4. **Register any stablecoin quote assets** in the book before saving the mapping (see [Quote currencies and stablecoins](#quote-currencies-and-stablecoins)). Saving a mapping registers the fiat currencies it quotes.
+5. **Iterate with `--preview --mapping FILE --json` until clean.** Preview validates the draft mapping and returns every decoded row's outcome without writing to the book or saving the mapping. Keep adjusting `layouts` and `patterns` until `review_rows` is `0` (or only intentionally flagged rows remain) and every interpreted event, timestamp, amount, asset and fee matches the source.
+6. **Save, import, process and check reports.** Save the mapping with `clams-cli connection configure --connection LABEL --mapping FILE`, run the import without `--preview` or `--mapping`, run `clams-cli journals process`, and verify `clams-cli report journal-entries` (and `holdings` / `realized-gains` for trades).
 
 ## Choose a starting point
 
 Print an editable mapping for your installed CLI. Omit `--example` to see its field reference, or use `--json` alone for the reference and sample data together.
 
 ```sh
-clams-cli config connection import custom --input exchange --example > deposits.mapping.json
+clams-cli config connection import --input exchange --example > deposits.mapping.json
 ```
 
 | Your export | Value for `--input` | What the example maps |
@@ -85,7 +85,7 @@ Each row is matched against `patterns` (1 to 64 patterns):
 - **Amount selectors, signs and units**:
   - `selector`: `{"column": {"column": "col", "handling": "exact" | "trim"}}` for required amounts. On `fee` only, you can also use `{"column_or_zero": {"column": "fee_col", "handling": "exact" | "trim"}}` (blank cell = exact zero; malformed non-blank text still fails) or `"literal_zero"` (with `"sign": "unsigned"`).
   - `sign`: `"unsigned"` (no sign prefix), `"negative"` (requires leading `-`, rejects `-0`), or `"signed"` (`paired_trade_leg` only). Remember that a `decimal` transform turning `"($5.00)"` into `"-5.00"` needs `"sign": "negative"`.
-  - `unit`: `"btc"` (up to 11 decimals), `"sat"` (up to 3), `"msat"` (integer), `"quote"` (decimal up to 28 decimals), `"quote_minor"` (integer matching exact catalogue precision), or legacy `"usd"` / `"usd_cent"`.
+  - `unit`: `"btc"` (up to 11 decimals), `"sat"` (up to 3), `"msat"` (integer), `"quote"` (decimal up to 28 decimals), `"quote_minor"` (integer matching exact catalogue precision).
 
 Limits: mapping JSON up to 32 KiB, up to 64 patterns, 8 predicates per pattern, 64 values in `one_of`/`not_one_of`, 16 `quote_assets`, and `skip_rows` up to 64.
 
@@ -103,7 +103,7 @@ Declare fiat or stablecoin quote currencies at the top level of the mapping:
 ]
 ```
 
-Any quote asset other than the book's built-in fiat must exist in the book's asset catalogue before importing. For a USD-pegged stablecoin such as DAI, look up your USD asset ID with `clams-cli asset list` and register DAI with `--class stablecoin` and `--valuation fixed-quote`:
+Saving the mapping on a connection registers each fiat currency it quotes that the book lacks. A stablecoin must exist in the book's asset catalogue first; saving the mapping without it fails and prints the `asset add` command. For a USD-pegged stablecoin such as DAI, look up your USD asset ID with `clams-cli asset list` and register DAI with `--class stablecoin` and `--valuation fixed-quote`:
 
 ```sh
 clams-cli asset add \
@@ -118,8 +118,10 @@ Journals preserve exact DAI quantities (up to 28 decimal places), while lot cost
 To inspect a complete real-world multi-currency mapping using `layouts`, `join`, `first_non_empty`, `decimal`, `quote_assets`, `column_or_zero`, deposit fees and `not_one_of`, print the bundled Gemini example:
 
 ```sh
-clams-cli config connection import custom --input gemini --example
+clams-cli config connection import --input gemini --example
 ```
+
+The Gemini, Kraken and node-invoice examples are also bundled templates: `clams-cli connection add custom --label Gemini --template gemini` saves the Gemini mapping without a file.
 
 ## Map a CSV exchange deposit
 
@@ -162,19 +164,17 @@ Replace the contents of `deposits.mapping.json` with this mapping. When adapting
 
 Keep the connection, `stream_id` and source ID stable across imports so overlapping exports identify the same event. Use a pattern for each meaning of a row. Exactly one pattern should match each row you want to book. Clams reports unmatched and ambiguous rows for review. Use `ignore` for a known non-economic row. For two-row trades, see the `kraken` example for how to pair a debit and a credit by fill reference.
 
-Create the connection once, then preview. Use the Bitcoin network that applies to your data. These examples use mainnet.
+Create the connection with its mapping, then preview. The connection saves the mapping, so every later import reads its exports the same way. The first import binds Bitcoin mainnet unless `--network` names another network.
 
 ```sh
-clams-cli connection add custom --label "Example exchange"
-clams-cli connection import custom --connection "Example exchange" --network bitcoin \
-  --mapping deposits.mapping.json --input deposits.csv --preview --json
+clams-cli connection add custom --label "Example exchange" --mapping deposits.mapping.json
+clams-cli connection import --connection "Example exchange" --input deposits.csv --preview --json
 ```
 
-Check the preview against the source. This row should give one BTC deposit of 125,000 sats with zero fee and no review rows. If an amount is net of fees or uses a different unit, adjust the mapping before importing. To write the events, run the import again without `--preview`. Then process the book and inspect its journal entries.
+Check the preview against the source. This row should give one BTC deposit of 125,000 sats with zero fee and no review rows. If an amount is net of fees or uses a different unit, preview the edited draft with `--preview --mapping deposits.mapping.json`, then save it with `clams-cli connection configure --connection "Example exchange" --mapping deposits.mapping.json`. To write the events, run the import again without `--preview`. Then process the book and inspect its journal entries.
 
 ```sh
-clams-cli connection import custom --connection "Example exchange" --network bitcoin \
-  --mapping deposits.mapping.json --input deposits.csv
+clams-cli connection import --connection "Example exchange" --input deposits.csv
 clams-cli journals process
 clams-cli report journal-entries
 ```
@@ -210,9 +210,8 @@ Save the following as `invoices.mapping.json`. The keys in `columns` name Clams 
 Set `json_records` to the JSON Pointer for the records in your export. Use `""` for a top-level array or record. A column can select a key directly or use a pointer relative to each record, such as `/received/msat`. For CSV, omit `json_records` and select headers. If a source has several CSV layouts, use `requires` and `excludes` to distinguish them so exactly one layout matches.
 
 ```sh
-clams-cli connection add custom --label "Example node"
-clams-cli connection import custom --connection "Example node" --network bitcoin \
-  --mapping invoices.mapping.json --input invoices.json --preview --json
+clams-cli connection add custom --label "Example node" --mapping invoices.mapping.json
+clams-cli connection import --connection "Example node" --input invoices.json --preview --json
 ```
 
 The preview should show one settled invoice for **25.001 sats**, with a settlement time of **2025-01-01 00:00:00.123 UTC**. Remove `--preview` to import it. For other Lightning exports, choose the corresponding `kind` from the `lightning` field reference. For example, a forward needs the incoming and outgoing channels and amounts. A channel's funding outpoint identifies it. Opening contributions and closing allocations need additional movement evidence.
@@ -221,14 +220,14 @@ The preview should show one settled invoice for **25.001 sats**, with a settleme
 
 Generate an `onchain` or `liquid` mapping and point its `txid` column at your export's transaction hash. For wallet accounting, select the owning Bitcoin Address, Xpub or Descriptor connection, or the owning Liquid descriptor connection. A txid alone identifies a transaction. The wallet and its inputs and outputs establish what belongs to you.
 
-Preview the mapping first. To look up missing transaction details during import, omit `--preview` and pass `--hydrate` with the label or ID of a saved chain source. For example, with a Bitcoin wallet named `Savings` and a Bitcoin source named `My Bitcoin source`:
+These imports go into the wallet connection, which has no saved mapping, so pass `--mapping` (or `--template`) on each import. The wallet's configured network applies. Preview the mapping first. To look up missing transaction details during import, omit `--preview` and pass `--hydrate`, which uses the wallet's configured onchain source. For example, with a Bitcoin wallet named `Savings`:
 
 ```sh
-clams-cli connection import custom --connection "Savings" --network bitcoin \
-  --mapping onchain.mapping.json --input transactions.csv --hydrate "My Bitcoin source"
+clams-cli connection import --connection "Savings" \
+  --mapping onchain.mapping.json --input transactions.csv --hydrate
 ```
 
-For Liquid, use `--liquid-genesis HASH` when the connection has no bound genesis yet and select a Liquid source for hydration. Confidential asset IDs and values require wallet evidence to resolve them.
+For Liquid, an offline first import into a wallet that has not synced binds Liquid mainnet; pass `--liquid-genesis HASH` for another Liquid network. Confidential asset IDs and values require wallet evidence to resolve them.
 
 ## Share your mapping
 
@@ -242,8 +241,7 @@ Distribute the mapping JSON (including `"version": "1.0"`) and a small synthetic
   printf '%s\n' "'''"
 } > example-deposits.toml
 clams-cli plugin install ./example-deposits.toml --yes
-clams-cli connection import custom --connection "Example exchange" --network bitcoin \
-  --template example-deposits --input deposits.csv --preview --json
+clams-cli connection add custom --label "Example exchange" --template example-deposits
 ```
 
 The template contains mapping data and requires no executable plugin. Keep account identifiers, wallet keys and real transaction histories out of the samples you share.

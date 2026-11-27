@@ -5,6 +5,7 @@ pub mod runtime_material;
 pub(crate) mod bitcoin_policy;
 mod cause;
 pub(crate) mod configuring;
+mod custom;
 mod setup;
 pub use setup::{ConnectionSetup, ConnectionSetupError};
 mod credentials;
@@ -149,6 +150,39 @@ impl Engine {
         request: &RegisterConnectionRequest,
     ) -> Result<Revision, ConnectionRegistrationError> {
         let prepared = self.registration(request)?;
+        Ok(self.create_connection(&prepared)?)
+    }
+
+    #[doc = r" Registers a River connection as [`Self::register_connection`] does, adding the book's USD"]
+    #[doc = r" fiat asset in the same write when the book has no asset coded USD, since River prices"]
+    #[doc = r" its trades in USD."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns the errors of [`Self::register_connection`], and invalid input when `request` is"]
+    #[doc = r" not of the River kind."]
+    pub fn add_river_connection(
+        &mut self,
+        request: &RegisterConnectionRequest,
+    ) -> Result<Revision, ConnectionRegistrationError> {
+        if request.kind != ConnectionKind::River {
+            return Err(StorageError::InvalidInput(
+                "add_river_connection registers only River connections".into(),
+            )
+            .into());
+        }
+        let prepared = self.registration(request)?;
+        if let Some(definition) = custom::missing_river_usd(&self.read()?)? {
+            let changes = clams_storage_sqlite::api::catalogue::CatalogueChangeSet {
+                changes: vec![
+                    clams_storage_sqlite::api::catalogue::CatalogueMutation::PutAsset {
+                        definition,
+                    },
+                ],
+            };
+            return Ok(self
+                .store
+                .configure_connection(Some(&prepared), &changes, None)?);
+        }
         Ok(self.create_connection(&prepared)?)
     }
 

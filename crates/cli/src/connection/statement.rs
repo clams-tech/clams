@@ -101,6 +101,38 @@ pub(super) fn import_output(
     )
 }
 
+#[doc = r" Binds River's USD amounts to the book's `USD` fiat asset at precision 2, or `None` when"]
+#[doc = r" the book has none, which keeps River trades for review."]
+pub(super) fn usd_trade(
+    read: &clams_engine::EngineRead<'_>,
+) -> CliResult<Option<clams_core::river::RiverTradeContext>> {
+    Ok(read
+        .asset_by_code("USD")?
+        .map(|asset| asset.definition)
+        .filter(|asset| {
+            asset.class == clams_storage_sqlite::api::catalogue::AssetClass::Fiat
+                && asset.precision == 2
+        })
+        .map(|asset| clams_core::river::RiverTradeContext {
+            usd_asset: asset.id,
+        }))
+}
+
+#[doc = r" The network of an import into the statement connection `connection`: the supplied"]
+#[doc = r" `network`, else the network its earlier imports bound, else Bitcoin mainnet."]
+pub(super) fn network(
+    read: &clams_engine::EngineRead<'_>,
+    connection: clams_ledger::ConnectionId,
+    network: Option<bitcoin::Network>,
+) -> CliResult<bitcoin::Network> {
+    if let Some(network) = network {
+        return Ok(network);
+    }
+    Ok(read
+        .statement_network(connection)?
+        .unwrap_or(bitcoin::Network::Bitcoin))
+}
+
 pub(super) fn correction(value: &str) -> CliResult<StatementEventCorrection> {
     let (event_id, revision) = value
         .rsplit_once('=')

@@ -113,7 +113,7 @@ pub(super) fn run(directory: &Path, id: &PluginId) -> CliResult<Output> {
     if manifest.csv_mapping().is_some() {
         write!(
             &mut message,
-            "\nUse clams-cli connection import custom --template {id} to import a matching CSV."
+            "\nUse clams-cli connection add custom --label LABEL --template {id} to import matching CSVs."
         )?;
     }
     let settings = match manifest.report() {

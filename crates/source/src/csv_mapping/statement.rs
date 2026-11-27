@@ -21,6 +21,21 @@ pub enum StatementMapping {
     Liquid(CsvMapping),
 }
 
+impl StatementMapping {
+    #[doc = "The statement family's `format` name; an exchange mapping may also omit it."]
+    #[must_use]
+    pub const fn format(&self) -> &'static str {
+        match self {
+            Self::Custom(_) => "exchange",
+            Self::Phoenix(_) => "phoenix",
+            Self::River(_) => "river",
+            Self::Lightning(_) => "lightning",
+            Self::Onchain(_) => "onchain",
+            Self::Liquid(_) => "liquid",
+        }
+    }
+}
+
 #[doc = "Decodes a bounded mapping document and checks its declared statement family."]
 #[doc = ""]
 #[doc = "# Errors"]

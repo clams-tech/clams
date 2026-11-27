@@ -69,7 +69,7 @@ pub(super) fn quote_binding<'a>(
 ) -> Option<&'a CustomTradeContext> {
     match money {
         CustomMoney::BtcMsat(_) => None,
-        CustomMoney::UsdCents(_) | CustomMoney::QuoteMinor(_) => context.trade.as_ref(),
+        CustomMoney::QuoteMinor(_) => context.trade.as_ref(),
         CustomMoney::Asset(asset) => context
             .quote_assets
             .get(&asset.code)
@@ -80,9 +80,6 @@ pub(super) fn quote_binding<'a>(
 pub(super) fn valid_money_binding(money: &CustomMoney, context: &CustomStatementContext) -> bool {
     match money {
         CustomMoney::BtcMsat(_) => true,
-        CustomMoney::UsdCents(_) => {
-            quote_binding(money, context).is_some_and(|binding| binding.quote_precision == 2)
-        }
         CustomMoney::QuoteMinor(_) => quote_binding(money, context).is_some(),
         CustomMoney::Asset(asset) => {
             quote_binding(money, context)
@@ -121,7 +118,6 @@ fn checked_same(
 ) -> bool {
     match (left, right) {
         (CustomMoney::BtcMsat(a), CustomMoney::BtcMsat(b))
-        | (CustomMoney::UsdCents(a), CustomMoney::UsdCents(b))
         | (CustomMoney::QuoteMinor(a), CustomMoney::QuoteMinor(b)) => int_op(*a, *b).is_some(),
         (CustomMoney::Asset(a), CustomMoney::Asset(b)) => parse_asset_amount(a)
             .zip(parse_asset_amount(b))
@@ -132,22 +128,9 @@ fn checked_same(
                     false
                 }
             }),
-        (
-            CustomMoney::BtcMsat(_),
-            CustomMoney::UsdCents(_) | CustomMoney::QuoteMinor(_) | CustomMoney::Asset(_),
-        )
-        | (
-            CustomMoney::UsdCents(_),
-            CustomMoney::BtcMsat(_) | CustomMoney::QuoteMinor(_) | CustomMoney::Asset(_),
-        )
-        | (
-            CustomMoney::QuoteMinor(_),
-            CustomMoney::BtcMsat(_) | CustomMoney::UsdCents(_) | CustomMoney::Asset(_),
-        )
-        | (
-            CustomMoney::Asset(_),
-            CustomMoney::BtcMsat(_) | CustomMoney::UsdCents(_) | CustomMoney::QuoteMinor(_),
-        ) => false,
+        (CustomMoney::BtcMsat(_), CustomMoney::QuoteMinor(_) | CustomMoney::Asset(_))
+        | (CustomMoney::QuoteMinor(_), CustomMoney::BtcMsat(_) | CustomMoney::Asset(_))
+        | (CustomMoney::Asset(_), CustomMoney::BtcMsat(_) | CustomMoney::QuoteMinor(_)) => false,
     }
 }
 
@@ -171,7 +154,7 @@ pub(super) fn quantity(
             amount: Amount::from_msats(*value).to_string(),
             precision: 3,
         }),
-        CustomMoney::UsdCents(value) | CustomMoney::QuoteMinor(value) => {
+        CustomMoney::QuoteMinor(value) => {
             let binding =
                 quote_binding(money, context).ok_or(CustomCompositionError::InvalidContext)?;
             Ok(TradeQuantity {

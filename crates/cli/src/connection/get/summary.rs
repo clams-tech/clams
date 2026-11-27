@@ -24,11 +24,12 @@ pub(super) fn sync_status(
         ConnectionSettings::BitcoinAddress(_)
         | ConnectionSettings::BitcoinXpub(_)
         | ConnectionSettings::BitcoinDescriptor(_)
-        | ConnectionSettings::Plugin(_) => Value::Null,
+        | ConnectionSettings::Plugin(_)
+        | ConnectionSettings::Custom(_) => Value::Null,
     })
 }
 
-#[doc = "The connection's network: from its settings, or for NWC and Liquid the network the source last reported (the Liquid genesis hash), null before its first sync."]
+#[doc = "The connection's network: from its settings, for NWC and Liquid the network the source last reported (the Liquid genesis hash), and for Custom the network its imports bound; null before the first sync or import."]
 pub(super) fn network(
     read: &EngineRead<'_>,
     id: ConnectionId,
@@ -46,6 +47,7 @@ pub(super) fn network(
         ConnectionSettings::BitcoinXpub(value) => serde_json::to_value(value.network)?,
         ConnectionSettings::BitcoinDescriptor(value) => serde_json::to_value(value.network)?,
         ConnectionSettings::Plugin(_) => Value::Null,
+        ConnectionSettings::Custom(_) => serde_json::to_value(read.statement_network(id)?)?,
     })
 }
 

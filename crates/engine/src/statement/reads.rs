@@ -1,11 +1,42 @@
 #![doc = "Reads of statement archive metadata and retained policy."]
 
-use crate::EngineRead;
+use crate::{EngineRead, JournalReadError};
 use clams_journal::statement::{StatementArchiveRecord, StatementEventRecord};
+use clams_ledger::ConnectionId;
 use clams_storage_sqlite::api::statement::StatementCursor;
 use clams_storage_sqlite::api::{Page, PageLimit, StorageError};
 
 impl EngineRead<'_> {
+    #[doc = r" The Bitcoin network a connection's earlier statement imports bound, or `None` before"]
+    #[doc = r" its first import."]
+    #[doc = r""]
+    #[doc = r" A Custom connection keeps the network of its first import; River and Phoenix connections"]
+    #[doc = r" keep the network of their first statement file. A later import on another network is"]
+    #[doc = r" rejected, so this is the network the next import must use."]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns malformed retained state or storage errors."]
+    pub fn statement_network(
+        &self,
+        connection: ConnectionId,
+    ) -> Result<Option<bitcoin::Network>, JournalReadError> {
+        if let Some(network) = self.engine().store.custom_import_network(connection)? {
+            return Ok(Some(network));
+        }
+        let Some(archive) = self.view().first_statement_archive(connection)? else {
+            return Ok(None);
+        };
+        let network = crate::projection::policy_network(
+            &archive.archive.source,
+            &archive.archive.policy_binding,
+        )?;
+        Ok(network
+            .map(|text| {
+                text.parse().map_err(StorageError::corrupt_because(
+                    "retained statement network is malformed",
+                ))
+            })
+            .transpose()?)
+    }
     #[doc = r" Reads file metadata and the exact retained application policy."]
     #[doc = r" # Errors"]
     #[doc = r" Returns malformed retained state or storage errors."]

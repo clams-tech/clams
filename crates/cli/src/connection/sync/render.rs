@@ -103,10 +103,9 @@ fn row_outcome(row: &ConnectionSyncRow, source_label: Option<&str>) -> String {
         ConnectionSyncStatus::NotAttempted => {
             format!("not started before {stop}; resumes on the next run")
         }
-        ConnectionSyncStatus::ImportRequired => format!(
-            "skipped; import-only, use connection import {}",
-            row.kind.as_str()
-        ),
+        ConnectionSyncStatus::ImportRequired => {
+            "skipped; import-only, use connection import".to_owned()
+        }
         ConnectionSyncStatus::Unconfigured => format!(
             "skipped; not configured, run connection configure --connection {}",
             row.connection_id
