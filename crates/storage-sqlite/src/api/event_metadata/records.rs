@@ -77,6 +77,8 @@ pub struct EventTagUse {
     pub tag: String,
     #[doc = r" Event records carrying the tag, including events without a current journal."]
     pub record_count: u64,
+    #[doc = r" Orphaned event records carrying the tag."]
+    pub orphaned_count: u64,
 }
 
 #[doc = "One tagged source event and its associations in the latest published journals."]

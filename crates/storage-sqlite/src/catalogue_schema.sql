@@ -45,32 +45,3 @@ CREATE TABLE source_identity_reservations (
  PRIMARY KEY(kind, identity)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX source_identity_reservations_owner ON source_identity_reservations(owner_connection_id, kind);
-CREATE TABLE metadata_ownership (
- target_kind INTEGER NOT NULL CHECK(target_kind IN (1,2)), target_id TEXT NOT NULL,
- revision INTEGER NOT NULL CHECK(revision > 0), PRIMARY KEY(target_kind,target_id)
-) STRICT, WITHOUT ROWID;
-CREATE TABLE metadata_owners (
- target_kind INTEGER NOT NULL, target_id TEXT NOT NULL,
- connection_id BLOB NOT NULL REFERENCES connections(id), PRIMARY KEY(target_kind,target_id,connection_id),
- FOREIGN KEY(target_kind,target_id) REFERENCES metadata_ownership(target_kind,target_id) ON DELETE CASCADE
-) STRICT, WITHOUT ROWID;
-CREATE INDEX metadata_owners_connection ON metadata_owners(connection_id,target_kind,target_id);
-CREATE TRIGGER metadata_last_owner_deleted AFTER DELETE ON metadata_owners BEGIN
- DELETE FROM metadata WHERE OLD.target_kind=1 AND id=OLD.target_id
-  AND EXISTS(SELECT 1 FROM metadata_ownership WHERE target_kind=1 AND target_id=OLD.target_id)
-  AND NOT EXISTS(SELECT 1 FROM metadata_owners WHERE target_kind=OLD.target_kind AND target_id=OLD.target_id);
- DELETE FROM event_metadata WHERE OLD.target_kind=2 AND event_id=OLD.target_id
-  AND EXISTS(SELECT 1 FROM metadata_ownership WHERE target_kind=2 AND target_id=OLD.target_id)
-  AND NOT EXISTS(SELECT 1 FROM metadata_owners WHERE target_kind=OLD.target_kind AND target_id=OLD.target_id)
-  AND NOT EXISTS(SELECT 1 FROM journal_account_adjustments a WHERE a.event_id=event_metadata.event_id);
- DELETE FROM metadata_ownership WHERE target_kind=OLD.target_kind AND target_id=OLD.target_id
-  AND NOT EXISTS(SELECT 1 FROM metadata_owners WHERE target_kind=OLD.target_kind AND target_id=OLD.target_id);
- UPDATE metadata_ownership SET revision=revision+1 WHERE target_kind=OLD.target_kind AND target_id=OLD.target_id;
-END;
-CREATE TRIGGER metadata_object_removed AFTER DELETE ON metadata BEGIN
- DELETE FROM metadata_ownership WHERE target_kind=1 AND target_id=OLD.id;
-END;
-CREATE TRIGGER metadata_event_removed AFTER DELETE ON event_metadata BEGIN
- UPDATE root_state SET journal_metadata_revision=data_revision WHERE singleton=1;
- DELETE FROM metadata_ownership WHERE target_kind=2 AND target_id=OLD.event_id;
-END;

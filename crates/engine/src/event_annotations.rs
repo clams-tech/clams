@@ -15,11 +15,13 @@ mod account;
 mod edit;
 mod orphans;
 mod plan;
+mod prune;
 mod read;
 mod tags;
 mod target;
 
 pub use orphans::OrphanedEventMetadataPage;
+pub use prune::PruneMode;
 
 #[doc = "One change to an event's annotations, exclusion, valuation or per-line account decisions."]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -61,6 +63,10 @@ pub enum EventAnnotationEdit {
         #[doc = "Posting whose override is removed."]
         line_id: LineId,
     },
+    #[doc = r" Removes every posting-line account override on this event, including on orphans."]
+    ClearAllAccounts,
+    #[doc = r" Removes every saved metadata field on this event, including on orphans."]
+    ClearAll,
 }
 
 impl EventAnnotationEdit {
@@ -75,6 +81,8 @@ impl EventAnnotationEdit {
             Self::RemoveTag(_) => !has_stored_metadata,
             Self::ClearNote
             | Self::ClearAccount { .. }
+            | Self::ClearAllAccounts
+            | Self::ClearAll
             | Self::SetExcluded(false)
             | Self::ClearBtcFiatRate
             | Self::ClearTaxTreatment => false,
@@ -89,6 +97,15 @@ pub struct EventAnnotationRequest {
     pub event_id: EventId,
     #[doc = r" The change to make."]
     pub edit: EventAnnotationEdit,
+}
+
+#[doc = "Multiple edits applied atomically to one event's metadata in order."]
+#[derive(Clone, Debug)]
+pub struct EventAnnotationBatchRequest {
+    #[doc = r" Stable event identity whose metadata is edited."]
+    pub event_id: EventId,
+    #[doc = r" Ordered edits applied as one replacement."]
+    pub edits: Vec<EventAnnotationEdit>,
 }
 
 #[doc = "The validated proposed event record and whether applying it would change durable metadata."]

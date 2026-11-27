@@ -8,7 +8,6 @@ use super::{
 
 mod assets;
 mod configuration;
-mod metadata_ownership;
 
 impl SqliteStorage {
     #[doc = r" Applies every mutation in one transaction and returns the new root revision."]
@@ -99,9 +98,6 @@ pub(super) fn apply_change(
             configuration: definition,
             watched,
         } => configuration::put(tx, definition, Some(watched)),
-        CatalogueMutation::PutMetadataOwnership { ownership: record } => {
-            metadata_ownership::put(tx, record)
-        }
     }
 }
 

@@ -1,5 +1,6 @@
 #![doc = "Reads retained transfer links and resolves their current source posting facts in SQL batches."]
 
+mod filtered;
 mod sql;
 
 use std::collections::BTreeMap;

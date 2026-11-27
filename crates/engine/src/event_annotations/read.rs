@@ -1,16 +1,64 @@
-#![doc = "Reads live event metadata in request order, including never-edited events."]
+#![doc = "Reads live event metadata pages, single-event detail, counts and deletion impact."]
 
+use clams_ledger::ConnectionId;
 use clams_source::EventId;
 use clams_storage_sqlite::api::event_metadata::{
-    EventMetadata, EventTag, EventTagUse, TaggedEvent,
+    ConnectionDeletionImpact, EventMetadata, EventMetadataCounts, EventMetadataEntry,
+    EventMetadataFilter, EventTag, EventTagUse, TaggedEvent,
 };
 use clams_storage_sqlite::api::{Page, PageLimit, StorageError};
 
 use crate::EngineRead;
 
 impl EngineRead<'_> {
+    #[doc = "Pages saved non-empty event metadata matching `filter` in event-ID order."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns page-limit, stored-identity or SQLite errors."]
+    pub fn event_metadata_entries(
+        &self,
+        filter: &EventMetadataFilter,
+        after: Option<&EventId>,
+        limit: PageLimit,
+    ) -> Result<Page<EventMetadataEntry, EventId>, StorageError> {
+        self.view()
+            .event_metadata_entries_page(filter, after, limit)
+    }
+
+    #[doc = "Reads one event's saved metadata, attachment status and published journal IDs."]
+    #[doc = "Returns `None` when the event has neither saved metadata nor retained evidence."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns stored-identity or SQLite errors."]
+    pub fn event_metadata_entry(
+        &self,
+        event_id: &EventId,
+    ) -> Result<Option<EventMetadataEntry>, StorageError> {
+        self.view().event_metadata_entry(event_id)
+    }
+
+    #[doc = "Counts saved non-empty event metadata records split into attached and orphaned."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns SQLite read errors."]
+    pub fn event_metadata_counts(&self) -> Result<EventMetadataCounts, StorageError> {
+        self.view().event_metadata_counts()
+    }
+
+    #[doc = "Counts user-authored metadata, policies and transfer links linked to one connection."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns SQLite read errors."]
+    pub fn connection_deletion_impact(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<ConnectionDeletionImpact, StorageError> {
+        self.view().connection_deletion_impact(connection_id)
+    }
+
     #[doc = "Pages tagged source-event memberships with retained status and the latest published journal IDs."]
     #[doc = "Review events and stored orphans remain visible without requiring fresh journals. Pages count whole events and retain every associated journal ID."]
+    #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Returns page-limit, stored identity, encoding or backend failures."]
     pub fn tagged_events(
@@ -21,6 +69,7 @@ impl EngineRead<'_> {
     ) -> Result<Page<TaggedEvent, EventId>, StorageError> {
         self.view().tagged_event_page(tag, after, limit)
     }
+
     #[doc = r" Reads live metadata for events in request order, preserving duplicates."]
     #[doc = r""]
     #[doc = r" An event without a stored record yields `EventMetadata::empty`, whose revision"]
@@ -38,8 +87,7 @@ impl EngineRead<'_> {
             .collect()
     }
 
-    #[doc = r" Pages the distinct tags in use, in tag order, with the number of metadata records"]
-    #[doc = r" carrying each. Counts include records whose event no longer has retained evidence."]
+    #[doc = r" Pages the distinct tags in use, in tag order, with total and orphaned counts."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns backend or stored-data errors."]

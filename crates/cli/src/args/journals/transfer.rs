@@ -25,9 +25,12 @@ pub(crate) enum TransferCommand {
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams journals transfer list --json\n  clams journals transfer list --limit 50 --cursor '<next>' --json\n\nLists retained correspondences in link-ID order with their current eligibility, including inactive ones. JSON uses schema clams.journals-transfer-list.v1 with items and next. Pass the compact JSON next object to --cursor for the following page; next is null on the last page. Results go to stdout; errors go to stderr. Exit 0 includes an empty list, 1 means an invalid cursor or unavailable/stale journals, and 2 means invalid arguments."
+    after_help = "Examples:\n  clams journals transfer list --json\n  clams journals transfer list --inactive\n  clams journals transfer list --limit 50 --cursor '<next>' --json\n\nLists retained correspondences in link-ID order with their current eligibility, including inactive ones. Pass --inactive to show only inactive links (for example after deleting a connection). JSON uses schema clams.journals-transfer-list.v1 with items and next. Pass the compact JSON next object to --cursor for the following page; next is null on the last page. Results go to stdout; errors go to stderr. Exit 0 includes an empty list, 1 means an invalid cursor or unavailable/stale journals, and 2 means invalid arguments."
 )]
 pub(crate) struct TransferListArgs {
+    #[doc = "Show only inactive transfer links."]
+    #[arg(long)]
+    pub inactive: bool,
     #[doc = "Maximum links returned in this page, from 1 through 1000."]
     #[arg(long, default_value_t = 100)]
     pub limit: u32,

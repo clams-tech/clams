@@ -21,6 +21,7 @@ mod metadata_adjustments;
 mod place_journals;
 pub use place_journals::JournalWriteCache;
 mod process_transaction;
+mod prune_metadata;
 mod replace_units;
 mod settings;
 mod transaction;

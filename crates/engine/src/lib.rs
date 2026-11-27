@@ -65,8 +65,8 @@ pub use custom::{
 };
 pub use engine_read::EngineRead;
 pub use event_annotations::{
-    EventAnnotationEdit, EventAnnotationError, EventAnnotationOutcome, EventAnnotationPlan,
-    EventAnnotationRequest, OrphanedEventMetadataPage,
+    EventAnnotationBatchRequest, EventAnnotationEdit, EventAnnotationError, EventAnnotationOutcome,
+    EventAnnotationPlan, EventAnnotationRequest, OrphanedEventMetadataPage, PruneMode,
 };
 pub use journal_entries::{
     JournalEntriesCsvReceipt, JournalEntriesCsvRequest, JournalEntriesReadError,
@@ -76,10 +76,11 @@ pub use journal_read::{EngineJournalPage, EngineJournalRead, JournalReadError};
 pub use local::{LocalEngine, LocalEngineFactory, LocalFactoryError};
 pub use lots::{
     ConnectionCustody, DesignationUnused, DisposalRate, HoldingsBreakdown, HoldingsReceipt,
-    HoldingsRequest, LotsError, PeriodInventorySummary, PortfolioHistoryReceipt,
-    PortfolioHistoryRequest, RealizedGainsAcquisition, RealizedGainsCsvNetwork,
-    RealizedGainsCsvReceipt, RealizedGainsCsvRequest, RealizedGainsError, RealizedGainsReceipt,
-    RealizedGainsRequest, RealizedGainsRow, RealizedGainsSource, RowStatus, UnusedDesignation,
+    HoldingsRequest, LotDesignationHealth, LotDesignationStatus, LotsError, PeriodInventorySummary,
+    PortfolioHistoryReceipt, PortfolioHistoryRequest, RealizedGainsAcquisition,
+    RealizedGainsCsvNetwork, RealizedGainsCsvReceipt, RealizedGainsCsvRequest, RealizedGainsError,
+    RealizedGainsReceipt, RealizedGainsRequest, RealizedGainsRow, RealizedGainsSource, RowStatus,
+    UnusedDesignation,
 };
 pub use phoenix::{
     PHOENIX_PAYMENT_HISTORY_SOURCE, PHOENIXD_PAYMENT_HISTORY_SOURCE, PhoenixImportError,

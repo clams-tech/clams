@@ -1,21 +1,37 @@
 #![doc = "Plans and applies the same validated event annotation replacement for preview and persistence."]
 
-use super::plan::{edited, replacement_set};
+use super::plan::{edited_many, replacement_set};
 use super::{
-    EventAnnotationEdit, EventAnnotationError, EventAnnotationOutcome, EventAnnotationPlan,
-    EventAnnotationRequest,
+    EventAnnotationBatchRequest, EventAnnotationEdit, EventAnnotationError, EventAnnotationOutcome,
+    EventAnnotationPlan, EventAnnotationRequest,
 };
 use crate::{Engine, EngineJournalRead, EngineRead};
+use clams_source::EventId;
 use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::api::event_metadata::PreparedEventMetadataChangeSet;
 
 impl EngineRead<'_> {
-    #[doc = "Validates the retained event and posting targets and returns the proposed record without writing."]
+    #[doc = "Validates one event annotation edit and returns the proposed record without writing."]
+    #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Rejects unknown or provenance-only event targets, invalid posting/account targets and storage failures."]
     pub fn plan_event_annotation(
         &self,
         request: &EventAnnotationRequest,
+    ) -> Result<EventAnnotationPlan, EventAnnotationError> {
+        self.plan_event_annotations(&EventAnnotationBatchRequest {
+            event_id: request.event_id.clone(),
+            edits: vec![request.edit.clone()],
+        })
+    }
+
+    #[doc = "Validates a batch of edits on one event and returns the proposed record without writing."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects unknown or provenance-only event targets, invalid posting/account targets, invalid carryover dates and storage failures."]
+    pub fn plan_event_annotations(
+        &self,
+        request: &EventAnnotationBatchRequest,
     ) -> Result<EventAnnotationPlan, EventAnnotationError> {
         let current = self
             .event_annotations(std::slice::from_ref(&request.event_id))?
@@ -23,16 +39,23 @@ impl EngineRead<'_> {
             .ok_or_else(|| {
                 StorageError::Corruption("annotation read lost its requested record".into())
             })?;
-        if request.edit.needs_retained_event(current.revision.0 != 0)
+        let has_stored = current.revision.0 != 0;
+        let needs_retained = request
+            .edits
+            .iter()
+            .any(|edit| edit.needs_retained_event(has_stored));
+        if needs_retained
             && self
                 .annotation_event_id(request.event_id.as_str())?
                 .is_none()
         {
             return Err(EventAnnotationError::EventAbsent(request.event_id.clone()));
         }
-        self.validate_account_target(request)?;
-        self.validate_tax_treatment_target(request)?;
-        let Some(next) = edited(&current, &request.edit) else {
+        for edit in &request.edits {
+            self.validate_account_target(&request.event_id, edit)?;
+            self.validate_tax_treatment_target(&request.event_id, edit)?;
+        }
+        let Some(next) = edited_many(&current, &request.edits) else {
             return Ok(EventAnnotationPlan {
                 changed: false,
                 metadata: current,
@@ -51,14 +74,15 @@ impl EngineRead<'_> {
 
     fn validate_account_target(
         &self,
-        request: &EventAnnotationRequest,
+        event_id: &EventId,
+        edit: &EventAnnotationEdit,
     ) -> Result<(), EventAnnotationError> {
         let EventAnnotationEdit::SetAccount {
             journal_id,
             line_id,
             account_id,
             ..
-        } = &request.edit
+        } = edit
         else {
             return Ok(());
         };
@@ -68,7 +92,7 @@ impl EngineRead<'_> {
         )?;
         let event = reader
             .get(journal_id)?
-            .filter(|event| event.origin.canonical_entity_id() == request.event_id.as_str())
+            .filter(|event| event.origin.canonical_entity_id() == event_id.as_str())
             .ok_or_else(|| EventAnnotationError::LineAbsent {
                 journal: journal_id.clone(),
                 line: line_id.clone(),
@@ -92,20 +116,21 @@ impl EngineRead<'_> {
 
     fn validate_tax_treatment_target(
         &self,
-        request: &EventAnnotationRequest,
+        event_id: &EventId,
+        edit: &EventAnnotationEdit,
     ) -> Result<(), EventAnnotationError> {
         let EventAnnotationEdit::SetTaxTreatment(
             clams_storage_sqlite::api::event_metadata::EventTaxTreatment::CarryoverBasis {
                 acquired_at,
                 ..
             },
-        ) = &request.edit
+        ) = edit
         else {
             return Ok(());
         };
         if let Some(event_at) = self
             .view()
-            .earliest_event_journal_timestamp(request.event_id.as_str())?
+            .earliest_event_journal_timestamp(event_id.as_str())?
             && *acquired_at > event_at
         {
             return Err(EventAnnotationError::InvalidCarryoverDate {
@@ -113,7 +138,7 @@ impl EngineRead<'_> {
                 event_at,
             });
         }
-        if let Some(stmt) = self.statement_event(request.event_id.as_str())? {
+        if let Some(stmt) = self.statement_event(event_id.as_str())? {
             let stmt_at = statement_timestamp(&stmt.event.disposition)?;
             if let Some(event_at) = stmt_at
                 && *acquired_at > event_at
@@ -162,13 +187,28 @@ fn parse_statement_time(
 
 impl Engine {
     #[doc = "Applies one event annotation edit using the same planning and validation as preview; an unchanged edit writes nothing."]
+    #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Returns target validation, record-bound and persistence failures."]
     pub fn edit_event_annotation(
         &mut self,
         request: &EventAnnotationRequest,
     ) -> Result<EventAnnotationOutcome, EventAnnotationError> {
-        let plan = self.read()?.plan_event_annotation(request)?;
+        self.edit_event_annotations(&EventAnnotationBatchRequest {
+            event_id: request.event_id.clone(),
+            edits: vec![request.edit.clone()],
+        })
+    }
+
+    #[doc = "Applies one atomic batch of edits to an event's metadata; an unchanged batch writes nothing."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns target validation, record-bound and persistence failures."]
+    pub fn edit_event_annotations(
+        &mut self,
+        request: &EventAnnotationBatchRequest,
+    ) -> Result<EventAnnotationOutcome, EventAnnotationError> {
+        let plan = self.read()?.plan_event_annotations(request)?;
         if !plan.changed {
             return Ok(EventAnnotationOutcome::Unchanged {
                 metadata: plan.metadata,

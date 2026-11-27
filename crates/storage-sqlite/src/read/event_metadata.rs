@@ -8,6 +8,7 @@ use crate::{
 use clams_source::EventId;
 use rusqlite::params;
 
+mod entries;
 mod tagged;
 
 impl SqliteReadView {
@@ -86,9 +87,10 @@ impl SqliteReadView {
             .map_err(|error| StorageError::backend("converting journal tag page rows", error))?;
         let mut statement = self
             .connection
-            .prepare_cached(
-                "SELECT tag, count(*) FROM event_metadata_tags WHERE tag > ?1 GROUP BY tag ORDER BY tag LIMIT ?2",
-            )
+            .prepare_cached(&format!(
+                "SELECT t.tag, count(*), COALESCE(sum(CASE WHEN NOT ({}) THEN 1 ELSE 0 END), 0) FROM event_metadata_tags t JOIN event_metadata m ON m.event_id = t.event_id WHERE t.tag > ?1 GROUP BY t.tag ORDER BY t.tag LIMIT ?2",
+                crate::event_metadata::RETAINED_EVENT_SQL
+            ))
             .map_err(|error| map_sql_error("preparing journal tag page", error))?;
         let mut items = statement
             .query_map(
@@ -97,6 +99,7 @@ impl SqliteReadView {
                     Ok(crate::api::event_metadata::EventTagUse {
                         tag: row.get(0)?,
                         record_count: row.get(1)?,
+                        orphaned_count: row.get(2)?,
                     })
                 },
             )

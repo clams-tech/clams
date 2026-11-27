@@ -13,10 +13,6 @@ pub const MAX_CATALOGUE_ACCOUNTS: usize = 10_000;
 pub const MAX_CATALOGUE_CHANGES: usize = 1_000;
 #[doc = r" Maximum complete request encoding, checked before hashing or persistence."]
 pub const MAX_CATALOGUE_BYTES: usize = 4 * 1024 * 1024;
-#[doc = r" Maximum shared owners of a metadata record."]
-pub const MAX_METADATA_OWNERS: usize = 1_000;
-#[doc = r" Maximum metadata targets owned by one entity, bounding entity deletion cascade."]
-pub const MAX_ENTITY_METADATA_TARGETS: usize = 1_000;
 
 #[doc = r" Persisted account classification."]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

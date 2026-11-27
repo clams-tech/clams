@@ -11,7 +11,6 @@ mod config;
 mod connection;
 mod designation;
 mod display;
-mod event;
 mod failure;
 mod helptext;
 mod interrupt;
@@ -19,6 +18,7 @@ mod journals;
 mod limits;
 mod logging;
 mod logs;
+mod metadata;
 mod onchain;
 mod pdf;
 mod plugin;
@@ -32,7 +32,6 @@ mod spec;
 mod status;
 mod storage;
 mod table;
-mod tag;
 mod time_input;
 mod write_status;
 
@@ -192,8 +191,7 @@ fn book_command(command: BookCommand) -> storage::CliResult<storage::Output> {
     match command {
         BookCommand::Asset(options) => asset::run(options),
         BookCommand::Chart(options) => chart::run(options.command),
-        BookCommand::Event(options) => event::run(options.command),
-        BookCommand::Tag(options) => tag::run(options.command),
+        BookCommand::Metadata(options) => metadata::run(options.command),
         BookCommand::Designation(options) => designation::run(options.command),
         BookCommand::Backup(options) => storage::backup(options),
         BookCommand::Restore(options) => storage::restore(options),

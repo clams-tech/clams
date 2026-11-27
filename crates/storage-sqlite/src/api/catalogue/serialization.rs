@@ -80,32 +80,6 @@ pub(crate) mod connection_id {
     }
 }
 
-pub(crate) mod connection_ids {
-    use clams_ledger::ConnectionId;
-    use serde::{Deserialize, Deserializer, Serializer, ser::SerializeSeq as _};
-    pub(crate) fn serialize<S: Serializer>(
-        ids: &[ConnectionId],
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(ids.len()))?;
-        for id in ids {
-            sequence.serialize_element(&id.to_string())?;
-        }
-        sequence.end()
-    }
-    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Vec<ConnectionId>, D::Error> {
-        Vec::<String>::deserialize(deserializer)?
-            .iter()
-            .map(|text| {
-                text.parse::<ConnectionId>()
-                    .map_err(serde::de::Error::custom)
-            })
-            .collect()
-    }
-}
-
 pub(super) mod optional_account_id {
     use clams_ledger::AccountId;
     use serde::{Deserialize, Deserializer};

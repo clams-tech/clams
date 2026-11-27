@@ -1,29 +1,27 @@
-#![doc = "Resolves a current journal's source event and submits one posting line's account decision."]
+#![doc = "Resolves a live journal's source event and submits one posting-line account remap."]
 
 use clams_engine::{EventAnnotationEdit, LocalEngine};
 use clams_ledger::{JournalId, LineId};
 use clams_source::EventId;
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 
-use crate::{
-    args::journals::JournalAccountCommand,
-    event,
-    storage::{CliResult, Output},
-};
+use super::edit::{apply_edits, write_mode};
+use crate::args::metadata::account::AccountCommand;
+use crate::storage::{CliResult, Output};
 
-pub(super) fn run(command: JournalAccountCommand) -> CliResult<Output> {
+pub(super) fn run(command: AccountCommand) -> CliResult<Output> {
     let (target, account, dry_run, schema) = match command {
-        JournalAccountCommand::Set(args) => (
+        AccountCommand::Set(args) => (
             args.target,
             Some(args.account),
             args.dry_run,
-            "clams.journals-account-set.v1",
+            "clams.metadata-account-set.v1",
         ),
-        JournalAccountCommand::Clear(args) => {
+        AccountCommand::Clear(args) => {
             crate::presentation::confirm_removal(
                 args.removal,
                 &format!(
-                    "clearing the account decision on journal {} line {}",
+                    "clearing the account remap on journal {} line {}",
                     args.target.journal, args.target.line
                 ),
             )?;
@@ -31,7 +29,7 @@ pub(super) fn run(command: JournalAccountCommand) -> CliResult<Output> {
                 args.target,
                 None,
                 args.removal.dry_run,
-                "clams.journals-account-clear.v1",
+                "clams.metadata-account-clear.v1",
             )
         }
     };
@@ -50,11 +48,11 @@ pub(super) fn run(command: JournalAccountCommand) -> CliResult<Output> {
             line_id,
         },
     };
-    event::apply(
+    apply_edits(
         &mut engine,
         &event_id,
-        edit,
-        event::write_mode(dry_run),
+        vec![edit],
+        write_mode(dry_run),
         schema,
     )
 }
@@ -65,7 +63,9 @@ fn selected(id: &JournalId) -> CliResult<(LocalEngine, EventId)> {
         .read()?
         .journals(JournalReadLimits::default())?
         .get(id)?
-        .ok_or("journal was not found; run journals list to select an ID")?
+        .ok_or(
+            "journal was not found; run journals list to select an ID, or use `clams metadata clear <EVENT_ID> --account <JOURNAL_ID>=<LINE_ID>` for orphaned records",
+        )?
         .metadata
         .event_id;
     Ok((engine, event_id))

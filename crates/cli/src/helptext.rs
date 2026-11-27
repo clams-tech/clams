@@ -27,17 +27,18 @@ Verbs:
   add            create a new record
   update         change supplied fields of an existing record
   delete         remove a record
-  clear          reset a setting or remove an event annotation
+  clear          reset a setting or remove event metadata
+  prune          remove orphaned metadata whose source event is gone
   retire         keep an account identity and stop using it
   unretire       return a retired account to use
 
 Workflow notes:
-  `status` summarizes book readiness, connections, journals, rates and the next command without writing.
+  `status` summarizes book readiness, connections, journals, metadata, rates and the next command without writing.
   `setup` creates and prepares a book; `restore` creates one from a backup. Every other book command needs an existing book. New books include Bitcoin and the standard chart.
   `asset add` generates an asset UUID; `asset update` edits an existing asset; `asset delete` removes one nothing uses. A Liquid connection's first sync registers its network's L-BTC.
   `chart update` edits labels and descriptions; parent accounts cannot change. `chart retire` keeps the account identity and postings; `chart unretire` returns a retired custom subaccount.
-  `event tag/note/exclude/include/rate/treatment` edits one source event, shared by all its journals; copy its event_id from `journals list` or `journals get`.
-  `tag rename/delete` edits a tag on every event; `tag list/get/orphans` inspects them.
+  `metadata list/get/set/clear/prune` manages user metadata on source events (notes, tags, exclusion, manual rates, tax treatments and account remaps); copy `event_id` from `journals list` or `journals get`.
+  `metadata account set/clear` remaps one journal posting line; `metadata tag list/rename/delete` manages tags across every event.
   `connection policy set` replaces a connection's whole policy; an empty `{}` file clears it.
 
 Discovery:
@@ -63,7 +64,7 @@ Output:
   Paged JSON has next (null on the last page); pass it unchanged as --cursor. Human pages end
   with the exact --cursor argument. Writes report status applied or unchanged; --dry-run (-n)
   writes nothing and reports status=dry_run, dry_run=true and would_change.
-  Commands that remove data (delete, clear, tag rename, --clear-* flags) ask you to
+  Commands that remove data (delete, clear, prune, metadata tag rename, --clear-* flags) ask you to
   type yes at an interactive terminal; scripts, non-terminal stdin and --json require --yes (-y).
   Declining or unavailable confirmation leaves the book unchanged and exits 1.
   CSV stdout reports keep CSV on stdout and their receipt on stderr. Help and version remain text.

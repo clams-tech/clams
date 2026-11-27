@@ -1,0 +1,26 @@
+#![doc = "Inspects, sets, clears and prunes user-authored event metadata, account remaps and tags."]
+
+mod account;
+mod cursor;
+mod edit;
+mod list;
+mod present;
+mod prune;
+mod tag;
+
+pub(crate) use present::{metadata_json, tax_treatment_text};
+
+use crate::args::metadata::MetadataCommand;
+use crate::storage::{CliResult, Output};
+
+pub(crate) fn run(command: MetadataCommand) -> CliResult<Output> {
+    match command {
+        MetadataCommand::List(args) => list::list(&args),
+        MetadataCommand::Get(args) => list::get(&args),
+        MetadataCommand::Set(args) => edit::set(&args),
+        MetadataCommand::Clear(args) => edit::clear(&args),
+        MetadataCommand::Prune(args) => prune::run(&args),
+        MetadataCommand::Account(args) => account::run(args.command),
+        MetadataCommand::Tag(args) => tag::run(args.command),
+    }
+}

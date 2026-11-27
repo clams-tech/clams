@@ -7,6 +7,7 @@ mod rules;
 use std::collections::{BTreeMap, BTreeSet};
 
 use clams_journal::artifact::UnitIssue;
+use clams_journal::plugin::PluginId;
 use clams_journal::transfer::managed_balance::{
     ManagedBalanceActivity, plan_managed_balance_activities,
 };
@@ -32,6 +33,7 @@ pub(crate) enum Selection {
 struct Planner<'a, 'p> {
     engine: &'a Engine,
     known: BTreeSet<Instrument>,
+    plugin_ids: BTreeMap<ConnectionId, PluginId>,
     rules: clams_journal::rules::AccountRules,
     sorter: &'a mut PushJournal<'p>,
     issues: &'a mut Vec<UnitIssue>,
@@ -66,12 +68,24 @@ pub(super) fn plan(
     if active.is_empty() {
         return Ok(());
     }
+    let mut plugin_ids = BTreeMap::new();
+    for connection in &active {
+        let plugin_id = read
+            .view()
+            .connection_plugin(*connection)
+            .map_err(ProjectionError::SourceStorage)?
+            .ok_or_else(|| {
+                ProjectionError::InvalidRequest("active plugin connection lacks its plugin id")
+            })?;
+        plugin_ids.insert(*connection, plugin_id);
+    }
     let mut planner = Planner {
         engine,
         known: engine
             .store
             .managed_account_instruments()
             .map_err(ProjectionError::SourceStorage)?,
+        plugin_ids,
         rules: rules::account_rules(read, &active)?,
         sorter,
         issues,
@@ -228,7 +242,19 @@ impl Planner<'_, '_> {
         )?;
         for (activity, outcome) in batch.iter().zip(outcomes) {
             if placed(activity) {
-                emit::outcome(&self.rules, activity, &outcome, self.sorter, self.issues)?;
+                let plugin_id = self.plugin_ids.get(&activity.connection()).ok_or(
+                    ProjectionError::InvalidRequest(
+                        "managed-balance activity belongs to a connection without a plugin id",
+                    ),
+                )?;
+                emit::outcome(
+                    &self.rules,
+                    plugin_id,
+                    activity,
+                    &outcome,
+                    self.sorter,
+                    self.issues,
+                )?;
             }
         }
         Ok(())

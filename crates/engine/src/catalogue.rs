@@ -4,8 +4,8 @@ use clams_ledger::Revision;
 use clams_ledger::{AccountId, AssetId, ConnectionId, OnchainSourceId};
 use clams_storage_sqlite::api::catalogue::{
     AccountCursor, AccountRecord, AssetCursor, AssetRecord, AssetReference, CatalogueChangeSet,
-    CatalogueMutation, ConnectionConfigurationRecord, MetadataOwnership, MetadataTarget,
-    OnchainSourceCursor, OnchainSourceDefinition, OnchainSourceRecord,
+    CatalogueMutation, ConnectionConfigurationRecord, OnchainSourceCursor, OnchainSourceDefinition,
+    OnchainSourceRecord,
 };
 use clams_storage_sqlite::api::{Page, PageLimit, StorageError};
 impl Engine {
@@ -150,16 +150,6 @@ impl EngineRead<'_> {
         limit: PageLimit,
     ) -> Result<Vec<Option<ConnectionConfigurationRecord>>, StorageError> {
         self.view().connection_configurations_batch(ids, limit)
-    }
-    #[doc = r" Reads all explicit shared owners for an existing metadata target."]
-    #[doc = r""]
-    #[doc = r" # Errors"]
-    #[doc = r" Returns invalid target identity, malformed stored ownership data, or backend errors."]
-    pub fn metadata_ownership(
-        &self,
-        target: &MetadataTarget,
-    ) -> Result<Option<MetadataOwnership>, StorageError> {
-        self.view().metadata_ownership(target)
     }
     #[doc = r" Reads one onchain source from this committed view."]
     #[doc = r""]

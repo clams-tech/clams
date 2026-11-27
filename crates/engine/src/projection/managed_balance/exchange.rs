@@ -1,6 +1,7 @@
 #![doc = r" Plans the selected connector's exchange fills and BTC transfers under the native managed-trade rules, in the connection's exchange unit."]
 
 use bitcoin::hex::DisplayHex as _;
+use clams_journal::plugin::PluginId;
 use clams_journal::{JournalEnvelope, JournalOrigin, JournalPlan, apply_account_rules};
 use clams_ledger::ConnectionId;
 use clams_storage_sqlite::{UNIT_KIND_MANAGED_BALANCE, plugin_exchange_unit};
@@ -14,6 +15,7 @@ use crate::{Engine, EngineRead};
 struct Exchange<'a, 'r, 'd> {
     read: &'a EngineRead<'r>,
     connection: ConnectionId,
+    plugin_id: PluginId,
     direct: &'a mut DirectJournals<'d>,
     rules: Option<clams_journal::rules::AccountRules>,
 }
@@ -30,10 +32,10 @@ impl Exchange<'_, '_, '_> {
             ProjectionError::invalid_because("plugin exchange journal mapping failed"),
         )?;
         let provider = source_id.as_bytes().to_lower_hex_string();
-        let origin = JournalOrigin::new(format!("{origin}:{}:{provider}", self.connection), kind)
+        let origin = JournalOrigin::new(format!("{origin}:{}:{provider}", self.plugin_id), kind)
             .map_err(ProjectionError::invalid_because(
-            "invalid plugin exchange journal origin",
-        ))?;
+                "invalid plugin exchange journal origin",
+            ))?;
         let journal: JournalEnvelope = journal.into_envelope(origin);
         self.direct.push_linked(
             journal,
@@ -55,9 +57,17 @@ pub(super) fn plan(
     direct: &mut DirectJournals<'_>,
     cancellation: &CancellationToken,
 ) -> Result<(), ProjectionError> {
+    let plugin_id = read
+        .view()
+        .connection_plugin(connection)
+        .map_err(ProjectionError::SourceStorage)?
+        .ok_or_else(|| {
+            ProjectionError::InvalidRequest("active plugin connection lacks its plugin id")
+        })?;
     let mut exchange = Exchange {
         read,
         connection,
+        plugin_id,
         direct,
         rules: None,
     };

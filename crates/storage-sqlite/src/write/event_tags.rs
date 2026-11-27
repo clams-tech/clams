@@ -63,6 +63,9 @@ fn stage(
             params![tag.as_str()],
         )
         .map_err(|error| map_sql_error("removing tag memberships", error))?;
+    if target.is_none() {
+        crate::event_metadata::delete_empty_rows(transaction)?;
+    }
     let merged = events
         .checked_sub(moved)
         .ok_or_else(|| StorageError::Corruption("a tag membership moved twice".into()))?;

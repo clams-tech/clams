@@ -22,7 +22,7 @@ pub(crate) enum ConnectionCommand {
     Records(records::RecordsArgs),
     #[doc = "Update a connection's display label, provider settings, or saved credentials offline."]
     Update(update::UpdateArgs),
-    #[doc = "Delete a connection and its archive rows, retaining orphaned user decisions."]
+    #[doc = "Delete a connection and its archive rows, keeping saved event metadata."]
     Delete(delete::DeleteArgs),
     #[doc = r" Register a connection with its settings and credentials without network access."]
     #[command(

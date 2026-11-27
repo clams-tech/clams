@@ -81,6 +81,15 @@ pub(crate) fn replace(
     record: &EventMetadata,
 ) -> Result<(), StorageError> {
     record.validate()?;
+    if !record.carries_user_decisions() {
+        transaction
+            .execute(
+                "DELETE FROM event_metadata WHERE event_id = ?1",
+                params![record.event_id.as_str()],
+            )
+            .map_err(|error| map_sql_error("removing empty event metadata", error))?;
+        return Ok(());
+    }
     let (rate, precision, pair) = match &record.btc_fiat_override {
         Some(value) => (
             Some(i128_blob(value.rate.mantissa())),
@@ -296,6 +305,20 @@ fn load_adjustments(
                 changed_at: decode_datetime(seconds, nanos, "journal account adjustment")?,
             });
     }
+    Ok(())
+}
+
+#[doc = "SQL predicate selecting `event_metadata` rows `m` that carry at least one user decision."]
+pub(crate) const NON_EMPTY_METADATA_SQL: &str = "(m.note IS NOT NULL OR m.excluded = 1 OR m.btc_fiat_pair IS NOT NULL OR m.tax_treatment IS NOT NULL OR EXISTS(SELECT 1 FROM event_metadata_tags t WHERE t.event_id = m.event_id) OR EXISTS(SELECT 1 FROM journal_account_adjustments a WHERE a.event_id = m.event_id))";
+
+#[doc = "Deletes `event_metadata` rows that no longer carry any user metadata."]
+pub(crate) fn delete_empty_rows(transaction: &Transaction<'_>) -> Result<(), StorageError> {
+    transaction
+        .execute(
+            &format!("DELETE FROM event_metadata WHERE event_id IN (SELECT m.event_id FROM event_metadata m WHERE NOT {NON_EMPTY_METADATA_SQL})"),
+            [],
+        )
+        .map_err(|error| map_sql_error("deleting empty event metadata rows", error))?;
     Ok(())
 }
 

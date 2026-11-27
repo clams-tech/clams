@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::api::catalogue::{
     AccountChildren, AccountCursor, AccountRecord, AssetCursor, AssetRecord, AssetReference,
     CatalogueChangeSet, CatalogueMutation, ConnectionConfigurationRecord,
-    LightningNodeSourceNamespace, MAX_CATALOGUE_ACCOUNTS, MAX_METADATA_OWNERS, MetadataOwnership,
-    MetadataTarget, NwcSourceNamespace, OnchainSourceCursor, OnchainSourceRecord, WatchedSources,
+    LightningNodeSourceNamespace, MAX_CATALOGUE_ACCOUNTS, NwcSourceNamespace, OnchainSourceCursor,
+    OnchainSourceRecord, WatchedSources,
 };
 use crate::api::{ConnectionKind, Page, PageLimit, StorageError, next_revision};
-use crate::codec::{connection_blob, decode_connection, map_sql_error};
+use crate::codec::{connection_blob, map_sql_error};
 use crate::write::{bump_chart_revision, bump_revision};
 use crate::{SqliteReadView, SqliteStorage};
 use clams_ledger::{AccountId, AssetId, ConnectionId, OnchainSourceId};
@@ -118,8 +118,8 @@ use accounts::{all_accounts, plan_accounts, validate_chart};
 use rows::write_account;
 pub(crate) use rows::write_asset;
 mod ownership;
+use ownership::connection_kind;
 pub(crate) use ownership::write_configuration;
-use ownership::{active_connection, connection_kind, ownership, write_ownership};
 pub(crate) use ownership::{active_connection_identity, retained_connection_exists};
 mod connection_cleanup;
 mod integrity;

@@ -1,6 +1,5 @@
 #![doc = "Publishes journals and dispatches journal browsing, counts and accounting issues."]
 
-mod account;
 mod issues;
 pub(crate) use issues::{report_json as issue_report_json, report_reason as issue_report_reason};
 mod read;
@@ -24,7 +23,6 @@ use crate::{
 pub(crate) fn run(command: JournalsCommand) -> CliResult<Output> {
     match command {
         JournalsCommand::Transfer(args) => transfer::run(args),
-        JournalsCommand::Account(args) => account::run(args.command),
         JournalsCommand::List(args) if args.count => read::count(&args.filters),
         JournalsCommand::List(args) => read::list(&args),
         JournalsCommand::Get(args) => read::get(&args),
@@ -81,6 +79,7 @@ fn process(args: &ProcessArgs) -> CliResult<Output> {
     }
     message.push_str("\n\n");
     let read = engine.read()?;
+    let orphaned_metadata_count = read.event_metadata_counts()?.orphaned;
     message.push_str(&table::render(
         &["Source", "Connection", "Status", "Journals", "Issues"],
         &receipt
@@ -89,6 +88,12 @@ fn process(args: &ProcessArgs) -> CliResult<Output> {
             .map(|outcome| human_row(&read, outcome))
             .collect::<CliResult<Vec<_>>>()?,
     ));
+    if orphaned_metadata_count > 0 {
+        write!(
+            message,
+            "\nOrphaned metadata: {orphaned_metadata_count} event(s) (run `clams metadata list --orphaned` to inspect or `clams metadata prune` to remove)"
+        )?;
+    }
     let next = if issue_count > 0 {
         "clams journals issues list"
     } else {
@@ -104,6 +109,7 @@ fn process(args: &ProcessArgs) -> CliResult<Output> {
             "journal_count": journal_count,
             "issue_count": issue_count,
             "unfinished_sync_count": unfinished_sync_count,
+            "orphaned_metadata_count": orphaned_metadata_count,
             "sources": sources,
             "next_command": next,
         }),

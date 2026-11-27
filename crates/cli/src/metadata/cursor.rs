@@ -1,9 +1,12 @@
-#![doc = "Binds native tag continuations to their book, query, annotation state and journal generation."]
+#![doc = "Binds metadata and tag list continuations to their book, query, metadata revision and generation."]
 
 use clams_engine::EngineRead;
-use clams_ledger::Generation;
+use clams_ledger::{ConnectionId, Generation};
 use clams_source::EventId;
-use clams_storage_sqlite::api::{RootInfo, event_metadata::EventTag};
+use clams_storage_sqlite::api::RootInfo;
+use clams_storage_sqlite::api::event_metadata::{
+    EventMetadataField, EventMetadataFilter, EventMetadataStatus, EventTag,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::storage::CliResult;
@@ -11,9 +14,24 @@ use crate::storage::CliResult;
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Query {
-    List,
-    Get { tag: String },
-    Orphans,
+    MetadataList {
+        status: Option<EventMetadataStatus>,
+        tags: Vec<String>,
+        fields: Vec<EventMetadataField>,
+        connection_id: Option<String>,
+    },
+    TagList,
+}
+
+impl Query {
+    pub(super) fn metadata_list(filter: &EventMetadataFilter) -> Self {
+        Self::MetadataList {
+            status: filter.status,
+            tags: filter.tags.clone(),
+            fields: filter.fields.clone(),
+            connection_id: filter.connection_id.map(|id: ConnectionId| id.to_string()),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -34,10 +52,13 @@ impl Cursor {
         let Some(encoded) = encoded else {
             return Ok(None);
         };
-        let cursor: Self = crate::presentation::decode_cursor(encoded, "tag")?;
+        let cursor: Self = crate::presentation::decode_cursor(encoded, "metadata")?;
         let expected = Self::at(read, query, cursor.after.clone())?;
         if cursor != expected {
-            return Err("tag cursor belongs to another book, query or committed state; restart without --cursor".into());
+            return Err(
+                "metadata cursor belongs to another book, query or committed state; restart without --cursor"
+                    .into(),
+            );
         }
         Ok(Some(cursor))
     }
@@ -59,10 +80,10 @@ impl Cursor {
 
     fn at(read: &EngineRead<'_>, query: Query, after: String) -> CliResult<Self> {
         match &query {
-            Query::List => {
+            Query::TagList => {
                 EventTag::require_canonical(&after)?;
             }
-            Query::Get { .. } | Query::Orphans => {
+            Query::MetadataList { .. } => {
                 EventId::new(&after)?;
             }
         }

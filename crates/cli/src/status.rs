@@ -67,16 +67,21 @@ pub(crate) fn run() -> CliResult<Output> {
     let connections = summarize_connections(&read)?;
     let journals = summarize_journals(&read)?;
     let rates = summarize_rates(&read, reporting_fiat.as_deref())?;
+    let metadata = read.event_metadata_counts()?;
+    let inactive_transfer_links = read.inactive_transfer_link_count()?;
     let next = next_command(&connections, &journals, rates.as_ref());
-    let message = render_human(
-        &root,
-        reporting_fiat.as_deref(),
+    let summary = BookSummary {
+        root: &root,
+        reporting_fiat: reporting_fiat.as_deref(),
         method,
-        &connections,
-        &journals,
-        rates.as_ref(),
-        &next,
-    )?;
+        connections: &connections,
+        journals: &journals,
+        rates: rates.as_ref(),
+        metadata,
+        inactive_transfer_links,
+        next: &next,
+    };
+    let message = render_human(&summary)?;
     record_output(
         message,
         json!({
@@ -100,6 +105,8 @@ pub(crate) fn run() -> CliResult<Output> {
                 "journal_count": journals.journal_count,
                 "issue_count": journals.issue_count,
             },
+            "metadata": metadata,
+            "inactive_transfer_links": inactive_transfer_links,
             "rates": rates.as_ref().map(|rate| json!({
                 "pair": rate.pair,
                 "status": rate.status,
@@ -137,6 +144,12 @@ fn missing_book(root: &std::path::Path) -> CliResult<Output> {
                 "journal_count": 0,
                 "issue_count": 0,
             },
+            "metadata": {
+                "total": 0,
+                "attached": 0,
+                "orphaned": 0,
+            },
+            "inactive_transfer_links": 0,
             "rates": null,
             "next_command": next,
         }),
@@ -298,31 +311,43 @@ fn next_command(
     "clams report balance-sheet".to_owned()
 }
 
-fn render_human(
-    root: &std::path::Path,
-    reporting_fiat: Option<&str>,
-    method: &str,
-    connections: &ConnectionSummary,
-    journals: &JournalSummary,
-    rates: Option<&RatesSummary>,
-    next: &str,
-) -> CliResult<String> {
+struct BookSummary<'a> {
+    root: &'a std::path::Path,
+    reporting_fiat: Option<&'a str>,
+    method: &'a str,
+    connections: &'a ConnectionSummary,
+    journals: &'a JournalSummary,
+    rates: Option<&'a RatesSummary>,
+    metadata: clams_storage_sqlite::api::event_metadata::EventMetadataCounts,
+    inactive_transfer_links: u64,
+    next: &'a str,
+}
+
+fn render_human(summary: &BookSummary<'_>) -> CliResult<String> {
     let connections_text = format!(
         "{} active ({} synced, {} never synced, {} import-only, {} unconfigured)",
-        connections.total,
-        connections.synced,
-        connections.never_synced,
-        connections.import_only,
-        connections.unconfigured,
+        summary.connections.total,
+        summary.connections.synced,
+        summary.connections.never_synced,
+        summary.connections.import_only,
+        summary.connections.unconfigured,
     );
-    let journals_text = match journals.generation {
+    let journals_text = match summary.journals.generation {
         Some(generation) => format!(
             "{} (generation {generation}, {} journal(s), {} issue(s))",
-            journals.state, journals.journal_count, journals.issue_count,
+            summary.journals.state, summary.journals.journal_count, summary.journals.issue_count,
         ),
-        None => journals.state.to_owned(),
+        None => summary.journals.state.to_owned(),
     };
-    let rates_text = match rates {
+    let metadata_text = if summary.metadata.orphaned > 0 {
+        format!(
+            "{} event(s) ({} orphaned — inspect with `clams metadata list --orphaned`)",
+            summary.metadata.total, summary.metadata.orphaned
+        )
+    } else {
+        format!("{} event(s)", summary.metadata.total)
+    };
+    let rates_text = match summary.rates {
         Some(rate) => format!(
             "{} ({}; latest {})",
             rate.pair,
@@ -331,17 +356,31 @@ fn render_human(
         ),
         None => "unset".to_owned(),
     };
-    let mut text = table::fields(&[
-        vec!["Book".to_owned(), format!("ready ({})", root.display())],
+    let mut fields = vec![
+        vec![
+            "Book".to_owned(),
+            format!("ready ({})", summary.root.display()),
+        ],
         vec![
             "Reporting fiat".to_owned(),
-            reporting_fiat.unwrap_or("unset").to_owned(),
+            summary.reporting_fiat.unwrap_or("unset").to_owned(),
         ],
-        vec!["Lot method".to_owned(), method.to_owned()],
+        vec!["Lot method".to_owned(), summary.method.to_owned()],
         vec!["Connections".to_owned(), connections_text],
         vec!["Journals".to_owned(), journals_text],
-        vec!["Rates".to_owned(), rates_text],
-    ]);
-    write!(text, "\nNext: {next}")?;
+        vec!["Metadata".to_owned(), metadata_text],
+    ];
+    if summary.inactive_transfer_links > 0 {
+        fields.push(vec![
+            "Transfer links".to_owned(),
+            format!(
+                "{} inactive (inspect with `clams journals transfer list --inactive`)",
+                summary.inactive_transfer_links
+            ),
+        ]);
+    }
+    fields.push(vec!["Rates".to_owned(), rates_text]);
+    let mut text = table::fields(&fields);
+    write!(text, "\nNext: {}", summary.next)?;
     Ok(text)
 }

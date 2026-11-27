@@ -1,4 +1,4 @@
-#![doc = r" Application-owned account, asset, connection configuration and metadata ownership."]
+#![doc = r" Application-owned account, asset and connection configuration catalogue."]
 #![doc = r""]
 #![doc = r" Catalogue writes are bounded and atomic. Account changes validate the"]
 #![doc = r" final graph, so callers can move children and delete a parent in one request."]
@@ -6,10 +6,10 @@ use crate::api::StorageError;
 use clams_ledger::Revision;
 use clams_ledger::{AccountId, AssetId, ConnectionId};
 use serde::{Deserialize, Serialize};
+pub(crate) use serialization::connection_id;
 use serialization::{
     account_id, asset_id, onchain_source_id, optional_account_id, required_option,
 };
-pub(crate) use serialization::{connection_id, connection_ids};
 use std::collections::BTreeSet;
 use validation::BoundedEncoding;
 pub(crate) use validation::invalid;
@@ -20,7 +20,6 @@ mod connections;
 mod cursors;
 mod mutations;
 mod onchain;
-mod ownership;
 pub(crate) mod serialization;
 mod validation;
 mod watched_sources;
@@ -28,7 +27,7 @@ mod watched_sources;
 pub use accounts::{
     AccountDefinition, AccountDescriptionEdit, AccountKind, AccountOrigin, AccountRecord,
     AccountUpdate, MAX_CATALOGUE_ACCOUNTS, MAX_CATALOGUE_BYTES, MAX_CATALOGUE_CHANGES,
-    MAX_ENTITY_METADATA_TARGETS, MAX_METADATA_OWNERS, NormalBalance,
+    NormalBalance,
 };
 pub use assets::{
     AssetClass, AssetDefinition, AssetIssuer, AssetRecord, AssetReference, AssetUnit, AssetUser,
@@ -61,7 +60,6 @@ pub use onchain::{
     OnchainChain, OnchainServerSettings, OnchainSourceCursor, OnchainSourceDefinition,
     OnchainSourceKind, OnchainSourceRecord, OnchainSourceSettings, OnchainTls,
 };
-pub use ownership::{MetadataOwnership, MetadataTarget};
 pub(crate) use validation::text;
 use validation::{canonical_code, revision};
 pub use watched_sources::{

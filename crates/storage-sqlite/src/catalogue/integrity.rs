@@ -15,10 +15,6 @@ pub(crate) fn integrity_issues(db: &Connection) -> Result<Vec<String>, StorageEr
     if let Err(error) = validate_chart(&all_accounts(db)?) {
         issues.push(error.to_string());
     }
-    let orphan:u64=db.query_row("SELECT count(*) FROM metadata_ownership h WHERE NOT EXISTS(SELECT 1 FROM metadata_owners o WHERE o.target_kind=h.target_kind AND o.target_id=h.target_id) OR (target_kind=1 AND NOT EXISTS(SELECT 1 FROM metadata m WHERE m.id=h.target_id)) OR (target_kind=2 AND NOT EXISTS(SELECT 1 FROM event_metadata j WHERE j.event_id=h.target_id))",[],|r|r.get(0)).map_err(|e|map_sql_error("checking owned metadata",e))?;
-    if orphan != 0 {
-        issues.push("metadata ownership has missing targets or owners".into());
-    }
     let invalid_bindings = invalid_connection_bindings(db)?;
     if invalid_bindings != 0 {
         issues.push(format!(

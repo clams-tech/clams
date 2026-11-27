@@ -73,7 +73,7 @@ pub(super) fn summary_json(event: &JournalEvent) -> serde_json::Map<String, Valu
         ),
         (
             "metadata".to_owned(),
-            json!(crate::event::metadata_json(&event.metadata)),
+            json!(crate::metadata::metadata_json(&event.metadata)),
         ),
     ])
 }
@@ -171,6 +171,10 @@ pub(super) fn detail(read: &EngineRead<'_>, event: &JournalEvent) -> CliResult<O
                         || "none".to_owned(),
                         |value| format!("{} {}", value.pair, value.rate),
                     )
+                ],
+                vec![
+                    "Tax treatment".to_owned(),
+                    crate::metadata::tax_treatment_text(event.metadata.tax_treatment.as_ref()),
                 ],
             ]),
             table::render(

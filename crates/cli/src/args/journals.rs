@@ -2,12 +2,10 @@
 
 use super::{Args, Subcommand};
 
-mod account;
 mod issues;
 mod read;
 mod transfer;
 
-pub(crate) use account::{JournalAccountArgs, JournalAccountCommand};
 pub(crate) use issues::{IssueIdArgs, IssueListArgs, IssuesArgs, IssuesCommand, ResolveIssueArgs};
 pub(crate) use read::{JournalFilters, JournalGetArgs, JournalListArgs};
 pub(crate) use transfer::{TransferArgs, TransferCommand};
@@ -16,9 +14,7 @@ pub(crate) use transfer::{TransferArgs, TransferCommand};
 pub(crate) enum JournalsCommand {
     #[doc = "Assert, list and delete user transfer correspondences."]
     Transfer(TransferArgs),
-    #[doc = "Set or clear a report-time account decision for one posting line."]
-    Account(JournalAccountArgs),
-    #[doc = "Browse whole journals (or count matches with --count) with live source-event tags, notes and account decisions."]
+    #[doc = "Browse whole journals (or count matches with --count) with live event metadata and account remaps."]
     List(JournalListArgs),
     #[doc = "Inspect a journal's original postings, effective accounts and event metadata."]
     Get(JournalGetArgs),

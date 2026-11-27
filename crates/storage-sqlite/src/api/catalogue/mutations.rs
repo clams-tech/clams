@@ -3,8 +3,8 @@
 use super::{
     AccountDefinition, AccountId, AccountUpdate, AssetDefinition, AssetId, BTreeSet,
     BoundedEncoding, ConnectionConfiguration, Deserialize, MAX_CATALOGUE_BYTES,
-    MAX_CATALOGUE_CHANGES, MetadataOwnership, MetadataTarget, OnchainSourceDefinition, Serialize,
-    StorageError, WatchedSources, account_id, asset_id, invalid, onchain_source_id,
+    MAX_CATALOGUE_CHANGES, OnchainSourceDefinition, Serialize, StorageError, WatchedSources,
+    account_id, asset_id, invalid, onchain_source_id,
 };
 use clams_ledger::OnchainSourceId;
 
@@ -91,12 +91,6 @@ pub enum CatalogueMutation {
         #[doc = r" Application-computed identities of every script source the settings watch."]
         watched: WatchedSources,
     },
-    #[doc = r" Records one successful sync independently from provider checkpoints or configuration revisions."]
-    #[doc = r" Replaces shared metadata ownership for one object or journal target."]
-    PutMetadataOwnership {
-        #[doc = r" Complete replacement owner set for the metadata target."]
-        ownership: MetadataOwnership,
-    },
 }
 #[doc = r" Atomic bounded operation."]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -176,14 +170,6 @@ fn mutation_identities(
             watched,
             ..
         } => configuration_identity(configuration, Some(watched)),
-        CatalogueMutation::PutMetadataOwnership { ownership, .. } => {
-            ownership.validate()?;
-            let identity = match &ownership.target {
-                MetadataTarget::Object(id) => format!("metadata:object:{id}"),
-                MetadataTarget::Event(id) => format!("metadata:journal:{id}"),
-            };
-            Ok((identity, None))
-        }
     }
 }
 

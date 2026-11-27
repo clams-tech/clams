@@ -15,6 +15,7 @@ mod realized_gains;
 mod types;
 
 pub use custody::ConnectionCustody;
+pub use designations::{LotDesignationHealth, LotDesignationStatus};
 pub use holdings::{HoldingsBreakdown, HoldingsReceipt, HoldingsRequest};
 pub use portfolio_history::{PortfolioHistoryReceipt, PortfolioHistoryRequest};
 pub use realized_gains::{

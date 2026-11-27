@@ -2,6 +2,7 @@
 
 mod cutover;
 
+use clams_engine::{LotDesignationHealth, LotDesignationStatus};
 use clams_ledger::Amount;
 use clams_storage_sqlite::api::lot_designations::{DesignatedLot, DesignationLeg, LotDesignation};
 use serde_json::{Value, json};
@@ -115,18 +116,10 @@ fn set(args: &SetDesignationArgs) -> CliResult<Output> {
 
 fn list() -> CliResult<Output> {
     let engine = crate::book::open()?;
-    let designations = engine.read()?.lot_designations()?;
-    let lines = designations
+    let statuses = engine.read()?.lot_designation_statuses()?;
+    let lines = statuses
         .iter()
-        .map(|designation| {
-            format!(
-                "{} {}: {} (designated {})",
-                designation.disposal_lot_id,
-                designation.leg.as_str(),
-                lots_text(&designation.lots),
-                designation.designated_at.to_rfc3339()
-            )
-        })
+        .map(designation_status_line)
         .collect::<Vec<_>>();
     let message = if lines.is_empty() {
         "No lot designations are saved".to_owned()
@@ -137,9 +130,62 @@ fn list() -> CliResult<Output> {
         message,
         json!({
             "schema": "clams.designation-list.v1",
-            "designations": designations.iter().map(designation_json).collect::<Vec<_>>(),
+            "designations": statuses.iter().map(designation_status_json).collect::<Vec<_>>(),
         }),
     )
+}
+
+fn designation_status_line(item: &LotDesignationStatus) -> String {
+    let designation = &item.designation;
+    let status = match &item.health {
+        LotDesignationHealth::Active => "active".to_owned(),
+        LotDesignationHealth::Unchecked => "unchecked (no published journals)".to_owned(),
+        LotDesignationHealth::Orphaned {
+            missing_disposal,
+            missing_acquisitions,
+        } => {
+            let mut reasons = Vec::new();
+            if *missing_disposal {
+                reasons.push("disposal missing".to_owned());
+            }
+            if !missing_acquisitions.is_empty() {
+                reasons.push(format!(
+                    "{} acquisition lot(s) missing",
+                    missing_acquisitions.len()
+                ));
+            }
+            format!("orphaned: {}", reasons.join(", "))
+        }
+    };
+    format!(
+        "[{}] {} {}: {} (designated {})",
+        status,
+        designation.disposal_lot_id,
+        designation.leg.as_str(),
+        lots_text(&designation.lots),
+        designation.designated_at.to_rfc3339()
+    )
+}
+
+fn designation_status_json(item: &LotDesignationStatus) -> Value {
+    let designation = &item.designation;
+    let (status, missing_disposal, missing_acquisitions) = match &item.health {
+        LotDesignationHealth::Active => ("active", false, Vec::new()),
+        LotDesignationHealth::Unchecked => ("unchecked", false, Vec::new()),
+        LotDesignationHealth::Orphaned {
+            missing_disposal,
+            missing_acquisitions,
+        } => ("orphaned", *missing_disposal, missing_acquisitions.clone()),
+    };
+    json!({
+        "disposal_lot_id": designation.disposal_lot_id,
+        "leg": designation.leg.as_str(),
+        "designated_at": designation.designated_at.to_rfc3339(),
+        "lots": lots_json(&designation.lots),
+        "status": status,
+        "missing_disposal": missing_disposal,
+        "missing_acquisitions": missing_acquisitions,
+    })
 }
 
 fn sats(lot: &DesignatedLot) -> String {

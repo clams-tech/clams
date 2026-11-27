@@ -21,7 +21,7 @@ pub(crate) enum DesignationCommand {
   clams designation list
   clams designation list --json
 
-Lists saved designations by disposal lot ID and leg, each with its acquisition lots in consumption order and their satoshis, and when it was designated. JSON uses schema clams.designation-list.v1 with designations[].disposal_lot_id, leg, designated_at (RFC 3339) and lots[].acquisition_lot_id and lots[].quantity_sats.
+Lists saved designations by disposal lot ID and leg, each with its acquisition lots in consumption order, satoshis, timestamp and attachment status (active, orphaned when a referenced journal is missing from the published generation, or unchecked before journals are published). JSON uses schema clams.designation-list.v1 with designations[].disposal_lot_id, leg, designated_at (RFC 3339), lots[], status, missing_disposal and missing_acquisitions.
 
 Requires an existing book and writes nothing. Results go to stdout and errors to stderr. Exit 0 includes an empty list, exit 1 means a missing book or storage failure, and exit 2 means invalid flags."#)]
     List(ListDesignationArgs),

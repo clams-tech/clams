@@ -113,12 +113,6 @@ fn stage_deletion(
             )
             .map_err(|error| map_sql_error("deleting connection archive rows", error))?;
     }
-    transaction
-        .execute(
-            "DELETE FROM metadata_owners WHERE connection_id = ?1",
-            params![connection_blob(connection_id)],
-        )
-        .map_err(|error| map_sql_error("deleting metadata owner", error))?;
     crate::catalogue::cleanup_connection_catalogue(transaction, connection_id)?;
     let deletion_generation = checked_next(generation, "connection generation")?;
     transaction

@@ -5,7 +5,10 @@ use clams_journal::decisions::TransferLinkStatus;
 use clams_ledger::Uuid;
 use clams_storage_sqlite::api::{
     Page, PageLimit, StorageError,
-    transfer_links::{ResolvedTransferLink, TransferLink, TransferLinkCursor, TransferLinkOutcome},
+    transfer_links::{
+        ResolvedTransferLink, TransferLink, TransferLinkCursor, TransferLinkFilter,
+        TransferLinkOutcome,
+    },
 };
 
 impl EngineRead<'_> {
@@ -27,6 +30,28 @@ impl EngineRead<'_> {
     ) -> Result<Page<ResolvedTransferLink, TransferLinkCursor>, JournalReadError> {
         Engine::select_active_generation_from_read(self.view(), &CancellationToken::default())?;
         Ok(self.view().transfer_links_page(after, limit)?)
+    }
+
+    #[doc = "Lists one keyset page of transfer decisions matching `filter` in link-identity order."]
+    #[doc = "# Errors"]
+    #[doc = "Returns unavailable or stale journals and storage failures."]
+    pub fn transfer_links_page_filtered(
+        &self,
+        filter: TransferLinkFilter,
+        after: Option<TransferLinkCursor>,
+        limit: PageLimit,
+    ) -> Result<Page<ResolvedTransferLink, TransferLinkCursor>, JournalReadError> {
+        Engine::select_active_generation_from_read(self.view(), &CancellationToken::default())?;
+        Ok(self
+            .view()
+            .transfer_links_page_filtered(filter, after, limit)?)
+    }
+
+    #[doc = "Counts retained transfer links that are currently inactive in the active generation."]
+    #[doc = "# Errors"]
+    #[doc = "Returns storage failures."]
+    pub fn inactive_transfer_link_count(&self) -> Result<u64, StorageError> {
+        self.view().inactive_transfer_link_count()
     }
 }
 

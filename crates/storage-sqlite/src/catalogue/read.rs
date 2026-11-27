@@ -3,10 +3,10 @@
 use super::rows::{ACCOUNTS, ASSETS, ONCHAIN_SOURCES, RecordTable, asset_by_reference};
 use super::{
     AccountCursor, AccountId, AccountRecord, AssetCursor, AssetId, AssetRecord, AssetReference,
-    ConnectionConfigurationRecord, ConnectionId, LightningNodeSourceNamespace, MetadataOwnership,
-    MetadataTarget, NwcSourceNamespace, OnchainSourceCursor, OnchainSourceId, OnchainSourceRecord,
-    Page, PageLimit, SqliteReadView, StorageError, WatchedSources, account, asset,
-    batch_json_connections, batch_records, configuration, invalid, onchain_source, ownership,
+    ConnectionConfigurationRecord, ConnectionId, LightningNodeSourceNamespace, NwcSourceNamespace,
+    OnchainSourceCursor, OnchainSourceId, OnchainSourceRecord, Page, PageLimit, SqliteReadView,
+    StorageError, WatchedSources, account, asset, batch_json_connections, batch_records,
+    configuration, invalid, onchain_source,
 };
 use rusqlite::params;
 
@@ -288,15 +288,6 @@ impl SqliteReadView {
         watched: &WatchedSources,
     ) -> Result<Vec<ConnectionId>, StorageError> {
         super::source_reservations::watched_owners(&self.connection, watched)
-    }
-    #[doc = r""]
-    #[doc = r" # Errors"]
-    #[doc = r" Returns validation errors for malformed lookup identities, or adapter/corruption errors if the committed catalogue record cannot be read."]
-    pub fn metadata_ownership(
-        &self,
-        target: &MetadataTarget,
-    ) -> Result<Option<MetadataOwnership>, StorageError> {
-        ownership(&self.connection, target)
     }
     #[doc = r""]
     #[doc = r" # Errors"]

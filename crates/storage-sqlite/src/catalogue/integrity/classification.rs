@@ -20,7 +20,6 @@ pub(crate) fn classification_changed(
             | CatalogueMutation::SetReportingCurrency { .. }
             | CatalogueMutation::PutConnectionConfiguration { .. }
             | CatalogueMutation::PutWatchedConnectionConfiguration { .. }
-            | CatalogueMutation::PutMetadataOwnership { .. }
             | CatalogueMutation::PutOnchainSource { .. }
             | CatalogueMutation::DeleteOnchainSource { .. } => false,
         };

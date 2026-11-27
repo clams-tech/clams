@@ -9,7 +9,9 @@ use crate::{
 };
 use clams_journal::decisions::{JournalLine, TransferLinkStatus};
 use clams_ledger::{JournalId, LineId, Uuid};
-use clams_storage_sqlite::api::transfer_links::{TransferLink, TransferLinkOutcome};
+use clams_storage_sqlite::api::transfer_links::{
+    TransferLink, TransferLinkFilter, TransferLinkOutcome,
+};
 
 pub(super) fn run(args: TransferArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
@@ -19,11 +21,16 @@ pub(super) fn run(args: TransferArgs) -> CliResult<Output> {
                 args.cursor.as_deref(),
                 "transfer link",
             )?;
-            present::list(
-                &engine
-                    .read()?
-                    .transfer_links_page(cursor, crate::storage::page_limit(args.limit)?)?,
-            )
+            let filter = if args.inactive {
+                TransferLinkFilter::InactiveOnly
+            } else {
+                TransferLinkFilter::All
+            };
+            present::list(&engine.read()?.transfer_links_page_filtered(
+                filter,
+                cursor,
+                crate::storage::page_limit(args.limit)?,
+            )?)
         }
         TransferCommand::Link(args) => {
             let request = TransferLink {

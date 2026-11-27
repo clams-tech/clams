@@ -4,6 +4,7 @@ use crate::projection::issue_detail::ManagedBalanceReview;
 use crate::projection::{ProjectionError, PushJournal};
 use bitcoin::hex::DisplayHex as _;
 use clams_journal::artifact::UnitIssue;
+use clams_journal::plugin::PluginId;
 use clams_journal::rules::AccountRules;
 use clams_journal::transfer::managed_balance::{
     ManagedAccountKind, ManagedBalanceActivity, ManagedBalanceIssue, ManagedBalanceJournal,
@@ -58,6 +59,7 @@ fn reason(issue: &ManagedBalanceIssue) -> String {
 
 fn journal(
     rules: &AccountRules,
+    plugin_id: &PluginId,
     activity: &ManagedBalanceActivity,
     planned: &ManagedBalanceJournal,
     sorter: &mut PushJournal<'_>,
@@ -71,8 +73,7 @@ fn journal(
         }
     };
     let entity = format!(
-        "{ORIGIN_KIND}:{}:{}",
-        activity.connection(),
+        "{ORIGIN_KIND}:{plugin_id}:{}",
         activity.source_event_id().as_bytes().to_lower_hex_string()
     );
     let origin = JournalOrigin::new(entity, ORIGIN_KIND).map_err(
@@ -88,6 +89,7 @@ fn journal(
 #[doc = r" Places `activity`'s journal when it owns one, and its review issue when it raised any unknown."]
 pub(super) fn outcome(
     rules: &AccountRules,
+    plugin_id: &PluginId,
     activity: &ManagedBalanceActivity,
     outcome: &ManagedBalanceOutcome,
     sorter: &mut PushJournal<'_>,
@@ -95,7 +97,7 @@ pub(super) fn outcome(
 ) -> Result<(), ProjectionError> {
     let mut reasons = outcome.issues.iter().map(reason).collect::<Vec<_>>();
     if let ManagedBalancePosting::Journal(planned) = &outcome.posting {
-        reasons.extend(journal(rules, activity, planned, sorter)?);
+        reasons.extend(journal(rules, plugin_id, activity, planned, sorter)?);
     }
     if reasons.is_empty() {
         return Ok(());

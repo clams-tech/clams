@@ -43,3 +43,13 @@ pub struct TransferLinkCursor {
     #[serde(with = "uuid_serde")]
     pub after_id: Uuid,
 }
+
+#[doc = "Whether a transfer link listing returns every link or only inactive ones."]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TransferLinkFilter {
+    #[doc = "Include both active and inactive retained links."]
+    #[default]
+    All,
+    #[doc = "Include only links whose resolved status is inactive."]
+    InactiveOnly,
+}

@@ -1,10 +1,8 @@
-#![doc = r" Connection ownership of catalogue metadata and configuration writes."]
+#![doc = r" Connection configuration writes and connection-state lookups."]
 
 use super::{
     Connection, ConnectionConfigurationRecord, ConnectionId, ConnectionKind, Generation,
-    MAX_METADATA_OWNERS, MetadataOwnership, MetadataTarget, OptionalExtension, Revision,
-    StorageError, Transaction, connection_blob, decode_connection, encode, invalid, map_sql_error,
-    params,
+    OptionalExtension, StorageError, Transaction, connection_blob, encode, map_sql_error, params,
 };
 
 #[doc = " Checks the retained identity, including inactive connections, without granting authority."]
@@ -136,109 +134,4 @@ fn apply_rename(
     label.clone_into(&mut record.configuration.label);
     write_configuration(tx, &record)?;
     Ok(true)
-}
-
-#[doc = " The typed key of a metadata target: its kind code (1 object, 2 event) and identity."]
-fn target_parts(target: &MetadataTarget) -> Result<(i64, &str), StorageError> {
-    let (kind, id) = match target {
-        MetadataTarget::Object(id) => (1, id.as_str()),
-        MetadataTarget::Event(id) => (2, id.as_str()),
-    };
-    if id.is_empty() || id.len() > 1024 {
-        return Err(invalid("invalid metadata target"));
-    }
-    Ok((kind, id))
-}
-pub(super) fn ownership(
-    db: &Connection,
-    target: &MetadataTarget,
-) -> Result<Option<MetadataOwnership>, StorageError> {
-    let (kind, id) = target_parts(target)?;
-    let revision = db
-        .query_row(
-            "SELECT revision FROM metadata_ownership WHERE target_kind=?1 AND target_id=?2",
-            params![kind, id],
-            |r| r.get::<_, u64>(0),
-        )
-        .optional()
-        .map_err(|e| map_sql_error("reading metadata ownership", e))?;
-    let Some(revision) = revision else {
-        return Ok(None);
-    };
-    let mut stmt = db
-        .prepare(
-            "SELECT connection_id FROM metadata_owners WHERE target_kind=?1 AND target_id=?2 ORDER BY connection_id LIMIT ?3",
-        )
-        .map_err(|e| map_sql_error("reading metadata owners", e))?;
-    let owners = stmt
-        .query_map(params![kind, id, MAX_METADATA_OWNERS + 1], |r| {
-            r.get::<_, Vec<u8>>(0)
-        })
-        .map_err(|e| map_sql_error("querying metadata owners", e))?
-        .map(|row| {
-            decode_connection(&row.map_err(|e| map_sql_error("decoding metadata owner", e))?)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut record = MetadataOwnership {
-        target: target.clone(),
-        revision: Revision(revision),
-        owners,
-    };
-    record.owners.sort();
-    record.validate()?;
-    Ok(Some(record))
-}
-pub(super) fn write_ownership(
-    tx: &Transaction<'_>,
-    record: &MetadataOwnership,
-) -> Result<(), StorageError> {
-    record.validate()?;
-    let (kind, id) = target_parts(&record.target)?;
-    let target_exists: bool = tx
-        .query_row(
-            if kind == 1 {
-                "SELECT EXISTS(SELECT 1 FROM metadata WHERE id=?1)"
-            } else {
-                "SELECT EXISTS(SELECT 1 FROM event_metadata WHERE event_id=?1)"
-            },
-            params![id],
-            |r| r.get(0),
-        )
-        .map_err(|e| map_sql_error("checking metadata target", e))?;
-    if !target_exists {
-        return Err(StorageError::MissingDependency(
-            "owned metadata target".into(),
-        ));
-    }
-    let old = ownership(tx, &record.target)?
-        .map(|v| v.owners)
-        .unwrap_or_default();
-    tx.execute(
-        "INSERT INTO metadata_ownership(target_kind,target_id,revision) VALUES(?1,?2,?3) ON CONFLICT(target_kind,target_id) DO UPDATE SET revision=excluded.revision",
-        params![kind, id, record.revision.0],
-    )
-    .map_err(|e| map_sql_error("writing ownership header", e))?;
-
-    for owner in &record.owners {
-        tx.execute(
-            "INSERT OR IGNORE INTO metadata_owners(target_kind,target_id,connection_id) VALUES(?1,?2,?3)",
-            params![kind, id, connection_blob(*owner)],
-        )
-        .map_err(|e| map_sql_error("writing metadata owner", e))?;
-    }
-    for owner in old {
-        if !record.owners.contains(&owner) {
-            tx.execute(
-                "DELETE FROM metadata_owners WHERE target_kind=?1 AND target_id=?2 AND connection_id=?3",
-                params![kind, id, connection_blob(owner)],
-            )
-            .map_err(|e| map_sql_error("removing metadata owner", e))?;
-        }
-    }
-    tx.execute(
-        "UPDATE metadata_ownership SET revision=?3 WHERE target_kind=?1 AND target_id=?2",
-        params![kind, id, record.revision.0],
-    )
-    .map_err(|e| map_sql_error("setting ownership revision", e))?;
-    Ok(())
 }

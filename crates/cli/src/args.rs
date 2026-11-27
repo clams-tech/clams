@@ -5,9 +5,9 @@ pub(crate) mod browser_auth;
 pub(crate) mod chart;
 pub(crate) mod connection;
 pub(crate) mod designation;
-pub(crate) mod event;
 pub(crate) mod journals;
 pub(crate) mod logs;
+pub(crate) mod metadata;
 pub(crate) mod onchain;
 mod parsing;
 pub(crate) mod plugin;
@@ -17,7 +17,6 @@ pub(crate) mod report;
 pub(crate) mod settings;
 pub(crate) mod setup;
 pub(crate) mod storage;
-pub(crate) mod tag;
 
 pub(crate) use parsing::parse;
 
@@ -155,7 +154,7 @@ pub(crate) enum Command {
     Book(BookCommand),
 }
 
-#[doc = "The commands that edit the book's assets, chart, events and tags, or copy the whole book;"]
+#[doc = "The commands that edit the book's assets, chart, event metadata or copy the whole book;"]
 #[doc = "they appear among the top-level commands."]
 #[derive(Subcommand)]
 pub(crate) enum BookCommand {
@@ -163,10 +162,8 @@ pub(crate) enum BookCommand {
     Asset(asset::AssetArgs),
     #[doc = r" Inspect chart accounts and edit their labels, descriptions and custom subaccounts."]
     Chart(chart::ChartArgs),
-    #[doc = r" Tag, annotate, exclude or value one source event and all its journals."]
-    Event(event::EventArgs),
-    #[doc = r" Rename, delete and inspect tags across every source event."]
-    Tag(tag::TagArgs),
+    #[doc = r" List, inspect, set, clear and prune user metadata on events (notes, tags, exclusion, rates, tax treatments and account remaps)."]
+    Metadata(metadata::MetadataArgs),
     #[doc = r" Save, list and remove the acquisition lots a disposal consumes under specific identification."]
     Designation(designation::DesignationArgs),
     #[doc = r" Write a consistent copy of the data root database to a new file. The backup holds every stored fact, including archived sources, statement files and published journals. An existing file is never overwritten."]
