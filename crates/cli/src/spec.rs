@@ -14,7 +14,7 @@ pub(crate) fn run(path: &[String]) -> CliResult<Output> {
     for name in path {
         selected = selected.find_subcommand(name)
             .filter(|child| !child.is_hide_set() && child.get_name() != "help")
-            .ok_or_else(|| format!("unexpected argument '{name}' in command path; run {} --help for available commands", selected.get_bin_name().unwrap_or("clams-cli")))?;
+            .ok_or_else(|| format!("unexpected argument '{name}' in command path; run {} --help for available commands", selected.get_bin_name().unwrap_or("clams")))?;
     }
     let mut spec = command(selected);
     if let Some(object) = spec.as_object_mut() {
@@ -51,7 +51,7 @@ fn command(command: &Command) -> Value {
         "name": command.get_name(),
         "about": command.get_about().map(ToString::to_string),
         "usage": command.clone().render_usage().to_string(),
-        "config_reference": crate::config::supports(&path).then(|| format!("clams-cli config {}", path.join(" "))),
+        "config_reference": crate::config::supports(&path).then(|| format!("clams config {}", path.join(" "))),
         "args": args.map(|arg| argument(command, arg)).collect::<Vec<_>>(),
         "groups": groups.collect::<Vec<_>>(),
         "subcommands": children.map(self::command).collect::<Vec<_>>(),

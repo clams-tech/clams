@@ -50,7 +50,7 @@ pub(crate) fn decode<T: DeserializeOwned>(
             let fault = JsonFault::from(&error);
             let (field, choices) =
                 documented_path(&track.path(), &reference.fields, fault.declared_field());
-            let mut hint = format!("clams-cli config {}", command.join(" "));
+            let mut hint = format!("clams config {}", command.join(" "));
             if let Some(input) = input {
                 hint.push_str(" --input ");
                 hint.push_str(input);

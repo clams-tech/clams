@@ -44,7 +44,6 @@ pub(crate) enum LotMethod {
     #[doc = r" Consume the lowest unit cost first."]
     Lofo,
     #[doc = r" Dispose of the average cost pro rata across open lots."]
-    #[value(name = "average-cost", alias = "average_cost")]
     AverageCost,
 }
 
@@ -96,16 +95,16 @@ pub(crate) enum ReportCommand {
 
 #[derive(Args)]
 #[command(after_help = r#"Examples:
-  clams-cli report realized-gains
-  clams-cli report realized-gains --fiat AUD --method average-cost --json
-  clams-cli report realized-gains --from 2026-07-01T00:00:00Z --to 2027-07-01T00:00:00Z
-  clams-cli report realized-gains --output gains.csv --json
-  clams-cli report realized-gains --output -
-  clams-cli report realized-gains --output gains.pdf --format pdf --paper letter
-  clams-cli report realized-gains --method average-cost --match same-day --match days-after:30
-  clams-cli report realized-gains --method fifo --loss-deferral 30:30 --replacement-held window-end
-  clams-cli report realized-gains --method specific-identification --undesignated hifo --scope custody
-  clams-cli report realized-gains --method periodic-average --period year --tz +09:00
+  clams report realized-gains
+  clams report realized-gains --fiat AUD --method average-cost --json
+  clams report realized-gains --from 2026-07-01T00:00:00Z --to 2027-07-01T00:00:00Z
+  clams report realized-gains --output gains.csv --json
+  clams report realized-gains --output -
+  clams report realized-gains --output gains.pdf --paper letter
+  clams report realized-gains --method average-cost --match same-day --match days-after:30
+  clams report realized-gains --method fifo --loss-deferral 30:30 --replacement-held window-end
+  clams report realized-gains --method specific-identification --undesignated hifo --scope custody
+  clams report realized-gains --method periodic-average --period year --tz +09:00
 
 Reads a fresh accepted journal generation in an existing book. Use setup to initialize a missing book, then journals process to build or refresh journals. This command does not sync connections, process journals or fetch exchange rates.
 
@@ -119,13 +118,13 @@ JSON and CSV distinguish acquisition_lot_id/disposal_lot_id from retained source
 
 Without --output, displays a human table or JSON with schema clams.realized-gains.v1; --plain prints the same sections as tab-separated tables and fields with exact amounts. --output FILE writes CSV by atomic replacement, preserving existing output at preserved_previous in its receipt. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.realized-gains-csv.v1 rather than turning CSV into JSON. CSV contains selected lot rows only; keep its receipt for the overall report status, per-network totals and generation. Output and scan limits apply; narrow the disposal period if a limit is reached.
 
-The gains policy decides each disposal's cost. --method fifo, lifo, hifo or lofo selects lots in that order. average-cost costs each disposal at the average cost of one pooled position per location: the pool, or under --scope custody each custody, whose transfers move quantity and cost pro rata. Its rows name no acquisition: each leg has at most one known-basis row and one unknown-basis row, whose unknown-basis evidence is that of the earliest unknown-basis lot still held, and acquisition_lot_id, acquisition_at and the other acquisition fields are null in JSON and empty in CSV and the human table, with no holding period. specific-identification consumes the lots saved with designation set and uses --undesignated (default fifo) for other disposals; a designation that cannot apply stops the report with an error and is never replaced. tax-optimized, which needs --long-term THRESHOLD (more-than: or at-least: followed by a number of days, months or years such as more-than:1y or at-least:12m), takes for each disposal with known proceeds the lots that minimize tax at its price: short-term losses, then long-term losses, long-term gains and short-term gains, each class largest loss or smallest gain per unit first, then unknown-basis lots; a lot is long-term once its holding meets the threshold in --tz calendar dates. A disposal with unknown proceeds takes the highest unit cost first, as hifo. periodic-average costs every disposal of a --period (default year) at the period's total average: opening cost plus the period's acquisitions over opening quantity plus acquisitions. portfolio-proportional (France, form 2086) costs each disposal as the remaining portfolio cost times its gross price before fees over the portfolio's value at the stored rate for its hour; without a usable rate the cost is unknown, never zero. Both cost each leg in one pooled row that names no acquisition. Under portfolio-proportional fees reduce only a disposal's proceeds: a fee leg, attached or alone, is never a cession of its own, so it is one row of zero cost and zero proceeds, and a lone fee's value is still reported as fee_cost. The portfolio's value must include every digital asset held, and Clams values only Bitcoin: from the first disposal at which an owned account holds another digital asset (a registered native or token asset that is not Bitcoin-denominated), that disposal's cost and every later one are unknown and a review issue names its journal. --scope custody consumes only lots held by the spending custody (lot methods, specific-identification and tax-optimized only). Each --match rule matches acquisitions before the method, in the order given: same-day matches the disposal's calendar day, whose acquisitions and disposals each count as one averaged transaction, and days-after:N and days-before:N the N following or preceding days (pool scope and lot methods only); with average-cost, rule rows name their acquisitions and only the rest is pooled. --loss-deferral BEFORE:AFTER disallows a loss on units replaced from BEFORE days before to AFTER days after the disposal, adds it to the replacements' basis, earliest replacements first, and with --holding-period inherited also moves their acquisition time earlier by the time the replaced units were held; --replacement-held window-end also limits replacements to the holdings at the window's end. With average-cost, loss deferral follows Canada's superficial loss on the adjusted cost base: of a disposal's loss L it disallows L x min(S, P, B) / S, where S is the quantity disposed, P the quantity acquired in the window and B the holdings at the window's end (only with --replacement-held window-end), and adds it to the pooled position's cost instead of to any acquisition. Calendar days and periods use --tz (default UTC): UTC, a signed HH:MM fixed offset such as +09:00, or an IANA zone name such as Europe/London, whose daylight-saving changes move each day's boundaries. Matching rules and loss deferral cannot be combined. Without --method or a building-block flag the policies saved by settings set --gains-method apply, each from its --effective-from instant, else the saved lot method or fifo; --method or a building-block flag applies one policy to the whole history, and building-block flags without --method use the saved lot method or fifo. With several saved policies each event is settled under the one in force at it, and each row's cost_method is that policy's method; settings set --help explains how windows close and lots carry over at each change.
+The gains policy decides each disposal's cost. --method fifo, lifo, hifo or lofo selects lots in that order. average-cost costs each disposal at the average cost of one pooled position per location: the pool, or under --scope custody each custody, whose transfers move quantity and cost pro rata. Its rows name no acquisition: each leg has at most one known-basis row and one unknown-basis row, whose unknown-basis evidence is that of the earliest unknown-basis lot still held, and acquisition_lot_id, acquisition_at and the other acquisition fields are null in JSON and empty in CSV and the human table, with no holding period. specific-identification consumes the lots saved with designation set and uses --undesignated (default fifo) for other disposals; a designation that cannot apply stops the report with an error and is never replaced. tax-optimized, which needs --long-term THRESHOLD (more-than: or at-least: followed by a number of days, months or years such as more-than:1y or at-least:12m), takes for each disposal with known proceeds the lots that minimize tax at its price: short-term losses, then long-term losses, long-term gains and short-term gains, each class largest loss or smallest gain per unit first, then unknown-basis lots; a lot is long-term once its holding meets the threshold in --tz calendar dates. A disposal with unknown proceeds takes the highest unit cost first, as hifo. periodic-average costs every disposal of a --period (default year) at the period's total average: opening cost plus the period's acquisitions over opening quantity plus acquisitions. portfolio-proportional (France, form 2086) costs each disposal as the remaining portfolio cost times its gross price before fees over the portfolio's value at the stored rate for its hour; without a usable rate the cost is unknown, never zero. Both cost each leg in one pooled row that names no acquisition. Under portfolio-proportional fees reduce only a disposal's proceeds: a fee leg, attached or alone, is never a cession of its own, so it is one row of zero cost and zero proceeds, and a lone fee's value is still reported as fee_cost. The portfolio's value must include every digital asset held, and Clams values only Bitcoin: from the first disposal at which an owned account holds another digital asset (a registered native or token asset that is not Bitcoin-denominated), that disposal's cost and every later one are unknown and a review issue names its journal. --scope custody consumes only lots held by the spending custody (lot methods, specific-identification and tax-optimized only). Each --match rule matches acquisitions before the method, in the order given: same-day matches the disposal's calendar day, whose acquisitions and disposals each count as one averaged transaction, and days-after:N and days-before:N the N following or preceding days (pool scope and lot methods only); with average-cost, rule rows name their acquisitions and only the rest is pooled. --loss-deferral BEFORE:AFTER disallows a loss on units replaced from BEFORE days before to AFTER days after the disposal, adds it to the replacements' basis, earliest replacements first, and with --holding-period inherited also moves their acquisition time earlier by the time the replaced units were held; --replacement-held window-end also limits replacements to the holdings at the window's end. With average-cost, loss deferral follows Canada's superficial loss on the adjusted cost base: of a disposal's loss L it disallows L x min(S, P, B) / S, where S is the quantity disposed, P the quantity acquired in the window and B the holdings at the window's end (only with --replacement-held window-end), and adds it to the pooled position's cost instead of to any acquisition. Calendar days and periods use --tz (default UTC): UTC, a signed HH:MM fixed offset such as +09:00, or an IANA zone name such as Europe/London, whose daylight-saving changes move each day's boundaries. Matching rules and loss deferral cannot be combined. Without --method or a building-block flag the policies saved by settings set --method apply, each from its --effective-from instant, else the saved lot method or fifo; --method or a building-block flag applies one policy to the whole history, and building-block flags without --method use the saved lot method or fifo. With several saved policies each event is settled under the one in force at it, and each row's cost_method is that policy's method; settings set --help explains how windows close and lots carry over at each change.
 
 A disposal whose window or period has not closed in the data is provisional: its row has settlement provisional, the network counts it in provisional_disposals and the report is incomplete. JSON adds gains_policies (as settings get lists them), provisional_disposals and disallowed_loss to each network and cost_method, settlement, matched_by (method, designation, rule:RULE or pool), basis_adjustment (a disallowed loss carried into the row's basis), disallowed_loss and designated_at (when the matching designation was recorded, null unless matched_by is designation) to each row; CSV adds the same row columns.
 
 A saved designation that the report does not apply, because no disposal with its lot and leg occurs in the reported networks or because the cost method is not specific-identification, is a warning, not an error: a line after the status banner names its disposal lot and leg, and JSON lists it in each network's unused_designations with disposal_lot_id, leg, reason (no_disposal or method) and message.
 
---output FILE --format pdf writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.realized-gains-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. Each network has its status banner, unused-designation warnings, period, fiat, cost method, disposal rows and known totals. It holds only text, tables and rules in the standard Helvetica fonts, and a label or note outside Latin-1 and common punctuation is refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal. --paper needs --format pdf.
+--output FILE.pdf (or --format pdf / --paper SIZE) writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.realized-gains-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. Each network has its status banner, unused-designation warnings, period, fiat, cost method, disposal rows and known totals. It holds only text, tables and rules in embedded Noto Sans fonts supporting Latin, Greek and Cyrillic letters, digits, punctuation and currency symbols; unsupported characters are refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal.
 
 Invalid flags exit 2. Invalid values or combinations, invalid designations, missing books or currencies, stale journals and output failures exit 1, with errors on stderr.
 "#)]
@@ -153,13 +152,13 @@ pub(crate) struct RealizedGainsArgs {
 
 #[derive(Args)]
 #[command(after_help = r#"Examples:
-  clams-cli report journal-entries
-  clams-cli report journal-entries --from 2026-11-01T00:00:00Z --to 2026-11-02T00:00:00Z --json
-  clams-cli report journal-entries --tag business --tag reviewed --json
-  clams-cli report journal-entries --connection "My node" --kind lightning.send --note-contains invoice
-  clams-cli report journal-entries --output journals.csv
-  clams-cli report journal-entries --output - --json
-  clams-cli report journal-entries --output journals.pdf --format pdf
+  clams report journal-entries
+  clams report journal-entries --from 2026-11-01T00:00:00Z --to 2026-11-02T00:00:00Z --json
+  clams report journal-entries --tag business --tag reviewed --json
+  clams report journal-entries --connection "My node" --kind lightning.send --note-contains invoice
+  clams report journal-entries --output journals.csv
+  clams report journal-entries --output - --json
+  clams report journal-entries --output journals.pdf
 
 Reads a fresh accepted journal generation in an existing book. Use setup to initialize a missing book, then journals process to build or refresh its journals. This command does not sync connections or process journals.
 
@@ -171,7 +170,7 @@ Without --output, displays human text or JSON with schema clams.journal-entries.
 
 --output FILE writes CSV and prints a status receipt. An existing destination is preserved at the receipt's preserved_previous path before replacement. --output - sends CSV to stdout and the status to stderr without preserving a temporary backup. --json formats the status receipt as clams.journal-entries-csv.v1; it does not turn CSV into JSON. Other errors go to stderr.
 
---output FILE --format pdf writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.journal-entries-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. To fit a page its posting table shows time, journal, account, connection and instrument labels, asset, side, amount, role, tags, note and network, without account, connection, line, posting and asset IDs; use CSV for every ID. The PDF has the display bounds. It holds only text, tables and rules in the standard Helvetica fonts, and a label or note outside Latin-1 and common punctuation is refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal. --paper needs --format pdf.
+--output FILE.pdf (or --format pdf / --paper SIZE) writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.journal-entries-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. To fit a page its posting table shows time, journal, account, connection and instrument labels, asset, side, amount, role, tags, note and network, without account, connection, line, posting and asset IDs; use CSV for every ID. The PDF has the display bounds. It holds only text, tables and rules in embedded Noto Sans fonts supporting Latin, Greek and Cyrillic letters, digits, punctuation and currency symbols; unsupported characters are refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal.
 
 Exit 0 means the report was produced, including incomplete or unknown status; inspect status and coverage. Exit 1 means invalid input, a missing book, an unavailable/stale generation, an output failure or exceeded report limits. Exit 2 means invalid command arguments."#)]
 pub(crate) struct JournalEntriesArgs {
@@ -183,13 +182,13 @@ pub(crate) struct JournalEntriesArgs {
 
 #[derive(Args)]
 #[command(after_help = r#"Examples:
-  clams-cli report holdings
-  clams-cli report holdings --fiat EUR --json
-  clams-cli report holdings --as-of 2026-11-01T00:00:00Z --network bitcoin --method lifo
-  clams-cli report holdings --output holdings.csv
-  clams-cli report holdings --output - --json
-  clams-cli report holdings --by connection --json
-  clams-cli report holdings --output holdings.pdf --format pdf
+  clams report holdings
+  clams report holdings --fiat EUR --json
+  clams report holdings --as-of 2026-11-01T00:00:00Z --network bitcoin --method lifo
+  clams report holdings --output holdings.csv
+  clams report holdings --output - --json
+  clams report holdings --by connection --json
+  clams report holdings --output holdings.pdf
 
 Reads Bitcoin acquisition lots remaining at an inclusive cutoff in an existing book. Use setup to initialize a book and journals process to build or refresh its journals. BTC is selected automatically. --fiat defaults to the reporting currency selected by setup and selects the registered fiat asset by code. That asset must use currency units, precision 2 and native-fiat valuation; register it with asset add first. This read never creates a book or asset.
 
@@ -205,7 +204,7 @@ Human output shows quantities in satoshis, cost basis, market value, unrealized 
 
 --by connection adds the custody each connection holds at the cutoff (in transit excluded): connections in JSON, a Custody by connection table in human output and connection records (record_type connection, with connection_id and quantity_sats) in CSV. Per-channel and per-account positions are in report balance-sheet --by instrument.
 
---output FILE --format pdf writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.holdings-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. It holds only text, tables and rules in the standard Helvetica fonts, and a label or note outside Latin-1 and common punctuation is refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal. --paper needs --format pdf.
+--output FILE.pdf (or --format pdf / --paper SIZE) writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.holdings-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. It holds only text, tables and rules in embedded Noto Sans fonts supporting Latin, Greek and Cyrillic letters, digits, punctuation and currency symbols; unsupported characters are refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal.
 
 Exit 0 means the report was produced, including incomplete history, unknown basis or unpriced holdings. Exit 1 means invalid input, missing or incompatible catalogue data, missing/stale journals, report limits or a storage failure. Exit 2 means invalid command arguments."#)]
 pub(crate) struct HoldingsArgs {
@@ -233,14 +232,14 @@ pub(crate) enum HoldingsBy {
 
 #[derive(Args)]
 #[command(after_help = r#"Examples:
-  clams-cli report balance-sheet
-  clams-cli report balance-sheet --as-of 2026-11-07T00:00:00Z --json
-  clams-cli report balance-sheet --by connection
-  clams-cli report balance-sheet --by instrument --json
-  clams-cli report balance-sheet --connection "My node" --asset BTC --json
-  clams-cli report balance-sheet --output balance-sheet.csv
-  clams-cli report balance-sheet --output - --json
-  clams-cli report balance-sheet --output balance-sheet.pdf --format pdf --paper letter
+  clams report balance-sheet
+  clams report balance-sheet --as-of 2026-11-07T00:00:00Z --json
+  clams report balance-sheet --by connection
+  clams report balance-sheet --by instrument --json
+  clams report balance-sheet --connection "My node" --asset BTC --json
+  clams report balance-sheet --output balance-sheet.csv
+  clams report balance-sheet --output - --json
+  clams report balance-sheet --output balance-sheet.pdf --paper letter
 
 Reads a fresh accepted journal generation in an existing book. Use setup to initialize a missing book, then journals process to build or refresh its journals. This command does not sync connections or process journals.
 
@@ -254,7 +253,7 @@ Results go to stdout; errors go to stderr. JSON uses schema clams.balance-sheet.
 
 --output FILE writes CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.balance-sheet-csv.v1. CSV record_type is account or total. Account records carry view direct, subtree, connection (with --by connection) or instrument (with --by instrument, filling instrument_kind, instrument_id and instrument_label); total records carry view assets, liabilities, equity, unclosed_earnings or residual. Amounts are exact native decimals. A blank opening means unknown, a blank side means a zero net, and absent direct rows stay absent.
 
---output FILE --format pdf writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.balance-sheet-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. Each network has its totals table and one account table with direct, subtree and --by rows. It holds only text, tables and rules in the standard Helvetica fonts, and a label or note outside Latin-1 and common punctuation is refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal. --paper needs --format pdf.
+--output FILE.pdf (or --format pdf / --paper SIZE) writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.balance-sheet-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. Each network has its totals table and one account table with direct, subtree and --by rows. It holds only text, tables and rules in embedded Noto Sans fonts supporting Latin, Greek and Cyrillic letters, digits, punctuation and currency symbols; unsupported characters are refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal.
 
 Exit 0 means a report was produced, including incomplete or unknown status; inspect status and coverage. Exit 1 means invalid input, a missing book or an unavailable/stale generation. Exit 2 means invalid command arguments."#)]
 pub(crate) struct BalanceSheetArgs {

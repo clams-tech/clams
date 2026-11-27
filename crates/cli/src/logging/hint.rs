@@ -10,7 +10,7 @@ use std::error::Error;
 use clams_engine::connections::ConnectionSyncError;
 
 #[doc = r" The line printed after an unexpected failure."]
-pub(crate) const REPORT_HINT: &str = "If this keeps happening, run 'clams-cli logs export --since 1h --output clams-log.txt' and attach the file when reporting it.";
+pub(crate) const REPORT_HINT: &str = "If this keeps happening, run 'clams logs export --since 1h --output clams-log.txt' and attach the file when reporting it.";
 
 #[doc = r" I/O error kinds that name a path or input the user chose and can change."]
 const USER_FIXABLE_IO: &[std::io::ErrorKind] = &[

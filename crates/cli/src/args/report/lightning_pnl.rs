@@ -4,10 +4,10 @@ use crate::args::Args;
 
 #[derive(Args)]
 #[command(after_help = r#"Examples:
-  clams-cli report lightning-pnl --connection "My node" --from 2026-01-01T00:00:00Z --to 2027-01-01T00:00:00Z
-  clams-cli report lightning-pnl --connection "My node" --from 2026-01-01T00:00:00Z --to 2027-01-01T00:00:00Z --json
-  clams-cli report lightning-pnl --connection "My node"
-  clams-cli report lightning-pnl --connection "My node" --channels --output node.pdf --format pdf
+  clams report lightning-pnl "My node" --from 2026-01-01T00:00:00Z --to 2027-01-01T00:00:00Z
+  clams report lightning-pnl "My node" --from 2026-01-01T00:00:00Z --to 2027-01-01T00:00:00Z --json
+  clams report lightning-pnl "My node"
+  clams report lightning-pnl "My node" --channels --output node.pdf
 
 Reads an existing book and a fresh journal generation offline. --from is inclusive and --to exclusive; earlier journals establish capital. An omitted --from starts at the connection's first journal and an omitted --to ends just after its last journal, so the default period is the node's whole recorded activity; the resolved bounds are printed as from and to. A connection without journals needs both bounds. Amounts are sats with millisatoshi precision, and average capital is rounded to three decimal places and yield to eight, with no negative zero. Annualized yield uses 365.25 days.
 
@@ -15,13 +15,13 @@ Use connection policy set to save lightning_profitability. Its fees map selects 
 
 --channels uses native HTLCs, channel movements and explicit lifecycle transaction references. Ambiguous costs remain unattributed; missing channel capital makes its yield unavailable. No equal or proportional fee allocation is inferred.
 
---output FILE --format pdf writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement and prints a receipt (destination, preserved_previous, file_bytes); an existing destination is preserved at its preserved_previous path. --json formats that receipt as clams.lightning-pnl-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. This report has no CSV, so --output needs --format pdf. It holds only text, tables and rules in the standard Helvetica fonts, and a label or note outside Latin-1 and common punctuation is refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal. --paper needs --format pdf.
+--output FILE writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement and prints a receipt (destination, preserved_previous, file_bytes); an existing destination is preserved at its preserved_previous path. --json formats that receipt as clams.lightning-pnl-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. This report supports PDF output only (omitting --format defaults to pdf; --format csv and .csv paths are refused). It holds only text, tables and rules in embedded Noto Sans fonts supporting Latin, Greek and Cyrillic letters, digits, punctuation and currency symbols; unsupported characters are refused. --output - sends the PDF to stdout and is refused when stdout is a terminal.
 
 Prints a human table or JSON with schema clams.lightning-pnl.v1 to stdout; --plain prints the JSON fields as key/value lines (node.net_result). Errors go to stderr. Exit 0 includes reports with explicit unknowns, 1 means invalid selections or unavailable data, and 2 means invalid arguments. No provider or rate service is contacted.
 "#)]
 pub(crate) struct LightningPnlArgs {
     #[doc = "Registered Lightning connection UUID or case-sensitive exact label."]
-    #[arg(long)]
+    #[arg(value_name = "CONNECTION")]
     pub connection: String,
     #[doc = "Inclusive RFC 3339 start with a timezone; defaults to the connection's first journal."]
     #[arg(long, value_name = "RFC3339")]

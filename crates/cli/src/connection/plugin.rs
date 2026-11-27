@@ -1,30 +1,34 @@
-#![doc = r" Plugin connection configure: the endpoint, CA and options its connector takes."]
+#![doc = r" Plugin connection update: partial endpoint, CA and option updates with dry-run support."]
 
 use clams_engine::{LocalEngine, connections::PluginSetup};
 use clams_ledger::ConnectionId;
 use clams_storage_sqlite::api::ConnectionKind;
+use serde_json::Value;
 
-use super::configure::{Configured, configured_status_json, read_configured_status, render};
+use super::configure::{Configured, configured_status_json, read_configured_status, render_update};
 use super::credential_files;
 use crate::{
-    args::connection::configure::ConfigureArgs,
+    args::connection::update::UpdateArgs,
     storage::{CliResult, Output},
+    write_status::WriteStatus,
 };
 
-#[doc = r" Replaces the endpoint, CA and options of the plugin connection `connection`."]
+#[doc = r" Updates the endpoint, CA, options, or label of the plugin connection `connection`,"]
+#[doc = r" preserving omitted endpoint and options."]
 #[doc = r""]
 #[doc = r" # Errors"]
 #[doc = r" Rejects --config, --pairing-file and credential files other than --ca-file before anything"]
 #[doc = r" is read, and returns the engine's refusal of settings the connector's manifest does not"]
 #[doc = r" accept; nothing is written on error."]
-pub(super) fn configure(
+pub(super) fn update(
     mut engine: LocalEngine,
     connection: ConnectionId,
-    args: &ConfigureArgs,
+    label: &str,
+    args: &UpdateArgs,
 ) -> CliResult<Output> {
     let kind = ConnectionKind::Plugin;
     if args.config.is_some() {
-        return Err("plugin connections are configured with --endpoint, --ca-file and --option, not a settings file; remove --config".into());
+        return Err("plugin connections are updated with --endpoint, --ca-file and --option, not a settings file; remove --config".into());
     }
     if args.pairing_file.is_some() {
         return Err(super::not_accepted(
@@ -39,12 +43,37 @@ pub(super) fn configure(
         options: args.options.clone(),
         ca: credential_files::read(&args.credentials, kind)?.ca,
     };
-    let root_revision =
-        engine.configure_plugin_connection(connection, &crate::args::plugins_dir(), &setup)?;
-    render(
-        "clams.connection-configure.v1",
+    let mut root_revision = engine.update_plugin_connection(
         connection,
+        &crate::args::plugins_dir(),
+        &setup,
+        args.dry_run,
+    )?;
+    if args.dry_run {
+        return render_update(
+            connection,
+            label,
+            root_revision,
+            WriteStatus::DryRun { would_change: true },
+            Configured {
+                message: format!(
+                    "Dry run: proposed update for plugin connection {connection} is valid; nothing was written"
+                ),
+                status: Value::Null,
+                extras: Vec::new(),
+            },
+        );
+    }
+    if let Some(new_label) = args.label.as_deref()
+        && engine.rename_connection(connection, new_label)?
+    {
+        root_revision = engine.read()?.root_info()?.data_revision;
+    }
+    render_update(
+        connection,
+        label,
         root_revision,
+        WriteStatus::Applied,
         configured(&engine, connection)?,
     )
 }
@@ -57,7 +86,7 @@ pub(super) fn configured(engine: &LocalEngine, connection: ConnectionId) -> CliR
     let status = read_configured_status(engine, connection, ConnectionKind::Plugin)?;
     Ok(Configured {
         message: format!(
-            "Configured plugin connection {connection} at revision {}; its next sync uses the new endpoint and options",
+            "Updated plugin connection {connection} at revision {}; its next sync uses the saved endpoint and options",
             status.configuration_revision.0
         ),
         status: configured_status_json(&status),

@@ -17,7 +17,7 @@ fn onchain() -> Field {
         "onchain_source_id",
         "UUID",
         "several registered Bitcoin onchain sources exist",
-        "Select the Bitcoin backend from clams-cli onchain list that supplies the node wallet's chain history. Omit to use the only Bitcoin source. If none exists, run clams-cli onchain add --chain bitcoin first.",
+        "Select the Bitcoin backend from clams onchain list that supplies the node wallet's chain history. Omit to use the only Bitcoin source. If none exists, run clams onchain add --chain bitcoin first.",
     )
 }
 
@@ -75,7 +75,7 @@ pub(super) fn lnd() -> Reference {
 
 pub(super) fn phoenixd() -> Reference {
     reference(
-        "Use --password-file for the daemon's limited-access password. For millisatoshi-exact CSV payments, import its CSV export with clams-cli connection import.",
+        "Use --password-file for the daemon's limited-access password. For millisatoshi-exact CSV payments, import its CSV export with clams connection import.",
         vec![
             network(),
             node_id(),

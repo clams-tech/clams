@@ -1,0 +1,88 @@
+#![doc = "Arguments of connection update: label, provider settings, credentials and dry-run."]
+
+use super::{Args, PathBuf};
+
+#[derive(Args)]
+#[command(group(clap::ArgGroup::new("connection_edits").required(true).multiple(true).args([
+    "label",
+    "config",
+    "pairing_file",
+    "endpoint",
+    "options",
+    "mapping",
+    "template",
+    "rune",
+    "macaroon",
+    "lnc_pairing",
+    "password",
+    "ca",
+])))]
+#[command(
+    after_help = "Examples:\n  clams connection update 'My wallet' --label 'Savings wallet'\n  clams connection update 'My node' --rune-file new-rune.txt\n  clams connection update Home --option account=treasury --dry-run\n\nUpdates label, settings or saved credentials offline. Run `clams connection update --help` for per-kind details.",
+    after_long_help = after_help()
+)]
+pub(crate) struct UpdateArgs {
+    #[doc = "Registered active connection UUID or case-sensitive exact label. Ambiguous matches are rejected."]
+    #[arg(value_name = "CONNECTION")]
+    pub connection: String,
+    #[doc = "New nonempty display label, at most 512 bytes, without control characters, unique among live connections."]
+    #[arg(long)]
+    pub label: Option<String>,
+    #[doc = "JSON settings file for the connection's kind, at most 64 KiB. Run clams config connection add KIND for fields. NWC uses --pairing-file."]
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["pairing_file", "mapping", "template"])]
+    pub config: Option<PathBuf>,
+    #[doc = "nwc only: file holding the wallet's nostr+walletconnect:// pairing string."]
+    #[arg(long, value_name = "FILE")]
+    pub pairing_file: Option<PathBuf>,
+    #[doc = "plugin only: replace the server URL the connector syncs from (omit to keep the saved endpoint)."]
+    #[arg(long, value_name = "URL", conflicts_with_all = ["config", "pairing_file", "mapping", "template"])]
+    pub endpoint: Option<String>,
+    #[doc = "plugin only: update or add a connector option as NAME=VALUE (omitted options keep their saved values)."]
+    #[arg(long = "option", value_name = "NAME=VALUE", conflicts_with_all = ["config", "pairing_file", "mapping", "template"])]
+    pub options: Vec<String>,
+    #[command(flatten)]
+    pub mapping: super::custom::MappingArgs,
+    #[command(flatten)]
+    pub credentials: super::credentials::CredentialArgs,
+    #[doc = "Validate the proposed update without writing."]
+    #[arg(short = 'n', long)]
+    pub dry_run: bool,
+}
+
+fn after_help() -> String {
+    let rune = super::node_help::core_ln_rune();
+    let macaroon = super::node_help::lnd_macaroon();
+    format!(
+        "Examples:
+  clams connection update 'My wallet' --label 'Savings wallet'
+  clams connection update 'My node' --rune-file new-rune.txt
+  clams connection update Home --option account=treasury --dry-run --json
+  clams connection update 'Liquid wallet' --config liquid.json
+
+Updates a connection's display label, provider settings, saved credentials, or any combination offline without contacting a provider. Omitted fields keep their saved values. Credential files (--rune-file, --macaroon-file, --lnc-pairing-file, --password-file, --ca-file) are validated locally and saved apart from public settings, excluded from backups unless --include-credentials is selected. An authentication file replaces the whole saved set including its optional CA; --ca-file alone keeps the saved authentication. --dry-run validates every supplied edit without writing. JSON uses schema clams.connection-update.v1.
+
+core-ln:
+  Settings JSON requires transport, endpoint, node_id and network. transport accepts rest or commando. REST uses an HTTPS URL. Commando uses node_id@host:port; it uses Noise and rejects --ca-file. Credentials: {rune}, and --ca-file for REST with a private CA.
+
+lnd:
+  Settings JSON requires transport (rest, grpc or lnc), a transport-specific endpoint, node_id and network. Every run applies the bounded node-wallet opening and wallet-receipt journals; there is no setting to disable them. Assumptions and unsupported evidence remain in balance-sheet issues. Credentials: {macaroon} for REST or gRPC, or --lnc-pairing-file for LNC, and optionally --ca-file.
+
+nwc:
+  Updated with --pairing-file instead of --config: a file holding the wallet's nostr+walletconnect:// pairing string (client secret stored privately), plus optional --ca-file.
+
+phoenixd:
+  Settings JSON requires endpoint, node_id, network and history_from_millis. Native sync journals completed Lightning payments from whole-satoshi amounts; use connection import for millisatoshi-exact CSV fees. Credentials: --password-file (http-password-limited-access) and optional --ca-file.
+
+plugin:
+  Updated with --endpoint, --ca-file and --option NAME=VALUE. Omitting --endpoint keeps the saved endpoint; omitting an --option keeps its saved value. The saved authorization is kept.
+
+custom:
+  Updated with --mapping FILE or --template ID to replace the saved statement mapping. Later imports read the new mapping.
+
+address, xpub, descriptor:
+  Settings JSON requires network, public definitions/addresses and optional source_id (defaults to the only live Bitcoin source).
+
+liquid-descriptor:
+  Settings JSON contains 1..=4 watch-only confidential ct(slip77(...),elwpkh(...)) descriptor members (include every receive and change member), optional source_id (liquid electrum or esplora) and optional policy_asset. Public settings and private viewing material are stored separately (excluded from backups unless --include-credentials is selected). The first sync reads the genesis block hash and registers L-BTC automatically unless already present."
+    )
+}

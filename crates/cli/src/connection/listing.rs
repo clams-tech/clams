@@ -11,12 +11,9 @@ use crate::{
     table,
 };
 
-pub(super) fn list(args: ListArgs) -> CliResult<Output> {
+pub(super) fn list(args: &ListArgs) -> CliResult<Output> {
     let rows = NonZeroU32::new(args.limit).ok_or("page limit must be greater than zero")?;
-    let cursor = args
-        .cursor
-        .map(|value| serde_json::from_str(&value))
-        .transpose()?;
+    let cursor = crate::presentation::decode_optional_cursor(args.cursor.as_deref(), "connection")?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
     let (state, empty) = if args.deleted {
@@ -24,7 +21,7 @@ pub(super) fn list(args: ListArgs) -> CliResult<Output> {
     } else {
         (
             ConnectionState::Active,
-            "No connections; add one with clams-cli connection add KIND",
+            "No connections; add one with clams connection add KIND",
         )
     };
     let page =
@@ -36,17 +33,18 @@ pub(super) fn list(args: ListArgs) -> CliResult<Output> {
         rows.push(super::display::human_row(descriptor, last_sync));
         items.push(item);
     }
+    let next = crate::presentation::encode_optional_cursor(page.next.as_ref())?;
     let message = if page.items.is_empty() {
         empty.to_owned()
     } else {
         let mut message = table::render(&super::display::HEADINGS, &rows);
-        if let Some(next) = &page.next {
-            crate::presentation::push_continuation(&mut message, &serde_json::to_string(next)?);
+        if let Some(cursor) = next.as_deref() {
+            crate::presentation::push_continuation(&mut message, cursor);
         }
         message
     };
     output(
         message,
-        json!({ "schema": "clams.connection-list.v1", "items": items, "next": page.next }),
+        json!({ "schema": "clams.connection-list.v1", "items": items, "next": next }),
     )
 }

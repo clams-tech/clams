@@ -20,12 +20,12 @@ pub(crate) enum ReportFormat {
 #[derive(Args)]
 pub(crate) struct ReportOutputArgs {
     #[doc = "Write the report to FILE, or - for stdout with the receipt on stderr."]
-    #[arg(long, value_name = "FILE")]
+    #[arg(short, long, value_name = "FILE")]
     pub output: Option<PathBuf>,
-    #[doc = "File format of --output [default: csv]."]
+    #[doc = "File format of --output; inferred from .pdf or --paper, else csv."]
     #[arg(long, value_enum, value_name = "FORMAT", requires = "output")]
     pub format: Option<ReportFormat>,
-    #[doc = "PDF page size [default: a4]; only with --format pdf."]
-    #[arg(long, value_enum, value_name = "SIZE", requires = "format")]
+    #[doc = "PDF page size [default: a4]; implies --format pdf."]
+    #[arg(long, value_enum, value_name = "SIZE", requires = "output")]
     pub paper: Option<Paper>,
 }

@@ -79,28 +79,24 @@ pub(super) fn run(args: AddKind) -> CliResult<Output> {
             ca_file,
         } => {
             credentials.ca = ca_file;
-            (ConnectionKind::Nwc, name, Input::File(pairing_file))
+            (ConnectionKind::Nwc, name, Input::File(Some(pairing_file)))
         }
         AddKind::CoreLn {
             node,
             endpoint,
-            onchain_source_id,
+            source,
             rune_file,
             ca_file,
         } => {
             credentials.rune = rune_file;
             credentials.ca = ca_file;
-            lightning::registration(
-                node,
-                endpoint,
-                lightning::Service::CoreLn(onchain_source_id),
-            )?
+            lightning::registration(node, endpoint, lightning::Service::CoreLn(source))?
         }
         AddKind::Lnd {
             node,
             endpoint,
             transport,
-            onchain_source_id,
+            source,
             macaroon_file,
             lnc_pairing_file,
             ca_file,
@@ -108,11 +104,7 @@ pub(super) fn run(args: AddKind) -> CliResult<Output> {
             credentials.macaroon = macaroon_file;
             credentials.lnc_pairing = lnc_pairing_file;
             credentials.ca = ca_file;
-            lightning::registration(
-                node,
-                endpoint,
-                lightning::Service::Lnd(transport, onchain_source_id),
-            )?
+            lightning::registration(node, endpoint, lightning::Service::Lnd(transport, source))?
         }
         AddKind::Phoenixd {
             node,
@@ -173,7 +165,9 @@ impl Input {
                     authorize: onboarding.authorize,
                     credential_file: onboarding.credential_file,
                     no_open_browser: onboarding.no_open_browser,
-                    timeout_seconds: onboarding.timeout_seconds,
+                    timeout_seconds: onboarding.timeout_seconds.unwrap_or(
+                        crate::args::browser_auth::BrowserAuthArgs::DEFAULT_TIMEOUT_SECONDS,
+                    ),
                 });
             }
             Self::File(None) => return Ok(Registration::Unconfigured),
@@ -209,15 +203,15 @@ fn register(
                 .map_err(super::custom::settings::setup_error)?;
             let next = if let Some(flag) = lightning::missing_auth(&settings, files) {
                 message.push_str("\nSettings saved. Supply the node credential before syncing.");
-                format!("clams-cli connection configure --connection {connection} {flag} FILE")
+                format!("clams connection update {connection} {flag} FILE")
             } else if kind == ConnectionKind::Custom {
                 let status = configure::configured(&engine, kind, connection)?;
                 write!(message, "\n{}", status.message)?;
-                format!("clams-cli connection import --connection {connection} --input FILE")
+                format!("clams connection import {connection} FILE")
             } else {
                 let status = configure::configured(&engine, kind, connection)?;
                 write!(message, "\n{}", status.message)?;
-                format!("clams-cli connection sync --connection {connection}")
+                format!("clams connection sync {connection}")
             };
             (revision, next)
         }
@@ -245,7 +239,7 @@ fn register(
                     timeout_seconds,
                 )?;
                 message.push_str("\nConnection authorized.");
-                format!("clams-cli connection sync --connection {connection}")
+                format!("clams connection sync {connection}")
             } else {
                 plugin_next_command(&plugins_dir, manifest, connection)
             };
@@ -280,14 +274,14 @@ fn plugin_next_command(
         Err(clams_engine::plugins::PluginStoreError::LicenseRequired { .. })
     ) {
         return format!(
-            "clams-cli plugin license fetch --plugin {} --key-file FILE",
+            "clams plugin license fetch {} --key-file FILE",
             manifest.id()
         );
     }
     if manifest.credential_file() {
-        format!("clams-cli connection authorize --connection {connection} --credential-file FILE")
+        format!("clams connection authorize {connection} --credential-file FILE")
     } else {
-        format!("clams-cli connection authorize --connection {connection}")
+        format!("clams connection authorize {connection}")
     }
 }
 
@@ -299,16 +293,13 @@ fn register_unconfigured(
 ) -> CliResult<(clams_ledger::Revision, String)> {
     let kind = request.kind;
     if kind == ConnectionKind::River {
-        let next = format!(
-            "clams-cli connection import --connection {} --input FILE",
-            request.connection_id
-        );
+        let next = format!("clams connection import {} FILE", request.connection_id);
         return Ok((engine.add_river_connection(request)?, next));
     }
     let next = if kind.has_configure_command() {
-        format!("clams-cli config connection add {}", kind.as_str())
+        format!("clams config connection add {}", kind.as_str())
     } else {
-        "clams-cli connection import --help".to_owned()
+        "clams connection import --help".to_owned()
     };
     Ok((engine.register_connection(request)?, next))
 }

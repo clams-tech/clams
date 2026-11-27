@@ -145,7 +145,10 @@ pub(super) fn run(args: &InstallArgs, directory: &Path) -> CliResult<Output> {
         pending.manifest().id(),
         pending.manifest().version()
     );
-    confirm_removal(args.confirm, &format!("installing {subject}, {access}"))?;
+    confirm_removal(
+        args.confirm.into(),
+        &format!("installing {subject}, {access}"),
+    )?;
     let package = pending.load()?;
     admit_signer(
         package.manifest().id(),

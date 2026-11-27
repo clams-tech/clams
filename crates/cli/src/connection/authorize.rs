@@ -119,7 +119,7 @@ pub(super) fn run_immediate_authorization(
     let pending = engine
         .begin_plugin_authorization(id, &mut plugins)
         .map_err(context(format!(
-            "connection {id} was registered, but starting browser authorization failed; authorize later with `clams-cli connection authorize --connection {id}`"
+            "connection {id} was registered, but starting browser authorization failed; authorize later with `clams connection authorize {id}`"
         )))?;
     present(&pending, no_open_browser)?;
     let deadline = Instant::now()
@@ -128,7 +128,7 @@ pub(super) fn run_immediate_authorization(
     let outcome = engine
         .finish_plugin_authorization(&pending, &mut plugins, deadline)
         .map_err(context(format!(
-            "connection {id} was registered, but authorization did not complete; authorize later with `clams-cli connection authorize --connection {id}`"
+            "connection {id} was registered, but authorization did not complete; authorize later with `clams connection authorize {id}`"
         )))?;
     if let PreviousRevocation::Failed(reason) = outcome.previous_revocation {
         presentation::write_stderr_text(&format!(
@@ -157,9 +157,9 @@ pub(super) fn authorize(args: &AuthorizeArgs) -> CliResult<Output> {
         .map_err(context(format!(
             "could not start authorizing connection {id}"
         )))?;
-    present(&pending, args.no_open_browser)?;
+    present(&pending, args.browser.no_open_browser)?;
     let deadline = Instant::now()
-        .checked_add(Duration::from_secs(args.timeout_seconds))
+        .checked_add(Duration::from_secs(args.browser.timeout_seconds()))
         .ok_or("--timeout-seconds exceeds the representable deadline")?;
     let outcome = match engine.finish_plugin_authorization(&pending, &mut plugins, deadline) {
         Ok(outcome) => outcome,
@@ -176,7 +176,7 @@ pub(super) fn authorize(args: &AuthorizeArgs) -> CliResult<Output> {
 
 fn authorized(id: ConnectionId, label: &str) -> CliResult<Output> {
     record_output(
-        format!("{label} is authorized; run `clams-cli connection sync --connection {id}`."),
+        format!("{label} is authorized; run `clams connection sync {id}`."),
         json!({
             "schema": "clams.connection-authorize.v1",
             "connection_id": id.to_string(),

@@ -16,7 +16,6 @@ pub(crate) enum GainsMethod {
     #[doc = r" Consume the lowest unit cost first."]
     Lofo,
     #[doc = r" Cost each disposal at the average cost of its location's pooled position."]
-    #[value(name = "average-cost", alias = "average_cost")]
     AverageCost,
     #[doc = r" Consume the lots saved with designation set; other disposals use --undesignated."]
     SpecificIdentification,

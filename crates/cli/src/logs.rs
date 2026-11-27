@@ -1,6 +1,7 @@
 #![doc = r" The logs commands: print the log directory, show recent lines and export them to a file."]
 
 use std::{
+    collections::VecDeque,
     fs::{self, File, OpenOptions},
     io::{self, BufRead as _, BufReader, BufWriter, Read as _, Write},
     path::{Path, PathBuf},
@@ -14,7 +15,7 @@ use chrono::{DateTime, Utc};
 use serde_json::json;
 
 use crate::{
-    args::logs::{LogsCommand, LogsExportArgs, LogsFilterArgs},
+    args::logs::{LogsCommand, LogsExportArgs, LogsFilterArgs, LogsShowArgs},
     logging::{self, LogLevel},
     presentation,
     storage::{CliResult, Output, output, record_output},
@@ -29,13 +30,22 @@ pub(crate) fn run(command: LogsCommand) -> CliResult<Output> {
                 json!({"schema": "clams.logs-path.v1", "directory": directory}),
             )
         }
-        LogsCommand::Show(filter) => show(&filter),
+        LogsCommand::Show(args) => show(&args),
         LogsCommand::Export(args) => export(&args),
     }
 }
 
-fn show(filter: &LogsFilterArgs) -> CliResult<Output> {
-    let selection = Selection::new(filter, SystemTime::now())?;
+fn show(args: &LogsShowArgs) -> CliResult<Output> {
+    let selection = Selection::new(&args.filter, SystemTime::now())?;
+    let limit = usize::try_from(args.limit)?;
+    let mut recent = VecDeque::with_capacity(limit);
+    selection.visit(|line| {
+        if recent.len() == limit {
+            recent.pop_front();
+        }
+        recent.push_back(line.to_owned());
+        Ok(())
+    })?;
     let json = presentation::json_mode();
     let plain = presentation::plain();
     presentation::stream_stdout(|out| {
@@ -43,28 +53,25 @@ fn show(filter: &LogsFilterArgs) -> CliResult<Output> {
             out.write_all(br#"{"schema":"clams.logs-show.v1","lines":["#)?;
         }
         let mut separator: &[u8] = b"";
-        let mut index: usize = 0;
-        let count = selection.visit(|line| {
+        for (index, line) in recent.iter().enumerate() {
             if json {
                 out.write_all(separator)?;
                 separator = b",";
-                serde_json::to_writer(&mut *out, line).map_err(io::Error::from)
+                serde_json::to_writer(&mut *out, line).map_err(io::Error::from)?;
             } else if plain {
                 writeln!(out, "lines.{index}\t{line}")?;
-                index = index.saturating_add(1);
-                Ok(())
             } else {
-                writeln!(out, "{line}")
+                writeln!(out, "{line}")?;
             }
-        })?;
+        }
         if json {
             out.write_all(b"]}\n")
         } else if plain {
-            if count == 0 {
+            if recent.is_empty() {
                 writeln!(out, "lines\t[]")?;
             }
             writeln!(out, "schema\tclams.logs-show.v1")
-        } else if count == 0 {
+        } else if recent.is_empty() {
             writeln!(
                 out,
                 "No log lines in {} match.",

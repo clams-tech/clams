@@ -18,16 +18,16 @@ pub(crate) enum DesignationCommand {
     Set(SetDesignationArgs),
     #[doc = "List every saved lot designation."]
     #[command(after_help = r#"Examples:
-  clams-cli designation list
-  clams-cli designation list --json
+  clams designation list
+  clams designation list --json
 
 Lists saved designations by disposal lot ID and leg, each with its acquisition lots in consumption order and their satoshis, and when it was designated. JSON uses schema clams.designation-list.v1 with designations[].disposal_lot_id, leg, designated_at (RFC 3339) and lots[].acquisition_lot_id and lots[].quantity_sats.
 
 Requires an existing book and writes nothing. Results go to stdout and errors to stderr. Exit 0 includes an empty list, exit 1 means a missing book or storage failure, and exit 2 means invalid flags."#)]
     List(ListDesignationArgs),
-    #[doc = "Remove the saved designation of one disposal leg."]
-    Remove(RemoveDesignationArgs),
-    #[doc = "Save, list or remove the lots each custody receives when gains policies change from pool to custody scope."]
+    #[doc = "Delete the saved designation of one disposal leg."]
+    Delete(RemoveDesignationArgs),
+    #[doc = "Save, list or delete the lots each custody receives when gains policies change from pool to custody scope."]
     Cutover(cutover::CutoverArgs),
 }
 
@@ -42,8 +42,8 @@ pub(crate) enum LegArg {
 
 #[derive(Args)]
 #[command(after_help = r#"Examples:
-  clams-cli designation set --disposal-lot-id 'JOURNAL 0002' --lot 'JOURNAL 0001'=150000
-  clams-cli designation set --disposal-lot-id 'JOURNAL 0004' --lot A=100000 --lot B=50000.5 --dry-run --json
+  clams designation set 'JOURNAL 0002' --lot 'JOURNAL 0001'=150000
+  clams designation set 'JOURNAL 0004' --lot A=100000 --lot B=50000.5 --dry-run --json
 
 Lot IDs are the disposal_lot_id and acquisition_lot_id values of report realized-gains rows. The designation records the current time as designated_at; setting it again, even with the same lots, records the new time. Realized-gains rows matched by a designation carry that designated_at. Each --lot names one acquisition lot and the satoshis, with up to three decimals, the disposal takes from it; lots are consumed in the order given and each lot appears once. The quantities must add up to the leg's whole disposal.
 
@@ -54,7 +54,7 @@ JSON uses schema clams.designation-set.v1 with status (applied or dry_run), desi
 Requires an existing book. Results go to stdout and errors to stderr. Exit 0 means saved or previewed; exit 1 means invalid values or storage failure; exit 2 means invalid flags."#)]
 pub(crate) struct SetDesignationArgs {
     #[doc = "Disposal lot ID from a realized-gains row."]
-    #[arg(long, value_name = "ID")]
+    #[arg(value_name = "DISPOSAL_LOT_ID")]
     pub disposal_lot_id: String,
     #[doc = "Disposal leg the designation covers."]
     #[arg(long, value_enum, default_value = "principal")]
@@ -63,7 +63,7 @@ pub(crate) struct SetDesignationArgs {
     #[arg(long = "lot", value_name = "ACQUISITION_LOT_ID=SATS", required = true)]
     pub lots: Vec<String>,
     #[doc = "Validate the designation and report it without writing."]
-    #[arg(long)]
+    #[arg(short = 'n', long)]
     pub dry_run: bool,
 }
 
@@ -72,15 +72,15 @@ pub(crate) struct ListDesignationArgs {}
 
 #[derive(Args)]
 #[command(after_help = removal::help(r#"Examples:
-  clams-cli designation remove --disposal-lot-id 'JOURNAL 0002' --dry-run
-  clams-cli designation remove --disposal-lot-id 'JOURNAL 0002' --leg fee --yes --json
+  clams designation delete 'JOURNAL 0002' --dry-run
+  clams designation delete 'JOURNAL 0002' --leg fee --yes --json
 
-Removes one leg's saved designation; specific identification then uses --undesignated for that disposal. Removing a designation that is not saved writes nothing. JSON uses schema clams.designation-remove.v1 with status (applied, unchanged or dry_run), disposal_lot_id, leg and removed, the removed designation or null.
+Deletes one leg's saved designation; specific identification then uses --undesignated for that disposal. Deleting a designation that is not saved writes nothing. JSON uses schema clams.designation-delete.v1 with status (applied, unchanged or dry_run), disposal_lot_id, leg and removed, the removed designation or null.
 
-Requires an existing book. Results go to stdout; prompts and errors go to stderr. Exit 0 means removed, unchanged or previewed; exit 1 means declined confirmation or storage failure; exit 2 means invalid flags."#))]
+Requires an existing book. Results go to stdout; prompts and errors go to stderr. Exit 0 means deleted, unchanged or previewed; exit 1 means declined confirmation or storage failure; exit 2 means invalid flags."#))]
 pub(crate) struct RemoveDesignationArgs {
     #[doc = "Disposal lot ID whose designation is removed."]
-    #[arg(long, value_name = "ID")]
+    #[arg(value_name = "DISPOSAL_LOT_ID")]
     pub disposal_lot_id: String,
     #[doc = "Disposal leg whose designation is removed."]
     #[arg(long, value_enum, default_value = "principal")]

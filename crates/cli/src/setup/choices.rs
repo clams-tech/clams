@@ -43,7 +43,7 @@ pub(crate) fn asset(
         .flatten()
     {
         if !record.definition.is_reporting_fiat() {
-            return Err(format!("asset {code} is not a native fiat reporting asset in currency units at precision 2; inspect it with asset get --asset {code} and correct it with asset update").into());
+            return Err(format!("asset {code} is not a native fiat reporting asset in currency units at precision 2; inspect it with asset get {code} and correct it with asset update").into());
         }
         return Ok((record.definition, false));
     }
@@ -105,33 +105,43 @@ pub(super) fn source(
         return Ok(Some(definition));
     };
     if existing.settings != definition.settings {
-        return Err(format!("Bitcoin source \"{}\" is already saved with other settings; change it with onchain update --source {}, or pass another --onchain-label", existing.label, existing.id).into());
+        return Err(format!("Bitcoin source \"{}\" is already saved with other settings; change it with onchain update {}, or pass another --onchain-label", existing.label, existing.id).into());
     }
     Ok(None)
 }
 
 fn requested_source(args: &SetupArgs, interactive: bool) -> CliResult<OnchainSourceDefinition> {
     let kinds = OnchainSourceKind::ALL.map(OnchainSourceKind::as_str);
-    let kind = super::prompt::given_or_chosen(
-        args.onchain_kind.as_deref(),
-        "Bitcoin source kind",
-        &kinds,
-        "--onchain-kind KIND",
-        interactive,
-    )?;
-    let label = super::prompt::given_or_required(
-        args.onchain_label.as_deref(),
-        "Bitcoin source label",
-        "--onchain-label LABEL",
-        interactive,
-    )?;
+    let kind = if let Some(kind) = args.onchain_kind {
+        OnchainSourceKind::from(kind)
+    } else {
+        let chosen = super::prompt::chosen(
+            "Bitcoin source kind",
+            &kinds,
+            "--onchain-kind KIND",
+            interactive,
+        )?;
+        OnchainSourceKind::ALL
+            .into_iter()
+            .find(|candidate| candidate.as_str() == chosen)
+            .ok_or_else(|| format!("unsupported onchain kind: {chosen}"))?
+    };
     let url = super::prompt::given_or_required(
         args.onchain_url.as_deref(),
         "Bitcoin source URL",
         "--onchain-url URL",
         interactive,
     )?;
-    let cookie = if onchain::normalize_kind(&kind) == "bitcoinrpc" {
+    let label = match args.onchain_label.as_deref() {
+        Some(label) => label.to_owned(),
+        None if args.onchain_kind.is_some() && args.onchain_url.is_some() => {
+            default_onchain_label(kind).to_owned()
+        }
+        None => {
+            super::prompt::required("Bitcoin source label", "--onchain-label LABEL", interactive)?
+        }
+    };
+    let cookie = if kind == OnchainSourceKind::BitcoinRpc {
         Some(super::prompt::given_or_required(
             args.onchain_cookie.as_deref(),
             "Bitcoin Core cookie-file path (not its contents)",
@@ -146,10 +156,18 @@ fn requested_source(args: &SetupArgs, interactive: bool) -> CliResult<OnchainSou
     onchain::definition(
         OnchainSourceId::try_from(Uuid::new_v4())?,
         OnchainChain::Bitcoin,
-        &kind,
+        kind,
         &label,
         &url,
         None,
         cookie.as_deref(),
     )
+}
+
+const fn default_onchain_label(kind: OnchainSourceKind) -> &'static str {
+    match kind {
+        OnchainSourceKind::Electrum => "Bitcoin Electrum",
+        OnchainSourceKind::BitcoinRpc => "Bitcoin Core RPC",
+        OnchainSourceKind::Esplora => "Bitcoin Esplora",
+    }
 }

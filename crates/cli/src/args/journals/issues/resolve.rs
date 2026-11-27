@@ -13,12 +13,12 @@ use std::path::PathBuf;
             .args(["owned", "purpose", "complete", "spend_set", "allocation"])
     ),
     after_help = r#"Examples:
-  clams-cli journals issues resolve --issue '<ISSUE_ID>' --purpose ordinary --dry-run
-  clams-cli journals issues resolve --issue '<ISSUE_ID>' --owned false
-  clams-cli journals issues resolve --issue '<ISSUE_ID>' --spend-set spend-set.json
-  clams-cli journals process
+  clams journals issues resolve '<ISSUE_ID>' --purpose ordinary --dry-run
+  clams journals issues resolve '<ISSUE_ID>' --owned false
+  clams journals issues resolve '<ISSUE_ID>' --spend-set spend-set.json
+  clams journals process
 
-Copy an exact ID from journals issues list; journals issues get --issue ID lists the remedy flags the issue offers. Supply exactly one remedy flag; a remedy the issue does not offer is rejected with the remedies it does offer. Patches one entry in the connection's latest policy, preserving other choices. No provider is contacted. Run journals process to refresh accounting and issues. Repeating an identical choice writes nothing. --dry-run reports the choice and current policy revision without writing.
+Copy an exact ID from journals issues list; journals issues get ID lists the remedy flags the issue offers. Supply exactly one remedy flag; a remedy the issue does not offer is rejected with the remedies it does offer. Patches one entry in the connection's latest policy, preserving other choices. No provider is contacted. Run journals process to refresh accounting and issues. Repeating an identical choice writes nothing. --dry-run reports the choice and current policy revision without writing.
 
 --owned and --purpose apply to the exact input or output the issue names. --complete asserts whether the connection's historical channel index is complete. --spend-set and --allocation read one JSON choice from a file of at most 2 MiB; the issue supplies the transaction identity. For example:
   spend-set: {"outpoint":{"txid":"<txid>","vout":0},"complete":true,"candidates":[]}
@@ -30,10 +30,10 @@ Results go to stdout; JSON uses schema clams.journals-issues-resolve.v1 with rev
 )]
 pub(crate) struct ResolveIssueArgs {
     #[doc = "Exact issue ID from journals issues list."]
-    #[arg(long)]
+    #[arg(value_name = "ISSUE_ID")]
     pub issue: String,
     #[doc = "Show the choice and current policy revision without saving it."]
-    #[arg(long)]
+    #[arg(short = 'n', long)]
     pub dry_run: bool,
     #[doc = "Whether the issue's exact input or output is owned."]
     #[arg(long, value_name = "BOOL", action = clap::ArgAction::Set)]
@@ -44,10 +44,10 @@ pub(crate) struct ResolveIssueArgs {
     #[doc = "Whether the connection's historical channel index is complete."]
     #[arg(long, value_name = "BOOL", action = clap::ArgAction::Set)]
     pub complete: Option<bool>,
-    #[doc = "See clams-cli config journals issues resolve --input spend-set. Spend-set assertion JSON file for one input the issue names."]
+    #[doc = "See clams config journals issues resolve --input spend-set. Spend-set assertion JSON file for one input the issue names."]
     #[arg(long, value_name = "FILE")]
     pub spend_set: Option<PathBuf>,
-    #[doc = "See clams-cli config journals issues resolve --input allocation. Collaborative value shares and missing external amounts JSON file for the transaction."]
+    #[doc = "See clams config journals issues resolve --input allocation. Collaborative value shares and missing external amounts JSON file for the transaction."]
     #[arg(long, value_name = "FILE")]
     pub allocation: Option<PathBuf>,
 }

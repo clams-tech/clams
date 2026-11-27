@@ -41,7 +41,7 @@ pub(super) fn restore(args: RestoreArgs) -> CliResult<Output> {
     let processing_root = receipt.root.to_string_lossy().replace('\'', "'\\''");
     record_output(
         format!(
-            "Restored root at {}. Published journals are retained.\nIf journals are missing or stale, run:\n  clams-cli journals process --root '{processing_root}'",
+            "Restored root at {}. Published journals are retained.\nIf journals are missing or stale, run:\n  clams journals process --root '{processing_root}'",
             receipt.root.display()
         ),
         json!({

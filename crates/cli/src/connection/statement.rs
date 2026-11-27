@@ -84,6 +84,10 @@ pub(super) fn import_output(
             outcome_counts(&receipt.outcomes)
         )?;
     }
+    let next = receipt.imported.then_some("clams journals process");
+    if let Some(command) = next {
+        write!(message, "\nNext: {command}")?;
+    }
     record_output(
         message,
         json!({
@@ -97,6 +101,7 @@ pub(super) fn import_output(
             "event_ids": receipt.event_ids,
             "review_rows": receipt.review_rows,
             "outcomes": receipt.outcomes,
+            "next_command": next,
         }),
     )
 }

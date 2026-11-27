@@ -202,9 +202,9 @@ impl Engine {
                 material_base: self.root_path().to_path_buf(),
             };
             let recovery = if descriptor.connection.kind == ConnectionKind::LiquidDescriptor {
-                "run connection configure with the confidential viewing descriptors"
+                "run connection update with the confidential viewing descriptors"
             } else {
-                "save its credential files with connection configure"
+                "save its credential files with connection update"
             };
             let prepared = prepare(self, &request).map_err(|error| {
                 clams_storage_sqlite::api::StorageError::InvalidInput(format!(

@@ -43,7 +43,7 @@ pub(super) struct Field {
 pub(super) fn connection(kind: &str) -> CliResult<Reference> {
     use ConnectionKind as Kind;
     let kind: Kind = kind.parse().map_err(crate::failure::context(
-        "unknown connection configuration; run clams-cli connection add --help to list the kinds",
+        "unknown connection configuration; run clams connection add --help to list the kinds",
     ))?;
     Ok(match kind {
         Kind::CoreLn => nodes::core_ln(),
@@ -56,13 +56,13 @@ pub(super) fn connection(kind: &str) -> CliResult<Reference> {
             "Save the wallet's nostr+walletconnect pairing URI in a file and pass --pairing-file FILE. The URI supplies the service public key, relay URLs and client secret. Supply --ca-file for a private relay CA. Sync reads the wallet's network.",
         ),
         Kind::Plugin => without_config(
-            "Use clams-cli plugin list to choose an installed connector, register it with --plugin ID, then run clams-cli connection authorize --connection LABEL.",
+            "Use clams plugin list to choose an installed connector, register it with --plugin ID, then run clams connection authorize LABEL.",
         ),
         Kind::Custom => without_config(
-            "Register the connection with --template ID or --mapping FILE, then import exports with clams-cli connection import. Run clams-cli config connection import for the mapping fields and a matching CSV example.",
+            "Register the connection with --template ID or --mapping FILE, then import exports with clams connection import. Run clams config connection import for the mapping fields and a matching CSV example.",
         ),
         Kind::Phoenix | Kind::River => without_config(
-            "Register the connection, then import an exported CSV. Run clams-cli connection import --help for its inputs.",
+            "Register the connection, then import an exported CSV. Run clams connection import --help for its inputs.",
         ),
     })
 }

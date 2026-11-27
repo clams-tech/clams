@@ -49,10 +49,9 @@ fn stopped_output(
     };
     sync_output(SyncOutput {
         message,
-        connection: connection_id,
-        data_revision: None,
+        row,
+        disposition: result.disposition,
         progress,
-        status: None,
         stop: row.stop,
     })
 }

@@ -98,9 +98,8 @@ pub(super) const fn outcome(full_pass: Option<FullPassOutcome>) -> Option<&'stat
     }
 }
 
-#[doc = r" Adds the engine's full-pass outcome to a single-connection sync's output: the JSON `full_pass`"]
-#[doc = r" field (null without `--full`) and, under `--full`, the human message, or the failure when work"]
-#[doc = r" after the pass failed."]
+#[doc = r" Adds the engine's full-pass outcome to a single-connection sync's human message, or its failure"]
+#[doc = r" when work after the pass failed."]
 #[doc = r""]
 #[doc = r" # Errors"]
 #[doc = r" Returns `rendered`'s own failure, prefixed with the pass outcome under `--full`."]
@@ -117,9 +116,6 @@ pub(super) fn annotate(
         }
         (Err(failure), None) => return Err(failure),
     };
-    if let Some(object) = output.value.as_object_mut() {
-        object.insert("full_pass".to_owned(), json!(row.full_pass));
-    }
     if let Some(described) = described.filter(|_| !presentation::plain()) {
         output.message.push('\n');
         output.message.push_str("Full resync: ");

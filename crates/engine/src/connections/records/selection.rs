@@ -87,7 +87,7 @@ fn settings(descriptor: &ConnectionDescriptor) -> Option<&ConnectionSettings> {
 
 fn unconfigured() -> StorageError {
     StorageError::MissingDependency(
-        "connection network is not configured; run connection configure".into(),
+        "connection network is not configured; run connection update".into(),
     )
 }
 

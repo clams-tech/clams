@@ -4,7 +4,7 @@ use super::FileArgs;
 use clap::{ArgGroup, Args, ValueEnum};
 
 #[derive(Args)]
-#[command(group(ArgGroup::new("node_input").args(["endpoint", "config"])))]
+#[command(group(ArgGroup::new("node_input").required(true).args(["endpoint", "config"])))]
 pub(crate) struct NodeArgs {
     #[command(flatten)]
     pub file: FileArgs,

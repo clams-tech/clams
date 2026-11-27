@@ -6,7 +6,7 @@ use clams_engine::connections::{
 };
 use clams_ledger::ConnectionId;
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, error::Error};
+use std::{collections::BTreeMap, error::Error, fmt::Write as _};
 
 use super::FamilySyncResult;
 use crate::{
@@ -14,8 +14,70 @@ use crate::{
     storage::{CliResult, Output, record_output},
 };
 
-#[doc = r" The versioned JSON schema name of a selection sync summary and of every failed sync body."]
+#[doc = r" The versioned JSON schema name of every connection sync result."]
 const SCHEMA: &str = "clams.connection-sync.v1";
+
+#[doc = r" Serializes a sync summary as `clams.connection-sync.v1`, attaching each row's family"]
+#[doc = r" `detail` and the top-level `next_command`."]
+pub(in crate::connection) fn summary_json(
+    selected: usize,
+    disposition: ConnectionSyncDisposition,
+    rows: &[ConnectionSyncRow],
+    override_stop: Option<SyncStop>,
+    next: Option<&str>,
+) -> CliResult<Value> {
+    let mut encoded_rows = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut encoded = serde_json::to_value(row)?;
+        let object = encoded
+            .as_object_mut()
+            .ok_or(ConnectionSyncError::Internal)?;
+        if let Some(stop) = override_stop
+            && row.stop.is_none()
+        {
+            object.insert("stop".to_owned(), json!(stop));
+        }
+        object.insert(
+            "detail".to_owned(),
+            super::archive::detail_json(row.family_detail.as_ref()),
+        );
+        encoded_rows.push(encoded);
+    }
+    Ok(json!({
+        "schema": SCHEMA,
+        "selected": selected,
+        "disposition": disposition,
+        "next_command": next,
+        "rows": encoded_rows,
+    }))
+}
+
+#[doc = r" The next command a user or agent should run after this sync outcome."]
+pub(in crate::connection) fn next_command(
+    rows: &[ConnectionSyncRow],
+    selected_single: Option<ConnectionId>,
+    override_stop: Option<SyncStop>,
+) -> Option<String> {
+    let needs_resume = rows.iter().any(|row| {
+        let stop = row.stop.or(override_stop);
+        stop != Some(SyncStop::Cancelled)
+            && row.error_code.is_none()
+            && (matches!(
+                row.status,
+                ConnectionSyncStatus::Limited | ConnectionSyncStatus::AdvancedPartial
+            ) || (row.status == ConnectionSyncStatus::NotAttempted && stop.is_some()))
+    });
+    if needs_resume {
+        return Some(match selected_single {
+            Some(id) => format!("clams connection sync {id}"),
+            None => "clams connection sync".to_owned(),
+        });
+    }
+    if rows.iter().any(|row| reached_provider(row.status)) {
+        return Some("clams journals process".to_owned());
+    }
+    None
+}
 
 #[doc = r" Renders a sync of every connection: one line per connection, with what a `--full` sync did to"]
 #[doc = r" each archive, or one JSON result."]
@@ -56,13 +118,22 @@ pub(super) fn every_summary(
             source_labels.get(&row.connection_id).map(String::as_str),
         ));
     }
-    if summary.rows.iter().any(|row| reached_provider(row.status)) {
+    let next = next_command(&summary.rows, None, None);
+    if let Some(command) = next.as_deref() {
         message.push('\n');
-        message.push_str(JOURNALS_NEXT);
+        if command.starts_with("clams connection sync") {
+            write!(message, "Next: run {command} to resume.")?;
+        } else {
+            message.push_str(JOURNALS_NEXT);
+        }
     }
-    let mut value = serde_json::to_value(summary)?;
-    let object = value.as_object_mut().ok_or(ConnectionSyncError::Internal)?;
-    object.insert("schema".to_owned(), json!(SCHEMA));
+    let value = summary_json(
+        summary.selected,
+        summary.disposition,
+        &summary.rows,
+        None,
+        next.as_deref(),
+    )?;
     let mut result = record_output(message, value)?;
     result.exit_code = exit_code;
     result.report_hint = summary.rows.iter().any(|row| {
@@ -107,7 +178,7 @@ fn row_outcome(row: &ConnectionSyncRow, source_label: Option<&str>) -> String {
             "skipped; import-only, use connection import".to_owned()
         }
         ConnectionSyncStatus::Unconfigured => format!(
-            "skipped; not configured, run connection configure --connection {}",
+            "skipped; not configured, run connection update {}",
             row.connection_id
         ),
         ConnectionSyncStatus::Failed => match row.error_code {
@@ -179,13 +250,21 @@ pub(super) fn failed_value(error: ConnectionSyncError) -> Value {
 }
 
 #[doc = r" Attach the failure reported on stderr to a failed-disposition output."]
+pub(super) fn failed_output(
+    rendered: CliResult<Output>,
+    failure: Box<dyn Error>,
+) -> CliResult<Output> {
+    let mut output = rendered?;
+    output.failure = Some(failure);
+    Ok(output)
+}
+
+#[doc = r" Attach the failure reported on stderr to a failed-disposition output."]
 pub(super) fn with_failure<T>(
     rendered: CliResult<Output>,
     failure: Box<dyn Error>,
 ) -> CliResult<Result<T, Output>> {
-    let mut output = rendered?;
-    output.failure = Some(failure);
-    Ok(Err(output))
+    failed_output(rendered, failure).map(Err)
 }
 
 #[doc = r" A kind-specific sync's Engine failure: the generic failed body on stdout under"]
@@ -230,10 +309,10 @@ fn started_failure(error: Option<ConnectionSyncError>) -> Option<ConnectionSyncE
 pub(super) fn engine_error(error: ConnectionSyncError, cancelled: bool) -> CliResult<Output> {
     let value = failed_value(error);
     let message = if error == ConnectionSyncError::RuntimeAccessRequired {
-        "No saved sync credentials are available. Save the connection's credential files with connection configure; see `clams-cli connection configure --help`.".to_owned()
+        "No saved sync credentials are available. Save the connection's credential files with connection update; see `clams connection update --help`.".to_owned()
     } else {
         error.credential_authority().map_or_else(
-            || "Connection sync failed; inspect error_code in the JSON result".to_owned(),
+            || format!("Connection sync failed: {error}"),
             |authority| format!("Connection sync failed: {authority}"),
         )
     };

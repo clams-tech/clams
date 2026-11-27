@@ -17,12 +17,12 @@ pub(crate) fn run(command: DesignationCommand) -> CliResult<Output> {
         DesignationCommand::Set(args) => set(&args),
         DesignationCommand::List(_) => list(),
         DesignationCommand::Cutover(args) => cutover::run(args.command),
-        DesignationCommand::Remove(args) => {
+        DesignationCommand::Delete(args) => {
             let leg = leg(args.leg);
             crate::presentation::confirm_removal(
                 args.removal,
                 &format!(
-                    "removing the {} designation of disposal {}",
+                    "deleting the {} designation of disposal {}",
                     leg.as_str(),
                     args.disposal_lot_id
                 ),
@@ -40,7 +40,7 @@ pub(crate) fn run(command: DesignationCommand) -> CliResult<Output> {
             record_output(
                 message,
                 status.with(json!({
-                    "schema": "clams.designation-remove.v1",
+                    "schema": "clams.designation-delete.v1",
                     "disposal_lot_id": args.disposal_lot_id,
                     "leg": leg.as_str(),
                     "removed": removed.as_ref().map(designation_json),

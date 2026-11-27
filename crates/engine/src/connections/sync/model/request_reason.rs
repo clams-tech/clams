@@ -87,7 +87,7 @@ impl SyncRequestReason {
                 };
                 return write!(
                     formatter,
-                    "the {0} connection is not configured; run clams-cli config connection add {0} for inputs, then clams-cli connection configure --connection {connection_id} {input}",
+                    "the {0} connection is not configured; run clams config connection add {0} for inputs, then clams connection update {connection_id} {input}",
                     kind.as_str()
                 );
             }
@@ -110,10 +110,10 @@ impl SyncRequestReason {
             Self::ConnectionInactive => "the selected connection is not active",
             Self::UnsupportedKind => "the connection kind has no provider sync",
             Self::LiquidViewingMissing => {
-                "Liquid viewing material is missing; run connection configure with the wallet confidential descriptors"
+                "Liquid viewing material is missing; run connection update with the wallet confidential descriptors"
             }
             Self::LiquidPolicyAssetUnknown => {
-                "the Liquid source is not Liquid mainnet or testnet, so its policy asset is unknown; add policy_asset to the configuration and run connection configure again"
+                "the Liquid source is not Liquid mainnet or testnet, so its policy asset is unknown; add policy_asset to the configuration and run connection update again"
             }
             Self::ExecutionInUse => "the sync execution already has an active source",
             Self::InvocationTime => "the invocation time precedes the Unix epoch",

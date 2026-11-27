@@ -10,9 +10,7 @@ use clams_plugin_host::{LicenseError, LimitsError, ManifestError, PluginError, P
 #[derive(Debug, thiserror::Error)]
 pub enum PluginStoreError {
     #[doc = r" No version of the plugin is installed."]
-    #[error(
-        "plugin {plugin} is not installed; install it with `clams-cli plugin install <plugin>`"
-    )]
+    #[error("plugin {plugin} is not installed; install it with `clams plugin install <plugin>`")]
     NotInstalled {
         #[doc = r" The plugin a connection or command named."]
         plugin: PluginId,
@@ -159,7 +157,7 @@ pub enum PluginStoreError {
     },
     #[doc = r" The plugin's manifest declares `[license]` and no license is stored for the call."]
     #[error(
-        "plugin {plugin} needs a license from {server}; buy one from its publisher, then run clams-cli plugin license fetch --plugin {plugin}{} --key-file FILE",
+        "plugin {plugin} needs a license from {server}; buy one from its publisher, then run clams plugin license fetch {plugin}{} --key-file FILE",
         tax_year_flag(*tax_year)
     )]
     LicenseRequired {
@@ -171,7 +169,7 @@ pub enum PluginStoreError {
         tax_year: Option<i32>,
     },
     #[doc = r" A stored license file is not a license."]
-    #[error("stored license {} is unusable ({source}); fetch it again with clams-cli plugin license fetch", path.display())]
+    #[error("stored license {} is unusable ({source}); fetch it again with clams plugin license fetch", path.display())]
     License {
         #[doc = r" The license's message file."]
         path: PathBuf,

@@ -1,4 +1,4 @@
-#![doc = r" Phoenixd connection configure and status."]
+#![doc = r" Phoenixd connection update and status."]
 
 mod config;
 
@@ -32,7 +32,7 @@ fn read_status(engine: &LocalEngine, connection: ConnectionId) -> CliResult<Phoe
     engine
         .read()?
         .phoenixd_sync_status(connection)?
-        .ok_or_else(|| "Phoenixd connection has no settings; run connection configure first".into())
+        .ok_or_else(|| "Phoenixd connection has no settings; run connection update first".into())
 }
 
 fn status_json(status: &PhoenixdSyncStatus) -> Value {

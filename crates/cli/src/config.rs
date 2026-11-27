@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams-cli config connection add xpub\n  clams-cli config connection import --example > mapping.json\n  clams-cli config connection policy set --json\n  clams-cli config journals issues resolve --input allocation\n  clams-cli config asset add\n\nSupported paths are connection add KIND, connection import, connection policy set, journals issues resolve, asset add and asset update. For command flags and defaults, use clams-cli spec COMMAND. No book is needed. --json returns clams.config.v1. --example prints only the example input, ready to redirect to a file and edit. Replace placeholders before using it. For connection kinds, run clams-cli connection add --help."
+    after_help = "Examples:\n  clams config connection add xpub\n  clams config connection import --example > mapping.json\n  clams config connection policy set --json\n  clams config journals issues resolve --input allocation\n  clams config asset add\n\nSupported paths are connection add KIND, connection import, connection policy set, journals issues resolve, asset add and asset update. For command flags and defaults, use clams spec COMMAND. No book is needed. --json returns clams.config.v1. --example prints only the example input, ready to redirect to a file and edit. Replace placeholders before using it. For connection kinds, run clams connection add --help."
 )]
 pub(crate) struct ConfigArgs {
     #[doc = "Command whose input you want to prepare, e.g. connection add xpub."]
@@ -53,7 +53,7 @@ pub(crate) fn supports(path: &[&str]) -> bool {
 
 pub(crate) fn run(args: &ConfigArgs) -> CliResult<Output> {
     let path: Vec<_> = args.path.iter().map(String::as_str).collect();
-    let topic = topic(&path).ok_or("no configuration reference for this command; run clams-cli config --help for the supported paths")?;
+    let topic = topic(&path).ok_or("no configuration reference for this command; run clams config --help for the supported paths")?;
     if args.input.is_some() && !matches!(topic, Topic::Issue | Topic::Mapping) {
         return Err(
             "--input selects a custom import mapping or journals issues resolve file; omit it for this command".into(),
@@ -88,7 +88,7 @@ struct GuideOutput<'a> {
 fn guide(topic: Topic<'_>, input: Option<&str>) -> CliResult<Reference> {
     Ok(match topic {
         Topic::Connection(kind) => reference::connection(kind).map_err(crate::failure::context(
-            "unknown configuration kind; run clams-cli connection add --help",
+            "unknown configuration kind; run clams connection add --help",
         ))?,
         Topic::Mapping => reference::mapping(input)?,
         Topic::Policy => policy::connection(),

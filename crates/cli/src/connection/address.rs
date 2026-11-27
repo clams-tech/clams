@@ -1,4 +1,4 @@
-#![doc = r" Address connection configure and status."]
+#![doc = r" Address connection update and status."]
 
 mod configure;
 pub(super) use configure::{configured, setup};

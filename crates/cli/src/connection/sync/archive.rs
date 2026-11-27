@@ -1,17 +1,36 @@
 #![doc = "JSON status and messages for a family sync's chain, LND and Core Lightning archive outcomes."]
 
 use clams_engine::connections::{
-    ConnectionSyncFamilyDetail, CoreLnSyncStats, LndSyncStats, SyncStop,
+    ConnectionSyncFamilyDetail, CoreLnSyncStats, LndSyncStats, PluginSyncStats, SyncStop,
     chain_sync::{ChainSyncKind, ChainSyncOutcome, Coverage},
 };
 use clams_ledger::ConnectionId;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{FamilySyncResult, facade::check_family_row};
 use crate::{
     connection::sync_control::{SyncOutput, SyncProgress, sync_output},
     storage::{CliResult, Output},
 };
+
+#[doc = r" Safe per-row family status JSON shared by single- and multi-connection sync receipts."]
+pub(super) fn detail_json(detail: Option<&ConnectionSyncFamilyDetail>) -> Value {
+    match detail {
+        Some(ConnectionSyncFamilyDetail::Archive { outcome }) => status_json(outcome),
+        Some(ConnectionSyncFamilyDetail::LndArchive {
+            stats, completed, ..
+        }) => lnd_status_json(stats, *completed),
+        Some(ConnectionSyncFamilyDetail::CoreLnArchive { stats, completed }) => {
+            core_ln_status_json(stats, *completed)
+        }
+        Some(ConnectionSyncFamilyDetail::Plugin { plugin, stats, .. }) => {
+            plugin_status_json(plugin.as_str(), stats)
+        }
+        Some(ConnectionSyncFamilyDetail::Phoenixd { status, .. }) => json!(status),
+        Some(ConnectionSyncFamilyDetail::Nwc { status, .. }) => json!(status),
+        None => Value::Null,
+    }
+}
 
 const fn kind_name(kind: ChainSyncKind) -> &'static str {
     match kind {
@@ -21,7 +40,7 @@ const fn kind_name(kind: ChainSyncKind) -> &'static str {
     }
 }
 
-fn status_json(outcome: &ChainSyncOutcome) -> serde_json::Value {
+fn status_json(outcome: &ChainSyncOutcome) -> Value {
     json!({
         "path": kind_name(outcome.kind),
         "stop_reason": outcome.stop_reason.as_str(),
@@ -30,6 +49,17 @@ fn status_json(outcome: &ChainSyncOutcome) -> serde_json::Value {
         "scripts_queried": outcome.stats.scripts_queried,
         "transactions_fetched": outcome.stats.transactions_fetched,
         "headers_fetched": outcome.stats.headers_fetched,
+    })
+}
+
+fn plugin_status_json(plugin: &str, stats: &PluginSyncStats) -> Value {
+    json!({
+        "plugin": plugin,
+        "pages": stats.pages,
+        "records": stats.records,
+        "remapped": stats.remapped,
+        "full_resync": stats.full_resync,
+        "completed": stats.completed,
     })
 }
 
@@ -43,33 +73,28 @@ pub(in crate::connection) fn archive_output(
     result: &FamilySyncResult<'_>,
 ) -> CliResult<Option<Output>> {
     let row = &result.row;
-    if let Some(ConnectionSyncFamilyDetail::LndArchive {
-        stats, completed, ..
-    }) = row.family_detail.as_ref()
-    {
+    if let Some(ConnectionSyncFamilyDetail::LndArchive { stats, .. }) = row.family_detail.as_ref() {
         return lightning_output(
             connection_id,
             result,
-            &Archived {
+            Archived {
                 label: "LND",
                 checkpoints: stats.checkpoints,
                 records: stats.records,
-                status: lnd_status_json(stats, *completed),
             },
         )
         .map(Some);
     }
-    if let Some(ConnectionSyncFamilyDetail::CoreLnArchive { stats, completed }) =
+    if let Some(ConnectionSyncFamilyDetail::CoreLnArchive { stats, .. }) =
         row.family_detail.as_ref()
     {
         return lightning_output(
             connection_id,
             result,
-            &Archived {
+            Archived {
                 label: "Core Lightning",
                 checkpoints: stats.checkpoints,
                 records: stats.records,
-                status: core_ln_status_json(stats, *completed),
             },
         )
         .map(Some);
@@ -106,16 +131,15 @@ pub(in crate::connection) fn archive_output(
     };
     sync_output(SyncOutput {
         message,
-        connection: connection_id,
-        data_revision: row.data_revision,
+        row,
+        disposition: result.disposition,
         progress,
-        status: Some(status_json(outcome)),
         stop: row.stop,
     })
     .map(Some)
 }
 
-fn lnd_status_json(stats: &LndSyncStats, completed: bool) -> serde_json::Value {
+fn lnd_status_json(stats: &LndSyncStats, completed: bool) -> Value {
     json!({
         "path": "cursor",
         "completed": completed,
@@ -125,7 +149,7 @@ fn lnd_status_json(stats: &LndSyncStats, completed: bool) -> serde_json::Value {
     })
 }
 
-fn core_ln_status_json(stats: &CoreLnSyncStats, completed: bool) -> serde_json::Value {
+fn core_ln_status_json(stats: &CoreLnSyncStats, completed: bool) -> Value {
     json!({
         "path": "cursor",
         "completed": completed,
@@ -135,17 +159,17 @@ fn core_ln_status_json(stats: &CoreLnSyncStats, completed: bool) -> serde_json::
     })
 }
 
+#[derive(Clone, Copy)]
 struct Archived {
     label: &'static str,
     checkpoints: u32,
     records: u64,
-    status: serde_json::Value,
 }
 
 fn lightning_output(
     connection_id: ConnectionId,
     result: &FamilySyncResult<'_>,
-    archived: &Archived,
+    archived: Archived,
 ) -> CliResult<Output> {
     let row = &result.row;
     check_family_row(row)?;
@@ -175,10 +199,9 @@ fn lightning_output(
     };
     sync_output(SyncOutput {
         message,
-        connection: connection_id,
-        data_revision: row.data_revision,
+        row,
+        disposition: result.disposition,
         progress,
-        status: Some(archived.status.clone()),
         stop: row.stop,
     })
 }

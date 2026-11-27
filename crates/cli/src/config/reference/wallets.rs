@@ -8,7 +8,7 @@ fn source() -> Field {
         "source_id",
         "UUID",
         "several registered onchain sources serve this chain",
-        "Select a backend from clams-cli onchain list. Omit to use the only source on the chain. If none exists, run clams-cli onchain add.",
+        "Select a backend from clams onchain list. Omit to use the only source on the chain. If none exists, run clams onchain add.",
     )
 }
 

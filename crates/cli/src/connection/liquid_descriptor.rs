@@ -1,4 +1,4 @@
-#![doc = r" Liquid descriptor connection configure and status."]
+#![doc = r" Liquid descriptor connection update and status."]
 
 mod configure;
 pub(super) use configure::{configured, setup};

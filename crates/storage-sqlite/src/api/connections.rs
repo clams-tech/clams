@@ -67,7 +67,7 @@ impl ConnectionKind {
         Self::Phoenixd,
     ];
 
-    #[doc = r" Whether this kind has a `connection configure` subcommand."]
+    #[doc = r" Whether this kind has a `connection update` subcommand."]
     #[doc = r""]
     #[doc = r" `Phoenix`, `Custom`, and `River` return `false`. The match names"]
     #[doc = r" every variant and has no wildcard. A `true` result requires a"]

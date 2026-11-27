@@ -1,4 +1,4 @@
-#![doc = "Opens the existing book at the selected data root, naming clams-cli setup when there is none."]
+#![doc = "Opens the existing book at the selected data root, naming clams setup when there is none."]
 
 use clams_engine::{EngineError, LocalEngine, LocalEngineFactory, RootError};
 
@@ -14,7 +14,7 @@ pub(crate) fn open() -> CliResult<LocalEngine> {
         |error| {
             if let EngineError::Root(RootError::Missing(_)) = &error {
                 crate::failure::context(
-                    "no book at the data root; run clams-cli setup to create one, or select an existing book with --root DIR or CLAMS_ROOT",
+                    "no book at the data root; run clams setup to create one, or select an existing book with --root DIR or CLAMS_ROOT",
                 )(error)
             } else {
                 error.into()

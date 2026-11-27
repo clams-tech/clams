@@ -18,10 +18,10 @@ pub(super) const fn connect_reason(kind: RelayConnectFailureKind) -> &'static st
             "NWC relay connection failed at the TCP connect; the relay is unreachable or refused the connection; check the relay URL, then retry later"
         }
         RelayConnectFailureKind::Tls => {
-            "NWC relay connection failed at TLS authentication; check the relay URL and the CA saved with connection configure --ca-file"
+            "NWC relay connection failed at TLS authentication; check the relay URL and the CA saved with connection update --ca-file"
         }
         RelayConnectFailureKind::WebSocket => {
-            "NWC relay connection failed at the WebSocket handshake or closed the stream; the relay may be refusing or rate-limiting this client; check the relay URL and the CA saved with connection configure --ca-file, then retry later"
+            "NWC relay connection failed at the WebSocket handshake or closed the stream; the relay may be refusing or rate-limiting this client; check the relay URL and the CA saved with connection update --ca-file, then retry later"
         }
         RelayConnectFailureKind::Deadline => {
             "NWC relay connection did not finish within the operation time limit; the relay or wallet service may be slow or rate-limiting; retry later"

@@ -1,5 +1,6 @@
 #![doc = r"Asset argument conversion and partial edits of common catalogue metadata."]
 
+use clams_engine::EngineRead;
 use clams_ledger::{AssetId, Uuid};
 use clams_storage_sqlite::api::catalogue::{
     AssetClass, AssetDefinition, AssetIssuer, AssetReference,
@@ -10,17 +11,32 @@ use crate::args::asset::{
 };
 use crate::storage::CliResult;
 
-pub(super) fn new(args: &AddAssetArgs) -> CliResult<AssetDefinition> {
+pub(super) fn new(read: &EngineRead<'_>, args: &AddAssetArgs) -> CliResult<AssetDefinition> {
+    let precision = match (args.precision, args.class) {
+        (Some(precision), _) => precision,
+        (None, AssetClassArg::Fiat) => 2,
+        (None, _) => {
+            return Err(
+                "--precision is required unless --class fiat is selected (which defaults to 2)"
+                    .into(),
+            );
+        }
+    };
+    let default_valuation = if matches!(args.class, AssetClassArg::Fiat) {
+        clams_storage_sqlite::api::catalogue::ValuationPolicy::NativeFiat
+    } else {
+        clams_storage_sqlite::api::catalogue::ValuationPolicy::Unsupported
+    };
     let definition = AssetDefinition {
         id: AssetId::try_from(Uuid::new_v4())?,
         code: args.code.clone(),
-        label: args.label.clone(),
+        label: args.label.clone().unwrap_or_else(|| args.code.clone()),
         class: args.class.into(),
-        unit: args.unit.parse()?,
-        precision: args.precision,
-        display_precision: args.display_precision.unwrap_or(args.precision),
-        valuation_policy: super::valuation::parse(&args.details)?
-            .unwrap_or(clams_storage_sqlite::api::catalogue::ValuationPolicy::Unsupported),
+        unit: args.unit.as_deref().unwrap_or(&args.code).parse()?,
+        precision,
+        display_precision: args.display_precision.unwrap_or(precision),
+        valuation_policy: super::valuation::parse(read, &args.details)?
+            .unwrap_or(default_valuation),
         issuer: issuer(&args.details)?,
         reference: reference(&args.details)?,
         aliases: aliases(&args.details)?,
@@ -30,6 +46,7 @@ pub(super) fn new(args: &AddAssetArgs) -> CliResult<AssetDefinition> {
 }
 
 pub(super) fn updated(
+    read: &EngineRead<'_>,
     current: &AssetDefinition,
     args: &UpdateAssetArgs,
 ) -> CliResult<AssetDefinition> {
@@ -52,17 +69,18 @@ pub(super) fn updated(
     if let Some(precision) = args.display_precision {
         definition.display_precision = precision;
     }
-    apply_details(&mut definition, &args.details, &args.clear)?;
+    apply_details(read, &mut definition, &args.details, &args.clear)?;
     definition.validate()?;
     Ok(definition)
 }
 
 fn apply_details(
+    read: &EngineRead<'_>,
     definition: &mut AssetDefinition,
     args: &AssetDetailsArgs,
     clear: &ClearAssetDetailsArgs,
 ) -> CliResult<()> {
-    if let Some(policy) = super::valuation::parse(args)? {
+    if let Some(policy) = super::valuation::parse(read, args)? {
         definition.valuation_policy = policy;
     }
     if args.issuer_code.is_some() || clear.clear_issuer {

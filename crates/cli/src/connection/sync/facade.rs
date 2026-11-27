@@ -10,8 +10,9 @@ use crate::{
 use clams_engine::{
     CancellationToken, LocalEngine,
     connections::{
-        ConnectionSyncError, ConnectionSyncInvocation, ConnectionSyncRequest, ConnectionSyncRow,
-        ConnectionSyncSelection, ConnectionSyncSummary, SyncExecution, SyncRequestReason,
+        ConnectionSyncDisposition, ConnectionSyncError, ConnectionSyncInvocation,
+        ConnectionSyncRequest, ConnectionSyncRow, ConnectionSyncSelection, ConnectionSyncSummary,
+        SyncExecution, SyncRequestReason,
     },
 };
 use clams_ledger::ConnectionId;
@@ -20,6 +21,7 @@ use super::{family::sync_action, flags, render};
 
 pub(in crate::connection) struct FamilySyncResult<'a> {
     pub row: ConnectionSyncRow,
+    pub disposition: ConnectionSyncDisposition,
     pub execution: SyncExecution<'a>,
     #[doc = r" The label of the onchain source the row's failure names, when it names one."]
     pub source_label: Option<String>,
@@ -96,10 +98,12 @@ pub(super) fn run_one<'a>(
             return render::with_failure(render::engine_error(error, cancelled()), failure);
         }
     };
+    let disposition = summary.disposition;
     let row = one_row(summary)?;
     let source_label = super::source_label::of_error(&engine.read()?, row.error_code)?;
     Ok(Ok(FamilySyncResult {
         row,
+        disposition,
         execution,
         source_label,
         configure_flag,
@@ -109,7 +113,7 @@ pub(super) fn run_one<'a>(
 pub(in crate::connection) struct EarlyFamilyStop<'row> {
     pub(in crate::connection) row: &'row ConnectionSyncRow,
     pub(in crate::connection) typed_prestart: bool,
-    pub(in crate::connection) output: super::super::sync_control::SyncOutput,
+    pub(in crate::connection) output: super::super::sync_control::SyncOutput<'row>,
 }
 
 pub(in crate::connection) fn early_family_stop(
@@ -127,7 +131,6 @@ pub(in crate::connection) fn early_family_stop(
     {
         return Ok(None);
     }
-    output.connection = row.connection_id;
     output.stop = row.stop;
     Ok(Some(super::super::sync_control::sync_output(output)?))
 }
@@ -138,17 +141,30 @@ pub(in crate::connection) fn early_family_stop(
 #[doc = r" # Errors"]
 #[doc = r" Returns an error when the summary cannot be rendered."]
 pub(super) fn run_all(args: &SyncArgs, cancellation: &CancellationToken) -> CliResult<Output> {
-    let Ok(mut execution) = args.timeout.fresh_execution(cancellation) else {
-        return render::setup_error("invocation_setup_failed", cancellation.is_cancelled());
+    let cancelled = || cancellation.is_cancelled();
+    let setup = || render::setup_error("invocation_setup_failed", cancelled());
+    let mut execution = match args.timeout.fresh_execution(cancellation) {
+        Ok(execution) => execution,
+        Err(error) => return render::failed_output(setup(), error),
     };
-    let Ok(material_base) = env::current_dir() else {
-        return render::setup_error("invocation_setup_failed", cancellation.is_cancelled());
+    let material_base = match env::current_dir() {
+        Ok(path) => path,
+        Err(error) => {
+            return render::failed_output(setup(), caused_by(ConnectionSyncError::Internal)(error));
+        }
     };
-    let Ok(mut engine) = crate::book::open() else {
-        return render::setup_error("book_open_failed", cancellation.is_cancelled());
+    let mut engine = match crate::book::open() {
+        Ok(engine) => engine,
+        Err(error) => {
+            return render::failed_output(
+                render::setup_error("book_open_failed", cancelled()),
+                error,
+            );
+        }
     };
-    let Ok(invocation) = invocation() else {
-        return render::setup_error("invocation_setup_failed", cancellation.is_cancelled());
+    let invocation = match invocation() {
+        Ok(invocation) => invocation,
+        Err(error) => return render::failed_output(setup(), error),
     };
     let saved_proxy = engine.read()?.settings()?.tor_proxy;
     match engine.sync_connections(
@@ -165,7 +181,9 @@ pub(super) fn run_all(args: &SyncArgs, cancellation: &CancellationToken) -> CliR
             let labels = super::source_label::of_rows(&engine.read()?, &summary.rows)?;
             render::every_summary(&summary, args.full, &labels)
         }
-        Err(error) => render::engine_error(error, cancellation.is_cancelled()),
+        Err(error) => {
+            render::failed_output(render::engine_error(error, cancelled()), Box::new(error))
+        }
     }
 }
 

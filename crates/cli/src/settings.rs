@@ -1,13 +1,19 @@
 #![doc = "Reads and saves book preferences through the existing fiat and native Bitcoin owners."]
 
 use crate::{
-    args::settings::{SettingsCommand, SettingsGetArgs, SettingsSetArgs, SettingsUnsetArgs},
+    args::{
+        report::GainsMethod,
+        settings::{SettingsClearArgs, SettingsCommand, SettingsGetArgs, SettingsSetArgs},
+    },
     storage::{CliResult, Output, record_output},
     write_status::WriteStatus,
 };
 use clams_engine::{EngineRead, Settings};
+use clams_ledger::AssetId;
+use clams_lots::{GainsPolicy, SelectionPolicy};
 use clams_rates::FiatCode;
 use clams_source::proxy::TorProxy;
+use clams_storage_sqlite::api::catalogue::AssetDefinition;
 use serde_json::json;
 
 pub(crate) fn run(command: SettingsCommand) -> CliResult<Output> {
@@ -15,10 +21,16 @@ pub(crate) fn run(command: SettingsCommand) -> CliResult<Output> {
         SettingsCommand::Get(SettingsGetArgs {}) => {
             let engine = crate::book::open()?;
             let read = engine.read()?;
-            present(&read, &read.settings()?, "clams.settings-get.v1", None)
+            present(
+                &read,
+                &read.settings()?,
+                None,
+                "clams.settings-get.v1",
+                None,
+            )
         }
         SettingsCommand::Set(args) => set(&args),
-        SettingsCommand::Unset(args) => unset(&args),
+        SettingsCommand::Clear(args) => clear(&args),
     }
 }
 
@@ -26,68 +38,136 @@ fn set(args: &SettingsSetArgs) -> CliResult<Output> {
     let proxy = args.tor_proxy.as_deref().map(TorProxy::parse).transpose()?;
     let mut engine = crate::book::open()?;
     let read = engine.read()?;
-    let mut settings = read.settings()?;
-    if let Some(method) = args.method {
-        settings.method = Some(method.into());
-    }
-    match args.gains_method {
-        Some(method) => {
-            let policy = crate::report::gains_policy::build(method, &args.gains, "--gains-method")?;
-            settings.gains = Some(match args.effective_from.as_deref() {
-                Some(at) => crate::report::gains_policy::dated(
-                    settings.gains.take(),
-                    at,
-                    args.cutover_mode,
-                    policy,
-                )?,
-                None => policy.into(),
-            });
-        }
-        None if args.gains.any() => {
-            return Err(
-                "gains policy flags are saved only with --gains-method; nothing was changed".into(),
-            );
-        }
-        None => {}
-    }
+    let current = read.settings()?;
+    let mut settings = current.clone();
+    apply_method_edit(&mut settings, args)?;
     if let Some(proxy) = proxy {
         settings.tor_proxy = Some(proxy);
     }
-    let currency = if let Some(code) = &args.fiat {
-        Some(crate::setup::reporting_asset(Some(&read), &FiatCode::parse(code)?)?.0)
-    } else if let Some(id) = args.basis_asset {
-        Some(read.asset(id)?.ok_or_else(|| format!("basis asset {id} is not registered; list registered assets with clams-cli asset list or select a currency with clams-cli settings set --fiat CODE"))?.definition)
-    } else {
-        None
-    };
+    let currency = resolve_fiat(&read, args.fiat.as_deref())?;
+    let current_basis = read.root_info()?.reporting_currency;
+    let currency_changes = currency
+        .as_ref()
+        .is_some_and(|asset| current_basis != Some(asset.id));
+    if args.confirm.dry_run {
+        let status = WriteStatus::DryRun {
+            would_change: settings != current || currency_changes,
+        };
+        return present(
+            &read,
+            &settings,
+            currency.as_ref(),
+            "clams.settings-set.v1",
+            Some(status),
+        );
+    }
     drop(read);
     let written = engine.set_settings(&settings, currency.as_ref())?;
     let read = engine.read()?;
     present(
         &read,
         &read.settings()?,
+        None,
         "clams.settings-set.v1",
         Some(WriteStatus::committed(written)),
     )
 }
 
-fn unset(args: &SettingsUnsetArgs) -> CliResult<Output> {
-    if args.currency.fiat || args.currency.basis_asset {
-        return Err("the reporting currency has no default, so it cannot be unset; choose another with settings set --fiat CODE or --basis-asset UUID; nothing was changed".into());
+fn apply_method_edit(settings: &mut Settings, args: &SettingsSetArgs) -> CliResult<()> {
+    let Some(method) = args.method else {
+        if args.gains.any() {
+            return Err(
+                "gains policy flags are saved only with --method; nothing was changed".into(),
+            );
+        }
+        return Ok(());
+    };
+    let policy = crate::report::gains_policy::build(method, &args.gains, "--method")?;
+    if let Some(at) = args.effective_from.as_deref() {
+        let base = settings
+            .gains
+            .take()
+            .or_else(|| settings.method.map(|saved| GainsPolicy::from(saved).into()));
+        settings.gains = Some(crate::report::gains_policy::dated(
+            base,
+            at,
+            args.cutover_mode,
+            policy,
+        )?);
+        return Ok(());
     }
+    if settings
+        .gains
+        .as_ref()
+        .is_some_and(|schedule| !schedule.later().is_empty())
+    {
+        crate::presentation::confirm_removal(
+            args.confirm.into(),
+            "replacing the saved dated cost-method schedule",
+        )?;
+    }
+    match simple_lot_method(method) {
+        Some(simple) if !args.gains.any() => {
+            settings.method = Some(simple);
+            settings.gains = None;
+        }
+        Some(simple) => {
+            settings.method = Some(simple);
+            settings.gains = Some(policy.into());
+        }
+        None => {
+            settings.gains = Some(policy.into());
+        }
+    }
+    Ok(())
+}
+
+const fn simple_lot_method(method: GainsMethod) -> Option<SelectionPolicy> {
+    match method {
+        GainsMethod::Fifo => Some(SelectionPolicy::Fifo),
+        GainsMethod::Lifo => Some(SelectionPolicy::Lifo),
+        GainsMethod::Hifo => Some(SelectionPolicy::Hifo),
+        GainsMethod::Lofo => Some(SelectionPolicy::Lofo),
+        GainsMethod::AverageCost => Some(SelectionPolicy::AverageCost),
+        GainsMethod::SpecificIdentification
+        | GainsMethod::PeriodicAverage
+        | GainsMethod::PortfolioProportional
+        | GainsMethod::TaxOptimized => None,
+    }
+}
+
+fn resolve_fiat(
+    read: &EngineRead<'_>,
+    selector: Option<&str>,
+) -> CliResult<Option<AssetDefinition>> {
+    let Some(selector) = selector else {
+        return Ok(None);
+    };
+    if let Ok(id) = selector.parse::<AssetId>() {
+        let record = read.asset(id)?.ok_or_else(|| {
+            format!(
+                "fiat asset {id} is not registered; list registered assets with clams asset list or select a currency with clams settings set --fiat CODE"
+            )
+        })?;
+        return Ok(Some(record.definition));
+    }
+    Ok(Some(
+        crate::setup::reporting_asset(Some(read), &FiatCode::parse(selector)?)?.0,
+    ))
+}
+
+fn clear(args: &SettingsClearArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
     let current = engine.read()?.settings()?;
     let mut settings = current.clone();
-    if args.preferences.method {
+    if args.method {
         settings.method = None;
-    }
-    if args.preferences.tor_proxy {
-        settings.tor_proxy = None;
-    }
-    if args.preferences.gains {
         settings.gains = None;
     }
-    crate::presentation::confirm_removal(args.removal, "unsetting saved settings")?;
+    if args.tor_proxy {
+        settings.tor_proxy = None;
+    }
+    crate::presentation::confirm_removal(args.removal, "clearing saved settings")?;
     let status = if args.removal.dry_run {
         WriteStatus::DryRun {
             would_change: settings != current,
@@ -96,25 +176,37 @@ fn unset(args: &SettingsUnsetArgs) -> CliResult<Output> {
         WriteStatus::committed(engine.set_settings(&settings, None)?)
     };
     let read = engine.read()?;
-    present(&read, &settings, "clams.settings-unset.v1", Some(status))
+    present(
+        &read,
+        &settings,
+        None,
+        "clams.settings-clear.v1",
+        Some(status),
+    )
 }
 
 #[doc = "Presents settings with their effective method; writes pass their status, `settings get` none."]
 fn present(
     read: &EngineRead<'_>,
     settings: &Settings,
+    proposed_currency: Option<&AssetDefinition>,
     schema: &str,
     status: Option<WriteStatus>,
 ) -> CliResult<Output> {
-    let basis = read.root_info()?.reporting_currency;
-    let fiat = match basis {
-        Some(id) => Some(read.asset(id)?.ok_or_else(|| format!("selected reporting currency {id} is absent; select it with settings set --fiat CODE"))?.definition.code),
-        None => None,
+    let (basis, fiat) = if let Some(definition) = proposed_currency {
+        (Some(definition.id), Some(definition.code.clone()))
+    } else {
+        let basis = read.root_info()?.reporting_currency;
+        let fiat = match basis {
+            Some(id) => Some(read.asset(id)?.ok_or_else(|| format!("selected reporting currency {id} is absent; select it with settings set --fiat CODE"))?.definition.code),
+            None => None,
+        };
+        (basis, fiat)
     };
     let asset = read.native_bitcoin_asset()?;
     let proxy = settings.tor_proxy.as_ref().map(ToString::to_string);
     let method = settings.effective_method().as_str();
-    let saved_method = settings.method.map(clams_lots::SelectionPolicy::as_str);
+    let saved_method = settings.method.map(SelectionPolicy::as_str);
     let asset_code = match asset {
         Some(id) => Some(
             read.asset(id)?

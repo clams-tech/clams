@@ -7,7 +7,6 @@ use clams_engine::{RealizedGainsCsvRequest, RealizedGainsRequest};
 use clams_reports::realized_gains::{GainsLimits, GainsRange};
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 
-use super::journal_entries::parse_bound;
 use super::output_file::Destination;
 use crate::{args::report::RealizedGainsArgs, storage::CliResult};
 
@@ -17,9 +16,15 @@ const MAX_DISPOSALS: u64 = 1_000_000;
 const MAX_TOTAL_ROWS: u64 = 4_000_000;
 
 pub(super) fn run(args: &RealizedGainsArgs, json_output: bool) -> CliResult<String> {
+    let zone = args
+        .policy
+        .tz
+        .as_deref()
+        .map(super::history::timezone)
+        .transpose()?;
     let range = GainsRange::try_new(
-        parse_bound("--from", args.from.as_deref())?,
-        parse_bound("--to", args.to.as_deref())?,
+        crate::time_input::parse_optional("--from", args.from.as_deref(), zone)?,
+        crate::time_input::parse_optional("--to", args.to.as_deref(), zone)?,
     )?;
     let mut engine = crate::book::open()?;
     let policy =

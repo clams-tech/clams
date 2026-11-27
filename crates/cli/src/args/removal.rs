@@ -14,9 +14,29 @@ pub(crate) fn help(specific: &str) -> String {
 #[derive(Args, Clone, Copy)]
 pub(crate) struct RemovalArgs {
     #[doc = "Validate the change and report it without prompting or writing."]
-    #[arg(long)]
+    #[arg(short = 'n', long)]
     pub dry_run: bool,
     #[doc = "Confirm the removal without prompting; required in scripts, without a terminal on stdin and with --json."]
-    #[arg(long)]
+    #[arg(short, long)]
     pub yes: bool,
+}
+
+#[doc = "Whether a confirmed write only previews, and whether the user confirmed it in advance."]
+#[derive(Args, Clone, Copy)]
+pub(crate) struct ConfirmArgs {
+    #[doc = "Validate the change and report it without prompting or writing."]
+    #[arg(short = 'n', long)]
+    pub dry_run: bool,
+    #[doc = "Confirm the action without prompting; required in scripts, without a terminal on stdin and with --json."]
+    #[arg(short, long)]
+    pub yes: bool,
+}
+
+impl From<ConfirmArgs> for RemovalArgs {
+    fn from(confirm: ConfirmArgs) -> Self {
+        Self {
+            dry_run: confirm.dry_run,
+            yes: confirm.yes,
+        }
+    }
 }

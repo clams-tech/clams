@@ -284,11 +284,11 @@ impl ConnectionSyncError {
             Self::InvalidConfiguration => Some("connection sync configuration is invalid"),
             Self::StaleSource => Some("connection sync source changed"),
             Self::RuntimeAccessRequired => Some(
-                "connection sync has no saved credentials; save the connection's credential files with connection configure",
+                "connection sync has no saved credentials; save the connection's credential files with connection update",
             ),
-            Self::AuthorizationRequired => Some(
-                "plugin connection is not authorized; run clams-cli connection authorize for it",
-            ),
+            Self::AuthorizationRequired => {
+                Some("plugin connection is not authorized; run clams connection authorize for it")
+            }
             Self::ProviderFailure(_) => Some("connection sync provider operation failed"),
             Self::OnchainSourceFailure => Some("connection sync on-chain source request failed"),
             Self::ChainChanged => Some(

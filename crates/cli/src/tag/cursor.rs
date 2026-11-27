@@ -34,7 +34,7 @@ impl Cursor {
         let Some(encoded) = encoded else {
             return Ok(None);
         };
-        let cursor: Self = serde_json::from_str(encoded)?;
+        let cursor: Self = crate::presentation::decode_cursor(encoded, "tag")?;
         let expected = Self::at(read, query, cursor.after.clone())?;
         if cursor != expected {
             return Err("tag cursor belongs to another book, query or committed state; restart without --cursor".into());
@@ -46,8 +46,11 @@ impl Cursor {
         read: &EngineRead<'_>,
         query: Query,
         after: Option<String>,
-    ) -> CliResult<Option<Self>> {
-        after.map(|after| Self::at(read, query, after)).transpose()
+    ) -> CliResult<Option<String>> {
+        let next = after
+            .map(|after| Self::at(read, query, after))
+            .transpose()?;
+        crate::presentation::encode_optional_cursor(next.as_ref())
     }
 
     pub(super) fn after(&self) -> &str {
@@ -74,9 +77,9 @@ impl Cursor {
     }
 }
 
-pub(super) fn message(mut text: String, next: Option<&Cursor>) -> CliResult<String> {
+pub(super) fn message(mut text: String, next: Option<&str>) -> String {
     if let Some(next) = next {
-        crate::presentation::push_continuation(&mut text, &serde_json::to_string(next)?);
+        crate::presentation::push_continuation(&mut text, next);
     }
-    Ok(text)
+    text
 }

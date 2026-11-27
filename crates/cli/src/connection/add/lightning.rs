@@ -32,16 +32,15 @@ pub(super) struct PendingNode {
 }
 
 impl PendingNode {
-    #[doc = "The node's settings with `--onchain-source-id`, or the only live Bitcoin source."]
+    #[doc = "The node's settings with `--source`, or the only live Bitcoin source."]
     #[doc = ""]
     #[doc = "# Errors"]
-    #[doc = "Rejects a malformed UUID, or an omitted one when no source or several sources serve Bitcoin."]
+    #[doc = "Rejects an unknown or ambiguous source, or an omitted one when no source or several sources serve Bitcoin."]
     pub(super) fn setup(self, engine: &LocalEngine) -> CliResult<ConnectionSetup> {
-        let onchain_source_id = crate::connection::config_file::node_source_id(
+        let onchain_source_id = crate::connection::config_file::node_source_flag(
             engine,
             self.onchain_source_id.as_deref(),
-            "--onchain-source-id",
-            "--onchain-source-id",
+            "--source",
         )?;
         Ok(match self.lnd_transport {
             None => ConnectionSetup::CoreLn(CoreLnConnectionConfiguration {

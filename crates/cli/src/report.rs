@@ -22,7 +22,7 @@ mod realized_gains;
 use clams_chart::{AccountKind, NormalBalance, Provenance};
 use clams_engine::CancellationToken;
 use clams_ledger::{
-    DateTime, EntrySide, Utc,
+    EntrySide,
     balances::{BalanceBasis, BalanceOrigin, BalanceStatus, JournalCoverage, NetBalance},
 };
 use clams_reports::{
@@ -63,12 +63,8 @@ pub(crate) fn run(
 }
 
 fn balance_sheet(args: &BalanceSheetArgs, json_output: bool) -> CliResult<String> {
-    let as_of = match args.as_of.as_deref() {
-        Some(value) => DateTime::parse_from_rfc3339(value)
-            .map_err(|error| format!("--as-of must be an RFC 3339 timestamp: {error}"))?
-            .with_timezone(&Utc),
-        None => std::time::SystemTime::now().into(),
-    };
+    let as_of = crate::time_input::parse_optional("--as-of", args.as_of.as_deref(), None)?
+        .unwrap_or_else(|| std::time::SystemTime::now().into());
     let engine = crate::book::open()?;
     let read = engine.read()?;
     let request = clams_engine::balance_sheet::BalanceSheetRequest {

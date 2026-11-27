@@ -100,7 +100,7 @@ fn report_settings(
 
 pub(super) fn run(directory: &Path, id: &PluginId) -> CliResult<Output> {
     let installed = installed_plugin(directory, id)?.ok_or_else(|| {
-        format!("plugin {id} is not installed; run clams-cli plugin list to see installed plugins")
+        format!("plugin {id} is not installed; run clams plugin list to see installed plugins")
     })?;
     let manifest = installed.manifest();
     let mut value = super::describe(manifest, installed.source(), installed.publisher());
@@ -113,7 +113,7 @@ pub(super) fn run(directory: &Path, id: &PluginId) -> CliResult<Output> {
     if manifest.csv_mapping().is_some() {
         write!(
             &mut message,
-            "\nUse clams-cli connection add custom --label LABEL --template {id} to import matching CSVs."
+            "\nUse clams connection add custom --label LABEL --template {id} to import matching CSVs."
         )?;
     }
     let settings = match manifest.report() {

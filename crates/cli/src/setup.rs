@@ -20,10 +20,10 @@ pub(crate) fn reporting_fiat(read: &EngineRead<'_>, explicit: Option<&str>) -> C
     if let Some(code) = explicit {
         return Ok(FiatCode::parse(code)?);
     }
-    let id = read.root_info()?.reporting_currency.ok_or("no reporting currency is selected; run clams-cli settings set --fiat CODE, or pass --fiat CODE for this command")?;
+    let id = read.root_info()?.reporting_currency.ok_or("no reporting currency is selected; run clams settings set --fiat CODE, or pass --fiat CODE for this command")?;
     let record = read
         .asset(id)?
-        .ok_or("selected reporting currency is absent; run clams-cli settings set --fiat CODE")?;
+        .ok_or("selected reporting currency is absent; run clams settings set --fiat CODE")?;
     Ok(FiatCode::parse(&record.definition.code)?)
 }
 
@@ -89,10 +89,10 @@ pub(crate) fn run(args: &SetupArgs, json_output: bool) -> CliResult<Output> {
     let fiat = fiat.as_str();
     record_output(
         format!(
-            "Book is ready at {}\nReporting currency: {fiat}\nBitcoin onchain sources:\n{source_text}\n\nNext: run clams-cli connection add --help to choose a connection. Wallets can use the only matching onchain source automatically. The registration receipt gives the next command.\nRun rates sync to download BTC-{fiat} rates, and journals process after syncing your connections.",
+            "Book is ready at {}\nReporting currency: {fiat}\nBitcoin onchain sources:\n{source_text}\n\nNext: run clams connection add --help to choose a connection. Wallets can use the only matching onchain source automatically. The registration receipt gives the next command.\nRun rates sync to download BTC-{fiat} rates, and journals process after syncing your connections.",
             engine.root_path().display()
         ),
-        json!({"schema":"clams.setup.v1", "status":"ready", "next_command":"clams-cli connection add --help", "root":engine.root_path(), "root_id":info.root_id.to_string(), "fiat":fiat, "fiat_asset_id":asset.id.to_string(), "onchain_sources":source_rows}),
+        json!({"schema":"clams.setup.v1", "status":"ready", "next_command":"clams connection add --help", "root":engine.root_path(), "root_id":info.root_id.to_string(), "fiat":fiat, "fiat_asset_id":asset.id.to_string(), "onchain_sources":source_rows}),
     )
 }
 

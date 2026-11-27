@@ -36,7 +36,7 @@ pub(super) fn checked(title: &str, sections: Vec<Section>, recovery: &str) -> Cl
                 "the report holds a label or note it cannot show: empty, too long or with a control character; rename the label or edit the note, or {recovery}"
             ),
             DocumentError::TableShape | DocumentError::EmptyFields => {
-                "clams-cli built a malformed report document; this is a bug, please report it"
+                "clams built a malformed report document; this is a bug, please report it"
                     .to_owned()
             }
         };

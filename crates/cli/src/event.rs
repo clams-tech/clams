@@ -28,13 +28,13 @@ pub(crate) fn run(command: EventCommand) -> CliResult<Output> {
                 EventAnnotationEdit::AddTag(EventTag::parse(&args.tag)?),
                 "clams.event-tag-add.v1",
             )?,
-            EventTagCommand::Remove(args) => {
+            EventTagCommand::Clear(args) => {
                 let tag = EventTag::parse(&args.tag)?;
-                let action = format!("removing tag {tag}");
+                let action = format!("clearing tag {tag}");
                 Planned::removal(
                     &args.target,
                     EventAnnotationEdit::RemoveTag(tag),
-                    "clams.event-tag-remove.v1",
+                    "clams.event-tag-clear.v1",
                     &action,
                 )?
             }
@@ -45,11 +45,11 @@ pub(crate) fn run(command: EventCommand) -> CliResult<Output> {
                 EventAnnotationEdit::SetNote(EventNote::parse(&args.text)?),
                 "clams.event-note-set.v1",
             )?,
-            EventNoteCommand::Delete(target) => Planned::removal(
+            EventNoteCommand::Clear(target) => Planned::removal(
                 &target,
                 EventAnnotationEdit::ClearNote,
-                "clams.event-note-delete.v1",
-                "deleting the note",
+                "clams.event-note-clear.v1",
+                "clearing the note",
             )?,
         },
         EventCommand::Exclude(target) => Planned::additive(
@@ -63,14 +63,26 @@ pub(crate) fn run(command: EventCommand) -> CliResult<Output> {
             "clams.event-include.v1",
         )?,
         EventCommand::Rate(args) => match args.command {
-            EventRateCommand::Set(args) => Planned::additive(
-                &args.target,
-                EventAnnotationEdit::SetBtcFiatRate(EventBtcFiatOverride {
-                    pair: CurrencyPair::btc_to(FiatCode::parse(&args.fiat)?).to_string(),
-                    rate: parse_price(&args.rate)?,
-                }),
-                "clams.event-rate-set.v1",
-            )?,
+            EventRateCommand::Set(args) => {
+                let event_id = EventId::new(&args.target.event_id)?;
+                let rate = parse_price(&args.rate)?;
+                let explicit = args.fiat.as_deref().map(FiatCode::parse).transpose()?;
+                let mut engine = crate::book::open()?;
+                let fiat = match explicit {
+                    Some(code) => code,
+                    None => crate::setup::reporting_fiat(&engine.read()?, None)?,
+                };
+                return apply(
+                    &mut engine,
+                    &event_id,
+                    EventAnnotationEdit::SetBtcFiatRate(EventBtcFiatOverride {
+                        pair: CurrencyPair::btc_to(fiat).to_string(),
+                        rate,
+                    }),
+                    write_mode(args.target.dry_run),
+                    "clams.event-rate-set.v1",
+                );
+            }
             EventRateCommand::Clear(target) => Planned::removal(
                 &target,
                 EventAnnotationEdit::ClearBtcFiatRate,
@@ -79,11 +91,19 @@ pub(crate) fn run(command: EventCommand) -> CliResult<Output> {
             )?,
         },
         EventCommand::Treatment(args) => match args.command {
-            EventTreatmentCommand::Set(args) => Planned::additive(
-                &args.target,
-                EventAnnotationEdit::SetTaxTreatment(build_treatment(&args)?),
-                "clams.event-treatment-set.v1",
-            )?,
+            EventTreatmentCommand::Set(args) => {
+                let event_id = EventId::new(&args.target.event_id)?;
+                let explicit_fiat = args.fiat.as_deref().map(FiatCode::parse).transpose()?;
+                let mut engine = crate::book::open()?;
+                let treatment = build_treatment(&engine.read()?, &args, explicit_fiat)?;
+                return apply(
+                    &mut engine,
+                    &event_id,
+                    EventAnnotationEdit::SetTaxTreatment(treatment),
+                    write_mode(args.target.dry_run),
+                    "clams.event-treatment-set.v1",
+                );
+            }
             EventTreatmentCommand::Clear(target) => Planned::removal(
                 &target,
                 EventAnnotationEdit::ClearTaxTreatment,
@@ -230,7 +250,11 @@ pub(crate) fn metadata_json(
     ])
 }
 
-fn build_treatment(args: &SetTreatmentArgs) -> CliResult<EventTaxTreatment> {
+fn build_treatment(
+    read: &clams_engine::EngineRead<'_>,
+    args: &SetTreatmentArgs,
+    explicit_fiat: Option<FiatCode>,
+) -> CliResult<EventTaxTreatment> {
     let has_carryover_flags = args.basis.is_some()
         || args.fiat.is_some()
         || args.acquired_at.is_some()
@@ -261,11 +285,11 @@ fn build_treatment(args: &SetTreatmentArgs) -> CliResult<EventTaxTreatment> {
                     .as_deref()
                     .ok_or("--kind carryover-basis requires --basis AMOUNT")?,
             )?;
-            let fiat = args
-                .fiat
-                .as_deref()
-                .ok_or("--kind carryover-basis requires --fiat CODE")?;
-            let pair = CurrencyPair::btc_to(FiatCode::parse(fiat)?).to_string();
+            let fiat = match explicit_fiat {
+                Some(code) => code,
+                None => crate::setup::reporting_fiat(read, None)?,
+            };
+            let pair = CurrencyPair::btc_to(fiat).to_string();
             let acquired_text = args
                 .acquired_at
                 .as_deref()

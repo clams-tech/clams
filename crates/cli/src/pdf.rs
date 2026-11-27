@@ -37,7 +37,7 @@ impl fmt::Display for PdfError {
             ),
             Self::EmbeddedFont { font, reason } => write!(
                 formatter,
-                "the PDF font {font} built into clams-cli is unusable ({reason}); reinstall clams-cli"
+                "the PDF font {font} built into clams is unusable ({reason}); reinstall clams"
             ),
             Self::TooManyPages => {
                 formatter.write_str("the report document needs more pages than a PDF can number")

@@ -14,7 +14,7 @@ use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::api::catalogue::{
     BitcoinRpcSourceSettings, CatalogueChangeSet, CatalogueMutation,
     DEFAULT_ONCHAIN_SOURCE_TIMEOUT_SECONDS, OnchainChain, OnchainServerSettings,
-    OnchainSourceDefinition, OnchainSourceSettings,
+    OnchainSourceDefinition, OnchainSourceKind, OnchainSourceSettings,
 };
 use serde_json::json;
 
@@ -43,7 +43,7 @@ fn add(args: &AddArgs) -> CliResult<Output> {
     let mut definition = definition(
         source,
         chain,
-        &args.kind,
+        args.kind.into(),
         &args.label,
         &args.url,
         args.timeout_seconds,
@@ -72,7 +72,7 @@ fn update(args: &UpdateArgs) -> CliResult<Output> {
     let mut definition = definition(
         saved.id,
         saved.chain,
-        settings.kind().as_str(),
+        settings.kind(),
         args.label.as_deref().unwrap_or(&saved.label),
         args.url.as_deref().unwrap_or(settings.target()),
         Some(args.timeout_seconds.unwrap_or(settings.timeout_seconds())),
@@ -229,15 +229,15 @@ impl Write {
 pub(crate) fn definition(
     id: OnchainSourceId,
     chain: OnchainChain,
-    kind: &str,
+    kind: OnchainSourceKind,
     label: &str,
     url: &str,
     timeout_seconds: Option<u64>,
     cookie: Option<&str>,
 ) -> CliResult<OnchainSourceDefinition> {
     let timeout_seconds = timeout_seconds.unwrap_or(DEFAULT_ONCHAIN_SOURCE_TIMEOUT_SECONDS);
-    let settings = match normalize_kind(kind).as_str() {
-        "electrum" => {
+    let settings = match kind {
+        OnchainSourceKind::Electrum => {
             if cookie.is_some() {
                 return Err("Electrum sources do not accept --cookie".into());
             }
@@ -248,7 +248,7 @@ pub(crate) fn definition(
                 tls: None,
             })
         }
-        "bitcoinrpc" => {
+        OnchainSourceKind::BitcoinRpc => {
             let cookie = cookie.ok_or("bitcoin-rpc sources require --cookie")?;
             let endpoint = BitcoinRpcEndpoint::parse(url).map_err(|error| error.to_string())?;
             OnchainSourceSettings::BitcoinRpc(BitcoinRpcSourceSettings {
@@ -257,7 +257,7 @@ pub(crate) fn definition(
                 cookie_path: cookie.to_owned(),
             })
         }
-        "esplora" => {
+        OnchainSourceKind::Esplora => {
             if cookie.is_some() {
                 return Err("Esplora sources do not accept --cookie".into());
             }
@@ -268,7 +268,6 @@ pub(crate) fn definition(
                 tls: None,
             })
         }
-        _ => return Err(format!("unsupported onchain kind: {kind}").into()),
     };
     let definition = OnchainSourceDefinition {
         id,
@@ -278,11 +277,4 @@ pub(crate) fn definition(
     };
     definition.validate()?;
     Ok(definition)
-}
-
-pub(crate) fn normalize_kind(kind: &str) -> String {
-    kind.chars()
-        .filter(|ch| *ch != '-' && *ch != '_')
-        .flat_map(char::to_lowercase)
-        .collect()
 }

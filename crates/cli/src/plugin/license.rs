@@ -52,10 +52,10 @@ pub(super) fn login(args: &LicenseLoginArgs, directory: &Path) -> CliResult<Outp
     crate::connection::authorize::present_browser_url(
         &format!("license login for plugin {plugin}"),
         &start.authorization_url,
-        args.no_open_browser,
+        args.browser.no_open_browser,
     )?;
     let deadline = Instant::now()
-        .checked_add(Duration::from_secs(args.timeout_seconds))
+        .checked_add(Duration::from_secs(args.browser.timeout_seconds()))
         .ok_or("--timeout-seconds exceeds the representable deadline")?;
     let cancellation = CancellationToken::default();
     let fetched = poll_license_login(directory, &start, deadline, &cancellation)?;

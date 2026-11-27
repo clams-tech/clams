@@ -32,10 +32,9 @@ pub(super) fn run(
         cancellation,
     )?;
     let connection_label = crate::connection::selector::label(&read, connection)?;
-    if let Some(destination) = super::output_file::destination(&args.output)? {
-        let super::output_file::Destination::Pdf { path, paper } = destination else {
-            return Err("report lightning-pnl has no CSV output; add --format pdf".into());
-        };
+    if let Some((path, paper)) =
+        super::output_file::pdf_destination(&args.output, "report lightning-pnl")?
+    {
         return super::output_file::pdf(
             &read,
             path,

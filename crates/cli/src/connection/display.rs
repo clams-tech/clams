@@ -101,7 +101,7 @@ pub(super) fn display_descriptor(
     ))
 }
 
-pub(super) fn last_sync(
+pub(crate) fn last_sync(
     read: &EngineRead<'_>,
     connection: clams_ledger::ConnectionId,
     record: &clams_storage_sqlite::api::catalogue::ConnectionConfigurationRecord,

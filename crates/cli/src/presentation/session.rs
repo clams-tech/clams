@@ -93,8 +93,8 @@ pub(crate) fn color_from(disable: ColorDisable, enable: ColorEnable) -> bool {
 }
 
 pub(crate) fn install(cli: &Cli, mut matches: &clap::ArgMatches) -> SessionGuard {
-    let scoped_help = matches!(matches.subcommand_name(), Some("settings" | "report"));
-    let mut help_command = String::from("clams-cli");
+    let has_subcommand = matches.subcommand().is_some();
+    let mut help_command = String::from("clams");
     while let Some((name, child)) = matches.subcommand() {
         help_command.push(' ');
         help_command.push_str(name);
@@ -102,7 +102,7 @@ pub(crate) fn install(cli: &Cli, mut matches: &clap::ArgMatches) -> SessionGuard
     }
     help_command.push_str(" --help");
     let state = State {
-        help_command: scoped_help.then_some(help_command),
+        help_command: has_subcommand.then_some(help_command),
         explicit_root: cli.root.clone(),
         format: Format {
             plain: cli.output.plain,
@@ -114,7 +114,7 @@ pub(crate) fn install(cli: &Cli, mut matches: &clap::ArgMatches) -> SessionGuard
                 ColorDisable::from_process(cli.style.no_color),
                 ColorEnable::from_process(),
             ),
-            verbose: env_nonempty("DEBUG"),
+            verbose: cli.log.verbose || env_nonempty("DEBUG"),
         },
         lines: positive_env("LINES").unwrap_or(24),
         columns: positive_env("COLUMNS").or_else(super::terminal::stdout_columns),

@@ -10,7 +10,7 @@ use clams_reports::balance_history::CalendarError;
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 
 use super::output_file::Destination;
-use super::{history, journal_entries::parse_bound, lots::report_networks};
+use super::{history, lots::report_networks};
 use crate::{args::report::PortfolioHistoryArgs, storage::CliResult};
 
 pub(super) fn run(
@@ -18,9 +18,13 @@ pub(super) fn run(
     json_output: bool,
     cancellation: &CancellationToken,
 ) -> CliResult<String> {
+    let timezone = history::timezone(&args.tz)?;
+    let parsed_from =
+        crate::time_input::parse_optional("--from", args.from.as_deref(), Some(timezone))?;
+    let parsed_to = crate::time_input::parse_optional("--to", args.to.as_deref(), Some(timezone))?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
-    let request = request(args, &read)?;
+    let request = request(args, &read, parsed_from, parsed_to, timezone)?;
     let networks = report_networks(&read, args.selection.network.as_deref())?;
     let mut receipts = Vec::with_capacity(networks.len());
     for network in networks {
@@ -62,18 +66,22 @@ pub(super) fn run(
 fn request(
     args: &PortfolioHistoryArgs,
     read: &EngineRead<'_>,
+    parsed_from: Option<clams_ledger::DateTime<clams_ledger::Utc>>,
+    parsed_to: Option<clams_ledger::DateTime<clams_ledger::Utc>>,
+    timezone: clams_ledger::Zone,
 ) -> CliResult<PortfolioHistoryRequest> {
     let policy = match args.selection.method {
         Some(method) => clams_lots::SelectionPolicy::from(method).into(),
         None => read.settings()?.effective_gains(),
     };
+    let (from, to) = history::resolve_range(read, parsed_from, parsed_to)?;
     Ok(PortfolioHistoryRequest {
         fiat: crate::setup::reporting_fiat(read, args.fiat.as_deref())?,
         policy,
         network: None,
-        from: parse_bound("--from", Some(&args.from))?.ok_or("--from is required")?,
-        to: parse_bound("--to", Some(&args.to))?.ok_or("--to is required")?,
-        timezone: history::timezone(&args.tz)?,
+        from,
+        to,
+        timezone,
         interval: args.interval.into(),
         read_limits: JournalReadLimits::default(),
         max_samples: history::MAX_HISTORY_SAMPLES,

@@ -63,7 +63,7 @@ fn plugin_status_entry(
     let summary = if stored.is_empty() {
         if let Some(req) = required {
             format!(
-                "{id}: missing ({} license from {}); run `clams-cli plugin license fetch --plugin {id}` or `plugin license login --plugin {id}`",
+                "{id}: missing ({} license from {}); run `clams plugin license fetch {id}` or `plugin license login {id}`",
                 req.scope(),
                 req.server()
             )
@@ -90,9 +90,7 @@ pub(super) fn run(args: &LicenseStatusArgs, directory: &Path) -> CliResult<Outpu
     let targets: Vec<InstalledPlugin> = if let Some(raw_id) = &args.plugin {
         let id: PluginId = raw_id.parse()?;
         let installed = installed_plugin(directory, &id)?.ok_or_else(|| {
-            format!(
-                "plugin {id} is not installed; run clams-cli plugin list to see installed plugins"
-            )
+            format!("plugin {id} is not installed; run clams plugin list to see installed plugins")
         })?;
         vec![installed]
     } else {

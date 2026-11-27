@@ -17,7 +17,7 @@ use crate::{
 
 pub(crate) fn run(command: RatesCommand) -> CliResult<Output> {
     match command {
-        RatesCommand::Pairs(PairListArgs {}) => browse::pairs(),
+        RatesCommand::List(PairListArgs {}) => browse::pairs(),
         RatesCommand::Range(args) => browse::range(&args),
         RatesCommand::Sync(args) => sync::run(&args),
         RatesCommand::Get(args) => get::run(&args),
@@ -26,7 +26,7 @@ pub(crate) fn run(command: RatesCommand) -> CliResult<Output> {
 
 #[doc = "The command to fetch available rates in the chosen reporting currency."]
 pub(crate) fn sync_command(fiat: &FiatCode) -> String {
-    format!("clams-cli rates sync --fiat {}", fiat.as_str())
+    format!("clams rates sync --fiat {}", fiat.as_str())
 }
 
 fn pair_for(code: &str) -> CliResult<CurrencyPair> {
@@ -38,11 +38,11 @@ fn now_unix_seconds() -> CliResult<i64> {
     Ok(i64::try_from(elapsed.as_secs())?)
 }
 
-fn hour_json(hour: Option<UtcHour>) -> Value {
+pub(crate) fn hour_json(hour: Option<UtcHour>) -> Value {
     hour.map_or(Value::Null, |hour| json!(hour.unix_seconds()))
 }
 
-fn hour_text(hour: Option<UtcHour>) -> String {
+pub(crate) fn hour_text(hour: Option<UtcHour>) -> String {
     hour.map_or_else(|| "none".to_owned(), hour_time)
 }
 

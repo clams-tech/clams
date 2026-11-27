@@ -1,4 +1,4 @@
-#![doc = r" Xpub and descriptor wallet connection configure and status."]
+#![doc = r" Xpub and descriptor wallet connection update and status."]
 
 use clams_engine::{LocalEngine, connections::ConnectionSetup};
 use clams_ledger::ConnectionId;

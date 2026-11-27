@@ -4,9 +4,9 @@ use super::{Args, PathBuf, Subcommand};
 
 #[derive(Args)]
 #[command(after_help = r#"Examples:
-  clams-cli connection policy get --connection "My wallet"
-  clams-cli connection policy set --connection "My wallet" --policy-file policy.json
-  clams-cli journals process
+  clams connection policy get "My wallet"
+  clams connection policy set "My wallet" --policy-file policy.json
+  clams journals process
 
 Get reads the saved choices. Set replaces them from a JSON file; the next journals process applies the changes. Both commands accept a UUID or case-sensitive exact label. Unknown or ambiguous connections fail without changing the book. Results go to stdout; failures go to stderr with exit 1, or exit 2 for argument errors."#)]
 pub(crate) struct PolicyArgs {
@@ -30,20 +30,20 @@ pub(crate) enum PolicyCommand {
 
 #[derive(Args)]
 #[command(after_help = r#"Examples:
-  clams-cli connection policy get --connection "My wallet"
-  clams-cli connection policy get --connection UUID --json
+  clams connection policy get "My wallet"
+  clams connection policy get UUID --json
 
 Reads local data without contacting the provider or changing the book. JSON uses schema clams.connection-policy-get.v1 with connection_id, revision and policy. Use connection policy set to replace the accounting choices."#)]
 pub(crate) struct GetPolicyArgs {
     #[doc = "Registered connection UUID or case-sensitive exact label."]
-    #[arg(long, value_name = "UUID_OR_LABEL")]
+    #[arg(value_name = "CONNECTION")]
     pub connection: String,
 }
 
 #[derive(Args)]
 #[command(after_help = r#"Examples:
-  clams-cli connection policy set --connection "My wallet" --policy-file policy.json
-  clams-cli journals process
+  clams connection policy set "My wallet" --policy-file policy.json
+  clams journals process
 
 Example policy.json, using an active income account UUID from chart account list:
   {"unknown_counterparties":{"receipts":"<income-account-uuid>"}}
@@ -58,9 +58,9 @@ Sections:
 Sections for another connection kind are rejected. Synced Liquid amounts are retained independently of policy choices. JSON uses schema clams.connection-policy-set.v1 with the canonical connection_id, the saved revision and status: applied for a changed policy, or unchanged with the stored revision when the file repeats the saved policy. No provider is contacted."#)]
 pub(crate) struct SetPolicyArgs {
     #[doc = "Registered active connection UUID or case-sensitive exact label."]
-    #[arg(long, value_name = "UUID_OR_LABEL")]
+    #[arg(value_name = "CONNECTION")]
     pub connection: String,
-    #[doc = "See clams-cli config connection policy set for fields. JSON file replacing the accounting choices, at most 2 MiB; {} clears them."]
+    #[doc = "See clams config connection policy set for fields. JSON file replacing the accounting choices, at most 2 MiB; {} clears them."]
     #[arg(long, value_name = "FILE")]
     pub policy_file: PathBuf,
 }

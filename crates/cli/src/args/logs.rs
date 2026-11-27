@@ -18,19 +18,33 @@ pub(crate) struct LogsArgs {
 pub(crate) enum LogsCommand {
     #[doc = r" Print the directory that holds the log files."]
     #[command(
-        after_help = "Examples:\n  clams-cli logs path\n  open \"$(clams-cli logs path)\"\n\nPrints $HOME/.clams/logs, which may not exist before the first logged command. --json uses schema clams.logs-path.v1 with directory. Exit 0 means printed; 2 means invalid arguments."
+        after_help = "Examples:\n  clams logs path\n  open \"$(clams logs path)\"\n\nPrints $HOME/.clams/logs, which may not exist before the first logged command. --json uses schema clams.logs-path.v1 with directory. Exit 0 means printed; 2 means invalid arguments."
     )]
     Path,
     #[doc = r" Print recent log lines, oldest first."]
     #[command(
-        after_help = "Examples:\n  clams-cli logs show --since 1h\n  clams-cli logs show --since 2d --level warn\n\nPrints the lines of the retained daily files, filtered by age and level; without --since every retained line is shown. Lines are already redacted: private values appear as kind:tag. Human output pages like other long output. --json uses schema clams.logs-show.v1 with lines. Exit 0 means printed, 1 means the log directory could not be read, and 2 means invalid arguments."
+        after_help = "Examples:\n  clams logs show\n  clams logs show --since 1h --limit 200\n  clams logs show --since 2d --level warn\n\nPrints at most --limit matching lines (default 100, most recent lines shown oldest first) from the retained daily files, filtered by age and level. Lines are already redacted: private values appear as kind:tag. Human output pages like other long output. --json uses schema clams.logs-show.v1 with lines. Exit 0 means printed, 1 means the log directory could not be read, and 2 means invalid arguments."
     )]
-    Show(LogsFilterArgs),
+    Show(LogsShowArgs),
     #[doc = r" Write recent log lines to one file to attach to an email or GitHub issue."]
     #[command(
-        after_help = "Examples:\n  clams-cli logs export --since 1h --output clams-log.txt\n  clams-cli logs export --since 1d --output - | pbcopy\n\nWrites a header with the Clams version, OS and architecture, then the selected lines. Private values were masked when each line was logged; read the file before sharing it. FILE must not exist. - writes the export to stdout and the receipt to stderr. --json uses schema clams.logs-export.v1 with destination and line_count. Exit 0 means written, 1 means the logs could not be read or FILE could not be created, and 2 means invalid arguments."
+        after_help = "Examples:\n  clams logs export --since 1h --output clams-log.txt\n  clams logs export --since 1d --output - | pbcopy\n\nWrites a header with the Clams version, OS and architecture, then the selected lines. Private values were masked when each line was logged; read the file before sharing it. FILE must not exist. - writes the export to stdout and the receipt to stderr. --json uses schema clams.logs-export.v1 with destination and line_count. Exit 0 means written, 1 means the logs could not be read or FILE could not be created, and 2 means invalid arguments."
     )]
     Export(LogsExportArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct LogsShowArgs {
+    #[command(flatten)]
+    pub filter: LogsFilterArgs,
+    #[doc = r" Maximum most recent matching lines to print, from 1 through 10000."]
+    #[arg(
+        long,
+        default_value_t = 100,
+        value_name = "LINES",
+        value_parser = clap::value_parser!(u32).range(1..=10_000)
+    )]
+    pub limit: u32,
 }
 
 #[derive(Args)]
@@ -48,7 +62,7 @@ pub(crate) struct LogsExportArgs {
     #[command(flatten)]
     pub filter: LogsFilterArgs,
     #[doc = r" New file to write, or - for stdout."]
-    #[arg(long, value_name = "FILE|-")]
+    #[arg(short, long, value_name = "FILE|-")]
     pub output: PathBuf,
 }
 

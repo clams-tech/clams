@@ -39,7 +39,7 @@ pub(crate) fn mapping_text(args: &MappingArgs) -> CliResult<String> {
     let found = clams_engine::plugins::installed_plugin(&crate::args::plugins_dir(), id)?
         .ok_or_else(|| {
             format!(
-                "CSV template {id} is neither bundled ({}) nor installed; install its TOML with clams-cli plugin install",
+                "CSV template {id} is neither bundled ({}) nor installed; install its TOML with clams plugin install",
                 BUNDLED.join(", ")
             )
         })?;

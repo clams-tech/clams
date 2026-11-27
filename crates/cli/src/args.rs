@@ -1,6 +1,7 @@
 #![doc = r" Command-line argument definitions of the whole CLI."]
 
 pub(crate) mod asset;
+pub(crate) mod browser_auth;
 pub(crate) mod chart;
 pub(crate) mod connection;
 pub(crate) mod designation;
@@ -26,12 +27,12 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
 #[command(
-    name = "clams-cli",
+    name = "clams",
     version,
     propagate_version = true,
     about = crate::helptext::ABOUT,
-    before_help = crate::helptext::BEFORE_HELP,
-    after_help = crate::helptext::GLOBAL_OPTIONS,
+    after_help = crate::helptext::SHORT_AFTER_HELP,
+    after_long_help = crate::helptext::LONG_AFTER_HELP,
     arg_required_else_help = true,
     disable_help_subcommand = false
 )]
@@ -65,7 +66,9 @@ impl Cli {
         } else if self.root.is_some()
             && matches!(self.command, Command::Book(BookCommand::Restore(_)))
         {
-            Some("--root cannot be used with restore; use --destination to select the new book")
+            Some(
+                "--root cannot be used with restore; pass the destination directory as the second argument",
+            )
         } else {
             None
         };
@@ -93,7 +96,7 @@ pub(crate) struct OutputFlags {
 #[derive(Args)]
 pub(crate) struct LogFlags {
     #[doc = r" Also print this command's log lines to stderr; ignored with --json. `CLAMS_LOG` sets the level."]
-    #[arg(long, global = true)]
+    #[arg(short, long, global = true)]
     pub verbose: bool,
 }
 
@@ -110,22 +113,26 @@ pub(crate) enum Command {
     Config(crate::config::ConfigArgs),
     #[doc = "Write a completion script for the selected shell without opening a book."]
     #[command(
-        after_help = "Examples:\n  clams-cli completions --shell bash > clams-cli.bash\n  clams-cli completions --shell zsh > _clams-cli\n\nWrites the selected shell's script to stdout without opening a book or contacting a provider. Output is never paged. --plain is accepted; --json conflicts with this script-only command. Errors go to stderr. Exit 0 means generated, 1 means output failed, and 2 means invalid arguments."
+        after_help = "Examples:\n  clams completions bash > clams.bash\n  clams completions zsh > _clams",
+        after_long_help = "Examples:\n  clams completions bash > clams.bash\n  clams completions zsh > _clams\n\nWrites the selected shell's script to stdout without opening a book or contacting a provider. Output is never paged. --plain is accepted; --json conflicts with this script-only command. Errors go to stderr. Exit 0 means generated, 1 means output failed, and 2 means invalid arguments."
     )]
     Completions {
         #[doc = "Shell that will load the generated completion script."]
-        #[arg(long, value_enum)]
+        #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
     #[doc = "Print the command tree and declared argument choices as JSON, without opening a book."]
     #[command(
-        after_help = "Examples:\n  clams-cli spec > clams-spec.json\n  clams-cli spec report realized-gains\n\nSupply a command path to inspect just that command, including its detailed help and examples. Omit the path for the full tree. Always writes JSON with schema clams.spec.v1 to stdout and never opens a book or contacts a provider. Each command gives its usage, arguments, constrained argument groups, subcommands and config_reference (the command for its input fields, or null). Use long or short for the exact flag spelling, or position for a one-based positional argument. min_values and max_values count values per occurrence; null max_values means unbounded. repeatable allows multiple occurrences. defaults and possible_values are parser declarations. value_descriptions explains choices with declared help. Group members and conflicts refer to argument names. A required group needs at least one member; multiple=false permits at most one. Runtime defaults, conditional requirements and book-dependent choices are explained by the command's --help and config_reference. --json is optional; --plain conflicts with this JSON-only command. Errors go to stderr. Exit 0 means the spec was written, 1 means output failed, and 2 means invalid arguments."
+        after_help = "Examples:\n  clams spec > clams-spec.json\n  clams spec report realized-gains",
+        after_long_help = "Examples:\n  clams spec > clams-spec.json\n  clams spec report realized-gains\n\nSupply a command path to inspect just that command, including its detailed help and examples. Omit the path for the full tree. Always writes JSON with schema clams.spec.v1 to stdout and never opens a book or contacts a provider. Each command gives its usage, arguments, constrained argument groups, subcommands and config_reference (the command for its input fields, or null). Use long or short for the exact flag spelling, or position for a one-based positional argument. min_values and max_values count values per occurrence; null max_values means unbounded. repeatable allows multiple occurrences. defaults and possible_values are parser declarations. value_descriptions explains choices with declared help. Group members and conflicts refer to argument names. A required group needs at least one member; multiple=false permits at most one. Runtime defaults, conditional requirements and book-dependent choices are explained by the command's --help and config_reference. --json is optional; --plain conflicts with this JSON-only command. Errors go to stderr. Exit 0 means the spec was written, 1 means output failed, and 2 means invalid arguments."
     )]
     Spec {
         #[doc = "Optional command path, such as settings set or connection add address."]
         #[arg(value_name = "COMMAND")]
         path: Vec<String>,
     },
+    #[doc = "Show book readiness, connections, journals, rates and the next recommended command without modifying anything."]
+    Status(crate::status::StatusArgs),
     #[doc = "Set up Bitcoin, the standard chart, a reporting fiat and a Bitcoin data source; guides terminal users through missing choices."]
     Setup(setup::SetupArgs),
     #[doc = "Show, set and unset per-book reporting defaults and proxy choices."]
@@ -188,7 +195,7 @@ pub(crate) struct JournalsArgs {
 
 #[derive(Args)]
 #[command(
-    after_help = "Start with clams-cli report balance-sheet. If journals are missing or stale, run clams-cli journals process and repeat the report. For lot and gains reports, inspect the reporting currency and saved methods with clams-cli settings get. Use clams-cli rates sync to fetch missing historical BTC rates."
+    after_help = "Start with clams report balance-sheet. If journals are missing or stale, run clams journals process and repeat the report. For lot and gains reports, inspect the reporting currency and saved methods with clams settings get. Use clams rates sync to fetch missing historical BTC rates."
 )]
 pub(crate) struct ReportArgs {
     #[command(subcommand)]

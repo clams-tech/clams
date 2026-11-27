@@ -4,7 +4,6 @@ use clams_engine::connections::{
     ConnectionSyncError, ConnectionSyncFamilyDetail, ConnectionSyncRow, ConnectionSyncStatus,
     NativeSyncProgress, SyncStop,
 };
-use serde_json::Value;
 
 use super::{
     FamilySyncResult,
@@ -56,20 +55,16 @@ pub(super) fn render(result: &FamilySyncResult<'_>, family: NativeFamily) -> Cli
 
 #[doc = r" The family's own view of a sync row."]
 struct NativeDetail {
-    #[doc = r" Safe status JSON."]
-    status: Value,
     #[doc = r" Last engine step result, when one ran."]
     progress: Option<NativeSyncProgress>,
 }
 
 fn detail(result: &FamilySyncResult<'_>) -> CliResult<Option<NativeDetail>> {
     match result.row.family_detail.as_ref() {
-        Some(ConnectionSyncFamilyDetail::Phoenixd { status, progress }) => Ok(Some(NativeDetail {
-            status: serde_json::json!(status),
-            progress: *progress,
-        })),
-        Some(ConnectionSyncFamilyDetail::Nwc { status, progress }) => Ok(Some(NativeDetail {
-            status: serde_json::json!(status),
+        Some(
+            ConnectionSyncFamilyDetail::Phoenixd { progress, .. }
+            | ConnectionSyncFamilyDetail::Nwc { progress, .. },
+        ) => Ok(Some(NativeDetail {
             progress: *progress,
         })),
         None => Ok(None),
@@ -79,9 +74,9 @@ fn detail(result: &FamilySyncResult<'_>) -> CliResult<Option<NativeDetail>> {
 
 fn early_output(result: &FamilySyncResult<'_>, family: NativeFamily) -> CliResult<Option<Output>> {
     let row = &result.row;
-    let (status, typed_prestart) = match detail(result)? {
-        Some(detail) => (Some(detail.status), detail.progress.is_none()),
-        None => (None, true),
+    let typed_prestart = match detail(result)? {
+        Some(detail) => detail.progress.is_none(),
+        None => true,
     };
     let (progress, message) = match row.stop {
         Some(SyncStop::Cancelled) => (
@@ -106,10 +101,8 @@ fn early_output(result: &FamilySyncResult<'_>, family: NativeFamily) -> CliResul
         ),
     };
     early_stop_output(
-        row.connection_id,
         result,
         EarlyStop {
-            status,
             typed_prestart,
             progress,
             message,
@@ -147,12 +140,10 @@ fn final_output(result: &FamilySyncResult<'_>, family: NativeFamily) -> CliResul
         None => progress_presentation(row, family, detail.progress)?,
     };
     started_output(
-        row.connection_id,
+        result,
         StartedOutput {
             message,
-            data_revision: None,
             progress: progress_name,
-            status: detail.status,
             stop,
         },
     )

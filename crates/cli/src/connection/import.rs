@@ -71,7 +71,7 @@ fn reject_unused(args: &ImportArgs, kind: ConnectionKind, network: Network) -> C
     let given = [
         ("--mapping", args.mapping.mapping.is_some()),
         ("--template", args.mapping.template.is_some()),
-        ("--preview", args.preview),
+        ("--dry-run", args.confirm.dry_run),
         ("--hydrate", args.hydrate),
         ("--liquid-genesis", args.liquid_genesis.is_some()),
         (

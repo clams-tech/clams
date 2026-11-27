@@ -90,7 +90,7 @@ fn list(args: &TagPageArgs) -> CliResult<Output> {
     };
     let next = Cursor::next(&read, Query::List, page.next)?;
     output(
-        cursor::message(message, next.as_ref())?,
+        cursor::message(message, next.as_deref()),
         json!({"schema":"clams.tag-list.v1", "tags":page.items.iter().map(|usage| json!({"tag":usage.tag, "record_count":usage.record_count})).collect::<Vec<_>>(), "next":next}),
     )
 }
@@ -149,7 +149,7 @@ fn get(args: &GetTagArgs) -> CliResult<Output> {
     );
     let next = Cursor::next(&read, query, page.next.map(|id| id.to_string()))?;
     output(
-        cursor::message(format!("{message}\n{associations}"), next.as_ref())?,
+        cursor::message(format!("{message}\n{associations}"), next.as_deref()),
         json!({"schema":"clams.tag-get.v1", "tag":tag.as_str(), "events":page.items, "generation":generation, "next":next}),
     )
 }
@@ -182,7 +182,7 @@ fn orphans(args: &TagPageArgs) -> CliResult<Output> {
     };
     let next = Cursor::next(&read, Query::Orphans, page.next.map(|id| id.to_string()))?;
     output(
-        cursor::message(message, next.as_ref())?,
+        cursor::message(message, next.as_deref()),
         json!({"schema":"clams.tag-orphans.v1", "orphaned":page.orphaned.iter().map(crate::event::metadata_json).collect::<Vec<_>>(), "scanned":page.scanned, "next":next}),
     )
 }

@@ -25,7 +25,7 @@ pub(in crate::connection) fn configured(
         .configuration
         .and_then(|record| record.configuration.settings);
     let Some(ConnectionSettings::Lnd(settings)) = settings else {
-        return Err("LND connection has no settings; run connection configure first".into());
+        return Err("LND connection has no settings; run connection update first".into());
     };
     let transport = transport_name(settings.transport);
     let status = read_status(engine, connection)?;

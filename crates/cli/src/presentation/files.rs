@@ -64,7 +64,7 @@ impl CapturedOutput {
     fn new() -> Self {
         Self {
             path: std::env::temp_dir().join(format!(
-                "clams-cli-{}-{}.out",
+                "clams-{}-{}.out",
                 std::process::id(),
                 clams_ledger::Uuid::new_v4()
             )),

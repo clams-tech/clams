@@ -30,7 +30,7 @@ impl Engine {
     ) -> Result<Revision, ConnectionSetupError> {
         require_kind(setup, request.kind)?;
         let prepared = self.registration(request)?;
-        self.write_setup(Configuring::New(&prepared), Some(setup), credentials)
+        self.write_setup(Configuring::New(&prepared), Some(setup), credentials, false)
     }
 
     #[doc = "Replaces a registered connection's settings, its saved credentials, or both, in one"]
@@ -54,7 +54,24 @@ impl Engine {
         if setup.is_none() && credentials.is_empty() {
             return Err(ConnectionSetupError::NothingToConfigure);
         }
-        self.write_setup(Configuring::Saved(connection), setup, credentials)
+        self.write_setup(Configuring::Saved(connection), setup, credentials, false)
+    }
+
+    #[doc = "Validates replacing a registered connection's settings, saved credentials, or both without writing."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects a missing connection, an empty request, credentials for an unconfigured"]
+    #[doc = "connection, and the rejections of [`Self::configure_connection`]."]
+    pub fn preview_connection_configuration(
+        &mut self,
+        connection: ConnectionId,
+        setup: Option<&ConnectionSetup>,
+        credentials: &ConnectionCredentials,
+    ) -> Result<Revision, ConnectionSetupError> {
+        if setup.is_none() && credentials.is_empty() {
+            return Err(ConnectionSetupError::NothingToConfigure);
+        }
+        self.write_setup(Configuring::Saved(connection), setup, credentials, true)
     }
 
     fn write_setup(
@@ -62,6 +79,7 @@ impl Engine {
         target: Configuring<'_>,
         setup: Option<&ConnectionSetup>,
         supplied: &ConnectionCredentials,
+        dry_run: bool,
     ) -> Result<Revision, ConnectionSetupError> {
         let read = self.read()?;
         let descriptor = target
@@ -73,9 +91,10 @@ impl Engine {
             Configuring::Saved(id) => read.view().connection_material(id)?,
             Configuring::New(_) => None,
         };
+        let current_revision = read.root_info()?.data_revision;
         drop(read);
         let Some(setup) = setup else {
-            return self.replace_credentials(&descriptor, saved, supplied);
+            return self.replace_credentials(&descriptor, saved, supplied, dry_run);
         };
         require_kind(setup, kind)?;
         let mut plan = self.plan_setup(target, setup)?;
@@ -88,6 +107,9 @@ impl Engine {
             credentials::check(settings, &material)?;
             plan.material = Some(material);
         }
+        if dry_run {
+            return Ok(current_revision);
+        }
         Ok(self.store_configuration(target, &plan)?)
     }
 
@@ -96,6 +118,7 @@ impl Engine {
         descriptor: &ConnectionDescriptor,
         saved: Option<clams_storage_sqlite::ConnectionMaterial>,
         supplied: &ConnectionCredentials,
+        dry_run: bool,
     ) -> Result<Revision, ConnectionSetupError> {
         let id = descriptor.connection.id;
         let settings = descriptor
@@ -105,8 +128,10 @@ impl Engine {
             .ok_or(ConnectionSetupError::Unconfigured(id))?;
         let material = credentials::merge(&binding(descriptor)?, saved, supplied);
         credentials::check(settings, &material)?;
-        self.store
-            .replace_connection_materials(std::slice::from_ref(&material))?;
+        if !dry_run {
+            self.store
+                .replace_connection_materials(std::slice::from_ref(&material))?;
+        }
         Ok(self.read()?.root_info()?.data_revision)
     }
 }

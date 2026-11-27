@@ -27,20 +27,6 @@ pub(super) fn given_or_required(
     }
 }
 
-#[doc = "Returns the explicit answer, else asks for one of `options` as [`chosen`] does."]
-pub(super) fn given_or_chosen(
-    given: Option<&str>,
-    label: &str,
-    options: &[&str],
-    needed: &str,
-    interactive: bool,
-) -> CliResult<String> {
-    match given {
-        Some(value) => Ok(value.to_owned()),
-        None => chosen(label, options, needed, interactive),
-    }
-}
-
 pub(super) fn required(label: &str, needed: &str, interactive: bool) -> CliResult<String> {
     if !interactive {
         return Err(not_interactive(needed));

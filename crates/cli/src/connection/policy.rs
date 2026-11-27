@@ -83,6 +83,7 @@ fn set(args: &SetPolicyArgs) -> CliResult<Output> {
             "schema": "clams.connection-policy-set.v1",
             "connection_id": connection_id.to_string(),
             "revision": revision,
+            "next_command": changed.then_some("clams journals process"),
         })),
     )
 }

@@ -11,22 +11,22 @@ use serde_json::json;
 
 use crate::{
     args::chart::{
-        AccountCommand, AddAccountArgs, RetireAccountArgs, UnretireAccountArgs, UpdateAccountArgs,
+        AddAccountArgs, ChartCommand, RetireAccountArgs, UnretireAccountArgs, UpdateAccountArgs,
     },
     storage::{CliResult, Output, record_output},
     write_status::WriteStatus,
 };
 
-const REPROCESS_HINT: &str = "Journals need reprocessing: run `clams-cli journals process`.";
+const REPROCESS_HINT: &str = "Journals need reprocessing: run `clams journals process`.";
 
-pub(super) fn run(command: AccountCommand) -> CliResult<Output> {
+pub(super) fn run(command: ChartCommand) -> CliResult<Output> {
     match command {
-        AccountCommand::List(args) => read::list(&args),
-        AccountCommand::Get(args) => read::get(&args),
-        AccountCommand::Add(args) => add(&args),
-        AccountCommand::Update(args) => update(&args),
-        AccountCommand::Retire(args) => retire(&args),
-        AccountCommand::Unretire(args) => unretire(&args),
+        ChartCommand::List(args) => read::list(&args),
+        ChartCommand::Get(args) => read::get(&args),
+        ChartCommand::Add(args) => add(&args),
+        ChartCommand::Update(args) => update(&args),
+        ChartCommand::Retire(args) => retire(&args),
+        ChartCommand::Unretire(args) => unretire(&args),
     }
 }
 
@@ -152,6 +152,7 @@ fn applied(operation: &str, id: AccountId, outcome: &ChartEditOutcome) -> CliRes
             "revision": outcome.account.as_ref().map(|record| record.revision.0),
             "journals_need_reprocessing": outcome.journals_need_reprocessing,
             "root_revision": outcome.revision,
+            "next_command": outcome.journals_need_reprocessing.then_some("clams journals process"),
         })),
     )
 }

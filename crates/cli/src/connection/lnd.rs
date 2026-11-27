@@ -1,4 +1,4 @@
-#![doc = r" LND connection configure and status."]
+#![doc = r" LND connection update and status."]
 
 mod configure;
 pub(super) use configure::{configured, setup};
@@ -14,7 +14,7 @@ fn read_status(engine: &LocalEngine, connection: ConnectionId) -> CliResult<LndS
     engine
         .read()?
         .lnd_sync_status(connection)?
-        .ok_or_else(|| "LND connection has no settings; run connection configure first".into())
+        .ok_or_else(|| "LND connection has no settings; run connection update first".into())
 }
 
 fn status_json(status: &LndSyncStatus) -> Value {

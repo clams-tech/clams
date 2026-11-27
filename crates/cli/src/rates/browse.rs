@@ -23,22 +23,21 @@ pub(super) fn pairs() -> CliResult<Output> {
             .iter()
             .map(|pair| vec![pair.clone()])
             .collect::<Vec<_>>(),
-        "No rates are stored; fetch them with clams-cli rates sync",
+        "No rates are stored; fetch them with clams rates sync",
     );
     output(
         message,
-        json!({"schema": "clams.rates-pairs.v1", "items": items}),
+        json!({"schema": "clams.rates-list.v1", "items": items}),
     )
 }
 
 pub(super) fn range(args: &RateRangeArgs) -> CliResult<Output> {
-    let from = UtcHour::parse_unix_seconds(&args.from)?;
-    let to = UtcHour::parse_unix_seconds(&args.to)?;
-    let after = args
-        .cursor
-        .as_deref()
-        .map(UtcHour::parse_unix_seconds)
-        .transpose()?;
+    let from = crate::time_input::parse_utc_hour("--from", &args.from)?;
+    let to = crate::time_input::parse_utc_hour("--to", &args.to)?;
+    let after =
+        crate::presentation::decode_optional_cursor::<i64>(args.cursor.as_deref(), "rate range")?
+            .map(UtcHour::from_unix_seconds)
+            .transpose()?;
     let fiat = args.fiat.as_deref().map(FiatCode::parse).transpose()?;
     let limit = page_limit(args.limit)?.rows().try_into()?;
     let engine = crate::book::open()?;
@@ -102,11 +101,14 @@ fn range_output(
     items: &[Value],
     next: Option<UtcHour>,
 ) -> CliResult<Output> {
-    if let Some(next) = next {
-        crate::presentation::push_continuation(&mut message, &next.unix_seconds().to_string());
+    let next_cursor = next
+        .map(|hour| crate::presentation::encode_cursor(&hour.unix_seconds()))
+        .transpose()?;
+    if let Some(cursor) = next_cursor.as_deref() {
+        crate::presentation::push_continuation(&mut message, cursor);
     }
     output(
         format!("{pair}\n{message}"),
-        json!({"schema": "clams.rates-range.v1", "pair": pair.to_string(), "daily": args.daily, "items": items, "next": next.map(UtcHour::unix_seconds)}),
+        json!({"schema": "clams.rates-range.v1", "pair": pair.to_string(), "daily": args.daily, "items": items, "next": next_cursor}),
     )
 }

@@ -5,7 +5,7 @@ use super::{Args, Subcommand};
 #[derive(Subcommand)]
 pub(crate) enum RatesCommand {
     #[doc = "List the BTC-to-fiat pairs present in the local rate cache."]
-    Pairs(PairListArgs),
+    List(PairListArgs),
     #[doc = "Browse cached prices in a time range, optionally averaged by UTC day."]
     Range(RateRangeArgs),
     #[doc = r" Download exchange rates beyond local coverage from the rate server."]
@@ -16,23 +16,23 @@ pub(crate) enum RatesCommand {
 
 #[derive(Args)]
 #[command(
-    after_help = "Example:\n  clams-cli rates pairs --json\n\nLists all distinct cached pairs offline in lexical order. JSON uses schema clams.rates-pairs.v1 with items. No book or cache is created. Results go to stdout and errors to stderr; exit 0 includes an empty cache, 1 means storage failure, and 2 means invalid arguments."
+    after_help = "Example:\n  clams rates list --json\n\nLists all distinct cached pairs offline in lexical order. JSON uses schema clams.rates-list.v1 with items. No book or cache is created. Results go to stdout and errors to stderr; exit 0 includes an empty cache, 1 means storage failure, and 2 means invalid arguments."
 )]
 pub(crate) struct PairListArgs {}
 
 #[derive(Args)]
 #[command(
-    after_help = "Example:\n  clams-cli rates range --fiat USD --from 1704067200 --to 1704240000 --daily --json\n\nReads only cached observations in the half-open range [from, to). Bounds are decimal Unix seconds on UTC hour boundaries from 2009-01-01 through 2100-01-01, as for rates get --at. --fiat defaults to the setup currency. No network access or price filling occurs.\n\n--daily computes the arithmetic mean of observed prices per UTC calendar day, counting each observation once. Missing hours stay absent; boundary days use only observations inside the range. Daily rows include samples and stated sources, without claiming full-day coverage. Decimal division rounds to representable precision. Daily pages span at most --limit UTC calendar days, including empty days, and complete their last day within the requested range.\n\nJSON uses schema clams.rates-range.v1 with pair, daily, items and next. Pass the Unix-second next value to --cursor with the same fiat, bounds and daily choice. Hourly cursors name the last observation. Daily cursors name the inclusive UTC-midnight start of the next window; an empty daily page can still have a continuation. The cache can change between invocations. Results go to stdout and errors to stderr; exit 0 includes empty ranges, 1 means invalid values or storage failure, and 2 means invalid arguments."
+    after_help = "Example:\n  clams rates range --fiat USD --from 1704067200 --to 1704240000 --daily --json\n\nReads only cached observations in the half-open range [from, to). Bounds are decimal Unix seconds on UTC hour boundaries from 2009-01-01 through 2100-01-01, as for rates get --at. --fiat defaults to the setup currency. No network access or price filling occurs.\n\n--daily computes the arithmetic mean of observed prices per UTC calendar day, counting each observation once. Missing hours stay absent; boundary days use only observations inside the range. Daily rows include samples and stated sources, without claiming full-day coverage. Decimal division rounds to representable precision. Daily pages span at most --limit UTC calendar days, including empty days, and complete their last day within the requested range.\n\nJSON uses schema clams.rates-range.v1 with pair, daily, items and next. Pass the Unix-second next value to --cursor with the same fiat, bounds and daily choice. Hourly cursors name the last observation. Daily cursors name the inclusive UTC-midnight start of the next window; an empty daily page can still have a continuation. The cache can change between invocations. Results go to stdout and errors to stderr; exit 0 includes empty ranges, 1 means invalid values or storage failure, and 2 means invalid arguments."
 )]
 pub(crate) struct RateRangeArgs {
     #[doc = "Quote currency; omitted uses the setup reporting currency."]
     #[arg(long, value_name = "CODE")]
     pub fiat: Option<String>,
-    #[doc = "Inclusive lower bound in Unix seconds on a UTC hour boundary."]
-    #[arg(long, value_name = "UNIX_SECONDS")]
+    #[doc = "Inclusive lower bound: RFC 3339 UTC-hour timestamp, YYYY-MM-DD date, or Unix seconds."]
+    #[arg(long, value_name = "TIMESTAMP")]
     pub from: String,
-    #[doc = "Exclusive upper bound in Unix seconds on a UTC hour boundary."]
-    #[arg(long, value_name = "UNIX_SECONDS")]
+    #[doc = "Exclusive upper bound: RFC 3339 UTC-hour timestamp, YYYY-MM-DD date, or Unix seconds."]
+    #[arg(long, value_name = "TIMESTAMP")]
     pub to: String,
     #[doc = "Average the observed prices per UTC day, with sample counts."]
     #[arg(long)]
@@ -40,16 +40,16 @@ pub(crate) struct RateRangeArgs {
     #[doc = "Maximum hourly observations or UTC calendar days per daily window, from 1 through 1000."]
     #[arg(long, default_value_t = 100)]
     pub limit: u32,
-    #[doc = "Unix-second continuation returned as next; keep the same selection."]
-    #[arg(long, value_name = "UNIX_SECONDS")]
+    #[doc = "Opaque continuation cursor returned as next; keep the same selection."]
+    #[arg(long, value_name = "CURSOR")]
     pub cursor: Option<String>,
 }
 
 #[derive(Args)]
 #[command(after_help = r#"Examples:
-  clams-cli rates sync
-  clams-cli rates sync --fiat USD,EUR --json
-  clams-cli rates sync --server http://127.0.0.1:8080 --fiat USD
+  clams rates sync
+  clams rates sync --fiat USD,EUR --json
+  clams rates sync --server http://127.0.0.1:8080 --fiat USD
 
 Uses the public Clams rate server unless --server overrides it. No login is required. --fiat defaults to the reporting currency selected by setup; supply one or more distinct supported fiat codes. Each code selects a BTC-to-fiat pair; an unsupported code is rejected with the list of supported codes.
 
@@ -69,9 +69,9 @@ pub(crate) struct SyncRatesArgs {
 
 #[derive(Args)]
 #[command(after_help = r#"Examples:
-  clams-cli rates get
-  clams-cli rates get --fiat EUR --json
-  clams-cli rates get --fiat USD --at 1704067200 --json
+  clams rates get
+  clams rates get --fiat EUR --json
+  clams rates get --fiat USD --at 1704067200 --json
 
 Reads only the local rate cache in an existing book. --fiat defaults to the reporting currency selected by setup and selects a BTC-to-fiat pair; prices are fiat units per BTC. No server is contacted. Use setup to initialize a missing book, and rates sync --fiat CODE to download rates.
 
@@ -86,7 +86,7 @@ pub(crate) struct GetRatesArgs {
     #[doc = r" Quote currency; omitted uses the setup reporting currency. Three uppercase letters other than BTC."]
     #[arg(long, value_name = "CODE")]
     pub fiat: Option<String>,
-    #[doc = r" Unix seconds on a UTC hour boundary from 2009-01-01 through 2100-01-01; defaults to the current hour."]
-    #[arg(long, value_name = "UNIX_SECONDS")]
+    #[doc = r" RFC 3339 UTC-hour timestamp, YYYY-MM-DD date, or Unix seconds from 2009-01-01 through 2100-01-01; defaults to the current hour."]
+    #[arg(long, value_name = "TIMESTAMP")]
     pub at: Option<String>,
 }

@@ -74,6 +74,16 @@ impl<'read> EngineJournalRead<'read> {
         })
     }
 
+    #[doc = r" Returns the earliest and latest published journal timestamps, or none when empty."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns storage or decoding errors."]
+    pub fn activity_span(
+        &self,
+    ) -> Result<Option<clams_storage_sqlite::ActivitySpan>, JournalReadError> {
+        self.reader.activity_span().map_err(Into::into)
+    }
+
     #[doc = r" Looks up one whole journal and its live metadata."]
     #[doc = r""]
     #[doc = r" # Errors"]

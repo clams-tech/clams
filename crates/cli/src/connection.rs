@@ -9,7 +9,7 @@ mod core_ln;
 mod credential_files;
 pub(crate) mod custom;
 mod delete;
-mod display;
+pub(crate) mod display;
 mod get;
 mod import;
 mod liquid_descriptor;
@@ -33,12 +33,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clams_source::Timestamp;
 use clams_storage_sqlite::api::ConnectionKind;
 
-use serde_json::json;
-
 use crate::{
-    args::connection::{ConnectionCommand, UpdateArgs},
-    storage::{CliResult, Output, record_output},
-    write_status::WriteStatus,
+    args::connection::ConnectionCommand,
+    storage::{CliResult, Output},
 };
 
 pub(crate) fn run(
@@ -47,11 +44,10 @@ pub(crate) fn run(
 ) -> CliResult<Output> {
     match command {
         ConnectionCommand::Records(args) => records::run(&args),
-        ConnectionCommand::Update(args) => update(&args),
+        ConnectionCommand::Update(args) => configure::run(&args),
         ConnectionCommand::Delete(args) => delete::run(&args),
         ConnectionCommand::Add(args) => add::run(args),
-        ConnectionCommand::List(args) => listing::list(args),
-        ConnectionCommand::Configure(args) => configure::run(&args),
+        ConnectionCommand::List(args) => listing::list(&args),
         ConnectionCommand::Authorize(args) => authorize::authorize(&args),
         ConnectionCommand::Deauthorize(args) => authorize::deauthorize(&args),
         ConnectionCommand::Sync(args) => {
@@ -62,22 +58,6 @@ pub(crate) fn run(
         ConnectionCommand::Get(args) => get::run(&args),
         ConnectionCommand::Policy(args) => policy::run(args),
     }
-}
-
-fn update(args: &UpdateArgs) -> CliResult<Output> {
-    let mut engine = crate::book::open()?;
-    let id = selector::resolve_connection(&engine, &args.connection)?;
-    let changed = engine.rename_connection(id, &args.label)?;
-    let message = if changed {
-        format!("Updated connection {id} label to {}", args.label)
-    } else {
-        format!("Connection {id} already has label {}", args.label)
-    };
-    record_output(
-        message,
-        WriteStatus::committed(changed)
-            .with(json!({"schema": "clams.connection-update.v1", "connection_id": id.to_string(), "label": args.label})),
-    )
 }
 
 #[doc = r" The rejection of `flag` for a `kind` connection, naming the kinds that accept it."]

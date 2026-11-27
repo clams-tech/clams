@@ -12,19 +12,7 @@ pub(crate) struct ChartArgs {
 
 #[derive(Subcommand)]
 pub(crate) enum ChartCommand {
-    #[doc = "List, inspect and edit chart accounts. New books receive the standard chart automatically."]
-    Account(AccountArgs),
-}
-
-#[derive(Args)]
-pub(crate) struct AccountArgs {
-    #[command(subcommand)]
-    pub command: AccountCommand,
-}
-
-#[derive(Subcommand)]
-pub(crate) enum AccountCommand {
-    #[doc = "List account keys, hierarchy-indented labels, kinds, parents and UUIDs in display order, using a native JSON continuation cursor."]
+    #[doc = "List account keys, hierarchy-indented labels, kinds, parents and UUIDs in display order, using an opaque continuation cursor."]
     List(ListAccountsArgs),
     #[doc = "Get an account by UUID or case-sensitive exact label. Ambiguous labels are rejected."]
     Get(GetAccountArgs),
@@ -51,7 +39,7 @@ pub(crate) struct ListAccountsArgs {
 #[derive(Args)]
 pub(crate) struct GetAccountArgs {
     #[doc = "Account UUID or case-sensitive exact label, such as \"Assets\"."]
-    #[arg(long, value_name = "ACCOUNT")]
+    #[arg(value_name = "ACCOUNT")]
     pub account: String,
 }
 
@@ -92,7 +80,7 @@ pub(crate) struct AddAccountArgs {
     #[arg(long, default_value_t = 0)]
     pub order: i64,
     #[doc = "Validate the edit and write nothing."]
-    #[arg(long)]
+    #[arg(short = 'n', long)]
     pub dry_run: bool,
 }
 
@@ -101,11 +89,11 @@ pub(crate) struct AddAccountArgs {
     "label", "description", "clear_description"
 ])))]
 #[command(after_help = removal::help(
-    "Examples:\n  clams-cli chart account update --account \"Assets\" --label \"Holdings\"\n  clams-cli chart account update --account \"Assets\" --clear-description --yes --json\n\nOmitted fields retain their values. Setting a label or description overwrites it without confirmation; --clear-description removes the description, so it is a removal."
+    "Examples:\n  clams chart update \"Assets\" --label \"Holdings\"\n  clams chart update \"Assets\" --clear-description --yes --json\n\nOmitted fields retain their values. Setting a label or description overwrites it without confirmation; --clear-description removes the description, so it is a removal."
 ))]
 pub(crate) struct UpdateAccountArgs {
     #[doc = "Account UUID or case-sensitive exact label."]
-    #[arg(long, value_name = "ACCOUNT")]
+    #[arg(value_name = "ACCOUNT")]
     pub account: String,
     #[doc = "New display label, unique among siblings."]
     #[arg(long)]
@@ -123,25 +111,25 @@ pub(crate) struct UpdateAccountArgs {
 #[derive(Args)]
 pub(crate) struct RetireAccountArgs {
     #[doc = "Custom subaccount UUID or case-sensitive exact label. Root and system accounts cannot retire."]
-    #[arg(long, value_name = "ACCOUNT")]
+    #[arg(value_name = "ACCOUNT")]
     pub account: String,
     #[doc = "Move child accounts to the retired account's parent instead of refusing."]
     #[arg(long)]
     pub reparent_children: bool,
     #[doc = "Validate the edit and write nothing."]
-    #[arg(long)]
+    #[arg(short = 'n', long)]
     pub dry_run: bool,
 }
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams-cli chart account unretire --account UUID --dry-run --json\n  clams-cli chart account unretire --account \"Trips\" --json\n\nReverses chart account retire: the account returns to the live chart with its identity, key, label, description, kind and parent; journals then need reprocessing. It is rejected if the account is not retired, is not a custom subaccount, or its parent is retired (unretire the parent first). Children that retire --reparent-children moved to the parent stay there; unretire does not move them back.\n\nJSON uses schema clams.chart-account-unretire.v1 with account_id, key, label, description, revision, journals_need_reprocessing, root_revision and status=applied; --dry-run validates the edit, writes nothing and returns status=dry_run, dry_run=true and would_change=true. Results go to stdout; errors go to stderr. Exit 0 means unretired or previewed, 1 means a rejected or unknown account or storage failure, and 2 means invalid arguments."
+    after_help = "Examples:\n  clams chart unretire UUID --dry-run --json\n  clams chart unretire \"Trips\" --json\n\nReverses chart retire: the account returns to the live chart with its identity, key, label, description, kind and parent; journals then need reprocessing. It is rejected if the account is not retired, is not a custom subaccount, or its parent is retired (unretire the parent first). Children that retire --reparent-children moved to the parent stay there; unretire does not move them back.\n\nJSON uses schema clams.chart-account-unretire.v1 with account_id, key, label, description, revision, journals_need_reprocessing, root_revision and status=applied; --dry-run validates the edit, writes nothing and returns status=dry_run, dry_run=true and would_change=true. Results go to stdout; errors go to stderr. Exit 0 means unretired or previewed, 1 means a rejected or unknown account or storage failure, and 2 means invalid arguments."
 )]
 pub(crate) struct UnretireAccountArgs {
     #[doc = "Retired custom subaccount UUID, which retire prints, or its case-sensitive exact label."]
-    #[arg(long, value_name = "ACCOUNT")]
+    #[arg(value_name = "ACCOUNT")]
     pub account: String,
     #[doc = "Validate the edit and write nothing."]
-    #[arg(long)]
+    #[arg(short = 'n', long)]
     pub dry_run: bool,
 }

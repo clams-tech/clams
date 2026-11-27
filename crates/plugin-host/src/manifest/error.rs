@@ -23,13 +23,13 @@ pub enum ManifestError {
     Version,
     #[doc = r" The manifest names a world that is not a Clams plugin world."]
     #[error(
-        "the plugin targets world {0}, which is not a Clams plugin world; this clams-cli runs {supported}",
+        "the plugin targets world {0}, which is not a Clams plugin world; this clams runs {supported}",
         supported = super::world::supported_worlds()
     )]
     World(String),
     #[doc = r" The manifest names a Clams world at a version this host does not run."]
     #[error(
-        "the plugin targets world {world}, but this clams-cli runs only {supported}; update clams-cli, or install a plugin release built for a supported version"
+        "the plugin targets world {world}, but this clams runs only {supported}; update clams, or install a plugin release built for a supported version"
     )]
     UnsupportedWorld {
         #[doc = r" The world as written."]
@@ -81,7 +81,7 @@ pub enum ManifestError {
     CostMethodCount,
     #[doc = r" A `lot_methods` name is not a cost method Clams computes."]
     #[error(
-        "report plugin lot method {0} is not a cost method this clams-cli computes; use the names report realized-gains --json prints as cost_method: {names}",
+        "report plugin lot method {0} is not a cost method this clams computes; use the names report realized-gains --json prints as cost_method: {names}",
         names = clams_lots::CostMethod::NAMES.join(", ")
     )]
     CostMethod(String),
@@ -96,7 +96,7 @@ pub enum ManifestError {
     SelectionScopeCount,
     #[doc = r" A `selection_scopes` name is not a selection scope Clams computes with."]
     #[error(
-        "report plugin selection scope {0} is not one this clams-cli computes with; use the names report realized-gains --json prints as gains_policy scope: {names}",
+        "report plugin selection scope {0} is not one this clams computes with; use the names report realized-gains --json prints as gains_policy scope: {names}",
         names = clams_lots::SelectionScope::NAMES.join(", ")
     )]
     SelectionScope(String),

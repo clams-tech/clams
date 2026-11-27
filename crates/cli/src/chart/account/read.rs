@@ -10,16 +10,11 @@ use crate::{
 };
 
 pub(super) fn list(args: &ListAccountsArgs) -> CliResult<Output> {
+    let cursor: Option<AccountCursor> =
+        crate::presentation::decode_optional_cursor(args.cursor.as_deref(), "account")?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
-    let page = read.accounts(
-        args.cursor
-            .as_deref()
-            .map(serde_json::from_str::<AccountCursor>)
-            .transpose()?
-            .as_ref(),
-        page_limit(args.limit)?,
-    )?;
+    let page = read.accounts(cursor.as_ref(), page_limit(args.limit)?)?;
     let rows = page
         .items
         .iter()
@@ -39,12 +34,13 @@ pub(super) fn list(args: &ListAccountsArgs) -> CliResult<Output> {
         &["Account", "Key", "Kind", "Parent", "Description", "ID"],
         &rows,
     );
-    if let Some(next) = &page.next {
-        crate::presentation::push_continuation(&mut message, &serde_json::to_string(next)?);
+    let next = crate::presentation::encode_optional_cursor(page.next.as_ref())?;
+    if let Some(cursor) = next.as_deref() {
+        crate::presentation::push_continuation(&mut message, cursor);
     }
     output(
         message,
-        json!({"schema": "clams.chart-account-list.v1", "accounts": page.items, "next": page.next, "root_revision": read.root_info()?.data_revision}),
+        json!({"schema": "clams.chart-account-list.v1", "accounts": page.items, "next": next, "root_revision": read.root_info()?.data_revision}),
     )
 }
 

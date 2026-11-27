@@ -32,25 +32,28 @@ pub(crate) struct JournalFilters {
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams-cli journals list --limit 20\n  clams-cli journals list --tag business --note-contains invoice --json\n\nReads the fresh published generation offline. Includes excluded events for inspection; reports omit them. Filters select whole journals using effective accounts and live source-event annotations. Results are oldest first. --from includes its instant and --to excludes it. Omitted bounds are unbounded.\n\nEach journal shows its source event_id (EVENT in the table), the identity accepted by event tag, note, exclude, include and rate edits.\n\nJSON uses schema clams.journals-list.v1 with items (each with journal_id and event_id) and next. Pass the compact JSON next object to --cursor with the same filters. Each page returns up to --limit whole journals; continue while next is present. Cursors expire when journals or event decisions change. Results go to stdout; errors go to stderr. Exit 0 includes empty results, 1 means invalid values or unavailable/stale journals, and 2 means invalid arguments."
+    after_help = "Examples:\n  clams journals list --limit 20\n  clams journals list --tag business --note-contains invoice --json\n  clams journals list --tag business --count --json\n\nReads the fresh published generation offline. Includes excluded events for inspection; reports omit them. Filters select whole journals using effective accounts and live source-event annotations. Results are oldest first. --from includes its instant and --to excludes it. Omitted bounds are unbounded.\n\nWith --count, returns exact matching counts grouped by posting connection and journal kind using schema clams.journals-count.v1 instead of a journal page. Connection groups can overlap for journals posting to several connections; do not add them to obtain the distinct total.\n\nEach journal shows its source event_id (EVENT in the table), the identity accepted by event tag, note, exclude, include and rate edits.\n\nJSON uses schema clams.journals-list.v1 with items (each with journal_id and event_id) and next. Pass the opaque next cursor to --cursor with the same filters. Each page returns up to --limit whole journals; continue while next is present. Cursors expire when journals or event decisions change. Results go to stdout; errors go to stderr. Exit 0 includes empty results, 1 means invalid values or unavailable/stale journals, and 2 means invalid arguments."
 )]
 pub(crate) struct JournalListArgs {
     #[command(flatten)]
     pub filters: JournalFilters,
+    #[doc = "Return exact matching counts grouped by connection and kind instead of a journal page."]
+    #[arg(long, conflicts_with_all = ["limit", "cursor"])]
+    pub count: bool,
     #[doc = "Maximum whole journals in this page, from 1 through 1000."]
     #[arg(long, default_value_t = 100)]
     pub limit: u32,
-    #[doc = "JSON next object from the preceding page; retain the same filters."]
+    #[doc = "Opaque continuation cursor from the preceding page; retain the same filters."]
     #[arg(long)]
     pub cursor: Option<String>,
 }
 
 #[derive(Args)]
 #[command(
-    after_help = "Example:\n  clams-cli journals get --journal ID --json\n\nReads one whole journal from the fresh published generation offline, including excluded journals. Shows stable line IDs, original and effective accounts, native amounts, assets and posting connections, plus source-event metadata. Only active links change effective accounts. event_id is the source event identity accepted by event tag, note, exclude, include and rate edits. JSON uses schema clams.journals-get.v1 with the journal summary and its postings. Results go to stdout. Unknown IDs and unavailable/stale journals exit 1 with an error on stderr; invalid arguments exit 2."
+    after_help = "Example:\n  clams journals get ID --json\n\nReads one whole journal from the fresh published generation offline, including excluded journals. Shows stable line IDs, original and effective accounts, native amounts, assets and posting connections, plus source-event metadata. Only active links change effective accounts. event_id is the source event identity accepted by event tag, note, exclude, include and rate edits. JSON uses schema clams.journals-get.v1 with the journal summary and its postings. Results go to stdout. Unknown IDs and unavailable/stale journals exit 1 with an error on stderr; invalid arguments exit 2."
 )]
 pub(crate) struct JournalGetArgs {
     #[doc = "Journal ID returned by journals list."]
-    #[arg(long, value_name = "ID")]
+    #[arg(value_name = "JOURNAL_ID")]
     pub journal: String,
 }

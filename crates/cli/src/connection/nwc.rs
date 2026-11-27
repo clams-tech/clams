@@ -1,4 +1,4 @@
-#![doc = r" NWC connection configure from the wallet's pairing string, and status."]
+#![doc = r" NWC connection update from the wallet's pairing string, and status."]
 
 use clams_engine::{
     LocalEngine,
@@ -39,7 +39,7 @@ fn read_status(engine: &LocalEngine, connection: ConnectionId) -> CliResult<NwcS
     engine
         .read()?
         .nwc_sync_status(connection)?
-        .ok_or_else(|| "NWC connection has no settings; run connection configure first".into())
+        .ok_or_else(|| "NWC connection has no settings; run connection update first".into())
 }
 
 fn status_json(status: &NwcSyncStatus) -> Value {

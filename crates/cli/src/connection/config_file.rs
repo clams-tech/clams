@@ -79,12 +79,42 @@ pub(super) fn read_text(path: &Path, kind: &str, maximum: usize) -> CliResult<St
 
 pub(super) fn source_flag(
     engine: &LocalEngine,
-    id: Option<&str>,
+    selector: Option<&str>,
     chain: OnchainChain,
 ) -> CliResult<OnchainSourceId> {
-    settings_source_id(engine, id, chain).map_err(context(format!(
-        "could not select a {chain} source; run clams-cli onchain list and pass --source UUID, or register one with clams-cli onchain add --chain {chain}"
+    resolve_source_flag(engine, selector, chain, "--source").map_err(context(format!(
+        "could not select a {chain} source; run clams onchain list and pass --source UUID_OR_LABEL, or register one with clams onchain add --chain {chain}"
     )))
+}
+
+#[doc = "Resolves a CLI `--source` flag on a Lightning node by UUID or exact label, or defaults to the only Bitcoin source."]
+pub(super) fn node_source_flag(
+    engine: &LocalEngine,
+    selector: Option<&str>,
+    setting: &'static str,
+) -> CliResult<OnchainSourceId> {
+    resolve_source_flag(engine, selector, OnchainChain::Bitcoin, setting)
+}
+
+fn resolve_source_flag(
+    engine: &LocalEngine,
+    selector: Option<&str>,
+    chain: OnchainChain,
+    setting: &'static str,
+) -> CliResult<OnchainSourceId> {
+    let read = engine.read()?;
+    let Some(text) = selector else {
+        return Ok(read.default_onchain_source(chain, setting)?);
+    };
+    if let Ok(record) = crate::onchain::selector::lookup(&read, text) {
+        return Ok(record.definition.id);
+    }
+    if let Ok(id) = text.parse::<OnchainSourceId>()
+        && read.onchain_source_by_label(text)?.is_none()
+    {
+        return Ok(id);
+    }
+    crate::onchain::selector::lookup(&read, text).map(|record| record.definition.id)
 }
 
 pub(crate) fn read_bytes(path: &Path, kind: &str, maximum: usize) -> CliResult<Vec<u8>> {

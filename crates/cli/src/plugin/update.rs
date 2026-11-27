@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::{access, admit_signer, license_json, license_text, origins};
 use crate::args::plugin::UpdateArgs;
-use crate::args::removal::RemovalArgs;
+use crate::args::removal::ConfirmArgs;
 use crate::presentation::confirm_removal;
 use crate::storage::{CliResult, Output, record_output};
 use crate::write_status::WriteStatus;
@@ -205,7 +205,7 @@ fn check_targets(
     Ok((checked, failures))
 }
 
-fn approve_updates(confirm: RemovalArgs, checked: Vec<Checked>) -> CliResult<Vec<(Checked, bool)>> {
+fn approve_updates(confirm: ConfirmArgs, checked: Vec<Checked>) -> CliResult<Vec<(Checked, bool)>> {
     let summaries: Vec<String> = checked
         .iter()
         .filter(|plugin| plugin.newer())
@@ -220,7 +220,10 @@ fn approve_updates(confirm: RemovalArgs, checked: Vec<Checked>) -> CliResult<Vec
         && !crate::presentation::json_mode()
         && std::io::stdin().is_terminal();
     if !interactive_multi {
-        confirm_removal(confirm, &format!("updating {}", summaries.join("; ")))?;
+        confirm_removal(
+            confirm.into(),
+            &format!("updating {}", summaries.join("; ")),
+        )?;
         return Ok(checked
             .into_iter()
             .map(|plugin| {

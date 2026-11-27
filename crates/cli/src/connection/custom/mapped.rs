@@ -1,6 +1,7 @@
 #![doc = "Dispatches a mapped CSV to its accounting owner and presents the prepared facts."]
 
 use crate::args::connection::import::ImportArgs;
+use crate::args::removal::ConfirmArgs;
 use crate::connection::statement;
 use crate::storage::{CliResult, Output, record_output};
 use clams_core::phoenix::PhoenixStatementContext;
@@ -104,7 +105,7 @@ pub(super) fn lightning(
     engine: &mut Engine,
     source: &StandardCustomImportRequest,
     mapping: &CsvMapping,
-    inspect: bool,
+    confirm: ConfirmArgs,
 ) -> CliResult<Output> {
     if !source.corrections.is_empty() {
         return Err("Lightning node records use their native source IDs; omit --correction".into());
@@ -115,13 +116,26 @@ pub(super) fn lightning(
         original: &source.original,
         mapping,
     };
-    if inspect {
+    if confirm.dry_run {
         return preview(engine.preview_lightning_csv(&request)?);
     }
+    if engine
+        .read()?
+        .has_lightning_csv_records(request.connection_id)?
+    {
+        crate::presentation::confirm_removal(
+            confirm.into(),
+            &format!(
+                "replacing existing mapped Lightning records on connection {}",
+                request.connection_id
+            ),
+        )?;
+    }
     let receipt = engine.import_lightning_csv(&request)?;
+    let next = receipt.changed.then_some("clams journals process");
     let message = if receipt.changed {
         format!(
-            "Imported {} Lightning records with {} review rows; the file replaces this connection's mapped Lightning records",
+            "Imported {} Lightning records with {} review rows; the file replaces this connection's mapped Lightning records\nNext: clams journals process",
             receipt.records, receipt.reviews
         )
     } else {
@@ -136,6 +150,7 @@ pub(super) fn lightning(
             "imported": receipt.changed,
             "records": receipt.records,
             "review_rows": receipt.reviews,
+            "next_command": next,
         }),
     )
 }
@@ -156,7 +171,7 @@ pub(super) fn onchain(
         hydrate,
         corrections: &source.corrections,
     };
-    if args.preview {
+    if args.confirm.dry_run {
         return preview(engine.preview_onchain_csv(&request)?);
     }
     let receipt = engine.import_onchain_csv(&request)?;
@@ -189,7 +204,7 @@ fn bitcoin_wallet(
         Some(ConnectionSettings::BitcoinDescriptor(settings)) => {
             Ok((settings.network, settings.source_id))
         }
-        _ => Err("an onchain CSV imports into a configured Address, xpub or descriptor connection; select that wallet with --connection".into()),
+        _ => Err("an onchain CSV imports into a configured Address, xpub or descriptor connection; pass that wallet as the connection argument".into()),
     }
 }
 
@@ -250,7 +265,7 @@ pub(super) fn liquid(
         hydrate: hydration_source(engine, args.hydrate, connection_id)?,
         corrections,
     };
-    if args.preview {
+    if args.confirm.dry_run {
         return preview(engine.preview_liquid_csv(&request)?);
     }
     let receipt = engine.import_liquid_csv(&request)?;

@@ -25,9 +25,9 @@ pub(crate) fn run(command: JournalsCommand) -> CliResult<Output> {
     match command {
         JournalsCommand::Transfer(args) => transfer::run(args),
         JournalsCommand::Account(args) => account::run(args.command),
+        JournalsCommand::List(args) if args.count => read::count(&args.filters),
         JournalsCommand::List(args) => read::list(&args),
         JournalsCommand::Get(args) => read::get(&args),
-        JournalsCommand::Count(args) => read::count(&args),
         JournalsCommand::Process(args) => process(&args),
         JournalsCommand::Issues(args) => issues::run(&args),
     }
@@ -89,6 +89,12 @@ fn process(args: &ProcessArgs) -> CliResult<Output> {
             .map(|outcome| human_row(&read, outcome))
             .collect::<CliResult<Vec<_>>>()?,
     ));
+    let next = if issue_count > 0 {
+        "clams journals issues list"
+    } else {
+        "clams report balance-sheet"
+    };
+    write!(message, "\nNext: {next}")?;
     record_output(
         message,
         json!({
@@ -99,6 +105,7 @@ fn process(args: &ProcessArgs) -> CliResult<Output> {
             "issue_count": issue_count,
             "unfinished_sync_count": unfinished_sync_count,
             "sources": sources,
+            "next_command": next,
         }),
     )
 }

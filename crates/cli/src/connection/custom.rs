@@ -56,7 +56,7 @@ pub(super) fn import(args: &ImportArgs) -> CliResult<Output> {
     match format {
         StatementMapping::Custom(_) => {
             let request = bind_bitcoin(&engine)?;
-            if args.preview {
+            if args.confirm.dry_run {
                 return mapped::preview(engine.preview_standard_custom_statement(&request)?);
             }
             let receipt = engine
@@ -66,15 +66,15 @@ pub(super) fn import(args: &ImportArgs) -> CliResult<Output> {
         }
         StatementMapping::River(columns) => {
             let request = bind_bitcoin(&engine)?;
-            mapped::river(&mut engine, request, &columns, args.preview)
+            mapped::river(&mut engine, request, &columns, args.confirm.dry_run)
         }
         StatementMapping::Phoenix(columns) => {
             let request = bind_bitcoin(&engine)?;
-            mapped::phoenix(&mut engine, request, &columns, args.preview)
+            mapped::phoenix(&mut engine, request, &columns, args.confirm.dry_run)
         }
         StatementMapping::Lightning(columns) => {
             let request = bind_bitcoin(&engine)?;
-            mapped::lightning(&mut engine, &request, &columns, args.preview)
+            mapped::lightning(&mut engine, &request, &columns, args.confirm)
         }
         StatementMapping::Onchain(columns) => {
             let request = bind_bitcoin(&engine)?;
@@ -99,8 +99,8 @@ fn mapping(
     args: &ImportArgs,
 ) -> CliResult<(String, StatementMapping)> {
     let mapping_json = match settings::saved(&engine.read()?, owner)? {
-        Some(_) if args.mapping.is_given() && !args.preview => {
-            return Err(format!("Custom connection {owner} imports with its saved mapping; preview a draft with --preview --mapping FILE, then save it with clams-cli connection configure --connection {owner} --mapping FILE").into());
+        Some(_) if args.mapping.is_given() && !args.confirm.dry_run => {
+            return Err(format!("Custom connection {owner} imports with its saved mapping; preview a draft with --dry-run --mapping FILE, then save it with clams connection update {owner} --mapping FILE").into());
         }
         Some(saved) if !args.mapping.is_given() => saved,
         Some(_) | None => template::mapping_text(&args.mapping)?,
@@ -137,6 +137,6 @@ fn import_error(error: CustomImportError, mapping: &str) -> Box<dyn std::error::
         return detail;
     }
     crate::failure::context(
-        "invalid custom CSV mapping; run clams-cli config connection import for the fields and a matching CSV example",
+        "invalid custom CSV mapping; run clams config connection import for the fields and a matching CSV example",
     )(fault)
 }

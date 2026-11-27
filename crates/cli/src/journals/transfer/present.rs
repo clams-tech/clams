@@ -43,12 +43,13 @@ pub(super) fn list(page: &Page<ResolvedTransferLink, TransferLinkCursor>) -> Cli
         &rows,
         "No transfer links are saved.",
     );
-    if let Some(next) = &page.next {
-        crate::presentation::push_continuation(&mut message, &serde_json::to_string(next)?);
+    let next = crate::presentation::encode_optional_cursor(page.next.as_ref())?;
+    if let Some(cursor) = next.as_deref() {
+        crate::presentation::push_continuation(&mut message, cursor);
     }
     output(
         message,
-        json!({"schema":"clams.journals-transfer-list.v1", "items":links.iter().map(|decision| decision_json(&decision.link, Some(decision.status))).collect::<Vec<_>>(), "next": page.next}),
+        json!({"schema":"clams.journals-transfer-list.v1", "items":links.iter().map(|decision| decision_json(&decision.link, Some(decision.status))).collect::<Vec<_>>(), "next": next}),
     )
 }
 

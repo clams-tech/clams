@@ -58,7 +58,7 @@ pub(super) fn issue(input: Option<&str>) -> CliResult<Reference> {
             json!({"wallets":{"<connection-uuid>":{"received_sats":0,"paid_sats":9,"fee_sats":1,"burn_sats":0}},"outside":{"received_sats":9,"paid_sats":0,"fee_sats":0,"burn_sats":0}}),
         ),
         None => reference(
-            "Run clams-cli journals issues get --issue ID for the remedies this issue accepts. For file fields or an editable example, run clams-cli config journals issues resolve --input spend-set or --input allocation.",
+            "Run clams journals issues get ID for the remedies this issue accepts. For file fields or an editable example, run clams config journals issues resolve --input spend-set or --input allocation.",
             Vec::new(),
             Value::Null,
         ),
@@ -154,13 +154,13 @@ pub(super) fn connection() -> Reference {
             "bitcoin.spend_sets",
             "array",
             false,
-            "Each item describes spends of one outpoint. Run clams-cli config journals issues resolve --input spend-set for fields and an example.",
+            "Each item describes spends of one outpoint. Run clams config journals issues resolve --input spend-set for fields and an example.",
         ),
         field(
             "bitcoin.allocations",
             "object",
             false,
-            "Map a canonical transaction ID to value shares. Run clams-cli config journals issues resolve --input allocation for fields and an example.",
+            "Map a canonical transaction ID to value shares. Run clams config journals issues resolve --input allocation for fields and an example.",
         ),
         field(
             "bitcoin.channel_coverage_complete",

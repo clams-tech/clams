@@ -31,7 +31,7 @@ pub(crate) fn run(command: PluginCommand) -> CliResult<Output> {
             LicenseCommand::Login(login) => license::login(&login, &directory),
             LicenseCommand::Status(status) => license::inspect_status(&status, &directory),
         },
-        PluginCommand::Remove(args) => remove(&args, &directory),
+        PluginCommand::Delete(args) => remove(&args, &directory),
     }
 }
 
@@ -148,7 +148,7 @@ fn list(directory: &Path) -> CliResult<Output> {
         })
         .collect::<Vec<_>>();
     let message = if rows.is_empty() && !crate::presentation::plain() {
-        "No plugins are installed; install one with clams-cli plugin install PLUGIN".to_owned()
+        "No plugins are installed; install one with clams plugin install PLUGIN".to_owned()
     } else {
         crate::table::render(
             &[
@@ -210,6 +210,6 @@ fn remove(args: &RemoveArgs, directory: &Path) -> CliResult<Output> {
     };
     record_output(
         message,
-        status.with(json!({"schema": "clams.plugin-remove.v1", "plugin": plugin.as_str()})),
+        status.with(json!({"schema": "clams.plugin-delete.v1", "plugin": plugin.as_str()})),
     )
 }

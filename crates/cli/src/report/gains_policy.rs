@@ -70,10 +70,13 @@ pub(crate) fn dated(
     cutover_mode: Option<CutoverModeArg>,
     policy: GainsPolicy,
 ) -> CliResult<PolicySchedule> {
-    let at = super::journal_entries::parse_bound("--effective-from", Some(effective_from))?
-        .ok_or("--effective-from needs an RFC 3339 timestamp")?;
+    let at = crate::time_input::parse_instant(
+        "--effective-from",
+        effective_from,
+        Some(policy.time_zone()),
+    )?;
     let saved = saved.ok_or(
-        "--effective-from adds a policy after the saved one, and no gains policy is saved; save the policy that applies from the beginning with settings set --gains-method without --effective-from first; nothing was changed",
+        "--effective-from adds a policy after the saved one, and no gains policy is saved; save the policy that applies from the beginning with settings set --method without --effective-from first; nothing was changed",
     )?;
     let mode = match cutover_mode {
         None | Some(CutoverModeArg::CarryOver) => CutoverMode::CarryOver,

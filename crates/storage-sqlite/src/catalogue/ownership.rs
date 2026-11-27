@@ -96,20 +96,46 @@ impl crate::SqliteStorage {
         label: &str,
     ) -> Result<bool, StorageError> {
         let tx = crate::write::begin_write(&mut self.connection, "renaming connection")?;
-        active_connection(&tx, id)?;
-        let mut record = super::configuration(&tx, id)?.ok_or_else(|| {
-            StorageError::MissingDependency("connection display configuration".into())
-        })?;
-        if record.configuration.label == label {
-            return Ok(false);
+        let changed = apply_rename(&tx, id, label)?;
+        if changed {
+            crate::write::bump_revision(&tx)?;
+            crate::write::commit_traced(tx, 1)
+                .map_err(|error| map_sql_error("committing connection label", error))?;
         }
-        label.clone_into(&mut record.configuration.label);
-        write_configuration(&tx, &record)?;
-        crate::write::bump_revision(&tx)?;
-        crate::write::commit_traced(tx, 1)
-            .map_err(|error| map_sql_error("committing connection label", error))?;
-        Ok(true)
+        Ok(changed)
     }
+
+    #[doc = "Validates renaming an active connection without committing any change."]
+    #[doc = "Returns whether the label would change."]
+    #[doc = "# Errors"]
+    #[doc = "Rejects missing or inactive connections, invalid labels and a label another live connection holds; returns storage failures."]
+    pub fn preview_rename_connection(
+        &mut self,
+        id: ConnectionId,
+        label: &str,
+    ) -> Result<bool, StorageError> {
+        let tx = crate::write::begin_write(&mut self.connection, "previewing connection rename")?;
+        let changed = apply_rename(&tx, id, label)?;
+        drop(tx);
+        Ok(changed)
+    }
+}
+
+fn apply_rename(
+    tx: &rusqlite::Transaction<'_>,
+    id: ConnectionId,
+    label: &str,
+) -> Result<bool, StorageError> {
+    active_connection(tx, id)?;
+    let mut record = super::configuration(tx, id)?.ok_or_else(|| {
+        StorageError::MissingDependency("connection display configuration".into())
+    })?;
+    if record.configuration.label == label {
+        return Ok(false);
+    }
+    label.clone_into(&mut record.configuration.label);
+    write_configuration(tx, &record)?;
+    Ok(true)
 }
 
 #[doc = " The typed key of a metadata target: its kind code (1 object, 2 event) and identity."]

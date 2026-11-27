@@ -5,8 +5,6 @@ use std::error::Error;
 use clams_engine::connections::{
     ConnectionSyncAction, ConnectionSyncError, ConnectionSyncRow, SyncStop,
 };
-use clams_ledger::ConnectionId;
-use serde_json::Value;
 
 use super::{
     FamilySyncResult,
@@ -47,7 +45,6 @@ pub(in crate::connection) fn effective_stop(
 
 #[doc = r" What a family reports when its sync stopped before any step ran."]
 pub(in crate::connection) struct EarlyStop {
-    pub status: Option<Value>,
     pub typed_prestart: bool,
     pub progress: SyncProgress,
     pub message: String,
@@ -58,7 +55,6 @@ pub(in crate::connection) struct EarlyStop {
 #[doc = r" # Errors"]
 #[doc = r" Returns an error when the output cannot be rendered."]
 pub(in crate::connection) fn early_stop_output(
-    connection_id: ConnectionId,
     result: &FamilySyncResult<'_>,
     early: EarlyStop,
 ) -> CliResult<Option<Output>> {
@@ -68,10 +64,9 @@ pub(in crate::connection) fn early_stop_output(
         typed_prestart: early.typed_prestart,
         output: SyncOutput {
             message: early.message,
-            connection: connection_id,
-            data_revision: row.data_revision,
+            row,
+            disposition: result.disposition,
             progress: early.progress,
-            status: early.status,
             stop: row.stop,
         },
     })
@@ -80,9 +75,7 @@ pub(in crate::connection) fn early_stop_output(
 #[doc = r" What a family reports for a sync that attempted work."]
 pub(in crate::connection) struct StartedOutput {
     pub message: String,
-    pub data_revision: Option<u64>,
     pub progress: SyncProgress,
-    pub status: Value,
     pub stop: Option<SyncStop>,
 }
 
@@ -91,15 +84,14 @@ pub(in crate::connection) struct StartedOutput {
 #[doc = r" # Errors"]
 #[doc = r" Returns an error when the output cannot be rendered."]
 pub(in crate::connection) fn started_output(
-    connection_id: ConnectionId,
+    result: &FamilySyncResult<'_>,
     started: StartedOutput,
 ) -> CliResult<Output> {
     sync_output(SyncOutput {
         message: started.message,
-        connection: connection_id,
-        data_revision: started.data_revision,
+        row: &result.row,
+        disposition: result.disposition,
         progress: started.progress,
-        status: Some(started.status),
         stop: started.stop,
     })
 }

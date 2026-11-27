@@ -8,7 +8,9 @@ use clams_storage_sqlite::api::{
     RootInfo, StorageError,
 };
 
-use crate::{Engine, EngineJournalRead, journal_read::JournalReadError};
+use crate::{
+    CancellationToken, Engine, EngineJournalRead, ProjectionError, journal_read::JournalReadError,
+};
 
 #[doc = r" One repeatable committed view tied to the lifetime of its engine root lease."]
 #[doc = r""]
@@ -104,5 +106,24 @@ impl<'engine> EngineRead<'engine> {
     #[doc = r" Returns malformed stored publication evidence or backend errors."]
     pub fn active_generation(&self) -> Result<Option<PublishedGeneration>, StorageError> {
         self.view.active_generation()
+    }
+
+    #[doc = r" Returns the active journal generation when one is published and fresh."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns a missing or stale journal generation error, or a storage failure."]
+    pub fn fresh_generation(&self) -> Result<PublishedGeneration, ProjectionError> {
+        Engine::select_active_generation_from_read(self.view(), &CancellationToken::default())
+    }
+
+    #[doc = r" Returns whether `connection_id` already stores mapped Lightning CSV records."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns backend storage errors."]
+    pub fn has_lightning_csv_records(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<bool, StorageError> {
+        self.view.has_lightning_csv_records(connection_id)
     }
 }

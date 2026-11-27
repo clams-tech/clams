@@ -18,6 +18,43 @@ pub struct ActivitySpan {
 }
 
 impl SqliteJournalRead<'_> {
+    #[doc = "Returns the timestamps of the earliest and latest published journals in the book,"]
+    #[doc = "or none when the generation has no journals."]
+    #[doc = "# Errors"]
+    #[doc = "Returns an invalid stored timestamp or SQLite failures."]
+    pub fn activity_span(&self) -> Result<Option<ActivitySpan>, StorageError> {
+        let first = self.book_edge("ASC")?;
+        let last = self.book_edge("DESC")?;
+        Ok(first
+            .zip(last)
+            .map(|(first, last)| ActivitySpan { first, last }))
+    }
+
+    fn book_edge(&self, direction: &str) -> Result<Option<DateTime<Utc>>, StorageError> {
+        let operation = "reading the book's journal time range";
+        let edge = self
+            .view
+            .connection
+            .query_row(
+                &format!(
+                    "SELECT timestamp_seconds,timestamp_nanos FROM journals \
+                     ORDER BY timestamp_seconds {direction},timestamp_nanos {direction} LIMIT 1"
+                ),
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()
+            .map_err(|error| map_sql_error(operation, error))?;
+        edge.map(|(seconds, nanos)| {
+            let nanos = u32::try_from(nanos).map_err(StorageError::corrupt_because(
+                "journal timestamp nanoseconds are invalid",
+            ))?;
+            DateTime::from_timestamp(seconds, nanos)
+                .ok_or_else(|| StorageError::Corruption("journal timestamp is invalid".to_owned()))
+        })
+        .transpose()
+    }
+
     #[doc = "Returns the timestamps of the earliest and latest journals with a posting from"]
     #[doc = "`connection`, or none when it has no journals."]
     #[doc = "# Errors"]

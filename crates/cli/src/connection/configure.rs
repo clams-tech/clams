@@ -15,8 +15,9 @@ use super::{
     selector::resolve_connection, wallet,
 };
 use crate::{
-    args::connection::{configure::ConfigureArgs, credentials::CredentialArgs},
+    args::connection::{credentials::CredentialArgs, update::UpdateArgs},
     storage::{CliResult, Output, record_output},
+    write_status::WriteStatus,
 };
 use clams_storage_sqlite::api::ConnectionKind;
 
@@ -27,21 +28,23 @@ pub(super) struct Configured {
     pub extras: Vec<(&'static str, Value)>,
 }
 
-#[doc = r" Renders the configured connection's status under `schema`."]
+#[doc = r" Renders the updated connection's status under `clams.connection-update.v1`."]
 #[doc = r""]
 #[doc = r" # Errors"]
 #[doc = r" Returns an error when the output cannot be rendered."]
-pub(super) fn render(
-    schema: &str,
+pub(super) fn render_update(
     connection: ConnectionId,
+    label: &str,
     root_revision: Revision,
+    write_status: WriteStatus,
     configured: Configured,
 ) -> CliResult<Output> {
     let mut value = json!({
-        "schema": schema,
+        "schema": "clams.connection-update.v1",
         "connection_id": connection.to_string(),
+        "label": label,
         "root_revision": serde_json::to_value(root_revision)?,
-        "status": configured.status,
+        "configuration": configured.status,
     });
     if let Some(object) = value.as_object_mut() {
         object.extend(
@@ -51,7 +54,7 @@ pub(super) fn render(
                 .map(|(key, field)| (key.to_owned(), field)),
         );
     }
-    record_output(configured.message, value)
+    record_output(configured.message, write_status.with(value))
 }
 
 #[doc = r" Reads the registered connection `connection`, naming it when it does not exist."]
@@ -90,7 +93,7 @@ pub(super) fn read_configured_status(
     }
     let configuration = descriptor.configuration.ok_or_else(|| {
         format!(
-            "{} connection has no settings; run connection configure first",
+            "{} connection has no settings; run connection update first",
             kind.as_str()
         )
     })?;
@@ -218,17 +221,29 @@ pub(super) fn configured(
     }
 }
 
-#[doc = r" Saves the settings, the credentials, or both of the connection `args` names."]
+#[doc = r" Updates the label, settings, credentials, or any combination of the connection `args` names."]
 #[doc = r""]
 #[doc = r" # Errors"]
-#[doc = r" Returns an error for an unknown connection, an import-only kind, a flag the stored"]
-#[doc = r" kind does not accept, or rejected settings or credentials; nothing is written on error."]
-pub(super) fn run(args: &ConfigureArgs) -> CliResult<Output> {
+#[doc = r" Returns an error for an unknown connection, an import-only kind with settings, a flag the"]
+#[doc = r" stored kind does not accept, or rejected label, settings or credentials; nothing is written on error."]
+pub(super) fn run(args: &UpdateArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
     let connection = resolve_connection(&engine, &args.connection)?;
-    let kind = require_connection(&engine, connection)?.connection.kind;
+    let descriptor = require_connection(&engine, connection)?;
+    let kind = descriptor.connection.kind;
+    let current_label = descriptor
+        .configuration
+        .as_ref()
+        .map_or_else(String::new, |record| record.configuration.label.clone());
+    if !has_config_edits(args) {
+        return update_label_only(&mut engine, connection, args);
+    }
+    if let Some(label) = args.label.as_deref() {
+        engine.preview_rename_connection(connection, label)?;
+    }
+    let effective_label = args.label.as_deref().unwrap_or(&current_label).to_owned();
     if kind == ConnectionKind::Custom {
-        return super::custom::settings::configure(engine, connection, args);
+        return super::custom::settings::update(engine, connection, &effective_label, args);
     }
     if args.mapping.is_given() {
         let flag = if args.mapping.mapping.is_some() {
@@ -239,7 +254,7 @@ pub(super) fn run(args: &ConfigureArgs) -> CliResult<Output> {
         return Err(super::not_accepted(flag, &[ConnectionKind::Custom], kind));
     }
     if kind == ConnectionKind::Plugin {
-        return super::plugin::configure(engine, connection, args);
+        return super::plugin::update(engine, connection, &effective_label, args);
     }
     if args.endpoint.is_some() || !args.options.is_empty() {
         let flag = if args.endpoint.is_some() {
@@ -253,7 +268,31 @@ pub(super) fn run(args: &ConfigureArgs) -> CliResult<Output> {
     let input = input_file(kind, args.config.as_deref(), args.pairing_file.as_deref())?;
     let settings = input.map(|input| setup(&engine, kind, input)).transpose()?;
     let credentials = credential_files::read(&args.credentials, kind)?;
-    let root_revision = engine.configure_connection(connection, settings.as_ref(), &credentials)?;
+    if args.dry_run {
+        let root_revision =
+            engine.preview_connection_configuration(connection, settings.as_ref(), &credentials)?;
+        return render_update(
+            connection,
+            &effective_label,
+            root_revision,
+            WriteStatus::DryRun { would_change: true },
+            Configured {
+                message: format!(
+                    "Dry run: proposed update for {} connection {connection} is valid; nothing was written",
+                    kind.as_str()
+                ),
+                status: Value::Null,
+                extras: Vec::new(),
+            },
+        );
+    }
+    let mut root_revision =
+        engine.configure_connection(connection, settings.as_ref(), &credentials)?;
+    if let Some(label) = args.label.as_deref()
+        && engine.rename_connection(connection, label)?
+    {
+        root_revision = engine.read()?.root_info()?.data_revision;
+    }
     let mut described = configured(&engine, kind, connection)?;
     if settings.is_none() {
         described.message = format!(
@@ -261,10 +300,68 @@ pub(super) fn run(args: &ConfigureArgs) -> CliResult<Output> {
             kind.as_str()
         );
     }
-    render(
-        "clams.connection-configure.v1",
+    render_update(
         connection,
+        &effective_label,
         root_revision,
+        WriteStatus::Applied,
         described,
+    )
+}
+
+fn has_config_edits(args: &UpdateArgs) -> bool {
+    args.config.is_some()
+        || args.pairing_file.is_some()
+        || args.endpoint.is_some()
+        || !args.options.is_empty()
+        || args.mapping.is_given()
+        || args.credentials.rune.is_some()
+        || args.credentials.macaroon.is_some()
+        || args.credentials.lnc_pairing.is_some()
+        || args.credentials.password.is_some()
+        || args.credentials.ca.is_some()
+}
+
+fn update_label_only(
+    engine: &mut LocalEngine,
+    connection: ConnectionId,
+    args: &UpdateArgs,
+) -> CliResult<Output> {
+    let label = args
+        .label
+        .as_deref()
+        .ok_or("supply at least one update flag")?;
+    if args.dry_run {
+        let changed = engine.preview_rename_connection(connection, label)?;
+        let message = if changed {
+            format!("Dry run: would update connection {connection} label to {label}")
+        } else {
+            format!("Dry run: connection {connection} already has label {label}")
+        };
+        return record_output(
+            message,
+            WriteStatus::DryRun {
+                would_change: changed,
+            }
+            .with(json!({
+                "schema": "clams.connection-update.v1",
+                "connection_id": connection.to_string(),
+                "label": label,
+            })),
+        );
+    }
+    let changed = engine.rename_connection(connection, label)?;
+    let message = if changed {
+        format!("Updated connection {connection} label to {label}")
+    } else {
+        format!("Connection {connection} already has label {label}")
+    };
+    record_output(
+        message,
+        WriteStatus::committed(changed).with(json!({
+            "schema": "clams.connection-update.v1",
+            "connection_id": connection.to_string(),
+            "label": label,
+        })),
     )
 }

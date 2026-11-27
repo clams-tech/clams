@@ -120,12 +120,5 @@ fn parse_range(args: &JournalEntriesArgs) -> CliResult<ReportRange> {
 }
 
 pub(crate) fn parse_bound(name: &str, value: Option<&str>) -> CliResult<Option<DateTime<Utc>>> {
-    value
-        .map(|value| {
-            DateTime::parse_from_rfc3339(value)
-                .map(|timestamp| timestamp.with_timezone(&Utc))
-                .map_err(|error| format!("{name} must be an RFC 3339 timestamp: {error}"))
-        })
-        .transpose()
-        .map_err(Into::into)
+    crate::time_input::parse_optional(name, value, None)
 }

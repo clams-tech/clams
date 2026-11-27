@@ -15,12 +15,10 @@ pub(super) fn run(args: TransferArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
     match args.command {
         TransferCommand::List(args) => {
-            let cursor = args
-                .cursor
-                .as_deref()
-                .map(serde_json::from_str)
-                .transpose()
-                .map_err(crate::failure::json_context("invalid transfer link cursor"))?;
+            let cursor = crate::presentation::decode_optional_cursor(
+                args.cursor.as_deref(),
+                "transfer link",
+            )?;
             present::list(
                 &engine
                     .read()?
@@ -30,8 +28,8 @@ pub(super) fn run(args: TransferArgs) -> CliResult<Output> {
         TransferCommand::Link(args) => {
             let request = TransferLink {
                 id: Uuid::new_v4(),
-                from: endpoint(&args.from)?,
-                to: endpoint(&args.to)?,
+                from: endpoint(&args.from_journal, &args.from_line)?,
+                to: endpoint(&args.to_journal, &args.to_line)?,
                 asserted_at: std::time::SystemTime::now().into(),
             };
             let (outcome, eligibility) = engine.link_transfer(&request, args.dry_run)?;
@@ -48,10 +46,7 @@ pub(super) fn run(args: TransferArgs) -> CliResult<Output> {
     }
 }
 
-fn endpoint(values: &[String]) -> CliResult<JournalLine> {
-    let [journal, line] = values else {
-        return Err("an endpoint requires a journal ID and a line ID".into());
-    };
+fn endpoint(journal: &str, line: &str) -> CliResult<JournalLine> {
     Ok(JournalLine {
         journal_id: JournalId::new(journal)?,
         line_id: LineId::new(line)?,

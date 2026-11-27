@@ -26,12 +26,12 @@ impl From<HistoryInterval> for CalendarInterval {
 
 #[derive(Args)]
 #[command(after_help = r#"Examples:
-  clams-cli report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day
-  clams-cli report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval week --tz +10:00 --json
-  clams-cli report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day --account ACCOUNT_UUID --output history.csv
-  clams-cli report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval month --output - > history.csv
-  clams-cli report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval month --by instrument --json
-  clams-cli report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval week --output history.pdf --format pdf
+  clams report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day
+  clams report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval week --tz +10:00 --json
+  clams report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day --account ACCOUNT_UUID --output history.csv
+  clams report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval month --output - > history.csv
+  clams report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval month --by instrument --json
+  clams report balance-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval week --output history.pdf
 
 Reads a fresh accepted journal generation offline. This command does not sync, process journals or fetch rates. It assumes an explicit known-zero opening before recorded history. All supporting history before --from contributes to the first sample. Missing coverage, retained issues and inactive user transfer links keep incomplete or unknown status explicit; they do not become zero balances.
 
@@ -41,21 +41,21 @@ Reports all chart account kinds and native asset units separately for every reta
 
 Default output is a status table per network, then account balances with one column per cutoff; --plain uses tab-separated columns with exact amounts. --json emits clams.balance-history.v1 with network samples, explicit coverage/origin/status, observed accounts, closing_accounts (null when unavailable), provenance and retained issues. --output FILE writes one CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends the CSV to stdout and the receipt to stderr; --json formats that receipt as clams.balance-history-csv.v1. CSV record_type is sample or account; view distinguishes overlapping direct, subtree, connection and instrument rows, which fill connection_id, connection_label, instrument_kind, instrument_id and instrument_label. Blank closing amounts mean unavailable; explicit zero amounts mean known zero. CSV timestamps use ISO 8601 UTC including extended years, and raw labels are escaped without spreadsheet-formula rewriting.
 
---output FILE --format pdf writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.balance-history-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. Each network has one table of sample cutoffs, statuses, coverage and origins and one of direct and subtree account rows keyed by cutoff; --by rows are in JSON and CSV only. It holds only text, tables and rules in the standard Helvetica fonts, and a label or note outside Latin-1 and common punctuation is refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal. --paper needs --format pdf.
+--output FILE.pdf (or --format pdf / --paper SIZE) writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.balance-history-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. Each network has one table of sample cutoffs, statuses, coverage and origins and one of direct and subtree account rows keyed by cutoff; --by rows are in JSON and CSV only. It holds only text, tables and rules in embedded Noto Sans fonts supporting Latin, Greek and Cyrillic letters, digits, punctuation and currency symbols; unsupported characters are refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal.
 
 At most 10,000 calendar cutoffs per network, including empty points, can be returned. Encoded output limits also apply. Reduce the range, use a coarser interval or select an account subtree when a limit is reached. All samples and encoded output are staged before stdout; a late calculation or encoding error prints no report prefix. Reports leave the book unchanged.
 
 Results go to stdout; errors go to stderr. Exit 0 means a report was produced, including incomplete or unknown status, so inspect each sample. Exit 1 means invalid values, missing books or catalogue facts, stale/unavailable journals, limits or output failures. Exit 2 means invalid command arguments. Ctrl-C interrupts the command with exit 130.
 "#)]
 pub(crate) struct BalanceHistoryArgs {
-    #[doc = "First inclusive RFC 3339 sample instant."]
-    #[arg(long, value_name = "RFC3339")]
-    pub from: String,
-    #[doc = "Final inclusive RFC 3339 sample instant."]
-    #[arg(long, value_name = "RFC3339")]
-    pub to: String,
+    #[doc = "First inclusive sample instant (RFC 3339 or YYYY-MM-DD); defaults to the earliest journal."]
+    #[arg(long, value_name = "TIMESTAMP")]
+    pub from: Option<String>,
+    #[doc = "Final inclusive sample instant (RFC 3339 or YYYY-MM-DD); defaults to the latest journal."]
+    #[arg(long, value_name = "TIMESTAMP")]
+    pub to: Option<String>,
     #[doc = "Local calendar boundaries between the exact endpoints."]
-    #[arg(long, value_enum, value_name = "INTERVAL")]
+    #[arg(long, value_enum, default_value = "month", value_name = "INTERVAL")]
     pub interval: HistoryInterval,
     #[command(flatten)]
     pub postings: super::PostingFilters,

@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::args::removal::RemovalArgs;
+use crate::args::removal::ConfirmArgs;
 use crate::failure::context;
 use crate::storage::CliResult;
 use crate::write_status::WriteStatus;
@@ -53,7 +53,7 @@ fn replace(directory: &Path, file: &Planned) -> io::Result<()> {
 pub(super) fn write(
     directory: &Path,
     files: &[Planned],
-    confirm: RemovalArgs,
+    confirm: ConfirmArgs,
 ) -> CliResult<(WriteStatus, Vec<Written>)> {
     let mut written = Vec::with_capacity(files.len());
     for file in files {
@@ -71,7 +71,7 @@ pub(super) fn write(
         .collect();
     if !replaced.is_empty() {
         crate::presentation::confirm_removal(
-            confirm,
+            confirm.into(),
             &format!(
                 "replacing {} in {}",
                 replaced.join(", "),

@@ -16,13 +16,13 @@ pub(crate) enum TagCommand {
     Delete(DeleteTagArgs),
     #[doc = "List one page of tags in use with their source-event membership counts."]
     #[command(after_help = r#"Examples:
-  clams-cli tag list
-  clams-cli tag list --limit 25 --json
-  clams-cli tag list --limit 25 --cursor '<NEXT_JSON>' --json
+  clams tag list
+  clams tag list --limit 25 --json
+  clams tag list --limit 25 --cursor '<NEXT_JSON>' --json
 
 Tags are created by attaching text to events. Counts include tagged review events without journals and stored orphan memberships. One event counts once even if it produces several journals; removing the final membership removes the tag from this listing.
 
-Returns one page in tag order. JSON uses schema clams.tag-list.v1 with tags[].tag, tags[].record_count and next. Use tag get --tag TAG to inspect memberships. Copy the entire next object as one quoted JSON value to --cursor; next=null means the last page. Cursors belong to one book, query and committed state. After a change, restart without --cursor.
+Returns one page in tag order. JSON uses schema clams.tag-list.v1 with tags[].tag, tags[].record_count and next. Use tag get TAG to inspect memberships. Copy the entire next object as one quoted JSON value to --cursor; next=null means the last page. Cursors belong to one book, query and committed state. After a change, restart without --cursor.
 
 Requires an existing book. Reads local annotations without syncing or processing journals. Results go to stdout and errors to stderr. Exit 0 includes an empty page, exit 1 means invalid values, cursor or storage failure, and exit 2 means invalid flags."#)]
     List(TagPageArgs),
@@ -30,8 +30,8 @@ Requires an existing book. Reads local annotations without syncing or processing
     Get(GetTagArgs),
     #[doc = "List one scan page of stored tags and notes whose event has no retained evidence."]
     #[command(after_help = r#"Examples:
-  clams-cli tag orphans --json
-  clams-cli tag orphans --limit 25 --cursor '<NEXT_JSON>' --json
+  clams tag orphans --json
+  clams tag orphans --limit 25 --cursor '<NEXT_JSON>' --json
 
 An orphan has no retained statement head, accounting issue or journal origin. A retained review event without a journal is not an orphan. This lists stored annotations, including records that carry only a note. Use event tag remove --event-id EVENT_ID --tag TAG or event note delete --event-id EVENT_ID to clean up their memberships or notes.
 
@@ -43,8 +43,8 @@ Requires an existing book and writes nothing. Results go to stdout and errors to
 
 #[derive(Args)]
 #[command(after_help = removal::help(r#"Examples:
-  clams-cli tag rename --from busines --to business --dry-run
-  clams-cli tag rename --from 'client work' --to clients --yes --json
+  clams tag rename busines business --dry-run
+  clams tag rename --from 'client work' --to clients --yes --json
 
 Both tags are trimmed and lowercased as by event tag add. Every event carrying the --from tag, including stored orphans, carries the --to tag instead, and every journal from those events follows. An event that already carries the --to tag keeps one membership and counts as merged. Journals need no reprocessing.
 
@@ -55,10 +55,10 @@ JSON uses schema clams.tag-rename.v1 with status (applied or unchanged), from, t
 Requires an existing book. Results go to stdout; prompts and errors go to stderr. Exit 0 means success, including unchanged edits; exit 1 means invalid text, declined confirmation or storage failure; exit 2 means invalid flags."#))]
 pub(crate) struct RenameTagArgs {
     #[doc = "Tag whose memberships move."]
-    #[arg(long, value_name = "TAG")]
+    #[arg(value_name = "FROM")]
     pub from: String,
     #[doc = "Tag the memberships move to; no comma or control characters."]
-    #[arg(long, value_name = "TAG")]
+    #[arg(value_name = "TO")]
     pub to: String,
     #[command(flatten)]
     pub removal: removal::RemovalArgs,
@@ -66,8 +66,8 @@ pub(crate) struct RenameTagArgs {
 
 #[derive(Args)]
 #[command(after_help = removal::help(r#"Examples:
-  clams-cli tag delete --tag obsolete --dry-run
-  clams-cli tag delete --tag obsolete --yes --json
+  clams tag delete obsolete --dry-run
+  clams tag delete obsolete --yes --json
 
 TAG is normalized exactly as event tag add. The tag is removed from every event carrying it, including stored orphans, and from every journal of those events. Other tags, notes and decisions on those events stay. Use event tag remove --event-id EVENT_ID --tag TAG to remove one membership.
 
@@ -78,7 +78,7 @@ JSON uses schema clams.tag-delete.v1 with status (applied or unchanged), tag and
 Requires an existing book. Results go to stdout; prompts and errors go to stderr. Exit 0 means success, including unchanged edits; exit 1 means invalid text, declined confirmation or storage failure; exit 2 means invalid flags."#))]
 pub(crate) struct DeleteTagArgs {
     #[doc = "Tag to remove from every event."]
-    #[arg(long, value_name = "TAG")]
+    #[arg(value_name = "TAG")]
     pub tag: String,
     #[command(flatten)]
     pub removal: removal::RemovalArgs,
@@ -96,9 +96,9 @@ pub(crate) struct TagPageArgs {
 
 #[derive(Args)]
 #[command(after_help = r#"Examples:
-  clams-cli tag get --tag tax
-  clams-cli tag get --tag 'Client Work' --limit 25 --json
-  clams-cli tag get --tag tax --limit 25 --cursor '<NEXT_JSON>' --json
+  clams tag get tax
+  clams tag get 'Client Work' --limit 25 --json
+  clams tag get tax --limit 25 --cursor '<NEXT_JSON>' --json
 
 TAG is normalized exactly as event tag add. Returns event memberships in event-ID order, including review events without journals and stored orphans. Each event appears once with all associated journal IDs. Associations describe the last published generation; this command does not require fresh journals or run processing. JSON uses schema clams.tag-get.v1 with tag, events[].event_id, events[].retained, events[].journal_ids, generation and next. A tag with no memberships returns an empty page.
 
@@ -107,7 +107,7 @@ TAG is normalized exactly as event tag add. Returns event memberships in event-I
 Requires an existing book and writes nothing. Results go to stdout and errors to stderr. Exit 0 includes empty pages, exit 1 means invalid values, cursor or storage failure, and exit 2 means invalid flags."#)]
 pub(crate) struct GetTagArgs {
     #[doc = "Tag text whose source-event memberships to inspect."]
-    #[arg(long, value_name = "TAG")]
+    #[arg(value_name = "TAG")]
     pub tag: String,
     #[command(flatten)]
     pub page: TagPageArgs,

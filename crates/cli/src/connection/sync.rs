@@ -8,7 +8,7 @@ pub(super) mod flow;
 mod full;
 pub(super) mod native;
 mod plugin;
-mod render;
+pub(super) mod render;
 mod source_label;
 
 pub(super) use facade::FamilySyncResult;
@@ -106,6 +106,6 @@ fn name_configure(
         return failure;
     }
     crate::failure::context(format!(
-        "connection {connection} has no saved credentials; save them with `clams-cli connection configure --connection {connection} {needed} FILE`"
+        "connection {connection} has no saved credentials; save them with `clams connection update {connection} {needed} FILE`"
     ))(failure)
 }

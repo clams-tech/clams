@@ -6,17 +6,17 @@ use std::{
     process::{Command, ExitCode, Stdio},
 };
 
+use clap::CommandFactory as _;
 use serde::Serialize;
 
 use super::session::{color_enabled, json_mode, line_limit, quiet};
-use crate::helptext;
 
-const EXIT_USAGE: u8 = 2;
 const EXIT_DIAGNOSTIC_LOST: u8 = 74;
 
 pub(crate) fn concise_help_exit() -> ExitCode {
-    match writeln!(io::stdout(), "{}", helptext::CONCISE) {
-        Ok(()) => ExitCode::from(EXIT_USAGE),
+    let help = crate::args::Cli::command().render_help();
+    match write!(io::stdout(), "{help}") {
+        Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             let notice = writeln!(io::stderr(), "error: could not write help: {error}");
             if notice.is_err() {
@@ -201,14 +201,14 @@ fn diagnostic(error: &dyn Error) -> Diagnostic {
             hint = Some(fault.hint.clone());
             field = (!fault.field.is_empty()).then(|| fault.field.clone());
         } else if current.is::<clams_engine::JournalGenerationError>() {
-            hint = Some("clams-cli journals process".into());
+            hint = Some("clams journals process".into());
         } else if matches!(
             current.downcast_ref::<clams_engine::EngineError>(),
             Some(clams_engine::EngineError::Root(
                 clams_engine::RootError::Missing(_)
             ))
         ) {
-            hint = Some("clams-cli setup --help".into());
+            hint = Some("clams setup --help".into());
         }
         let detail = current.to_string();
         if !current.is::<clams_engine::JournalGenerationError>() || detail != headline {

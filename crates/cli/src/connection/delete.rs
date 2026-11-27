@@ -84,7 +84,7 @@ pub(super) fn run(args: &DeleteArgs) -> CliResult<Output> {
             format!("Dry run: connection {id} can be deleted; nothing was written.")
         }
         (WriteStatus::Applied | WriteStatus::Unchanged, false) => format!(
-            "Connection {id}: deleted.{} Retained user decisions are kept. Run clams-cli journals process next; use tag orphans to inspect decisions without retained events.",
+            "Connection {id}: deleted.{} Retained user decisions are kept. Run clams journals process next; use tag orphans to inspect decisions without retained events.",
             revoke.sentence()
         ),
     };
@@ -93,6 +93,7 @@ pub(super) fn run(args: &DeleteArgs) -> CliResult<Output> {
         Revoke::Revoked => (Some(true), None),
         Revoke::Failed(reason) => (Some(false), Some(reason)),
     };
+    let next = (!args.removal.dry_run && !already_deleted).then_some("clams journals process");
     record_output(
         message,
         status.with(json!({
@@ -101,6 +102,7 @@ pub(super) fn run(args: &DeleteArgs) -> CliResult<Output> {
             "root_revision": revision,
             "revoked": revoked,
             "revoke_error": revoke_error,
+            "next_command": next,
         })),
     )
 }

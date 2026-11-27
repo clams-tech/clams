@@ -13,7 +13,7 @@ pub(super) fn run(command: CutoverCommand) -> CliResult<Output> {
     match command {
         CutoverCommand::Set(args) => set(&args),
         CutoverCommand::List(_) => list(),
-        CutoverCommand::Remove(args) => remove(&args),
+        CutoverCommand::Delete(args) => remove(&args),
     }
 }
 
@@ -73,7 +73,7 @@ fn remove(args: &RemoveCutoverArgs) -> CliResult<Output> {
             status.as_str()
         ),
         status.with(json!({
-            "schema": "clams.designation-cutover-remove.v1",
+            "schema": "clams.designation-cutover-delete.v1",
             "effective_from": at.to_rfc3339(),
             "custody_id": args.custody,
             "removed": removed.as_ref().map(allocation_json),

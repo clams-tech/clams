@@ -171,12 +171,12 @@ impl EngineRead<'_> {
 fn require_assets(read: &EngineRead<'_>, request: &LotsRequest) -> Result<(), LotsError> {
     let bitcoin = read.asset(request.bitcoin_asset)?.ok_or_else(|| {
         StorageError::InvalidInput(
-            "lot reports require the registered BTC asset; run asset get --asset BTC".to_owned(),
+            "lot reports require the registered BTC asset; run asset get BTC".to_owned(),
         )
     })?;
     if !bitcoin.definition.is_native_bitcoin() {
         return Err(StorageError::InvalidInput(
-            "lot reports require native BTC in satoshis; select the asset shown by asset get --asset BTC"
+            "lot reports require native BTC in satoshis; select the asset shown by asset get BTC"
                 .to_owned(),
         )
         .into());

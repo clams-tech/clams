@@ -29,7 +29,7 @@ pub(super) fn command(receipt: &Value, connection: ConnectionId, input: &Path) -
         .collect::<Vec<_>>()
         .join(" --correction ");
     Some(format!(
-        "\nChanged since an earlier import of the same source rows, kept for review:\n  {listed}\nTo replace them with this file's rows, run:\n  clams-cli connection import --connection {connection} --input {} --correction {flags}",
+        "\nChanged since an earlier import of the same source rows, kept for review:\n  {listed}\nTo replace them with this file's rows, run:\n  clams connection import {connection} {} --correction {flags}",
         shell_word(&input.to_string_lossy())
     ))
 }

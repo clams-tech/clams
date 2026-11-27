@@ -135,6 +135,18 @@ impl Engine {
         self.store.rename_connection(id, label)
     }
 
+    #[doc = "Validates changing an active connection's display label without writing."]
+    #[doc = "Returns whether the label would change."]
+    #[doc = "# Errors"]
+    #[doc = "Rejects invalid labels, a label another live connection holds, and missing or inactive connections; returns storage failures."]
+    pub fn preview_rename_connection(
+        &mut self,
+        id: ConnectionId,
+        label: &str,
+    ) -> Result<bool, StorageError> {
+        self.store.preview_rename_connection(id, label)
+    }
+
     #[doc = r" Registers identity and label atomically without network access or credentials, and returns the new root revision."]
     #[doc = r""]
     #[doc = r" The generated configuration reference is a nonsecret local identity. Kind"]

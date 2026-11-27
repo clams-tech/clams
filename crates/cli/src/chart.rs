@@ -16,9 +16,7 @@ use crate::{
 };
 
 pub(crate) fn run(command: ChartCommand) -> CliResult<Output> {
-    match command {
-        ChartCommand::Account(args) => account::run(args.command),
-    }
+    account::run(command)
 }
 
 #[doc = r" Loads the complete active chart from one committed engine read, within the"]

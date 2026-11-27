@@ -17,12 +17,12 @@ pub(crate) enum PortfolioMetric {
 
 #[derive(Args)]
 #[command(after_help = r#"Examples:
-  clams-cli report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day
-  clams-cli report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval week --metric quantity --json
-  clams-cli report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day --metric basis --fiat AUD --tz +10:00
-  clams-cli report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day --metric quantity --plain
-  clams-cli report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval month --output - > portfolio.csv
-  clams-cli report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval month --output portfolio.pdf --format pdf
+  clams report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day
+  clams report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval week --metric quantity --json
+  clams report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day --metric basis --fiat AUD --tz +10:00
+  clams report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day --metric quantity --plain
+  clams report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval month --output - > portfolio.csv
+  clams report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval month --output portfolio.pdf
 
 Reads native Bitcoin economic inventory from a fresh accepted journal generation, offline in one committed read. BTC is selected automatically. --fiat defaults to the registered reporting currency selected by setup or settings; it never creates a missing asset. An explicit --method overrides the saved settings choice, with FIFO used when neither is set. This command does not sync, process journals, fetch rates or write the book.
 
@@ -38,7 +38,7 @@ Default output is a table per network; --plain uses tab-separated columns with e
 
 --output FILE writes CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.portfolio-history-csv.v1. CSV has one record per network sample with every metric (quantity_sats, known_basis, unknown_basis_quantity_sats, basis, value) regardless of --metric, plus market_rate_status, market_price and market_rate_age_hours. Amounts are exact decimals; a blank field means unavailable, never zero.
 
---output FILE --format pdf writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.portfolio-history-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. Like the human output it shows the selected --metric. It holds only text, tables and rules in the standard Helvetica fonts, and a label or note outside Latin-1 and common punctuation is refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal. --paper needs --format pdf.
+--output FILE.pdf (or --format pdf / --paper SIZE) writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.portfolio-history-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. Like the human output it shows the selected --metric. It holds only text, tables and rules in embedded Noto Sans fonts supporting Latin, Greek and Cyrillic letters, digits, punctuation and currency symbols; unsupported characters are refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal.
 
 At most 10,000 requested calendar cutoffs per network can be returned. Encoded output limits also apply. Reduce the range or use a coarser interval when a limit is reached. The complete result is calculated before stdout; errors go to stderr.
 
@@ -50,14 +50,14 @@ pub(crate) struct PortfolioHistoryArgs {
     #[doc = "Registered reporting currency for acquisition basis and fiat value."]
     #[arg(long, value_name = "CODE")]
     pub fiat: Option<String>,
-    #[doc = "First inclusive RFC 3339 sample instant."]
-    #[arg(long, value_name = "RFC3339")]
-    pub from: String,
-    #[doc = "Final inclusive RFC 3339 sample instant."]
-    #[arg(long, value_name = "RFC3339")]
-    pub to: String,
+    #[doc = "First inclusive sample instant (RFC 3339 or YYYY-MM-DD); defaults to the earliest journal."]
+    #[arg(long, value_name = "TIMESTAMP")]
+    pub from: Option<String>,
+    #[doc = "Final inclusive sample instant (RFC 3339 or YYYY-MM-DD); defaults to the latest journal."]
+    #[arg(long, value_name = "TIMESTAMP")]
+    pub to: Option<String>,
     #[doc = "Local calendar boundaries between the exact endpoints."]
-    #[arg(long, value_enum, value_name = "INTERVAL")]
+    #[arg(long, value_enum, default_value = "month", value_name = "INTERVAL")]
     pub interval: HistoryInterval,
     #[doc = "Reporting time zone: UTC, signed HH:MM fixed offset or IANA zone name."]
     #[arg(

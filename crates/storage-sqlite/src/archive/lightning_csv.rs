@@ -11,7 +11,7 @@ use crate::api::StorageError;
 use crate::codec::{connection_blob, map_sql_error};
 use crate::{
     ClnMove, LndChannel, LndChannelState, LndForward, LndInvoice, LndPayment, LndRecordKind,
-    SqliteStorage,
+    SqliteReadView, SqliteStorage,
 };
 use bitcoin::{Network, Txid, hashes::Hash as _};
 use clams_ledger::ConnectionId;
@@ -81,18 +81,7 @@ impl SqliteStorage {
     #[doc = "# Errors"]
     #[doc = "Returns database errors."]
     pub fn has_lightning_csv_records(&self, id: ConnectionId) -> Result<bool, StorageError> {
-        self.connection
-            .query_row(
-                "SELECT EXISTS (SELECT 1 FROM ln_invoices WHERE connection_id=?1
-             UNION ALL SELECT 1 FROM ln_payments WHERE connection_id=?1
-             UNION ALL SELECT 1 FROM ln_forwards WHERE connection_id=?1
-             UNION ALL SELECT 1 FROM ln_channels WHERE connection_id=?1
-             UNION ALL SELECT 1 FROM ln_channel_moves WHERE connection_id=?1
-             UNION ALL SELECT 1 FROM ln_chain_moves WHERE connection_id=?1)",
-                params![connection_blob(id)],
-                |row| row.get(0),
-            )
-            .map_err(|error| map_sql_error("selecting mapped Lightning records", error))
+        has_lightning_csv_records_on(&self.connection, id)
     }
 
     #[doc = "Returns the funding and closing transaction IDs reported by active mapped nodes on this network."]
@@ -200,4 +189,31 @@ impl SqliteStorage {
             cursors: 0,
         })
     }
+}
+
+impl SqliteReadView {
+    #[doc = "Returns whether a connection already stores mapped Lightning CSV records."]
+    #[doc = "# Errors"]
+    #[doc = "Returns database errors."]
+    pub fn has_lightning_csv_records(&self, id: ConnectionId) -> Result<bool, StorageError> {
+        has_lightning_csv_records_on(&self.connection, id)
+    }
+}
+
+fn has_lightning_csv_records_on(
+    connection: &rusqlite::Connection,
+    id: ConnectionId,
+) -> Result<bool, StorageError> {
+    connection
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM ln_invoices WHERE connection_id=?1
+             UNION ALL SELECT 1 FROM ln_payments WHERE connection_id=?1
+             UNION ALL SELECT 1 FROM ln_forwards WHERE connection_id=?1
+             UNION ALL SELECT 1 FROM ln_channels WHERE connection_id=?1
+             UNION ALL SELECT 1 FROM ln_channel_moves WHERE connection_id=?1
+             UNION ALL SELECT 1 FROM ln_chain_moves WHERE connection_id=?1)",
+            params![connection_blob(id)],
+            |row| row.get(0),
+        )
+        .map_err(|error| map_sql_error("selecting mapped Lightning records", error))
 }

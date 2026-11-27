@@ -1,4 +1,4 @@
-#![doc = r" Core Lightning connection configure and status."]
+#![doc = r" Core Lightning connection update and status."]
 
 mod configure;
 pub(super) use configure::{configured, setup};
@@ -15,7 +15,7 @@ fn read_status(engine: &LocalEngine, connection: ConnectionId) -> CliResult<Core
         .read()?
         .core_ln_sync_status(connection)?
         .ok_or_else(|| {
-            "Core Lightning connection has no settings; run connection configure first".into()
+            "Core Lightning connection has no settings; run connection update first".into()
         })
 }
 

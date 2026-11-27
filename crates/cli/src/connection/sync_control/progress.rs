@@ -24,19 +24,6 @@ pub(in crate::connection) enum SyncProgress {
 }
 
 impl SyncProgress {
-    #[doc = r" The stable output label."]
-    pub(in crate::connection) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Advanced => "advanced",
-            Self::Cancelled => "cancelled",
-            Self::Completed => "completed",
-            Self::Limited => "limited",
-            Self::NetworkRequired => "network_required",
-            Self::Stopped => "stopped",
-            Self::StoppedBeforeStart => "stopped_before_start",
-            Self::TraversedPartial => "traversed_partial",
-        }
-    }
     pub(super) fn outcome(self, stop: Option<SyncStop>) -> CommandOutcome {
         if stop == Some(SyncStop::Cancelled) || self == Self::Cancelled {
             return CommandOutcome::Cancelled;

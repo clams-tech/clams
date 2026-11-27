@@ -8,10 +8,10 @@ use super::{
 #[derive(Debug, Error)]
 pub enum JournalGenerationError {
     #[doc = "The book has never published journals."]
-    #[error("there is no active journal generation; run clams-cli journals process to publish one")]
+    #[error("there is no active journal generation; run clams journals process to publish one")]
     Missing,
     #[doc = "Changes since the last publication affect accounting."]
-    #[error("active journal generation is stale; run clams-cli journals process to refresh it")]
+    #[error("active journal generation is stale; run clams journals process to refresh it")]
     Stale,
 }
 

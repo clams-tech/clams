@@ -9,7 +9,6 @@ use serde_json::json;
 
 use crate::{
     args::journals::{IssueIdArgs, IssueListArgs, IssuesArgs, IssuesCommand},
-    failure::json_context,
     storage::{CliResult, Output, output, record_output},
     table,
 };
@@ -31,18 +30,9 @@ pub(crate) fn run(args: &IssuesArgs) -> CliResult<Output> {
 
 fn list(engine: &LocalEngine, args: &IssueListArgs) -> CliResult<Output> {
     let read = engine.read()?;
-    let Some(active) = read.active_generation()? else {
-        return output(
-            "No journal generation is published",
-            json!({"schema": LIST_SCHEMA, "issues": [], "next": null}),
-        );
-    };
-    let cursor = args
-        .cursor
-        .as_deref()
-        .map(serde_json::from_str::<ReviewCursor<String>>)
-        .transpose()
-        .map_err(json_context("invalid journal issue cursor"))?;
+    let active = read.fresh_generation()?;
+    let cursor: Option<ReviewCursor<String>> =
+        crate::presentation::decode_optional_cursor(args.cursor.as_deref(), "journal issue")?;
     let filter = JournalIssueFilter {
         connection: args
             .connection
@@ -85,8 +75,9 @@ fn list(engine: &LocalEngine, args: &IssueListArgs) -> CliResult<Output> {
             &rendered,
         ));
     }
-    if let Some(next) = &page.next {
-        crate::presentation::push_continuation(&mut message, &serde_json::to_string(next)?);
+    let next = crate::presentation::encode_optional_cursor(page.next.as_ref())?;
+    if let Some(cursor) = next.as_deref() {
+        crate::presentation::push_continuation(&mut message, cursor);
     }
     output(
         message,
@@ -94,16 +85,14 @@ fn list(engine: &LocalEngine, args: &IssueListArgs) -> CliResult<Output> {
             "schema": LIST_SCHEMA,
             "generation": active.generation,
             "issues": rows,
-            "next": page.next,
+            "next": next,
         }),
     )
 }
 
 fn get(engine: &LocalEngine, args: &IssueIdArgs) -> CliResult<Output> {
     let read = engine.read()?;
-    let active = read
-        .active_generation()?
-        .ok_or("no journal generation is published")?;
+    let active = read.fresh_generation()?;
     let issue = read
         .journal_issue(&args.issue_id)?
         .ok_or("journal issue is not in the active generation")?;
@@ -130,7 +119,7 @@ fn get(engine: &LocalEngine, args: &IssueIdArgs) -> CliResult<Output> {
             .map(|flag| remedy_syntax(flag))
             .collect::<Vec<_>>();
         lines.push(format!(
-            "Policy remedies: {}; use journals issues resolve --issue {} with one of them and run journals process afterwards.",
+            "Policy remedies: {}; use journals issues resolve {} with one of them and run journals process afterwards.",
             remedies.join(", "),
             issue.id
         ));

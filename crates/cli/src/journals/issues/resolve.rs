@@ -22,6 +22,7 @@ pub(super) fn run(engine: &mut LocalEngine, args: &ResolveIssueArgs) -> CliResul
         WriteStatus::committed(changed)
     };
     let current = if args.dry_run { "current " } else { "" };
+    let next = (!args.dry_run && changed).then_some("clams journals process");
     record_output(
         format!(
             "{} --{} choice; would change: {changed}; {current}policy revision {}; run journals process to refresh accounting",
@@ -29,7 +30,12 @@ pub(super) fn run(engine: &mut LocalEngine, args: &ResolveIssueArgs) -> CliResul
             resolution.flag(),
             revision.0
         ),
-        status.with(json!({"schema": "clams.journals-issues-resolve.v1", "revision": revision, "change": resolution})),
+        status.with(json!({
+            "schema": "clams.journals-issues-resolve.v1",
+            "revision": revision,
+            "change": resolution,
+            "next_command": next,
+        })),
     )
 }
 

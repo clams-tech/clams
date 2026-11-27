@@ -1,4 +1,4 @@
-#![doc = r" Credential file arguments shared by connection add and connection configure."]
+#![doc = r" Credential file arguments shared by connection add and connection update."]
 
 use super::{Args, PathBuf};
 

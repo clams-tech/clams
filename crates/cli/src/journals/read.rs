@@ -21,11 +21,7 @@ pub(super) fn list(args: &JournalListArgs) -> CliResult<Output> {
     let engine = crate::book::open()?;
     let read = engine.read()?;
     let mut query = selection(&args.filters, &engine, &read)?;
-    query.after = args
-        .cursor
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?;
+    query.after = crate::presentation::decode_optional_cursor(args.cursor.as_deref(), "journal")?;
     let limits = JournalReadLimits {
         max_journals: u64::from(limit.rows()),
         ..JournalReadLimits::default()
@@ -41,15 +37,16 @@ pub(super) fn list(args: &JournalListArgs) -> CliResult<Output> {
         &rows,
         "No journals match these filters.",
     );
-    if let Some(next) = &page.next {
-        crate::presentation::push_continuation(&mut message, &serde_json::to_string(next)?);
+    let next = crate::presentation::encode_optional_cursor(page.next.as_ref())?;
+    if let Some(cursor) = next.as_deref() {
+        crate::presentation::push_continuation(&mut message, cursor);
     }
     output(
         message,
         json!({
             "schema": "clams.journals-list.v1",
             "items": page.items.iter().map(present::summary_json).collect::<Vec<_>>(),
-            "next": page.next,
+            "next": next,
         }),
     )
 }

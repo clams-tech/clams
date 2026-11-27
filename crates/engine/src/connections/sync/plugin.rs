@@ -196,7 +196,7 @@ fn run(
         return Ending::failed(
             ConnectionSyncError::AuthorizationRequired,
             format!(
-                "\"{}\" is not authorized; run `clams-cli connection authorize --connection {connection_id}`",
+                "\"{}\" is not authorized; run `clams connection authorize {connection_id}`",
                 prepared.label
             ),
         );
@@ -230,7 +230,7 @@ fn run(
             return Ending::failed(
                 ConnectionSyncError::InvalidConfiguration,
                 format!(
-                    "{error}; update the settings with `clams-cli connection configure --connection {connection_id}`"
+                    "{error}; update the settings with `clams connection update {connection_id}`"
                 ),
             );
         }

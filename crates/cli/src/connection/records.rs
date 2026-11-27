@@ -24,10 +24,12 @@ pub(super) fn run(args: &RecordsArgs) -> CliResult<Output> {
     match &args.command {
         RecordsCommand::List(args) => {
             let limit = usize::try_from(crate::storage::page_limit(args.limit)?.rows())?;
+            let cursor: Option<String> =
+                crate::presentation::decode_optional_cursor(args.cursor.as_deref(), "record")?;
             let page = engine.connection_records_page(
                 connection,
                 selection.kind,
-                args.cursor.as_deref(),
+                cursor.as_deref(),
                 limit,
             )?;
             let rows = page
@@ -40,12 +42,13 @@ pub(super) fn run(args: &RecordsArgs) -> CliResult<Output> {
                 &rows,
                 "No records are retained in this collection.",
             );
-            if let Some(next) = &page.next {
-                crate::presentation::push_continuation(&mut message, next);
+            let next = crate::presentation::encode_optional_cursor(page.next.as_ref())?;
+            if let Some(cursor) = next.as_deref() {
+                crate::presentation::push_continuation(&mut message, cursor);
             }
             output(
                 message,
-                json!({"schema": "clams.connection-records-list.v1", "items": page.items, "next": page.next}),
+                json!({"schema": "clams.connection-records-list.v1", "items": page.items, "next": next}),
             )
         }
         RecordsCommand::Get(args) => {

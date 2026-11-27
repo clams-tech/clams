@@ -29,12 +29,15 @@ pub(super) enum Destination<'args> {
 #[doc = "The requested report file, or `None` to display the report."]
 #[doc = ""]
 #[doc = "# Errors"]
-#[doc = "Refuses `--paper` without `--format pdf`."]
+#[doc = "Refuses `--paper` combined with explicit `--format csv`."]
 pub(super) fn destination(args: &ReportOutputArgs) -> CliResult<Option<Destination<'_>>> {
     let Some(path) = args.output.as_deref() else {
         return Ok(None);
     };
-    match (args.format.unwrap_or_default(), args.paper) {
+    let format = args
+        .format
+        .unwrap_or_else(|| inferred_format(path, args.paper));
+    match (format, args.paper) {
         (ReportFormat::Csv, None) => Ok(Some(Destination::Csv(path))),
         (ReportFormat::Csv, Some(_)) => Err("--paper applies only to --format pdf".into()),
         (ReportFormat::Pdf, paper) => Ok(Some(Destination::Pdf {
@@ -42,6 +45,42 @@ pub(super) fn destination(args: &ReportOutputArgs) -> CliResult<Option<Destinati
             paper: paper.unwrap_or_default(),
         })),
     }
+}
+
+#[doc = "The requested PDF file for reports without CSV output, defaulting omitted `--format` to PDF."]
+#[doc = ""]
+#[doc = "# Errors"]
+#[doc = "Refuses `--format csv` or an implicit `.csv` extension."]
+pub(super) fn pdf_destination<'args>(
+    args: &'args ReportOutputArgs,
+    report: &str,
+) -> CliResult<Option<(&'args Path, Paper)>> {
+    let Some(path) = args.output.as_deref() else {
+        return Ok(None);
+    };
+    if matches!(args.format, Some(ReportFormat::Csv))
+        || (args.format.is_none() && has_extension(path, "csv"))
+    {
+        return Err(format!(
+            "{report} has no CSV output; write a PDF with a .pdf path or --format pdf"
+        )
+        .into());
+    }
+    Ok(Some((path, args.paper.unwrap_or_default())))
+}
+
+fn inferred_format(path: &Path, paper: Option<Paper>) -> ReportFormat {
+    if paper.is_some() || has_extension(path, "pdf") {
+        ReportFormat::Pdf
+    } else {
+        ReportFormat::Csv
+    }
+}
+
+fn has_extension(path: &Path, expected: &str) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(expected))
 }
 
 #[doc = "Writes the caller's CSV to `output`; `-` sends it to stdout and the receipt to stderr."]

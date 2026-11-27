@@ -133,7 +133,7 @@ impl Engine {
         if loaded.manifest().credential_file() {
             return Err(PluginAuthorizationError::CredentialMethod {
                 plugin: connection.plugin,
-                method: "connection authorize --connection UUID_OR_LABEL --credential-file FILE",
+                method: "connection authorize UUID_OR_LABEL --credential-file FILE",
             });
         }
         let now = DateTime::<Utc>::from(SystemTime::now()).timestamp();

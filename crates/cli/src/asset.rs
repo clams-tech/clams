@@ -27,11 +27,14 @@ pub(crate) fn run(args: AssetArgs) -> CliResult<Output> {
 }
 
 fn add(args: &AddAssetArgs) -> CliResult<Output> {
-    let definition = definition::new(args)?;
     let mut engine = crate::book::open()?;
+    let definition = {
+        let read = engine.read()?;
+        definition::new(&read, args)?
+    };
     if engine.read()?.asset_by_code(&definition.code)?.is_some() {
         return Err(format!(
-            "asset code {} already exists; use asset update --asset {} to edit it",
+            "asset code {} already exists; use asset update {} to edit it",
             definition.code, definition.code
         )
         .into());
@@ -49,8 +52,12 @@ fn add(args: &AddAssetArgs) -> CliResult<Output> {
 
 fn update(args: &UpdateAssetArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
-    let stored = lookup(&engine.read()?, &args.asset)?;
-    let definition = definition::updated(&stored.definition, args)?;
+    let (stored, definition) = {
+        let read = engine.read()?;
+        let stored = lookup(&read, &args.asset)?;
+        let definition = definition::updated(&read, &stored.definition, args)?;
+        (stored, definition)
+    };
     let clear = &args.clear;
     if clear.clear_issuer || clear.clear_reference || clear.clear_aliases {
         crate::presentation::confirm_removal(
@@ -138,11 +145,8 @@ fn get(args: &GetAssetArgs) -> CliResult<Output> {
 }
 
 fn list(args: &ListAssetsArgs) -> CliResult<Output> {
-    let cursor: Option<AssetCursor> = args
-        .cursor
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?;
+    let cursor: Option<AssetCursor> =
+        crate::presentation::decode_optional_cursor(args.cursor.as_deref(), "asset")?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
     let page = read.assets(cursor.as_ref(), page_limit(args.limit)?)?;
@@ -165,13 +169,27 @@ fn list(args: &ListAssetsArgs) -> CliResult<Output> {
         &["Code", "Label", "Class", "Unit", "Precision", "ID"],
         &rows,
     );
-    if let Some(next) = &page.next {
-        crate::presentation::push_continuation(&mut message, &serde_json::to_string(next)?);
+    let next = crate::presentation::encode_optional_cursor(page.next.as_ref())?;
+    if let Some(cursor) = next.as_deref() {
+        crate::presentation::push_continuation(&mut message, cursor);
     }
     output(
         message,
-        json!({"schema": "clams.asset-list.v1", "assets": page.items, "next": page.next, "root_revision": read.root_info()?.data_revision}),
+        json!({"schema": "clams.asset-list.v1", "assets": page.items, "next": next, "root_revision": read.root_info()?.data_revision}),
     )
+}
+
+#[doc = "Resolves an asset selector by UUID or exact code, letting valid unregistered UUIDs reach engine validation."]
+pub(crate) fn resolve_id(read: &EngineRead<'_>, selector: &str) -> CliResult<AssetId> {
+    if let Ok(record) = lookup(read, selector) {
+        return Ok(record.definition.id);
+    }
+    if let Ok(id) = selector.parse::<AssetId>()
+        && read.asset_by_code(selector)?.is_none()
+    {
+        return Ok(id);
+    }
+    lookup(read, selector).map(|record| record.definition.id)
 }
 
 #[doc = "The asset an exact code or UUID names; a selector naming two different assets is ambiguous."]

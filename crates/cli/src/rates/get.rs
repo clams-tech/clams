@@ -17,7 +17,7 @@ pub(super) fn run(args: &GetRatesArgs) -> CliResult<Output> {
         .map(clams_rates::FiatCode::parse)
         .transpose()?;
     let at = match args.at.as_deref() {
-        Some(seconds) => UtcHour::parse_unix_seconds(seconds)?,
+        Some(raw) => crate::time_input::parse_utc_hour("--at", raw)?,
         None => UtcHour::floor_unix_seconds(now_unix_seconds()?)?,
     };
     let engine = crate::book::open()?;

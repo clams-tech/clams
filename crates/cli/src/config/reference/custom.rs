@@ -89,7 +89,7 @@ pub(in crate::config) fn custom() -> Reference {
     Reference {
         example_csv: Some("Id,Timestamp,Amount,Fee\npayment-1,2025-01-01T00:00:00Z,0.010,0\n"),
         ..reference(
-            "This mapping reads a deposit-only CSV with BTC amounts and a separate fee column. Column names match the CSV header exactly. Required nested fields apply within the selected event and selector variants. Use --preview to inspect mapped rows before writing. To print the bundled layouts or a node or chain example, use --input gemini, kraken, phoenix, river, lightning, onchain or liquid with --example.",
+            "This mapping reads a deposit-only CSV with BTC amounts and a separate fee column. Column names match the CSV header exactly. Required nested fields apply within the selected event and selector variants. Use --dry-run to inspect mapped rows before writing. To print the bundled layouts or a node or chain example, use --input gemini, kraken, phoenix, river, lightning, onchain or liquid with --example.",
             fields,
             example(),
         )

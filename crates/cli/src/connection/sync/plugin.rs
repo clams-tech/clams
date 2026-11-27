@@ -1,9 +1,6 @@
 #![doc = r" Sync output of a plugin connection: what the plugin committed, or its redacted failure naming the plugin."]
 
-use clams_engine::connections::{
-    ConnectionSyncError, ConnectionSyncFamilyDetail, PluginSyncStats, SyncStop,
-};
-use serde_json::{Value, json};
+use clams_engine::connections::{ConnectionSyncError, ConnectionSyncFamilyDetail, SyncStop};
 
 use super::{
     FamilySyncResult,
@@ -13,17 +10,6 @@ use crate::{
     connection::sync_control::SyncProgress,
     storage::{CliResult, Output},
 };
-
-fn status(plugin: &str, stats: &PluginSyncStats) -> Value {
-    json!({
-        "plugin": plugin,
-        "pages": stats.pages,
-        "records": stats.records,
-        "remapped": stats.remapped,
-        "full_resync": stats.full_resync,
-        "completed": stats.completed,
-    })
-}
 
 #[doc = r" Render one plugin connection's sync."]
 #[doc = r""]
@@ -82,12 +68,10 @@ pub(super) fn render(result: &FamilySyncResult<'_>) -> CliResult<Output> {
         ),
     };
     started_output(
-        row.connection_id,
+        result,
         StartedOutput {
             message,
-            data_revision: row.data_revision,
             progress,
-            status: status(plugin.as_str(), stats),
             stop,
         },
     )

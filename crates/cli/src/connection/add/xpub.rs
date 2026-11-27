@@ -19,7 +19,10 @@ pub(super) fn setup(engine: &LocalEngine, args: XpubArgs) -> CliResult<Connectio
         None if key.starts_with("tpub") => return Err("a tpub can represent several networks; pass --network testnet, testnet4, signet or regtest".into()),
         None => return Err("invalid --xpub; provide an account extended public key beginning with xpub or tpub".into()),
     };
-    let script_type = args.script_type.ok_or("pass --script-type with --xpub")?;
+    let script_type = args
+        .script_type
+        .map(Into::into)
+        .ok_or("pass --script-type with --xpub")?;
     let source_id = crate::connection::config_file::source_flag(
         engine,
         args.source.as_deref(),

@@ -17,8 +17,8 @@ use clams_reports::{
 };
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 
+use super::catalogue;
 use super::output_file::Destination;
-use super::{catalogue, journal_entries::parse_bound};
 use crate::{args::report::BalanceHistoryArgs, storage::CliResult};
 
 pub(super) fn run(
@@ -26,9 +26,14 @@ pub(super) fn run(
     json_output: bool,
     cancellation: &CancellationToken,
 ) -> CliResult<String> {
-    let mut request = request(args)?;
+    let timezone = super::history::timezone(&args.tz)?;
+    let parsed_from =
+        crate::time_input::parse_optional("--from", args.from.as_deref(), Some(timezone))?;
+    let parsed_to = crate::time_input::parse_optional("--to", args.to.as_deref(), Some(timezone))?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
+    let (from, to) = super::history::resolve_range(&read, parsed_from, parsed_to)?;
+    let mut request = request(args, from, to, timezone);
     request.postings = super::postings::selection(&args.postings, &engine, &read)?;
     request.options.selection = request
         .postings
@@ -72,11 +77,16 @@ fn display(
     }
 }
 
-fn request(args: &BalanceHistoryArgs) -> CliResult<BalanceHistoryRequest> {
-    Ok(BalanceHistoryRequest {
-        from: parse_bound("--from", Some(&args.from))?.ok_or("--from is required")?,
-        to: parse_bound("--to", Some(&args.to))?.ok_or("--to is required")?,
-        timezone: super::history::timezone(&args.tz)?,
+fn request(
+    args: &BalanceHistoryArgs,
+    from: clams_ledger::DateTime<clams_ledger::Utc>,
+    to: clams_ledger::DateTime<clams_ledger::Utc>,
+    timezone: clams_ledger::Zone,
+) -> BalanceHistoryRequest {
+    BalanceHistoryRequest {
+        from,
+        to,
+        timezone,
         interval: args.interval.into(),
         options: BalanceHistoryOptions {
             selection: AccountSelection::All,
@@ -84,7 +94,7 @@ fn request(args: &BalanceHistoryArgs) -> CliResult<BalanceHistoryRequest> {
         },
         postings: PostingSelection::default(),
         read_limits: JournalReadLimits::default(),
-    })
+    }
 }
 
 fn read_error(error: BalanceHistoryReadError) -> Box<dyn std::error::Error> {

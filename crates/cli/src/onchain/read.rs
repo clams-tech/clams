@@ -50,31 +50,28 @@ pub(super) fn get(args: &GetArgs) -> CliResult<Output> {
 
 pub(super) fn list(args: &ListArgs) -> CliResult<Output> {
     let rows = NonZeroU32::new(args.limit).ok_or("page limit must be greater than zero")?;
-    let cursor = args
-        .cursor
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?;
+    let cursor = crate::presentation::decode_optional_cursor(args.cursor.as_deref(), "onchain")?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
     let page = read.onchain_sources(
         cursor.as_ref(),
         clams_storage_sqlite::api::PageLimit::new(rows)?,
     )?;
+    let next = crate::presentation::encode_optional_cursor(page.next.as_ref())?;
     let message = if page.items.is_empty() {
-        "No onchain sources; add one with clams-cli onchain add --kind KIND".to_owned()
+        "No onchain sources; add one with clams onchain add --kind KIND".to_owned()
     } else {
         let rows = page.items.iter().map(human_row).collect::<Vec<_>>();
         let mut message = table::render(&["Label", "Chain", "Kind", "Revision", "ID"], &rows);
-        if let Some(next) = &page.next {
-            crate::presentation::push_continuation(&mut message, &serde_json::to_string(next)?);
+        if let Some(cursor) = next.as_deref() {
+            crate::presentation::push_continuation(&mut message, cursor);
         }
         message
     };
     let items = page.items.iter().map(public_record).collect::<Vec<_>>();
     output(
         message,
-        json!({ "schema": "clams.onchain-list.v1", "items": items, "next": page.next }),
+        json!({ "schema": "clams.onchain-list.v1", "items": items, "next": next }),
     )
 }
 

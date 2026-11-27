@@ -13,7 +13,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 #[doc = "Recovery guidance for a mapped channel's incomplete lifecycle evidence."]
-pub(crate) const LIFECYCLE_REVIEW: &str = "The channel CSV identifies the funding outpoint and any reported closing transaction. Import the confirmed transaction and its input prevouts under the owned Bitcoin wallet. For funding, set that wallet's bitcoin.funding policy with the funding keys, contributions or funder and push, party ownership, complete spend evidence, and fee allocation. For a cooperative close, use bitcoin.closing with both final balances, payout scripts, fee terms, and party ownership. Run `clams-cli config connection policy set` for the fields, then `journals process`. Force-close commitment outputs and sweeps require native node claim evidence.";
+pub(crate) const LIFECYCLE_REVIEW: &str = "The channel CSV identifies the funding outpoint and any reported closing transaction. Import the confirmed transaction and its input prevouts under the owned Bitcoin wallet. For funding, set that wallet's bitcoin.funding policy with the funding keys, contributions or funder and push, party ownership, complete spend evidence, and fee allocation. For a cooperative close, use bitcoin.closing with both final balances, payout scripts, fee terms, and party ownership. Run `clams config connection policy set` for the fields, then `journals process`. Force-close commitment outputs and sweeps require native node claim evidence.";
 
 #[doc = "One CSV file and its explicit original node and chain ownership."]
 #[derive(Debug)]

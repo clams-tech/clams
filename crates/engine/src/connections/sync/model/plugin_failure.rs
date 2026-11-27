@@ -51,14 +51,14 @@ impl fmt::Display for PluginSyncFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::NotInstalled => {
-                "the connection's plugin is not installed; install it with clams-cli plugin install"
+                "the connection's plugin is not installed; install it with clams plugin install"
             }
             Self::Unloadable => {
-                "the installed plugin cannot be loaded; install it again with clams-cli plugin install"
+                "the installed plugin cannot be loaded; install it again with clams plugin install"
             }
             Self::Sandbox => "the plugin broke a sandbox bound and was stopped",
             Self::ReauthorizationRequired => {
-                "the plugin connection requires re-authorization; run clams-cli connection authorize"
+                "the plugin connection requires re-authorization; run clams connection authorize"
             }
             Self::RateLimited => "the provider rate-limited this plugin; try syncing again later",
             Self::Transient => "the plugin hit a transient upstream error; try syncing again later",
@@ -68,7 +68,7 @@ impl fmt::Display for PluginSyncFailure {
             }
             Self::ResyncLoop => "the plugin asked for a full resync during a full resync",
             Self::LicenseRequired => {
-                "the plugin needs a valid license; fetch it with clams-cli plugin license fetch"
+                "the plugin needs a valid license; fetch it with clams plugin license fetch"
             }
         })
     }

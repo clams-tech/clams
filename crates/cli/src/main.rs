@@ -29,9 +29,11 @@ mod selector;
 mod settings;
 mod setup;
 mod spec;
+mod status;
 mod storage;
 mod table;
 mod tag;
+mod time_input;
 mod write_status;
 
 use std::{
@@ -170,6 +172,7 @@ fn dispatch_command(
         Command::Config(args) => run_output(config::run(&args), json),
         Command::Spec { path } => run_output(spec::run(&path), json),
         Command::Completions { shell } => rendered(completions::run(shell)),
+        Command::Status(_) => run_output(status::run(), json),
         Command::Setup(args) => run_output(setup::run(&args, json), json),
         Command::Settings(args) => run_output(settings::run(args.command), json),
         Command::Connection(options) => {

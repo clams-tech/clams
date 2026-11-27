@@ -5,7 +5,7 @@ use super::{Args, PathBuf};
 #[doc = r" The statement mapping a command reads: a local JSON file or a named template."]
 #[derive(Args)]
 pub(crate) struct MappingArgs {
-    #[doc = r" JSON mapping file, at most 32768 bytes. Run clams-cli config connection import for the fields and a matching CSV example."]
+    #[doc = r" JSON mapping file, at most 32768 bytes. Run clams config connection import for the fields and a matching CSV example."]
     #[arg(long, value_name = "FILE", conflicts_with = "template")]
     pub mapping: Option<PathBuf>,
     #[doc = "CSV template: bundled gemini, kraken or node-invoices, or an installed CSV template plugin ID from plugin list."]

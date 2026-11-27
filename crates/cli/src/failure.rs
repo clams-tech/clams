@@ -3,8 +3,6 @@
 use std::error::Error;
 use std::fmt;
 
-use clams_source::JsonFault;
-
 #[doc = r" A user-facing error that keeps the error it was raised from as its source."]
 #[derive(Debug)]
 struct Chained {
@@ -45,13 +43,4 @@ where
     O: Error + 'static,
 {
     move |source| chain(Box::new(outer), source.into())
-}
-
-#[doc = r" Wrap a JSON error with a user-facing message, keeping only its class and"]
-#[doc = r" position so quoted input values never reach the output."]
-pub(crate) fn json_context(
-    message: impl Into<String>,
-) -> impl FnOnce(serde_json::Error) -> Box<dyn Error> {
-    let message = message.into();
-    move |source| chain(message.into(), Box::new(JsonFault::from(&source)))
 }
