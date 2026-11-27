@@ -1,14 +1,12 @@
 #![doc = r" Import of mapped Custom statements."]
 
+mod folder;
 mod mapped;
 mod preview;
 pub(super) mod settings;
 pub(crate) mod template;
 
-use clams_core::custom::CustomStatementContext;
-use clams_engine::{
-    CustomImportError, StandardCustomImportRequest, connections::UnregisteredBitcoinAsset,
-};
+use clams_engine::CustomImportError;
 use clams_source::csv_mapping::{StatementMapping, decode_statement_mapping};
 use clams_source::custom::{CustomCsvMapping, CustomMappingError};
 
@@ -17,6 +15,7 @@ use crate::{
     args::connection::import::ImportArgs,
     storage::{CliResult, Output},
 };
+use mapped::Target;
 
 pub(super) fn import(args: &ImportArgs) -> CliResult<Output> {
     let corrections = args
@@ -28,67 +27,47 @@ pub(super) fn import(args: &ImportArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
     let owner = selector::resolve_connection(&engine, &args.connection)?;
     let (mapping_json, format) = mapping(&engine, owner, args)?;
-    let onchain = matches!(format, StatementMapping::Onchain(_));
-    let bind_bitcoin = |engine: &clams_engine::Engine| -> CliResult<StandardCustomImportRequest> {
-        let read = engine.read()?;
-        let bitcoin_asset = read
-            .native_bitcoin_asset()?
-            .ok_or(UnregisteredBitcoinAsset)?;
-        let network = if onchain {
-            mapped::wallet_network(&read, owner)?
-        } else {
-            statement::network(&read, owner, args.network)?
-        };
-        Ok(StandardCustomImportRequest {
-            imported_at_millis,
-            original: statement::read_bounded(&args.input)?,
-            context: CustomStatementContext {
-                owned_connection: owner,
-                bitcoin_asset,
-                network,
-                trade: None,
-                quote_assets: std::collections::BTreeMap::new(),
-            },
-            mapping_json,
-            corrections: corrections.clone(),
-        })
-    };
-    match format {
-        StatementMapping::Custom(_) => {
-            let request = bind_bitcoin(&engine)?;
-            if args.confirm.dry_run {
-                return mapped::preview(engine.preview_standard_custom_statement(&request)?);
-            }
-            let receipt = engine
-                .import_standard_custom_statement(&request)
-                .map_err(|error| import_error(error, &request.mapping_json))?;
-            statement::import_output("Custom", "custom-csv", imported_at_millis, &receipt)
-        }
-        StatementMapping::River(columns) => {
-            let request = bind_bitcoin(&engine)?;
-            mapped::river(&mut engine, request, &columns, args.confirm.dry_run)
-        }
-        StatementMapping::Phoenix(columns) => {
-            let request = bind_bitcoin(&engine)?;
-            mapped::phoenix(&mut engine, request, &columns, args.confirm.dry_run)
-        }
-        StatementMapping::Lightning(columns) => {
-            let request = bind_bitcoin(&engine)?;
-            mapped::lightning(&mut engine, &request, &columns, args.confirm)
-        }
-        StatementMapping::Onchain(columns) => {
-            let request = bind_bitcoin(&engine)?;
-            mapped::onchain(&mut engine, &request, &columns, args)
-        }
-        StatementMapping::Liquid(columns) => mapped::liquid(
+    let target = mapped::resolve_target(&engine, owner, args, mapping_json, format)?;
+    if folder::is_directory(&args.input)? {
+        return folder::import(
             &mut engine,
-            args,
-            owner,
-            &columns,
-            &corrections,
+            &target,
+            &args.input,
             imported_at_millis,
-        ),
+            &corrections,
+            args.confirm.dry_run,
+        );
     }
+    let original = statement::read_bounded(&args.input)?;
+    if args.confirm.dry_run {
+        let preview =
+            mapped::preview_value(&engine, &target, original, imported_at_millis, &corrections)?;
+        return mapped::preview(preview);
+    }
+    if let Target::Lightning {
+        connection_id,
+        network,
+        mapping,
+    } = &target
+    {
+        return mapped::lightning(
+            &mut engine,
+            *connection_id,
+            *network,
+            &original,
+            mapping,
+            &corrections,
+            args.confirm,
+        );
+    }
+    let (family, source, receipt) = mapped::import_statement(
+        &mut engine,
+        &target,
+        original,
+        imported_at_millis,
+        &corrections,
+    )?;
+    statement::import_output(family, source, imported_at_millis, &receipt)
 }
 
 #[doc = r" The mapping an import into `owner` reads, decoded, after rejecting flags it does not use:"]
@@ -120,7 +99,7 @@ fn mapping(
     Ok((mapping_json, format))
 }
 
-fn import_error(error: CustomImportError, mapping: &str) -> Box<dyn std::error::Error> {
+pub(super) fn import_error(error: CustomImportError, mapping: &str) -> Box<dyn std::error::Error> {
     let CustomImportError::Mapping(fault) = error else {
         return error.into();
     };

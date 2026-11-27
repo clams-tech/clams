@@ -38,14 +38,17 @@ fn dispatch(args: &ImportArgs, kind: ConnectionKind) -> CliResult<Output> {
         | ConnectionKind::LiquidDescriptor => custom::import(args),
         ConnectionKind::River => {
             reject_unused(args, kind, Network::Fixed)?;
+            reject_directory(&args.input, kind)?;
             river::import(args)
         }
         ConnectionKind::Phoenix => {
             reject_unused(args, kind, Network::FirstImport)?;
+            reject_directory(&args.input, kind)?;
             phoenix::import(PhoenixStatementProducer::Phoenix, args)
         }
         ConnectionKind::Phoenixd => {
             reject_unused(args, kind, Network::FirstImport)?;
+            reject_directory(&args.input, kind)?;
             phoenix::import(PhoenixStatementProducer::Phoenixd, args)
         }
         ConnectionKind::CoreLn
@@ -87,4 +90,16 @@ fn reject_unused(args: &ImportArgs, kind: ConnectionKind, network: Network) -> C
         .into()),
         None => Ok(()),
     }
+}
+
+#[doc = r" Rejects directory paths on fixed-format statement connections."]
+fn reject_directory(path: &std::path::Path, kind: ConnectionKind) -> CliResult<()> {
+    if path != std::path::Path::new("-") && path.is_dir() {
+        return Err(format!(
+            "directory import is supported for custom imports; pass a CSV file for a {} connection",
+            kind.as_str()
+        )
+        .into());
+    }
+    Ok(())
 }

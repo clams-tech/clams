@@ -23,8 +23,17 @@ const fn disposition_label(disposition: StatementEventDisposition) -> &'static s
     }
 }
 
+#[doc = r" History coverage reported by receipts for `source`."]
+pub(super) fn history_coverage(source: &str) -> &'static str {
+    if matches!(source, "mapped-onchain" | "mapped-liquid") {
+        "unasserted"
+    } else {
+        "complete"
+    }
+}
+
 #[doc = r" How many of `outcomes` hold each current disposition, and how many are conflict reviews of a changed event: `2 trade, 1 review; 1 conflict`."]
-fn outcome_counts(outcomes: &[StatementImportOutcome]) -> String {
+pub(super) fn outcome_counts(outcomes: &[StatementImportOutcome]) -> String {
     let mut counts = BTreeMap::<&str, usize>::new();
     for outcome in outcomes {
         let count = counts
@@ -63,11 +72,7 @@ pub(super) fn import_output(
         review_count = receipt.review_rows,
         "statement imported"
     );
-    let coverage = if matches!(source, "mapped-onchain" | "mapped-liquid") {
-        "unasserted"
-    } else {
-        "complete"
-    };
+    let coverage = history_coverage(source);
     let mut message = if receipt.imported {
         format!(
             "Imported {} {family} events with {} review rows; history coverage is {coverage}",
