@@ -20,7 +20,7 @@ clams-source = { path = "../source", features = ["lnd-grpc"] }
 rusqlite.workspace = true
 rust_decimal.workspace = true
 serde.workspace = true
-serde_json = "1.0"
+serde_json.workspace = true
 sha2 = "0.10.8"
 thiserror.workspace = true
 tracing.workspace = true

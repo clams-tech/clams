@@ -26,7 +26,7 @@ impl SqliteStorage {
             .execute_batch("COMMIT")
             .map_err(|error| map_sql_error("committing the process transaction", error))?;
         self.connection
-            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+            .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")
             .map_err(|error| map_sql_error("checkpointing the process WAL", error))
     }
 

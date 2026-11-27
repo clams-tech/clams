@@ -15,7 +15,7 @@ clams-chart = { path = "../chart" }
 clams-lots = { path = "../lots" }
 csv.workspace = true
 serde.workspace = true
-serde_json = "1"
+serde_json.workspace = true
 thiserror.workspace = true
 
 [lints]
