@@ -7,7 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use clams_engine::{Engine, StatementEventCorrection, StatementImportReceipt};
+use clams_engine::{CustomImportError, Engine, StatementEventCorrection, StatementImportReceipt};
+use clams_source::custom::CustomDecodeError;
 use serde_json::{Value, json};
 
 use super::mapped::{self, Target};
@@ -73,6 +74,7 @@ pub(super) fn csv_files(directory: &Path) -> CliResult<Vec<PathBuf>> {
 #[doc = "Previews or imports every top-level `.csv` file in `directory` using `target`."]
 #[doc = ""]
 #[doc = "Every file is validated read-only before any file is written, so a rejected file leaves the book unchanged."]
+#[doc = "A file with a valid header and no data rows is skipped with a warning instead of rejecting the directory."]
 pub(super) fn import(
     engine: &mut Engine,
     target: &Target,
@@ -94,13 +96,19 @@ pub(super) fn import(
     if dry_run {
         return preview_directory(engine, target, directory, &files, imported_at_millis);
     }
-    for path in &files {
-        let _validated = preview_file(engine, target, path, imported_at_millis)?;
+    let mut importable = Vec::with_capacity(files.len());
+    let mut skipped = Vec::new();
+    for path in files {
+        if preview_file(engine, target, &path, imported_at_millis)?.is_some() {
+            importable.push(path);
+        } else {
+            skipped.push(path);
+        }
     }
     let mut family = "Custom";
     let mut source = "custom-csv";
-    let mut imported = Vec::with_capacity(files.len());
-    for path in files {
+    let mut imported = Vec::with_capacity(importable.len());
+    for path in importable {
         let original = read_file(&path)?;
         let (file_family, file_source, receipt) =
             mapped::import_statement(engine, target, original, imported_at_millis, &[]).map_err(
@@ -124,7 +132,14 @@ pub(super) fn import(
             receipt,
         });
     }
-    render_import(directory, family, source, imported_at_millis, &imported)
+    render_import(
+        directory,
+        family,
+        source,
+        imported_at_millis,
+        &imported,
+        &skipped,
+    )
 }
 
 fn preview_directory(
@@ -137,8 +152,12 @@ fn preview_directory(
     let mut table_rows = Vec::new();
     let mut json_files = Vec::with_capacity(files.len());
     let mut reviews_total: usize = 0;
+    let mut skipped = Vec::new();
     for path in files {
-        let mut value = preview_file(engine, target, path, imported_at_millis)?;
+        let Some(mut value) = preview_file(engine, target, path, imported_at_millis)? else {
+            skipped.push(path.clone());
+            continue;
+        };
         let name = file_label(path);
         let rows = mapped::preview_rows(&value);
         reviews_total = reviews_total.saturating_add(mapped::count_reviews(&rows));
@@ -153,22 +172,24 @@ fn preview_directory(
         json_files.push(value);
     }
     let message = format!(
-        "{}\n\nPreview of {} rows across {} files, {reviews_total} needing review; nothing was imported. --json lists every mapped fact.",
+        "{}\n\nPreview of {} rows across {} files, {reviews_total} needing review; nothing was imported. --json lists every mapped fact.{}",
         crate::table::listing(
             &["FILE", "ROW", "RESULT", "DETAIL"],
             &table_rows,
             "The files have no data rows."
         ),
         table_rows.len(),
-        files.len(),
+        json_files.len(),
+        skipped_warnings(&skipped),
     );
     record_output(
         message,
         json!({
             "schema": DIRECTORY_PREVIEW_SCHEMA,
             "directory": directory.display().to_string(),
-            "files_total": files.len(),
+            "files_total": json_files.len(),
             "rows_total": table_rows.len(),
+            "skipped_files": skipped_json(&skipped),
             "review_rows": reviews_total,
             "files": json_files,
         }),
@@ -181,6 +202,7 @@ fn render_import(
     source: &str,
     imported_at_millis: i64,
     files: &[ImportedFile],
+    skipped: &[PathBuf],
 ) -> CliResult<Output> {
     let coverage = statement::history_coverage(source);
     let mut files_imported: usize = 0;
@@ -236,13 +258,14 @@ fn render_import(
             "\n\nImported {files_imported} of {} {family} files ({files_unchanged} unchanged), {event_count} events with {review_rows} review rows; history coverage is {coverage}\n--json lists each file's archive_id and each event's current revision",
             files.len()
         )?;
-    } else {
+    } else if !files.is_empty() {
         write!(
             message,
             "\n\nAll {} {family} files were already imported; nothing changed",
             files.len()
         )?;
     }
+    message.push_str(&skipped_warnings(skipped));
     if let Some(command) = next {
         write!(message, "\nNext: {command}")?;
     }
@@ -262,20 +285,50 @@ fn render_import(
             "imported_at_millis": imported_at_millis,
             "next_command": next,
             "files": json_files,
+            "skipped_files": skipped_json(skipped),
         }),
     )
 }
 
+#[doc = "Previews one file, or `None` when it has a valid header and no data rows."]
 fn preview_file(
     engine: &Engine,
     target: &Target,
     path: &Path,
     imported_at_millis: i64,
-) -> CliResult<Value> {
+) -> CliResult<Option<Value>> {
     let original = read_file(path)?;
-    mapped::preview_value(engine, target, original, imported_at_millis, &[]).map_err(
-        crate::failure::context(format!("cannot import {}", path.display())),
+    match mapped::preview_value(engine, target, original, imported_at_millis, &[]) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if has_no_data_rows(error.as_ref()) => Ok(None),
+        Err(error) => Err(crate::failure::context(format!(
+            "cannot import {}",
+            path.display()
+        ))(error)),
+    }
+}
+
+fn has_no_data_rows(error: &(dyn std::error::Error + 'static)) -> bool {
+    matches!(
+        error.downcast_ref::<CustomImportError>(),
+        Some(CustomImportError::Decode(CustomDecodeError::EmptyStatement))
     )
+}
+
+fn skipped_warnings(skipped: &[PathBuf]) -> String {
+    skipped.iter().fold(String::new(), |mut text, path| {
+        text.push_str("\nwarning: skipped ");
+        text.push_str(&file_label(path));
+        text.push_str(": the file has no data rows");
+        text
+    })
+}
+
+fn skipped_json(skipped: &[PathBuf]) -> Vec<Value> {
+    skipped
+        .iter()
+        .map(|path| json!({"file": file_label(path), "path": path.display().to_string()}))
+        .collect()
 }
 
 fn read_file(path: &Path) -> CliResult<Vec<u8>> {
