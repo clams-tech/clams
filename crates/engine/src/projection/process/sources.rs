@@ -86,23 +86,44 @@ pub(super) fn prepare(
 }
 
 impl State<'_> {
-    fn traversed_core_ln_native_history(
+    fn has_core_ln_native_history(
         &self,
         id: clams_ledger::ConnectionId,
-        configuration: &ConnectionConfigurationRecord,
+        configuration: Option<&ConnectionConfigurationRecord>,
     ) -> Result<bool, ProjectionError> {
-        let Some(clams_storage_sqlite::api::catalogue::ConnectionSettings::CoreLn(_)) =
-            configuration.configuration.settings.as_ref()
-        else {
-            return Ok(false);
-        };
+        let configured = configuration
+            .and_then(|record| record.configuration.settings.as_ref())
+            .is_some_and(|settings| {
+                matches!(
+                    settings,
+                    clams_storage_sqlite::api::catalogue::ConnectionSettings::CoreLn(_)
+                )
+            });
         let resume = self
             .input
             .engine
             .store
             .read_cln_resume(id)
             .map_err(ProjectionError::SourceStorage)?;
-        Ok(resume.completed_at.is_some())
+        if resume.completed_at.is_some() {
+            return Ok(configured);
+        }
+        let has_network = configured
+            || self
+                .input
+                .engine
+                .store
+                .stored_bitcoin_network(id)
+                .map_err(ProjectionError::SourceStorage)?
+                .is_some();
+        if !has_network {
+            return Ok(false);
+        }
+        self.input
+            .engine
+            .store
+            .has_node_archive_records(id)
+            .map_err(ProjectionError::SourceStorage)
     }
 
     fn visit(
@@ -117,12 +138,22 @@ impl State<'_> {
         }
         let kind = descriptor.connection.kind;
         let id = descriptor.connection.id;
-        let Some(configuration) = descriptor.configuration.as_ref() else {
-            return self.lightning_member(descriptor);
-        };
-        let configured = configuration.configuration.settings.is_some();
+        let configuration = descriptor.configuration.as_ref();
+        let configured =
+            configuration.is_some_and(|record| record.configuration.settings.is_some());
         self.include_eligible_bitcoin_wallet(descriptor)?;
-        self.include_lnd_bitcoin_source(kind, configured, id)?;
+        self.include_lnd_bitcoin_source(kind, id)?;
+        if configuration.is_none() {
+            if kind == ConnectionKind::CoreLn && self.has_core_ln_native_history(id, None)? {
+                self.bitcoin_sources
+                    .push(projection::process_bitcoin::Source::capture(
+                        self.input.engine,
+                        id,
+                        kind,
+                    )?);
+            }
+            return self.lightning_member(descriptor);
+        }
         if matches!(
             kind,
             ConnectionKind::Descriptor | ConnectionKind::XPub | ConnectionKind::Address
@@ -132,7 +163,7 @@ impl State<'_> {
         if kind == ConnectionKind::LiquidDescriptor && configured {
             return self.include_liquid_source(id);
         }
-        if self.traversed_core_ln_native_history(id, configuration)? {
+        if kind == ConnectionKind::CoreLn && self.has_core_ln_native_history(id, configuration)? {
             self.bitcoin_sources
                 .push(projection::process_bitcoin::Source::capture(
                     self.input.engine,
@@ -180,7 +211,7 @@ impl State<'_> {
         descriptor: &crate::connections::ConnectionDescriptor,
     ) -> Result<(), ProjectionError> {
         if let Some((network, wallet)) =
-            projection::process_bitcoin::eligible_wallet_scope(descriptor)?
+            projection::process_bitcoin::eligible_wallet_scope(self.input.engine, descriptor)?
         {
             self.eligible_bitcoin_wallets
                 .entry(network)
@@ -193,11 +224,9 @@ impl State<'_> {
     fn include_lnd_bitcoin_source(
         &mut self,
         kind: ConnectionKind,
-        configured: bool,
         connection_id: clams_ledger::ConnectionId,
     ) -> Result<(), ProjectionError> {
         if kind == ConnectionKind::Lnd
-            && configured
             && let Some(source) =
                 projection::process_bitcoin::Source::capture_lnd(self.input.engine, connection_id)?
         {

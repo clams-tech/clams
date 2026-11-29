@@ -46,8 +46,8 @@ impl State<'_> {
             self.lightning.record_accounts(id, accounts);
         }
         let plan = match (kind, settings) {
-            (ConnectionKind::CoreLn, Some(ConnectionSettings::CoreLn(_)))
-            | (ConnectionKind::Lnd, Some(ConnectionSettings::Lnd(_))) => {
+            (ConnectionKind::CoreLn, Some(ConnectionSettings::CoreLn(_)) | None)
+            | (ConnectionKind::Lnd, Some(ConnectionSettings::Lnd(_)) | None) => {
                 crate::connections::node_connection::archive_plan::archive_plan(
                     self.input.engine,
                     self.input.read,

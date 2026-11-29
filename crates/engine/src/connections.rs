@@ -32,9 +32,11 @@ pub use sync::*;
 
 pub(crate) mod core_ln;
 pub use core_ln::{
-    ClnCreateRuneCommand, ConfigureCoreLnConnectionRequest, CoreLnConnectionError, CoreLnStream,
-    CoreLnSyncCompletion, CoreLnSyncProgress, CoreLnSyncSession, CoreLnSyncStats, CoreLnSyncStatus,
-    MAX_CORE_LN_CA_BYTES, MAX_CORE_LN_RUNE_BYTES,
+    ClnCreateRuneCommand, ClnImportDataset, ConfigureCoreLnConnectionRequest,
+    CoreLnConnectionError, CoreLnJsonImportError, CoreLnJsonImportPreview, CoreLnJsonImportReceipt,
+    CoreLnJsonImportRequest, CoreLnStream, CoreLnSyncCompletion, CoreLnSyncProgress,
+    CoreLnSyncSession, CoreLnSyncStats, CoreLnSyncStatus, MAX_CORE_LN_CA_BYTES,
+    MAX_CORE_LN_RUNE_BYTES,
 };
 
 pub(crate) mod archived_record;
@@ -56,8 +58,10 @@ pub(crate) mod lightning_csv;
 pub(crate) mod lnd;
 pub use lnd::{
     ConfigureLndConnectionRequest, LncPairingCredentials, LndBakeMacaroonCommand, LndChainFill,
-    LndConnectionError, LndSelectionError, LndStream, LndSyncCompletion, LndSyncProgress,
-    LndSyncSession, LndSyncStats, LndSyncStatus, MAX_LND_MACAROON_BYTES, MAX_LND_TLS_PEM_BYTES,
+    LndConnectionError, LndImportDataset, LndJsonImportError, LndJsonImportPreview,
+    LndJsonImportReceipt, LndJsonImportRequest, LndSelectionError, LndStream, LndSyncCompletion,
+    LndSyncProgress, LndSyncSession, LndSyncStats, LndSyncStatus, MAX_LND_MACAROON_BYTES,
+    MAX_LND_TLS_PEM_BYTES,
 };
 
 pub(crate) mod phoenixd;

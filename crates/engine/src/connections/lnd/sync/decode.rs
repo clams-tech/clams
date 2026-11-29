@@ -4,16 +4,16 @@ use bitcoin::OutPoint;
 use clams_source::lnd_rest::{ForwardPageCursor, Request};
 use clams_storage_sqlite::api::catalogue::LndTransport;
 
-pub(super) struct Row {
-    pub(super) original: Vec<u8>,
-    pub(super) key: u64,
+pub(in crate::connections::lnd) struct Row {
+    pub(in crate::connections::lnd) original: Vec<u8>,
+    pub(in crate::connections::lnd) key: u64,
 }
 
-pub(super) struct ChannelRow {
-    pub(super) original: Vec<u8>,
-    pub(super) source_id: String,
-    pub(super) outpoint: OutPoint,
-    pub(super) short_channel_id: Option<u64>,
+pub(in crate::connections::lnd) struct ChannelRow {
+    pub(in crate::connections::lnd) original: Vec<u8>,
+    pub(in crate::connections::lnd) source_id: String,
+    pub(in crate::connections::lnd) outpoint: OutPoint,
+    pub(in crate::connections::lnd) short_channel_id: Option<u64>,
 }
 
 pub(super) enum Decoded {

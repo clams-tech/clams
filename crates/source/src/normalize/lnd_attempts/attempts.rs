@@ -1,14 +1,14 @@
 #![doc = r" LND HTLC attempt identity, lifecycle, and preimage rules."]
 
 use super::super::{
-    EntityStatus, Map, NormalizeError, PaymentAttemptFact, STANDARD, SourceLimits, Timestamp, Value,
+    EntityStatus, Map, NormalizeError, PaymentAttemptFact, SourceLimits, Timestamp, Value,
+    parse_hash,
 };
 use super::route::{decode_lnd_payment_route, route_hop_count};
 use super::values::{
     invalid_record, invalid_record_caused, native_u64, optional_nanos, required_positive_nanos,
 };
 use crate::Cause;
-use base64::Engine as _;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,13 +166,13 @@ pub(in crate::normalize) fn validate_attempt_preimage(
     if encoded.is_empty() {
         return validate_attempt_preimage_bytes(None, status);
     }
-    let bytes = STANDARD.decode(encoded).map_err(|error| {
+    let bytes = parse_hash(encoded).map_err(|cause| {
         let detail = if status == NativeAttemptStatus::Succeeded {
             "successful attempt lacks 32-byte preimage"
         } else {
             "non-successful attempt has preimage"
         };
-        invalid_record_caused(detail, Cause::from(error))
+        invalid_record_caused(detail, cause)
     })?;
     validate_attempt_preimage_bytes(Some(&bytes), status)
 }

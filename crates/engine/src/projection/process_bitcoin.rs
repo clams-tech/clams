@@ -116,16 +116,12 @@ impl Source {
         engine: &Engine,
         connection_id: ConnectionId,
     ) -> Result<Option<Self>, ProjectionError> {
-        let read = engine.read().map_err(ProjectionError::SourceStorage)?;
-        let state = crate::connections::lnd::validated_lnd_state(&read, connection_id).map_err(
-            ProjectionError::invalid_because("LND configuration or run is unavailable or changed"),
-        )?;
-        let Some(origin) = native_origin(engine, &state)? else {
+        let Some(origin) = native_origin(engine, connection_id)? else {
             return Ok(None);
         };
         let provider_source = format!(
             "lnd-native:{connection_id}:{}:{}",
-            transport_name(state.settings.transport),
+            transport_name(origin.transport),
             origin.label
         );
         let wallet_source = crate::connections::lnd::wallet_source(connection_id);
@@ -134,7 +130,7 @@ impl Source {
                 source: provider_source.clone(),
                 record: origin.snapshot_record,
             },
-            network: state.settings.network.to_string(),
+            network: origin.network.to_string(),
             sources: vec![clams_bitcoin::archive::ArchiveSourceWallet {
                 source: wallet_source.clone(),
                 wallet: connection_id,
@@ -142,7 +138,7 @@ impl Source {
             providers: vec![provider_source.clone()],
             range_start: None,
             range_end: None,
-            transaction_history_complete: true,
+            transaction_history_complete: origin.complete,
         };
         let max_payload_bytes = crate::connections::lnd::MAX_RESPONSE_BYTES;
         let max_output_claims_per_transaction = native_origin::MAX_OUTPUT_CLAIMS_PER_TRANSACTION;

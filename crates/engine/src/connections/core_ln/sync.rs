@@ -1,10 +1,10 @@
 #![doc = r" Cursor-driven Core Lightning sync: one checkpoint of records and cursors per thousand records."]
 
-mod convert;
-mod decode;
+pub(super) mod convert;
+pub(super) mod decode;
 mod fetch;
 mod pages;
-mod snapshots;
+pub(super) mod snapshots;
 mod stats;
 
 pub use stats::{CoreLnStream, CoreLnSyncStats};

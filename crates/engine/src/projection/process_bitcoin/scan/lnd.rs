@@ -65,7 +65,7 @@ pub(super) fn open<'a>(
     let (channels, rows) = super::super::lnd::channel_records(engine, connection_id, lnd)?;
     SourceScan::lnd(
         &engine.store,
-        (connection_id, lnd.archive.settings.network),
+        (connection_id, lnd.archive.binding.network()),
         LndRows {
             facts,
             wallet_source: lnd.wallet_source.clone(),

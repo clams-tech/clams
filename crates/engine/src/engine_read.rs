@@ -126,4 +126,26 @@ impl<'engine> EngineRead<'engine> {
     ) -> Result<bool, StorageError> {
         self.view.has_lightning_csv_records(connection_id)
     }
+
+    #[doc = r" Returns whether `connection_id` already stores native LND or Core Lightning archive records."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns backend storage errors."]
+    pub fn has_node_archive_records(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<bool, StorageError> {
+        self.view.has_node_archive_records(connection_id)
+    }
+
+    #[doc = r" Returns the Bitcoin network bound to `connection_id` in the connections catalogue, if any."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns backend storage errors."]
+    pub fn stored_bitcoin_network(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<Option<bitcoin::Network>, StorageError> {
+        self.view.stored_bitcoin_network(connection_id)
+    }
 }

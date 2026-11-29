@@ -1,5 +1,6 @@
 #![doc = "Archive source and limits for reading LND observations."]
 
+use super::ArchiveBinding;
 use crate::ProjectionError;
 use crate::cause::because;
 use crate::connections::archived_record::{
@@ -7,13 +8,13 @@ use crate::connections::archived_record::{
 };
 use clams_ledger::ConnectionId;
 use clams_source::{DatasetKind, RecordEncoding, SourceLimits};
-use clams_storage_sqlite::api::catalogue::{LndConnectionConfiguration, LndTransport};
+use clams_storage_sqlite::api::catalogue::LndTransport;
 use clams_storage_sqlite::{LndChannelState, LndRecordEncoding, LndRecordKind, SqliteStore};
 
 #[doc = r" Everything needed to read archived records."]
 pub(crate) struct ArchiveSource<'a> {
     pub(crate) store: &'a SqliteStore,
-    pub(crate) settings: &'a LndConnectionConfiguration,
+    pub(crate) binding: &'a ArchiveBinding,
     pub(crate) connection_id: ConnectionId,
 }
 
@@ -55,19 +56,20 @@ struct Rebuild {
 impl Rebuild {
     fn new(source: &ArchiveSource<'_>) -> Result<Self, ProjectionError> {
         let scope = source
-            .settings
-            .source_scope()
+            .binding
+            .source_scope(source.connection_id)
             .map_err(ProjectionError::SourceStorage)?;
+        let transport = source.binding.transport();
         Ok(Self {
             scope: RecordScope {
                 connection_id: source.connection_id,
-                source_version: source.settings.transport.source_version(),
+                source_version: transport.source_version(),
                 network: scope.network(),
                 participant: scope.participant().clone(),
-                normalization_version: source.settings.transport.normalization_version(),
+                normalization_version: transport.normalization_version(),
                 limits: source_limits(),
             },
-            expected: expected_encoding(source.settings.transport),
+            expected: expected_encoding(transport),
         })
     }
 

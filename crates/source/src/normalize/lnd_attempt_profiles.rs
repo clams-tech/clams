@@ -1,7 +1,7 @@
 #![doc = "Final-hop evidence and profiles for LND payment attempts."]
 use super::{
     Amount, ExactAmount, Map, NativeAttemptProfile, NormalizeError, STANDARD, Value, invalid,
-    invalid_caused, native_msat, native_u64,
+    invalid_caused, native_msat, native_u64, parse_hash,
 };
 use crate::Cause;
 use base64::Engine as _;
@@ -136,12 +136,23 @@ fn optional_rest_bytes(
     if value.is_empty() {
         return Ok(None);
     }
-    STANDARD.decode(value).map(Some).map_err(|error| {
-        invalid_record_caused(
-            &format!("invalid REST bytes field {field}"),
-            Cause::from(error),
-        )
-    })
+    if field == "blinding_point"
+        && value.len() == 66
+        && let Some(bytes) = crate::bytes32::decode_hex_vec(value)
+    {
+        return Ok(Some(bytes));
+    }
+    match STANDARD.decode(value) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) => crate::bytes32::decode_hex_vec(value)
+            .map(Some)
+            .ok_or_else(|| {
+                invalid_record_caused(
+                    &format!("invalid REST bytes field {field}"),
+                    Cause::from(error),
+                )
+            }),
+    }
 }
 
 fn native_base64_32(
@@ -152,7 +163,7 @@ fn native_base64_32(
         .get(field)
         .and_then(Value::as_str)
         .ok_or_else(|| invalid_record(&format!("invalid 32-byte REST field {field}")))?;
-    crate::bytes32::decode_base64(text).map_err(|cause| {
+    parse_hash(text).map_err(|cause| {
         invalid_record_caused(&format!("invalid 32-byte REST field {field}"), cause)
     })
 }

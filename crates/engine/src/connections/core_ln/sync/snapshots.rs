@@ -17,14 +17,14 @@ use clams_storage_sqlite::{
 };
 use std::collections::BTreeSet;
 
-fn record(original: Vec<u8>) -> LndRecordBytes {
+pub(in crate::connections::core_ln) fn record(original: Vec<u8>) -> LndRecordBytes {
     LndRecordBytes {
         encoding: LndRecordEncoding::Json,
         bytes: original,
     }
 }
 
-fn channel_snapshot(
+pub(in crate::connections::core_ln) fn channel_snapshot(
     state: LndChannelState,
     prefix: &str,
     rows: Vec<(OutPoint, Vec<u8>)>,
@@ -49,7 +49,7 @@ fn channel_snapshot(
     }
 }
 
-fn confirmed_transaction(
+pub(in crate::connections::core_ln) fn confirmed_transaction(
     row: &[u8],
 ) -> Result<Option<(ChainTransaction, ConnectionTransaction)>, CoreLnConnectionError> {
     let value: serde_json::Value =

@@ -32,10 +32,10 @@ pub(super) fn run(args: &GetArgs) -> CliResult<Output> {
         None => Value::Null,
     };
     let archive = summary::archive(&engine, id, descriptor.connection.kind)?;
-    let network = settings
-        .map(|settings| summary::network(&read, id, settings))
-        .transpose()?
-        .unwrap_or(Value::Null);
+    let network = match settings {
+        Some(settings) => summary::network(&read, id, settings)?,
+        None => summary::unconfigured_network(&read, id, descriptor.connection.kind)?,
+    };
     let value = json!({
         "schema": "clams.connection-get.v1",
         "connection_id": id.to_string(),

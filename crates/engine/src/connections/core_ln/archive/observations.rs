@@ -1,5 +1,6 @@
 #![doc = "Archive source and limits for reading Core Lightning observations."]
 
+use super::ArchiveBinding;
 use crate::ProjectionError;
 use crate::cause::because;
 use crate::connections::archived_record::{
@@ -7,13 +8,12 @@ use crate::connections::archived_record::{
 };
 use clams_ledger::ConnectionId;
 use clams_source::{DatasetKind, RecordEncoding, SourceLimits};
-use clams_storage_sqlite::api::catalogue::CoreLnConnectionConfiguration;
 use clams_storage_sqlite::{LndRecordKind, SqliteStore, StoredLndRecord};
 
 #[doc = r" Everything needed to read archived records."]
 pub(crate) struct ArchiveSource<'a> {
     pub(crate) store: &'a SqliteStore,
-    pub(crate) settings: &'a CoreLnConnectionConfiguration,
+    pub(crate) binding: &'a ArchiveBinding,
     pub(crate) connection_id: ConnectionId,
 }
 
@@ -42,8 +42,8 @@ fn record_kind(dataset: DatasetKind) -> Option<LndRecordKind> {
 
 fn scope(source: &ArchiveSource<'_>) -> Result<RecordScope, ProjectionError> {
     let scope = source
-        .settings
-        .source_scope()
+        .binding
+        .source_scope(source.connection_id)
         .map_err(ProjectionError::SourceStorage)?;
     Ok(RecordScope {
         connection_id: source.connection_id,

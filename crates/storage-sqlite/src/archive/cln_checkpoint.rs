@@ -198,7 +198,13 @@ impl SqliteStorage {
             }
             _ => 0,
         };
-        writer.record_rows(changed.saturating_add(mark));
+        let total = changed.saturating_add(mark);
+        if total > 0 {
+            let network = checkpoint.chain.network.to_string();
+            super::source_network::guard_import_network(transaction, connection_id, &network)?;
+            super::source_network::write_network(transaction, connection_id, &network)?;
+        }
+        writer.record_rows(total);
         writer.commit()?;
         Ok(CheckpointWrite {
             records: rows,

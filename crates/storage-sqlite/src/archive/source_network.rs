@@ -1,8 +1,9 @@
 #![doc = "Reads and writes the source or import network bound to a connection."]
 
-use crate::SqliteReadView;
 use crate::api::StorageError;
 use crate::codec::{connection_blob, map_sql_error};
+use crate::{SqliteReadView, SqliteStorage};
+use bitcoin::Network;
 use clams_ledger::ConnectionId;
 use rusqlite::{OptionalExtension as _, Transaction, params};
 
@@ -72,7 +73,44 @@ fn liquid_genesis(
         .transpose()
 }
 
+fn bitcoin_network(
+    connection: &rusqlite::Connection,
+    connection_id: ConnectionId,
+) -> Result<Option<Network>, StorageError> {
+    stored_network(connection, connection_id)?
+        .map(|label| {
+            label.parse().map_err(StorageError::corrupt_because(
+                "stored connection Bitcoin network is malformed",
+            ))
+        })
+        .transpose()
+}
+
+impl SqliteStorage {
+    #[doc = r" Reads the Bitcoin network bound to `connection_id` by its first sync or offline import."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Fails on database errors or a malformed stored network name."]
+    pub fn stored_bitcoin_network(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<Option<Network>, StorageError> {
+        bitcoin_network(&self.connection, connection_id)
+    }
+}
+
 impl SqliteReadView {
+    #[doc = r" Reads the Bitcoin network bound to `connection_id` by its first sync or offline import."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Fails on database errors or a malformed stored network name."]
+    pub fn stored_bitcoin_network(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<Option<Network>, StorageError> {
+        bitcoin_network(&self.connection, connection_id)
+    }
+
     #[doc = r" Reads the genesis block hash a Liquid connection's source reported at its first sync."]
     #[doc = r""]
     #[doc = r" `None` means the connection has not synced, so it has no Liquid network yet."]

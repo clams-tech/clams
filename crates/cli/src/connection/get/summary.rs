@@ -51,6 +51,29 @@ pub(super) fn network(
     })
 }
 
+#[doc = "The network bound to an unconfigured offline node connection by its imports, if any."]
+pub(super) fn unconfigured_network(
+    read: &EngineRead<'_>,
+    id: ConnectionId,
+    kind: ConnectionKind,
+) -> CliResult<Value> {
+    Ok(match kind {
+        ConnectionKind::Lnd | ConnectionKind::CoreLn => {
+            serde_json::to_value(read.stored_bitcoin_network(id)?)?
+        }
+        ConnectionKind::Custom
+        | ConnectionKind::River
+        | ConnectionKind::Phoenix
+        | ConnectionKind::Phoenixd
+        | ConnectionKind::Address
+        | ConnectionKind::XPub
+        | ConnectionKind::Descriptor
+        | ConnectionKind::LiquidDescriptor
+        | ConnectionKind::Nwc
+        | ConnectionKind::Plugin => Value::Null,
+    })
+}
+
 pub(super) fn archive(
     engine: &LocalEngine,
     id: ConnectionId,

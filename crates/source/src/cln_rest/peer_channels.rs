@@ -39,7 +39,9 @@ pub(super) fn decode(
     Ok(PeerChannelsSnapshot { records })
 }
 
-fn canonical_outpoint(object: &serde_json::Map<String, Value>) -> Result<OutPoint, DecodeError> {
+pub(super) fn canonical_outpoint(
+    object: &serde_json::Map<String, Value>,
+) -> Result<OutPoint, DecodeError> {
     let txid = object
         .get("funding_txid")
         .and_then(Value::as_str)

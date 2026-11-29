@@ -75,9 +75,9 @@ pub enum NodeWalletClaimSpendOutcome {
 #[doc = r" the close that created the claims."]
 #[doc = r""]
 #[doc = r" # Errors"]
-#[doc = r" Rejects a sweep or resolution without claims, an anchor spend without wallet"]
-#[doc = r" inputs, outputs of another transaction, oversized or duplicate legs,"]
-#[doc = r" overflow, and invalid IDs."]
+#[doc = r" Rejects a sweep or resolution without claims, an anchor spend without claims"]
+#[doc = r" or wallet inputs, an unallocated anchor spend without wallet inputs, outputs"]
+#[doc = r" of another transaction, oversized or duplicate legs, overflow, and invalid IDs."]
 pub fn plan_node_wallet_claim_spend(
     network: Network,
     txid: Txid,
@@ -181,9 +181,10 @@ fn validate(txid: Txid, spend: &NodeWalletClaimSpend) -> Result<(), String> {
         NodeWalletClaimSpendKind::Sweep
         | NodeWalletClaimSpendKind::HtlcResolution
         | NodeWalletClaimSpendKind::Penalty => !spend.claims.is_empty(),
-        NodeWalletClaimSpendKind::Anchor | NodeWalletClaimSpendKind::UnallocatedAnchor => {
-            !spend.wallet_inputs.is_empty()
+        NodeWalletClaimSpendKind::Anchor => {
+            !spend.claims.is_empty() || !spend.wallet_inputs.is_empty()
         }
+        NodeWalletClaimSpendKind::UnallocatedAnchor => !spend.wallet_inputs.is_empty(),
     };
     let foreign = spend
         .wallet_outputs

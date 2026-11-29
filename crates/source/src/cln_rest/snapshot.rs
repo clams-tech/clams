@@ -98,7 +98,7 @@ pub(super) fn outpoint(
     })
 }
 
-fn transaction_id(object: &Map<String, Value>) -> Result<Txid, DecodeError> {
+pub(super) fn transaction_id(object: &Map<String, Value>) -> Result<Txid, DecodeError> {
     txid(object, "hash")
 }
 

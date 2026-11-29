@@ -296,7 +296,12 @@ fn register_unconfigured(
         let next = format!("clams connection import {} FILE", request.connection_id);
         return Ok((engine.add_river_connection(request)?, next));
     }
-    let next = if kind.has_configure_command() {
+    let next = if matches!(kind, ConnectionKind::Lnd | ConnectionKind::CoreLn) {
+        format!(
+            "clams connection import {} FILE --dataset DATASET",
+            request.connection_id
+        )
+    } else if kind.has_configure_command() {
         format!("clams config connection add {}", kind.as_str())
     } else {
         "clams connection import --help".to_owned()

@@ -15,7 +15,7 @@ mod balance;
 mod journal;
 mod outputs;
 
-use balance::running_balance_msats;
+use balance::{bound_to_transaction, running_balance_msats};
 use journal::journal;
 
 type Reviewed<T> = Result<T, LndReview>;
@@ -58,13 +58,22 @@ fn plan(facts: LndCloseFacts<'_>) -> Result<Reviewed<LndLifecycle>, LndLifecycle
     };
     let direct = wallet_outputs(facts, txid);
     let direct_sats = total(direct.iter().map(|(_, sats)| *sats))?;
-    if let Err(review) = outputs::explain(facts, &attributed) {
-        return Ok(Err(review));
-    }
+    let unattributed_anchors = match outputs::explain(facts, &attributed) {
+        Ok(anchors) => anchors,
+        Err(review) => return Ok(Err(review)),
+    };
     let balance_msats = match running_balance_msats(facts, local_opener)? {
         Ok(balance_msats) => balance_msats,
         Err(review) => return Ok(Err(review)),
     };
+    let balance_msats = bound_to_transaction(
+        facts,
+        local_opener,
+        &attributed,
+        direct_sats,
+        &unattributed_anchors,
+        balance_msats,
+    )?;
     if balance_msats == 0 && add(attributed.owned_sats, direct_sats)? == 0 {
         return Ok(Ok(LndLifecycle::NotNodeActivity));
     }

@@ -55,7 +55,7 @@ impl Spenders {
         if closing.is_empty() {
             return Ok(());
         }
-        let network = lnd.archive.settings.network;
+        let network = lnd.archive.binding.network();
         let wallet = engine
             .store
             .lnd_wallet_rows(connection_id)

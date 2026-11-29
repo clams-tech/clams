@@ -34,10 +34,10 @@ struct Created {
 #[doc = r" Plans a wallet transaction that spends LND close resolutions or outputs of"]
 #[doc = r" a peer's revoked commitment, or `None` when it spends neither a claim nor a"]
 #[doc = r" revoked output. A swept anchor is a claim at its 330 satoshis, so an anchor"]
-#[doc = r" CPFP spend's fee is its anchor and wallet inputs less its change. A spend of"]
-#[doc = r" revoked outputs is a justice spend and may not also consume resolutions. A"]
-#[doc = r" second-stage HTLC transaction turns each `FIRST_STAGE` input into the output"]
-#[doc = r" paired with it."]
+#[doc = r" spend's fee is its anchor and optional wallet inputs less its wallet outputs."]
+#[doc = r" A spend of revoked outputs is a justice spend and may not also consume"]
+#[doc = r" resolutions. A second-stage HTLC transaction turns each `FIRST_STAGE` input"]
+#[doc = r" into the output paired with it."]
 #[doc = r""]
 #[doc = r" # Errors"]
 #[doc = r" Returns a deterministic planning failure."]
@@ -53,11 +53,6 @@ pub fn prepare_lnd_claim_spend(
         return Ok(None);
     }
     let only_anchors = inputs.justice.is_empty() && inputs.claims.len() == inputs.anchors;
-    if only_anchors && inputs.wallet.is_empty() {
-        return Ok(Some(LndLifecycle::NeedsReview(LndReview::Spend(
-            LndSpendReview::AnchorUnfunded,
-        ))));
-    }
     let created = match outputs(facts, txid, &inputs.stages) {
         Ok(created) => created,
         Err(review) => return Ok(Some(LndLifecycle::NeedsReview(review))),

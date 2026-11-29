@@ -13,6 +13,7 @@ use std::fmt;
 mod channel_snapshot;
 mod decode;
 mod forward_page;
+mod import;
 mod index_fields;
 mod invoice_page;
 mod native_request;
@@ -26,6 +27,10 @@ pub use crate::normalize::{LndChannelIdentity, LndChannelIdentityError, identify
 pub use channel_snapshot::{ChannelSnapshotRecord, ClosedChannelSnapshot, OpenChannelSnapshot};
 pub use decode::decode_response;
 pub use forward_page::{ForwardPage, ForwardPageRecord};
+pub use import::{
+    LndImportDataset, LndImportRecords, LndImportRow, LndImportTransaction,
+    MAX_IMPORT_RECORDS as MAX_LND_IMPORT_RECORDS, decode_import_dataset,
+};
 pub use invoice_page::{InvoiceKind, InvoicePage, InvoicePageRecord};
 pub use native_request::{
     ChannelSnapshotRequest, NativeRequestError, TransactionModeError, TransactionPageRequest,

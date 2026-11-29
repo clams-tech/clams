@@ -86,6 +86,11 @@ impl SqliteStorage {
             write_cursors(transaction, connection_id, &[mark.entry()]).map(|_| 1)
         })?;
         let cursors = cursors.saturating_add(mark);
+        if records > 0 || cursors > 0 {
+            let network = checkpoint.chain.network.to_string();
+            super::source_network::guard_import_network(transaction, connection_id, &network)?;
+            super::source_network::write_network(transaction, connection_id, &network)?;
+        }
         writer.record_rows(records.saturating_add(cursors));
         writer.commit()?;
         Ok(CheckpointWrite { records, cursors })

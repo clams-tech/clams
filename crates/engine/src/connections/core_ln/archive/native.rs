@@ -1,8 +1,9 @@
 #![doc = "Reads archived Core Lightning native records in pages for journal projection."]
 
-use super::super::{ValidatedCoreLnState, validated_core_ln_state};
+use super::super::validated_core_ln_state;
 use crate::cause::because;
 use crate::{Engine, ProjectionError};
+use bitcoin::Network;
 use bitcoin::hex::DisplayHex as _;
 use clams_bitcoin::archive::{
     ArchiveChannelKind, ArchiveEvidence, ArchiveOutPoint, ArchiveOwnershipTarget,
@@ -13,6 +14,8 @@ use clams_bitcoin::archive::{
 use clams_ledger::ConnectionId;
 use clams_source::{OriginalPayload, RecordEncoding};
 use clams_storage_sqlite::LndRecordKind;
+use clams_storage_sqlite::api::catalogue::ConnectionSettings;
+use clams_storage_sqlite::api::{ConnectionKind, ConnectionState};
 
 const PAGE_ROWS: usize = 1_000;
 
@@ -28,34 +31,71 @@ pub(crate) struct CoreLnReportedTip {
 }
 
 struct Archived {
-    state: ValidatedCoreLnState,
+    network: Network,
     label: String,
     tip: Option<u32>,
+    complete: bool,
 }
 
 fn archived(engine: &Engine, connection: ConnectionId) -> Result<Archived, ProjectionError> {
     let read = engine.read().map_err(ProjectionError::SourceStorage)?;
-    let state = validated_core_ln_state(&read, connection).map_err(because(invalid(
-        "Core Lightning source binding is unavailable or stale",
-    )))?;
+    let descriptor = read
+        .connection_descriptor(connection)
+        .map_err(ProjectionError::SourceStorage)?
+        .ok_or(invalid("Core Lightning connection is unavailable"))?;
+    if descriptor.connection.kind != ConnectionKind::CoreLn
+        || descriptor.connection.state != ConnectionState::Active
+    {
+        return Err(invalid(
+            "Core Lightning source binding is unavailable or stale",
+        ));
+    }
+    let configured = descriptor
+        .configuration
+        .as_ref()
+        .and_then(|record| record.configuration.settings.as_ref())
+        .is_some_and(|settings| matches!(settings, ConnectionSettings::CoreLn(_)));
+    let network = if configured {
+        validated_core_ln_state(&read, connection)
+            .map_err(because(invalid(
+                "Core Lightning source binding is unavailable or stale",
+            )))?
+            .settings
+            .network
+    } else {
+        engine
+            .store
+            .stored_bitcoin_network(connection)
+            .map_err(ProjectionError::SourceStorage)?
+            .ok_or(invalid("Core Lightning archive has no bound network"))?
+    };
     let resume = engine
         .store
         .read_cln_resume(connection)
         .map_err(ProjectionError::SourceStorage)?;
-    resume
-        .completed_at
-        .ok_or(invalid("Core Lightning history requires a completed sync"))?;
+    let complete = resume.completed_at.is_some();
+    if !complete
+        && !engine
+            .store
+            .has_node_archive_records(connection)
+            .map_err(ProjectionError::SourceStorage)?
+    {
+        return Err(invalid(
+            "Core Lightning archive has no completed sync or imported records",
+        ));
+    }
     let data_revision = read
         .view()
         .connection_data_revision(connection)
         .map_err(ProjectionError::SourceStorage)?;
     Ok(Archived {
-        state,
+        network,
         label: clams_storage_sqlite::api::archive::archive_run_id(
             &connection.to_string(),
             data_revision,
         ),
         tip: resume.tip,
+        complete,
     })
 }
 
@@ -161,7 +201,7 @@ pub(crate) fn native_archive(
             source: source.clone(),
             record: archived.label.clone(),
         },
-        network: archived.state.settings.network.to_string(),
+        network: archived.network.to_string(),
         sources: vec![ArchiveSourceWallet {
             source: source.clone(),
             wallet: connection,
@@ -169,7 +209,7 @@ pub(crate) fn native_archive(
         providers: Vec::new(),
         range_start: None,
         range_end: None,
-        transaction_history_complete: true,
+        transaction_history_complete: archived.complete,
     };
     let mut records = Vec::new();
     for (kind, channel_kind, label, prefix) in [
@@ -211,7 +251,7 @@ pub(crate) fn native_archive(
         },
     )?;
     records.push(Record::ChannelCoverage(CoverageInput {
-        complete: true,
+        complete: archived.complete,
         evidence: evidence("channel-index", &archived.label),
         payload: payload(serde_json::to_vec(&serde_json::json!({
             "archive": archived.label,
@@ -238,7 +278,7 @@ pub(crate) fn native_archive(
     )?;
     Ok(NativeArchive {
         scope,
-        network: archived.state.settings.network,
+        network: archived.network,
         source,
         facts: records,
     })

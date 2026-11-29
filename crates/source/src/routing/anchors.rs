@@ -105,12 +105,16 @@ fn lnd_outpoint(raw: &Map<String, Value>) -> Result<OutPoint, Error> {
     let bytes = decode::string(raw, "txid_bytes")?
         .filter(|s| !s.is_empty())
         .map(|s| {
-            let decoded = STANDARD
-                .decode(s)
-                .map_err(|error| Error::InvalidField("txid_bytes", Cause::from(error)))?;
-            let bytes: [u8; 32] = decoded
-                .try_into()
-                .map_err(|error| Error::InvalidField("txid_bytes", Cause::from(error)))?;
+            let bytes = if let Some(bytes) = crate::bytes32::decode_hex(s) {
+                bytes
+            } else {
+                let decoded = STANDARD
+                    .decode(s)
+                    .map_err(|error| Error::InvalidField("txid_bytes", Cause::from(error)))?;
+                decoded
+                    .try_into()
+                    .map_err(|error| Error::InvalidField("txid_bytes", Cause::from(error)))?
+            };
             Ok::<_, Error>(Txid::from_byte_array(bytes))
         })
         .transpose()?;

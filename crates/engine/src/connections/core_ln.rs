@@ -4,12 +4,18 @@ mod access;
 pub(crate) mod archive;
 mod config;
 mod errors;
+mod import;
 mod status;
 mod sync;
 mod types;
 
+pub use clams_source::cln_rest::ClnImportDataset;
 pub(crate) use config::{ValidatedCoreLnState, validated_core_ln_state};
 pub use errors::CoreLnConnectionError;
+pub use import::{
+    CoreLnJsonImportError, CoreLnJsonImportPreview, CoreLnJsonImportReceipt,
+    CoreLnJsonImportRequest,
+};
 pub use sync::{CoreLnStream, CoreLnSyncStats};
 pub use types::{
     ConfigureCoreLnConnectionRequest, CoreLnSyncCompletion, CoreLnSyncProgress, CoreLnSyncSession,
@@ -92,6 +98,14 @@ impl Engine {
         target: Configuring<'_>,
         configuration: &clams_storage_sqlite::api::catalogue::CoreLnConnectionConfiguration,
     ) -> Result<ConfigurePlan, CoreLnConnectionError> {
+        if let Configuring::Saved(connection_id) = target
+            && self
+                .store
+                .stored_bitcoin_network(connection_id)?
+                .is_some_and(|bound| bound != configuration.network)
+        {
+            return Err(CoreLnConnectionError::InvalidConfiguration);
+        }
         self.plan_native(&NativeConfigure {
             native: &config::NATIVE,
             wrap: ConnectionSettings::CoreLn,
@@ -119,6 +133,28 @@ impl Engine {
         ca_pem: Option<&[u8]>,
     ) -> Result<CoreLnSyncSession, CoreLnConnectionError> {
         core_ln_sync_session_from_read(&self.read()?, owned_connection, rune, ca_pem)
+    }
+
+    #[doc = "Validates and previews an offline Core Lightning JSON export without modifying the archive."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects invalid connection state, network conflicts and malformed JSON."]
+    pub fn preview_core_ln_json(
+        &self,
+        request: &CoreLnJsonImportRequest<'_>,
+    ) -> Result<CoreLnJsonImportPreview, CoreLnJsonImportError> {
+        import::preview(self, request)
+    }
+
+    #[doc = "Imports an offline Core Lightning JSON export into the native archive in bounded checkpoints."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects invalid connection state, network conflicts, malformed JSON or storage errors."]
+    pub fn import_core_ln_json(
+        &mut self,
+        request: &CoreLnJsonImportRequest<'_>,
+    ) -> Result<CoreLnJsonImportReceipt, CoreLnJsonImportError> {
+        import::apply(self, request)
     }
 }
 

@@ -1,11 +1,11 @@
 #![doc = r" Cursor-driven LND sync: one checkpoint of records and cursors per thousand records."]
 
-mod convert;
-mod decode;
+pub(super) mod convert;
+pub(super) mod decode;
 mod fetch;
 mod finish;
 mod indexed;
-mod native;
+pub(super) mod native;
 mod pending;
 mod stats;
 

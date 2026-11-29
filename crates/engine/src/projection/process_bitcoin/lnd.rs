@@ -130,7 +130,7 @@ pub(super) fn archive_source<'a>(
 ) -> crate::connections::lnd::archive::ArchiveSource<'a> {
     crate::connections::lnd::archive::ArchiveSource {
         store,
-        settings: &archive.settings,
+        binding: &archive.binding,
         connection_id,
     }
 }

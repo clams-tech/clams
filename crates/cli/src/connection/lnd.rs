@@ -3,6 +3,8 @@
 mod configure;
 pub(super) use configure::{configured, setup};
 mod config;
+mod import;
+pub(super) use import::import;
 
 use clams_engine::{LocalEngine, connections::LndSyncStatus};
 use clams_ledger::ConnectionId;

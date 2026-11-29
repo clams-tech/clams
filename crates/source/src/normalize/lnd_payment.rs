@@ -176,9 +176,9 @@ fn validate_first_hop_custom_records(object: &Map<String, Value>) -> Result<(), 
         .ok_or_else(|| invalid_record("first_hop_custom_records must be an object"))?;
     for (key, value) in records {
         let canonical_key = is_canonical_decimal(key);
-        let valid_value = value
-            .as_str()
-            .is_some_and(|encoded| STANDARD.decode(encoded).is_ok());
+        let valid_value = value.as_str().is_some_and(|encoded| {
+            STANDARD.decode(encoded).is_ok() || crate::bytes32::decode_hex_vec(encoded).is_some()
+        });
         if !canonical_key || !valid_value {
             return Err(invalid_record("invalid first_hop_custom_records entry"));
         }

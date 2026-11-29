@@ -2,6 +2,7 @@
 
 pub(crate) mod archive_plan;
 pub(crate) mod configure;
+pub(crate) mod offline_import;
 pub(crate) mod options;
 pub(crate) mod state;
 

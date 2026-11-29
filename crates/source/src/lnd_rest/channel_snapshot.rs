@@ -112,9 +112,15 @@ fn decode<'a>(
     if raw.too_large {
         return Err(DecodeError::PageTooLarge(Cause::Rejected));
     }
+    decode_records(raw.records, dataset)
+}
+
+pub(super) fn decode_records(
+    raw: Vec<&serde_json::value::RawValue>,
+    dataset: DatasetKind,
+) -> Result<Vec<ChannelSnapshotRecord<'_>>, DecodeError> {
     let mut seen = BTreeSet::new();
-    raw.records
-        .into_iter()
+    raw.into_iter()
         .map(|raw| {
             let original = raw.get().as_bytes();
             let payload = OriginalPayload::new(original.to_vec(), RecordEncoding::Json);

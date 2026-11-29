@@ -11,12 +11,17 @@ use std::fmt;
 
 mod decode;
 mod fund_output;
+mod import;
 mod page;
 mod peer_channels;
 mod request;
 mod snapshot;
 mod snapshot_request;
 pub use fund_output::{FundOutput, decode_fund_output};
+pub use import::{
+    ClnImportDataset, ClnImportIndexed, ClnImportOutpoint, ClnImportRecords, ClnImportTransaction,
+    MAX_IMPORT_RECORDS as MAX_CLN_IMPORT_RECORDS, decode_import_dataset,
+};
 pub use snapshot::{HistoryRecord, HistorySnapshot};
 pub use snapshot_request::SnapshotRequest;
 

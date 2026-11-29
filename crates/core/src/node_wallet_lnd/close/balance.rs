@@ -1,8 +1,8 @@
-#![doc = "Running balance of a closed LND channel, summed from its archived history."]
+#![doc = "Running balance of a closed LND channel, summed from its archived history and bounded by the closing transaction."]
 
 use super::super::review::LndReview;
 use super::super::types::{LndChannelHistory, LndCloseFacts, LndLifecycleError};
-use super::Reviewed;
+use super::{Attributed, Outputs, Reviewed, add, total};
 
 #[doc = r" This side's balance in the channel when it closed, in millisatoshis."]
 #[doc = r""]
@@ -33,6 +33,52 @@ pub(super) fn running_balance_msats(
     Ok(credited
         .checked_sub(debited)
         .ok_or(LndReview::ChannelBalanceUnavailable))
+}
+
+#[doc = r" Caps `balance_msats` at what the closing transaction can physically account for: this"]
+#[doc = r" side's owned outputs plus the transaction's on-chain miner fee and, for the funder, any"]
+#[doc = r" unowned anchor outputs. A complete history is always within this ceiling; a truncated"]
+#[doc = r" history cannot turn missing outgoing forwards into a phantom close fee."]
+pub(super) fn bound_to_transaction(
+    facts: LndCloseFacts<'_>,
+    local_opener: bool,
+    attributed: &Attributed,
+    direct_sats: u64,
+    unattributed_anchors: &Outputs,
+    balance_msats: u64,
+) -> Result<u64, LndLifecycleError> {
+    let outputs_sats = total(
+        facts
+            .transaction
+            .output
+            .iter()
+            .map(|output| output.value.to_sat()),
+    )?;
+    let tx_fee_sats = facts.channel.capacity_sat.saturating_sub(outputs_sats);
+    let (claimed_anchors_sats, unowned_anchors_sats) = if local_opener {
+        (
+            output_sats(&attributed.anchors)?,
+            add(
+                output_sats(&attributed.lost_anchors)?,
+                output_sats(unattributed_anchors)?,
+            )?,
+        )
+    } else {
+        (0, 0)
+    };
+    let owned_sats = add(
+        add(attributed.owned_sats, direct_sats)?,
+        claimed_anchors_sats,
+    )?;
+    let max_cost_sats = add(tx_fee_sats, unowned_anchors_sats)?;
+    let max_balance_msats = add(owned_sats, max_cost_sats)?
+        .checked_mul(1_000)
+        .ok_or(LndLifecycleError::AmountOverflow)?;
+    Ok(balance_msats.min(max_balance_msats))
+}
+
+fn output_sats(outputs: &Outputs) -> Result<u64, LndLifecycleError> {
+    total(outputs.iter().map(|(_, sats)| *sats))
 }
 
 #[doc = r" This side's opening balance, or `None` when the push exceeds the capacity."]

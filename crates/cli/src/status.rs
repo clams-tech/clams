@@ -205,7 +205,15 @@ fn record_connection(
         Some(record) => crate::connection::display::last_sync(read, id, record)?,
         None => LastSync::NotRecorded,
     };
-    let state = if !kind.has_configure_command() {
+    let state = if !kind.has_configure_command()
+        || (!configured
+            && matches!(
+                kind,
+                clams_storage_sqlite::api::ConnectionKind::Lnd
+                    | clams_storage_sqlite::api::ConnectionKind::CoreLn
+            )
+            && read.has_node_archive_records(id)?)
+    {
         summary.import_only = summary.import_only.saturating_add(1);
         "import_only"
     } else if !configured {

@@ -30,8 +30,6 @@ pub enum LndSpendReview {
         #[doc = r" Input index, and the index of its paired output."]
         index: u32,
     },
-    #[doc = r" An anchor spend carries no wallet inputs to fund its fee."]
-    AnchorUnfunded,
     #[doc = r" Owned outputs exceed owned inputs."]
     Unbalanced,
 }
@@ -46,7 +44,6 @@ impl LndSpendReview {
             Self::SweepConflict { .. } => "claim_spend_sweep_conflict",
             Self::SecondStageUnproven { .. } => "claim_spend_second_stage_unproven",
             Self::SecondStageUnpaired { .. } => "claim_spend_second_stage_unpaired",
-            Self::AnchorUnfunded => "anchor_spend_unfunded",
             Self::Unbalanced => "claim_spend_unbalanced",
         }
     }

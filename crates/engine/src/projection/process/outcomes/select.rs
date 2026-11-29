@@ -11,9 +11,7 @@ use crate::projection::process_liquid::{self, Readiness, Resolved};
 use crate::projection::statement::history_coverage;
 use crate::{Engine, EngineRead, ProjectionError};
 use clams_ledger::ConnectionId;
-use clams_storage_sqlite::api::catalogue::{
-    ConnectionConfigurationRecord, ConnectionSettings, ConnectionSyncState,
-};
+use clams_storage_sqlite::api::catalogue::{ConnectionSettings, ConnectionSyncState};
 use clams_storage_sqlite::api::{ConnectionKind, ConnectionState};
 
 #[doc = r" How a source's Lightning records are counted."]
@@ -132,13 +130,12 @@ impl Selection {
         if descriptor.connection.state != ConnectionState::Active {
             return Ok(());
         }
-        let Some(configuration) = descriptor.configuration.as_ref() else {
-            self.rows
-                .extend(connection_outcome(kind, id, false).map(Row::fixed));
-            return Ok(());
-        };
-        let configured = configuration.configuration.settings.is_some();
-        let row = eligible(engine, read, kind, id, configuration)?;
+        let settings = descriptor
+            .configuration
+            .as_ref()
+            .and_then(|record| record.configuration.settings.as_ref());
+        let configured = settings.is_some();
+        let row = eligible(engine, read, kind, id, settings)?;
         match row {
             Some(row) => self.rows.push(row),
             None => self
@@ -176,11 +173,12 @@ fn eligible(
     read: &EngineRead<'_>,
     kind: ConnectionKind,
     id: ConnectionId,
-    configuration: &ConnectionConfigurationRecord,
+    settings: Option<&ConnectionSettings>,
 ) -> Result<Option<Row>, ProjectionError> {
-    let settings = configuration.configuration.settings.as_ref();
     match kind {
-        ConnectionKind::Descriptor | ConnectionKind::XPub | ConnectionKind::Address => {
+        ConnectionKind::Descriptor | ConnectionKind::XPub | ConnectionKind::Address
+            if settings.is_some() =>
+        {
             wallet(engine, kind, id)
         }
         ConnectionKind::LiquidDescriptor if settings.is_some() => liquid(read, id),
@@ -189,7 +187,10 @@ fn eligible(
         ConnectionKind::Nwc => nwc(engine, id, settings),
         ConnectionKind::Phoenixd => phoenixd(engine, id, settings),
         ConnectionKind::Plugin => plugin(engine, id, settings),
-        ConnectionKind::Phoenix
+        ConnectionKind::Descriptor
+        | ConnectionKind::XPub
+        | ConnectionKind::Address
+        | ConnectionKind::Phoenix
         | ConnectionKind::Custom
         | ConnectionKind::River
         | ConnectionKind::LiquidDescriptor => Ok(None),
@@ -358,15 +359,16 @@ pub(crate) fn connection_coverage(
         return Ok(lightning::csv(read.engine(), read, &descriptor)?
             .map_or(JournalSourceCoverage::None, |row| row.outcome.coverage));
     }
-    let Some(configuration) = descriptor.configuration.as_ref() else {
-        return Ok(JournalSourceCoverage::None);
-    };
+    let settings = descriptor
+        .configuration
+        .as_ref()
+        .and_then(|record| record.configuration.settings.as_ref());
     Ok(eligible(
         read.engine(),
         read,
         descriptor.connection.kind,
         id,
-        configuration,
+        settings,
     )?
     .map_or(JournalSourceCoverage::None, |row| row.outcome.coverage))
 }

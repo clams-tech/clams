@@ -161,3 +161,18 @@ pub(crate) fn from_exact<'de, S: DeserializeSeed<'de>>(
     deserializer.end()?;
     Ok(value)
 }
+
+#[doc = r" Reads a bounded array of raw records from either a top-level JSON array or an object whose `field` holds that array."]
+pub(crate) fn array_or_records_object<'de>(
+    bytes: &'de [u8],
+    field: &'static str,
+    limit: usize,
+    expecting: &'static str,
+) -> Result<RawRecords<'de>, Cause> {
+    let first = bytes.iter().find(|byte| !byte.is_ascii_whitespace());
+    if first == Some(&b'[') {
+        from_exact(bytes, BoundedRecords { limit, expecting })
+    } else {
+        from_exact(bytes, records_object(field, limit, expecting))
+    }
+}

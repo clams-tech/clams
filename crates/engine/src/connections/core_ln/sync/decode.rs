@@ -6,10 +6,10 @@ use clams_source::cln_rest::{
 };
 use clams_storage_sqlite::api::catalogue::CoreLnTransport;
 
-pub(super) struct Row {
-    pub(super) original: Vec<u8>,
-    pub(super) created_index: u64,
-    pub(super) updated_index: u64,
+pub(in crate::connections::core_ln) struct Row {
+    pub(in crate::connections::core_ln) original: Vec<u8>,
+    pub(in crate::connections::core_ln) created_index: u64,
+    pub(in crate::connections::core_ln) updated_index: u64,
 }
 
 pub(super) struct Page {

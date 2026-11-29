@@ -18,7 +18,7 @@ fn lnd_source<'a>(
 ) -> crate::connections::lnd::archive::ArchiveSource<'a> {
     crate::connections::lnd::archive::ArchiveSource {
         store: &engine.store,
-        settings: &input.settings,
+        binding: &input.binding,
         connection_id: plan.connection_id,
     }
 }
@@ -30,7 +30,7 @@ fn core_source<'a>(
 ) -> crate::connections::core_ln::archive::ArchiveSource<'a> {
     crate::connections::core_ln::archive::ArchiveSource {
         store: &engine.store,
-        settings: &input.settings,
+        binding: &input.binding,
         connection_id: plan.connection_id,
     }
 }

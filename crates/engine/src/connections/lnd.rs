@@ -3,8 +3,13 @@
 mod access;
 pub(crate) mod archive;
 pub(crate) mod chain_fill;
+mod import;
 mod status;
 pub use chain_fill::LndChainFill;
+pub use clams_source::lnd_rest::LndImportDataset;
+pub use import::{
+    LndJsonImportError, LndJsonImportPreview, LndJsonImportReceipt, LndJsonImportRequest,
+};
 mod client;
 mod config;
 mod errors;
@@ -116,6 +121,31 @@ impl Engine {
         target: Configuring<'_>,
         configuration: &clams_storage_sqlite::api::catalogue::LndConnectionConfiguration,
     ) -> Result<ConfigurePlan, LndConnectionError> {
+        if let Configuring::Saved(connection_id) = target {
+            if self
+                .store
+                .stored_bitcoin_network(connection_id)?
+                .is_some_and(|bound| bound != configuration.network)
+            {
+                return Err(LndConnectionError::InvalidConfiguration);
+            }
+            let expected = match configuration.transport {
+                clams_storage_sqlite::api::catalogue::LndTransport::Rest => {
+                    clams_storage_sqlite::LndRecordEncoding::Json
+                }
+                clams_storage_sqlite::api::catalogue::LndTransport::Grpc
+                | clams_storage_sqlite::api::catalogue::LndTransport::Lnc => {
+                    clams_storage_sqlite::LndRecordEncoding::Protobuf
+                }
+            };
+            if self
+                .store
+                .lnd_archive_encoding(connection_id)?
+                .is_some_and(|encoding| encoding != expected)
+            {
+                return Err(LndConnectionError::TransportChangeAfterEvidence);
+            }
+        }
         self.plan_native(&NativeConfigure {
             native: &config::NATIVE,
             wrap: ConnectionSettings::Lnd,
@@ -168,6 +198,28 @@ impl Engine {
         ca_pem: Option<&[u8]>,
     ) -> Result<LndSyncSession, LndConnectionError> {
         lnd_lnc_sync_session_from_read(&self.read()?, owned_connection, credentials, ca_pem)
+    }
+
+    #[doc = "Validates and previews an offline LND JSON export without modifying the archive."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects invalid connection state, network/encoding conflicts, malformed JSON and bad flags."]
+    pub fn preview_lnd_json(
+        &self,
+        request: &LndJsonImportRequest<'_>,
+    ) -> Result<LndJsonImportPreview, LndJsonImportError> {
+        import::preview(self, request)
+    }
+
+    #[doc = "Imports an offline LND JSON export into the native archive in bounded checkpoints."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects invalid connection state, network/encoding conflicts, malformed JSON, hydration or storage errors."]
+    pub fn import_lnd_json(
+        &mut self,
+        request: &LndJsonImportRequest<'_>,
+    ) -> Result<LndJsonImportReceipt, LndJsonImportError> {
+        import::apply(self, request)
     }
 }
 

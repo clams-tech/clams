@@ -9,8 +9,8 @@ use super::{
     limits::check_bound,
     lnd_records::{LndChannelState, LndRecordBytes, LndRecordEncoding},
 };
-use crate::SqliteStorage;
 use crate::codec::{connection_blob, map_sql_error};
+use crate::{SqliteReadView, SqliteStorage};
 
 #[doc = "Which stored LND record family a page read covers."]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -229,4 +229,73 @@ impl SqliteStorage {
             })
             .transpose()
     }
+
+    #[doc = "Returns whether `connection_id` stores any archived Lightning or node chain records."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Fails on database errors."]
+    pub fn has_node_archive_records(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<bool, StorageError> {
+        has_node_archive_records_on(&self.connection, connection_id)
+    }
+
+    #[doc = "Returns the record wire encoding of stored LND records on `connection_id`, if any exist."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Fails on database errors or a malformed stored record tag."]
+    pub fn lnd_archive_encoding(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<Option<LndRecordEncoding>, StorageError> {
+        let column: Option<Vec<u8>> = self
+            .connection
+            .query_row(
+                "SELECT record FROM ln_invoices WHERE connection_id=?1 \
+                 UNION ALL SELECT record FROM ln_payments WHERE connection_id=?1 \
+                 UNION ALL SELECT record FROM ln_forwards WHERE connection_id=?1 \
+                 UNION ALL SELECT record FROM ln_channels WHERE connection_id=?1 \
+                 LIMIT 1",
+                params![connection_blob(connection_id)],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| map_sql_error("inspecting stored LND record encoding", error))?;
+        column
+            .map(|bytes| decode_record(&bytes).map(|record| record.encoding))
+            .transpose()
+    }
+}
+
+impl SqliteReadView {
+    #[doc = "Returns whether `connection_id` stores any archived Lightning or node chain records."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Fails on database errors."]
+    pub fn has_node_archive_records(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<bool, StorageError> {
+        has_node_archive_records_on(&self.connection, connection_id)
+    }
+}
+
+fn has_node_archive_records_on(
+    connection: &rusqlite::Connection,
+    connection_id: ConnectionId,
+) -> Result<bool, StorageError> {
+    connection
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM ln_invoices WHERE connection_id=?1 \
+             UNION ALL SELECT 1 FROM ln_payments WHERE connection_id=?1 \
+             UNION ALL SELECT 1 FROM ln_forwards WHERE connection_id=?1 \
+             UNION ALL SELECT 1 FROM ln_channels WHERE connection_id=?1 \
+             UNION ALL SELECT 1 FROM ln_channel_moves WHERE connection_id=?1 \
+             UNION ALL SELECT 1 FROM ln_chain_moves WHERE connection_id=?1 \
+             UNION ALL SELECT 1 FROM connection_transactions WHERE connection_id=?1)",
+            params![connection_blob(connection_id)],
+            |row| row.get(0),
+        )
+        .map_err(|error| map_sql_error("checking archived Lightning node records", error))
 }

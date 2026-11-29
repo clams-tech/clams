@@ -20,9 +20,9 @@ use clams_storage_sqlite::{
 #[doc = r" A record the decoder rejects is still stored under its native identity so the"]
 #[doc = r" journal pass reports it for review exactly as before."]
 #[derive(Clone, Copy)]
-pub(super) struct Converter {
-    pub(super) transport: LndTransport,
-    pub(super) limits: SourceLimits,
+pub(in crate::connections::lnd) struct Converter {
+    pub(in crate::connections::lnd) transport: LndTransport,
+    pub(in crate::connections::lnd) limits: SourceLimits,
 }
 
 impl Converter {
@@ -92,7 +92,7 @@ impl Converter {
             .map(|record| record.fact)
     }
 
-    pub(super) fn invoice(self, row: &Row) -> LndInvoice {
+    pub(in crate::connections::lnd) fn invoice(self, row: &Row) -> LndInvoice {
         let fact = if let Some(DecodedFact::Invoice(fact)) =
             self.fact(DatasetKind::Invoices, &row.original)
         {
@@ -108,7 +108,7 @@ impl Converter {
         )
     }
 
-    pub(super) fn payment(self, row: &Row) -> LndPayment {
+    pub(in crate::connections::lnd) fn payment(self, row: &Row) -> LndPayment {
         let (state, amounts, times, htlcs) = match self.fact(DatasetKind::Payments, &row.original) {
             Some(DecodedFact::Payment(fact)) => (
                 payment_state(fact.status),
@@ -140,7 +140,7 @@ impl Converter {
         }
     }
 
-    pub(super) fn forward(self, row: &Row) -> LndForward {
+    pub(in crate::connections::lnd) fn forward(self, row: &Row) -> LndForward {
         let fact = if let Some(DecodedFact::Forward(fact)) =
             self.fact(DatasetKind::Forwards, &row.original)
         {
@@ -190,7 +190,7 @@ impl Converter {
             .map(|scid| scid.to_string().into_bytes())
     }
 
-    pub(super) fn channel(
+    pub(in crate::connections::lnd) fn channel(
         self,
         row: ChannelRow,
         push_sat: Option<u64>,
