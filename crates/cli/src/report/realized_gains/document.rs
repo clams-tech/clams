@@ -1,4 +1,4 @@
-#![doc = "The realized gains document, shown on the terminal and drawn as a PDF: each network's status, fiat, cost method, period, disposal rows with a known total, and fee and disallowed-loss totals."]
+#![doc = "The realized gains document, shown on the terminal and drawn as a PDF: each network's status, top summary with return percentage, and disposal rows with a known total."]
 
 use clams_engine::RealizedGainsReceipt;
 use clams_lots::Basis;
@@ -10,7 +10,7 @@ use clams_reports::{
 use super::render::{designation_warnings, incomplete_reasons, leg_name};
 use crate::{
     args::report::BtcDisplayUnit,
-    display::{amount, btc_unit_label, negative, sat_amount, utc},
+    display::{amount, btc_amount, btc_unit_label, decimal, negative, sat_amount, utc},
     report::document::{fields, section, table},
     storage::CliResult,
 };
@@ -78,9 +78,15 @@ fn network_section(receipt: &RealizedGainsReceipt, btc_unit: BtcDisplayUnit) -> 
             .into_iter()
             .map(Block::Paragraph),
     );
+    blocks.push(Block::Heading("Summary".to_owned()));
+    blocks.push(fields(summary_fields(receipt, btc_unit)?));
     let fiat = receipt.fiat.as_str();
     let headings = table_headings(fiat, columns);
     let heading_refs = headings.iter().map(String::as_str).collect::<Vec<_>>();
+    blocks.push(Block::Heading(format!(
+        "Disposals: {}",
+        receipt.rows().len()
+    )));
     if receipt.rows().is_empty() {
         blocks.push(Block::Paragraph("No disposals in this period.".to_owned()));
     } else {
@@ -88,15 +94,59 @@ fn network_section(receipt: &RealizedGainsReceipt, btc_unit: BtcDisplayUnit) -> 
         rows.push(total_row(receipt, columns)?);
         blocks.push(table(&heading_refs, rows));
     }
-    let mut footer_fields = vec![("Fee cost", format!("{} {fiat}", amount(receipt.fee_cost)))];
+    Ok(section(format!("Network: {}", receipt.network), blocks))
+}
+
+fn summary_fields(
+    receipt: &RealizedGainsReceipt,
+    btc_unit: BtcDisplayUnit,
+) -> CliResult<Vec<(&'static str, String)>> {
+    let totals = receipt.report.totals();
+    let fiat = receipt.fiat.as_str();
+    let disposals = if totals.selection_count() == totals.disposal_count() {
+        totals.disposal_count().to_string()
+    } else {
+        format!(
+            "{} ({} selections)",
+            totals.disposal_count(),
+            totals.selection_count()
+        )
+    };
+    let quantity_text = match btc_unit {
+        BtcDisplayUnit::Sat => format!(
+            "{} sat ({} BTC)",
+            amount(totals.quantity()),
+            btc_amount(totals.quantity())
+        ),
+        BtcDisplayUnit::Btc => format!("{} BTC", btc_amount(totals.quantity())),
+    };
+    let mut pairs = vec![
+        ("Disposals", disposals),
+        ("Disposed quantity", quantity_text),
+        (
+            "Known cost basis",
+            format!("{} {fiat}", amount(totals.known_basis())),
+        ),
+        (
+            "Known proceeds",
+            format!("{} {fiat}", signed_amount(totals.known_proceeds())),
+        ),
+        (
+            "Known realized gain",
+            format!("{} {fiat}", signed(totals.known_gain()?)),
+        ),
+    ];
+    if let Some(percent) = totals.known_return_percent()? {
+        pairs.push(("Known return", format!("{}%", decimal(percent))));
+    }
+    pairs.push(("Fee cost", format!("{} {fiat}", amount(receipt.fee_cost))));
     if !receipt.disallowed_loss.value().is_zero() {
-        footer_fields.push((
+        pairs.push((
             "Disallowed loss",
             format!("{} {fiat}", amount(receipt.disallowed_loss)),
         ));
     }
-    blocks.push(fields(footer_fields));
-    Ok(section(format!("Network: {}", receipt.network), blocks))
+    Ok(pairs)
 }
 
 fn table_headings(fiat: &str, columns: TableColumns) -> Vec<String> {

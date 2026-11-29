@@ -61,10 +61,48 @@ pub(super) fn sections(
         blocks.extend(selection::rate_hint(receipt).map(|command| {
             Block::Paragraph(format!("Some samples lack a usable price. Run {command}"))
         }));
+        if let Some(summary) = summary_fields(receipt, args, request.timezone) {
+            blocks.push(Block::Heading("Summary".to_owned()));
+            blocks.push(fields(summary));
+        }
         blocks.push(table(&heading_refs, rows));
         section(format!("Network: {}", receipt.network), blocks)
     }));
     sections
+}
+
+fn summary_fields(
+    receipt: &PortfolioHistoryReceipt,
+    args: &PortfolioHistoryArgs,
+    zone: Zone,
+) -> Option<Vec<(&'static str, String)>> {
+    let samples = &receipt.report.samples;
+    if samples.len() <= 1 {
+        return None;
+    }
+    let first = samples.first()?;
+    let last = samples.last()?;
+    let unit = match args.metric {
+        PortfolioMetric::Quantity => btc_unit_label(args.btc_unit),
+        PortfolioMetric::Value | PortfolioMetric::Basis => receipt.fiat.as_str(),
+    };
+    let sample_text = |sample: &PortfolioSample| {
+        let value = selection::amount(sample, args.metric).map_or_else(
+            || "unavailable".to_owned(),
+            |amount| {
+                format!(
+                    "{} {unit}",
+                    format_metric_value(amount, args.metric, args.btc_unit)
+                )
+            },
+        );
+        format!("{value} ({})", zoned(sample.as_of, zone))
+    };
+    Some(vec![
+        ("Samples", samples.len().to_string()),
+        ("Start", sample_text(first)),
+        ("End", sample_text(last)),
+    ])
 }
 
 fn row_headings(

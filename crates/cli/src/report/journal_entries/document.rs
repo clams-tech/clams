@@ -44,12 +44,13 @@ pub(super) fn sections(
             "No posting rows in this range.".to_owned(),
         ));
     } else {
-        blocks.push(table(&ROW_HEADINGS, rows));
         let totals = receipt.report.asset_totals()?;
         if !totals.is_empty() {
-            blocks.push(Block::Heading("Totals".to_owned()));
+            blocks.push(Block::Heading("Summary".to_owned()));
             blocks.push(totals_table(&totals, btc_unit));
         }
+        blocks.push(Block::Heading("Entries".to_owned()));
+        blocks.push(table(&ROW_HEADINGS, rows));
     }
     Ok(vec![
         section("Postings", blocks),

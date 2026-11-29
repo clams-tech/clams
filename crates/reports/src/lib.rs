@@ -8,6 +8,7 @@ pub mod journal_entries;
 pub mod lightning_profitability;
 pub mod lightning_yield;
 mod metadata;
+mod percentage;
 pub mod realized_gains;
 pub mod tax_year;
 pub mod time_weighted;

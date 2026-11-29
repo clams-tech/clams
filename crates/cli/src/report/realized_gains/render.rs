@@ -241,6 +241,7 @@ fn totals_json(totals: &GainsTotals, fee_cost: Amount) -> CliResult<Value> {
         "known_basis": totals.known_basis().to_string(),
         "known_proceeds": totals.known_proceeds().to_string(),
         "known_gain": signed_text(totals.known_gain()?),
+        "known_return_percent": totals.known_return_percent()?.map(|percent| percent.to_string()),
         "unknown_basis_quantity": totals.unknown_basis_quantity().to_string(),
         "unknown_proceeds_quantity": totals.unknown_proceeds_quantity().to_string(),
         "unvalued_quantity": totals.unvalued_quantity().to_string(),

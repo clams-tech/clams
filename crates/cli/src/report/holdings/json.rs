@@ -69,6 +69,7 @@ fn totals_json(totals: &clams_reports::holdings::HoldingsTotals) -> Value {
         "total_value": totals.total_value().map(amount_json),
         "unknown_basis_value": totals.unknown_basis_value().map(amount_json),
         "known_gain": totals.known_gain().map(gain_json),
+        "known_return_percent": totals.known_return_percent().map(|percent| percent.to_string()),
         "known_gain_quantity": amount_json(totals.known_gain_quantity()),
     })
 }

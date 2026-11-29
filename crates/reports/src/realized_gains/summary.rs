@@ -1,7 +1,7 @@
 #![doc = r" Realized gains totals."]
 
 use super::{DisposalGains, GainRow, GainsError, ProceedsValue, SignedAmount, SignedGain};
-use clams_ledger::Amount;
+use clams_ledger::{Amount, Decimal};
 use clams_lots::Basis;
 
 #[doc = r" Known subtotals and explicit missing quantities; completeness is on the report."]
@@ -108,6 +108,23 @@ impl GainsTotals {
     #[doc = r" Returns an exact arithmetic error if internal precision invariants fail."]
     pub fn known_gain(&self) -> Result<SignedGain, GainsError> {
         self.valued_proceeds.less(self.valued_basis)
+    }
+    #[doc = r" Percentage return over fully valued selections (`known_gain / valued_basis * 100`), rounded to 2 decimal places."]
+    #[doc = r""]
+    #[doc = r" Returns `None` when `valued_basis` is zero."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns an exact arithmetic error if internal precision invariants fail."]
+    pub fn known_return_percent(&self) -> Result<Option<Decimal>, GainsError> {
+        let (magnitude, is_loss) = match self.known_gain()? {
+            SignedGain::Gain(amount) => (amount, false),
+            SignedGain::Loss(amount) => (amount, true),
+        };
+        Ok(crate::percentage::return_percent(
+            magnitude,
+            is_loss,
+            self.valued_basis,
+        ))
     }
     #[doc = r" Quantity with unknown selected basis."]
     #[must_use]

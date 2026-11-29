@@ -2,7 +2,7 @@
 
 use super::{HoldingsContext, HoldingsError, HoldingsValuation};
 use crate::ReportStatus;
-use clams_ledger::Amount;
+use clams_ledger::{Amount, Decimal};
 use clams_lots::{
     Basis, CustodyBalance, EventKey, InventoryOrigin, OpenLot, PendingTransfer, PoolScope,
     SelectionPolicy,
@@ -110,6 +110,17 @@ impl HoldingsTotals {
     #[must_use]
     pub const fn known_gain(&self) -> Option<HoldingGain> {
         self.known_gain
+    }
+    #[doc = r" Percentage return over known-basis holdings (`known_gain / known_basis * 100`), rounded to 2 decimal places."]
+    #[doc = r""]
+    #[doc = r" Returns `None` without valuation or when `known_basis` is zero."]
+    #[must_use]
+    pub fn known_return_percent(&self) -> Option<Decimal> {
+        let (magnitude, is_loss) = match self.known_gain? {
+            HoldingGain::Gain(amount) => (amount, false),
+            HoldingGain::Loss(amount) => (amount, true),
+        };
+        crate::percentage::return_percent(magnitude, is_loss, self.known_basis)
     }
     #[doc = r" Quantity represented by known gain; zero when valuation is absent."]
     #[must_use]

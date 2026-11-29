@@ -43,6 +43,7 @@ pub(super) fn sections(
                     .iter()
                     .map(|issue| Block::Paragraph(issue.detail().to_owned())),
             );
+            blocks.push(Block::Heading("Summary".to_owned()));
             blocks.push(fields(total_fields(receipt, btc_unit)));
             if !receipt.connections.is_empty() {
                 blocks.push(Block::Heading("Custody by connection".to_owned()));
@@ -155,6 +156,9 @@ fn total_fields(
         "Known unrealized gain",
         gain_text(totals.known_gain(), fiat),
     ));
+    if let Some(percent) = totals.known_return_percent() {
+        pairs.push(("Known unrealized return", format!("{}%", decimal(percent))));
+    }
     pairs
 }
 
