@@ -93,6 +93,8 @@ fn empty_totals(
         liabilities: zero,
         equity: zero,
         unclosed_earnings: zero,
+        total_equity: zero,
+        total_liabilities_and_equity: zero,
         residual: zero,
     })
 }
@@ -124,22 +126,30 @@ impl BalanceSheetAssetTotals {
     }
 
     fn finish(mut self, asset_id: AssetId) -> Result<Self, BalanceSheetError> {
-        self.residual = [
-            self.assets,
-            self.liabilities,
-            self.equity,
-            self.unclosed_earnings,
-        ]
-        .into_iter()
-        .try_fold(self.residual, |total, next| {
-            total
-                .checked_add(next)
-                .map_err(|source| BalanceSheetError::Arithmetic {
-                    asset_id,
-                    operation: BalanceSheetArithmetic::Residual,
-                    source,
-                })
-        })?;
+        self.total_equity = self
+            .equity
+            .checked_add(self.unclosed_earnings)
+            .map_err(|source| BalanceSheetError::Arithmetic {
+                asset_id,
+                operation: BalanceSheetArithmetic::TotalEquity,
+                source,
+            })?;
+        self.total_liabilities_and_equity = self
+            .liabilities
+            .checked_add(self.total_equity)
+            .map_err(|source| BalanceSheetError::Arithmetic {
+                asset_id,
+                operation: BalanceSheetArithmetic::TotalLiabilitiesAndEquity,
+                source,
+            })?;
+        self.residual = self
+            .assets
+            .checked_add(self.total_liabilities_and_equity)
+            .map_err(|source| BalanceSheetError::Arithmetic {
+                asset_id,
+                operation: BalanceSheetArithmetic::Residual,
+                source,
+            })?;
         Ok(self)
     }
 }

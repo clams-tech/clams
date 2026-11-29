@@ -1,16 +1,18 @@
 #![doc = "Presents exact node operating profit, capital and yield without choosing accounting treatment."]
 
+mod document;
+
 use crate::{args::report::LightningPnlArgs, storage::CliResult};
 use clams_engine::{CancellationToken, lightning_pnl::LightningPnlRequest};
-use clams_ledger::ExactRatio;
-use clams_reports::document::{Block, MAX_SECTION_BLOCKS, Section};
+use clams_ledger::{Decimal, ExactRatio};
 use clams_reports::lightning_profitability::OperatingResult;
 use clams_reports::lightning_yield::{
     NodeYieldReport, SignedYield, YieldOutcome, YieldUnavailable,
 };
 use serde_json::{Value, json};
 
-use super::document::{fields, section, table};
+#[doc = "The document title of the Lightning operating profit report."]
+const TITLE: &str = "Lightning operating profit";
 
 pub(super) fn run(
     args: &LightningPnlArgs,
@@ -42,20 +44,23 @@ pub(super) fn run(
             "clams.lightning-pnl-pdf.v1",
             json_output,
             TITLE,
-            pdf_sections(&connection_label, &report)?,
+            document::sections(&connection_label, &report, args.detail, args.btc_unit)?,
         );
     }
     if json_output || crate::presentation::plain() {
         let summary = summary(&report.node)?;
         let channels = report.channels.as_ref().map(channel_summary).transpose()?;
-        let document = json!({"schema":"clams.lightning-pnl.v1", "connection_id":connection.to_string(), "from":report.from.to_rfc3339(), "to":report.to.to_rfc3339(), "unit":"sats", "node":summary, "channels":channels});
+        let document = json!({"schema":"clams.lightning-pnl.v1", "connection_id":connection.to_string(), "from":report.from.to_rfc3339(), "to":report.to.to_rfc3339(), "unit":"sat", "node":summary, "channels":channels});
         return if json_output {
             Ok(crate::presentation::format_json(&document)?)
         } else {
             Ok(crate::presentation::plain_record(&document))
         };
     }
-    super::document::text(TITLE, pdf_sections(&connection_label, &report)?)
+    super::document::text(
+        TITLE,
+        document::sections(&connection_label, &report, args.detail, args.btc_unit)?,
+    )
 }
 
 fn channel_summary(channels: &clams_engine::lightning_pnl::ChannelBreakdown) -> CliResult<Value> {
@@ -77,35 +82,14 @@ fn channel_summary(channels: &clams_engine::lightning_pnl::ChannelBreakdown) -> 
 
 fn summary(report: &NodeYieldReport) -> CliResult<Value> {
     Ok(Value::Object(
-        rows(report)?
+        json_rows(report)?
             .into_iter()
-            .map(|(key, _, value)| (key.to_owned(), value.map_or(Value::Null, Value::String)))
+            .map(|(key, value)| (key.to_owned(), value.map_or(Value::Null, Value::String)))
             .collect(),
     ))
 }
-#[doc = "The document title of the Lightning operating profit report."]
-const TITLE: &str = "Lightning operating profit";
 
-const VALUE_HEADINGS: [&str; 2] = ["Node performance (sats)", "Value"];
-
-fn value_rows(report: &NodeYieldReport) -> CliResult<Vec<Vec<String>>> {
-    Ok(rows(report)?
-        .into_iter()
-        .map(|(key, label, value)| {
-            vec![
-                label.to_owned(),
-                value.unwrap_or_else(|| {
-                    if key == "yield_unavailable" {
-                        "none".into()
-                    } else {
-                        "unknown".into()
-                    }
-                }),
-            ]
-        })
-        .collect())
-}
-fn rows(report: &NodeYieldReport) -> CliResult<Vec<(&'static str, &'static str, Option<String>)>> {
+fn json_rows(report: &NodeYieldReport) -> CliResult<Vec<(&'static str, Option<String>)>> {
     let profit = report.profit();
     let totals = profit.totals();
     let (annualized, unavailable) = yield_fields(report)?;
@@ -115,79 +99,54 @@ fn rows(report: &NodeYieldReport) -> CliResult<Vec<(&'static str, &'static str, 
         .map(|value| rounded(value, 3).map(|value| value.normalize().to_string()))
         .transpose()?;
     Ok(vec![
-        (
-            "status",
-            "Status",
-            Some(report.status().as_str().to_owned()),
-        ),
-        (
-            "routing_income",
-            "Routing income",
-            Some(totals.routing_income.to_string()),
-        ),
-        (
-            "liquidity_fees",
-            "Liquidity fees",
-            Some(totals.liquidity_cost.to_string()),
-        ),
+        ("status", Some(report.status().as_str().to_owned())),
+        ("routing_income", Some(totals.routing_income.to_string())),
+        ("liquidity_fees", Some(totals.liquidity_cost.to_string())),
         (
             "onchain_fees",
-            "On-chain fees",
             Some(totals.lifecycle_mining_cost.to_string()),
         ),
         (
             "ordinary_payment_fees",
-            "Ordinary payment fees",
             Some(totals.ordinary_payment_fee.to_string()),
         ),
         (
             "out_of_scope_fees",
-            "Out-of-scope fees",
             Some(totals.out_of_scope_cost.to_string()),
         ),
         (
             "unresolved_fees",
-            "Unresolved fees",
             Some(totals.unresolved_candidate.to_string()),
         ),
         (
             "unattributed_onchain_fee_candidates",
-            "Unattributed on-chain fees",
             Some(totals.unattributed_lifecycle_cost.to_string()),
         ),
-        (
-            "known_subtotal",
-            "Known subtotal",
-            Some(signed(profit.known_subtotal())),
-        ),
-        (
-            "net_result",
-            "Net result",
-            profit.complete_net().map(signed),
-        ),
-        ("average_capital", "Average capital", average),
-        ("annualized_yield_percent", "Annualized yield %", annualized),
-        (
-            "yield_unavailable",
-            "Yield unavailable",
-            unavailable.map(str::to_owned),
-        ),
+        ("known_subtotal", Some(signed(profit.known_subtotal()))),
+        ("net_result", profit.complete_net().map(signed)),
+        ("average_capital", average),
+        ("annualized_yield_percent", annualized),
+        ("yield_unavailable", unavailable.map(str::to_owned)),
     ])
 }
 
 fn yield_fields(report: &NodeYieldReport) -> CliResult<(Option<String>, Option<&'static str>)> {
     Ok(match report.outcome() {
-        YieldOutcome::Available(value) => (Some(signed_ratio(value.percentage()?)?), None),
-        YieldOutcome::Unavailable(reason) => (
+        YieldOutcome::Available(value) => (
+            Some(signed_ratio_decimal(value.percentage()?)?.to_string()),
             None,
-            Some(match reason {
-                YieldUnavailable::ProfitIncomplete => "profit_incomplete",
-                YieldUnavailable::CapitalIncomplete => "capital_incomplete",
-                YieldUnavailable::ZeroDuration => "zero_duration",
-                YieldUnavailable::ZeroCapital => "zero_capital",
-            }),
         ),
+        YieldOutcome::Unavailable(reason) => (None, Some(unavailable_reason(reason))),
     })
+}
+
+fn unavailable_reason(reason: YieldUnavailable) -> &'static str {
+    match reason {
+        YieldUnavailable::ProfitIncomplete => "profit_incomplete",
+        YieldUnavailable::CapitalIncomplete => "capital_incomplete",
+        YieldUnavailable::ZeroDuration => "zero_duration",
+        YieldUnavailable::ZeroCapital => "zero_capital",
+    }
 }
 
 fn state(state: clams_storage_sqlite::LndChannelState) -> &'static str {
@@ -204,8 +163,7 @@ fn signed(value: OperatingResult) -> String {
     }
 }
 
-fn rounded(value: ExactRatio, precision: u8) -> CliResult<clams_ledger::Decimal> {
-    use clams_ledger::Decimal;
+fn rounded(value: ExactRatio, precision: u8) -> CliResult<Decimal> {
     let scaled = value.checked_mul(ExactRatio::new(10_u128.pow(u32::from(precision)), 1)?)?;
     let integer = scaled
         .numerator()
@@ -228,56 +186,11 @@ fn rounded(value: ExactRatio, precision: u8) -> CliResult<clams_ledger::Decimal>
         u32::from(precision),
     )?)
 }
-fn signed_ratio(value: SignedYield) -> CliResult<String> {
+
+fn signed_ratio_decimal(value: SignedYield) -> CliResult<Decimal> {
     let mut rounded = rounded(value.magnitude(), 8)?;
     if matches!(value, SignedYield::Negative(_)) && !rounded.is_zero() {
         rounded.set_sign_negative(true);
     }
-    Ok(rounded.normalize().to_string())
-}
-
-fn pdf_sections(
-    connection: &str,
-    report: &clams_engine::lightning_pnl::LightningPnlReport,
-) -> CliResult<Vec<Section>> {
-    let mut node = vec![
-        fields([
-            ("Connection", connection.to_owned()),
-            ("From (inclusive)", crate::display::utc(report.from)),
-            ("To (exclusive)", crate::display::utc(report.to)),
-        ]),
-        table(&VALUE_HEADINGS, value_rows(&report.node)?),
-    ];
-    let Some(channels) = &report.channels else {
-        return Ok(vec![section("Node", node)]);
-    };
-    node.push(Block::Paragraph(format!(
-        "Channel attribution status: {}",
-        channels.status.as_str()
-    )));
-    let mut blocks = Vec::new();
-    for row in &channels.rows {
-        blocks.push(Block::Heading(format!(
-            "{} ({})",
-            row.funding,
-            state(row.state)
-        )));
-        blocks.push(table(&VALUE_HEADINGS, value_rows(&row.report)?));
-    }
-    if blocks.is_empty() {
-        blocks.push(Block::Paragraph("No channels in this period.".to_owned()));
-    }
-    let mut sections = vec![section("Node", node)];
-    let mut heading = "Channels";
-    while !blocks.is_empty() {
-        let rest = blocks.split_off(blocks.len().min(MAX_SECTION_BLOCKS));
-        sections.push(section(heading, blocks));
-        blocks = rest;
-        heading = "Channels (continued)";
-    }
-    sections.push(section(
-        "Unattributed",
-        vec![table(&VALUE_HEADINGS, value_rows(&channels.unattributed)?)],
-    ));
-    Ok(sections)
+    Ok(rounded.normalize())
 }

@@ -2,11 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clams_ledger::{AccountId, balances::BalanceOrigin};
+use clams_chart::NormalBalance;
+use clams_ledger::{AccountId, Amount, balances::BalanceOrigin, balances::NetBalance};
 use clams_reports::{
     AssetMetadata,
     account_balances::{AccountBalanceRow, AccountConnectionRow},
 };
+
+use crate::args::report::BtcDisplayUnit;
 
 #[doc = "The label of an account's own postings, shown beneath it where they differ from its subtree balance."]
 pub(super) const OWN_POSTINGS: &str = "(own postings)";
@@ -37,6 +40,46 @@ pub(super) fn connection_text(row: &AccountConnectionRow) -> String {
 #[doc = "An asset's code, followed by its unit when the unit differs: `BTC (sat)`, `USD`."]
 pub(super) fn asset_text(asset: &AssetMetadata) -> String {
     crate::display::asset_unit(asset.code(), asset.unit())
+}
+
+#[doc = "Whether `asset` is stored in satoshis at millisatoshi precision."]
+pub(super) fn is_satoshi_asset(asset: &AssetMetadata) -> bool {
+    asset.unit() == "sat" && asset.precision() == 3
+}
+
+#[doc = "An asset's display label under `btc_unit`: `BTC` when formatted in whole BTC, else `asset_text`."]
+pub(super) fn asset_label(asset: &AssetMetadata, btc_unit: BtcDisplayUnit) -> String {
+    match btc_unit {
+        BtcDisplayUnit::Btc if is_satoshi_asset(asset) => asset.code().to_owned(),
+        BtcDisplayUnit::Sat | BtcDisplayUnit::Btc => asset_text(asset),
+    }
+}
+
+#[doc = "Formats an unsigned exact amount in `asset`'s display unit."]
+pub(super) fn asset_amount(
+    value: Amount,
+    asset: &AssetMetadata,
+    btc_unit: BtcDisplayUnit,
+) -> String {
+    match btc_unit {
+        BtcDisplayUnit::Btc if is_satoshi_asset(asset) => crate::display::btc_amount(value),
+        BtcDisplayUnit::Sat | BtcDisplayUnit::Btc => crate::display::amount(value),
+    }
+}
+
+#[doc = "Formats a signed net balance relative to `normal` in `asset`'s display unit."]
+pub(super) fn asset_balance(
+    value: NetBalance,
+    normal: NormalBalance,
+    asset: &AssetMetadata,
+    btc_unit: BtcDisplayUnit,
+) -> String {
+    match btc_unit {
+        BtcDisplayUnit::Btc if is_satoshi_asset(asset) => {
+            crate::display::signed_balance(value, normal, crate::display::btc_amount)
+        }
+        BtcDisplayUnit::Sat | BtcDisplayUnit::Btc => crate::display::balance(value, normal),
+    }
 }
 
 pub(super) fn origin_text(origin: &BalanceOrigin) -> String {

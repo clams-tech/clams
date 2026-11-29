@@ -1,6 +1,6 @@
 #![doc = "Standard rule sets for managed trading wallets and for managed providers' deposit and credit accounts."]
 use clams_chart::{
-    AssetAccount, ChartOfAccounts, ExpenseAccount, IncomeAccount, LiabilityAccount,
+    AssetAccount, ChartOfAccounts, EquityAccount, ExpenseAccount, IncomeAccount, LiabilityAccount,
     StandardAccount, validate_standard_accounts,
 };
 use clams_journal::rules::{
@@ -19,7 +19,7 @@ const STANDARD_MANAGED_ACCOUNTS: [StandardAccount; 9] = [
     StandardAccount::Expense(ExpenseAccount::UncategorizedExpense),
     StandardAccount::Asset(AssetAccount::InternalTransferClearing),
     StandardAccount::Expense(ExpenseAccount::ManagedFees),
-    StandardAccount::Asset(AssetAccount::TradeClearing),
+    StandardAccount::Equity(EquityAccount::CurrencyTrading),
     StandardAccount::Expense(ExpenseAccount::TradeFees),
 ];
 
@@ -48,7 +48,7 @@ pub fn build_standard_managed_trade_rules(
     validate_wallet_count(wallets.len())?;
     let managed = managed_rules(wallets)?;
     let trade = RuleConfig::trade_defaults(TradeDefaults {
-        trade_clearing: StandardAccount::Asset(AssetAccount::TradeClearing).id(),
+        trade_clearing: StandardAccount::Equity(EquityAccount::CurrencyTrading).id(),
         fee: StandardAccount::Expense(ExpenseAccount::TradeFees).id(),
     })?;
     let rules = RuleConfig::combine(&[managed, trade])?;

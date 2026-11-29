@@ -16,6 +16,10 @@ pub enum BalanceSheetArithmetic {
     Equity,
     #[doc = r" Income and expense net positions not closed into equity."]
     UnclosedEarnings,
+    #[doc = r" Equity plus unclosed earnings."]
+    TotalEquity,
+    #[doc = r" Liabilities plus total equity."]
+    TotalLiabilitiesAndEquity,
     #[doc = r" Combined accounting-equation residual."]
     Residual,
     #[doc = r" Fixed-precision zero initialization."]
@@ -29,6 +33,8 @@ impl std::fmt::Display for BalanceSheetArithmetic {
             Self::Liabilities => "liabilities total",
             Self::Equity => "equity total",
             Self::UnclosedEarnings => "unclosed earnings",
+            Self::TotalEquity => "total equity",
+            Self::TotalLiabilitiesAndEquity => "total liabilities and equity",
             Self::Residual => "accounting-equation residual",
             Self::Initialize => "zero initialization",
         })

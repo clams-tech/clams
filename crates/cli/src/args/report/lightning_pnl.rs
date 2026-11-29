@@ -2,16 +2,21 @@
 
 use crate::args::Args;
 
+use super::BtcDisplayUnit;
+
 #[derive(Args)]
 #[command(after_help = r#"Examples:
   clams report lightning-pnl "My node" --from 2026-01-01T00:00:00Z --to 2027-01-01T00:00:00Z
+  clams report lightning-pnl "My node" --btc-unit btc
+  clams report lightning-pnl "My node" --channels
+  clams report lightning-pnl "My node" --channels --detail --output node.pdf
   clams report lightning-pnl "My node" --from 2026-01-01T00:00:00Z --to 2027-01-01T00:00:00Z --json
-  clams report lightning-pnl "My node"
-  clams report lightning-pnl "My node" --channels --output node.pdf
 
-Reads an existing book and a fresh journal generation offline. --from is inclusive and --to exclusive; earlier journals establish capital. An omitted --from starts at the connection's first journal and an omitted --to ends just after its last journal, so the default period is the node's whole recorded activity; the resolved bounds are printed as from and to. A connection without journals needs both bounds. Amounts are sats with millisatoshi precision, and average capital is rounded to three decimal places and yield to eight, with no negative zero. Annualized yield uses 365.25 days.
+Reads an existing book and a fresh journal generation offline. --from is inclusive and --to exclusive; earlier journals establish capital. An omitted --from starts at the connection's first journal and an omitted --to ends just after its last journal, so the default period is the node's whole recorded activity; the resolved bounds are printed as from and to. A connection without journals needs both bounds. Amounts are satoshis with millisatoshi precision, and average capital is rounded to three decimal places (or eight in BTC) and yield to eight, with no negative zero. Annualized yield uses 365.25 days.
 
 Use connection policy set to save lightning_profitability. Its fees map selects operating, ordinary_payment or out_of_scope by activity, for example {"lightning.send":"operating"}. Its capital choice is owned_operating_capital or outside_operating_capital. Rebalance fees default to liquidity costs, channel open/close, HTLC resolution and penalty mining fees to lifecycle costs, and ordinary payment fees stay outside operating profit. Saved fee choices override these defaults. Without a saved capital choice, time-weighted Lightning balances and channel claims are operating capital. An unknown opening is never zero. Saved profitability choices are read at report time; they do not require journals process. Effective account decisions and exclusions apply. Ordinary-payment and out-of-scope fees stay outside operating profit. Net result and yield are unavailable when their supporting coverage is incomplete. Lifecycle fee candidates paid on another connection are disclosed separately without blanking the known node net; their attribution still prevents a definitive yield. LND capital tolerates a negative balance of at most 0.999 satoshi as zero for integration; other negative balances are errors.
+
+Human and PDF output format amounts with thousands separators, hide zero diagnostic fee buckets and show --channels as a compact comparison table by default. Pass --detail to include every fee bucket and full per-channel breakdowns. Pass --btc-unit btc to format Bitcoin amounts in whole BTC in human and PDF output (default: sat); JSON and --plain always retain exact satoshis.
 
 --channels uses native HTLCs, channel movements and explicit lifecycle transaction references. Ambiguous costs remain unattributed; missing channel capital makes its yield unavailable. No equal or proportional fee allocation is inferred.
 
@@ -32,6 +37,12 @@ pub(crate) struct LightningPnlArgs {
     #[doc = "Include channel income, costs, capital and yield, with an explicit unattributed remainder."]
     #[arg(long)]
     pub channels: bool,
+    #[doc = "Include zero diagnostic fee buckets and full per-channel tables when combined with --channels."]
+    #[arg(long)]
+    pub detail: bool,
+    #[doc = "Display unit for Bitcoin quantities in human and PDF output (default: sat)."]
+    #[arg(long, value_enum, value_name = "UNIT", default_value_t = BtcDisplayUnit::Sat)]
+    pub btc_unit: BtcDisplayUnit,
     #[command(flatten)]
     pub output: super::ReportOutputArgs,
 }

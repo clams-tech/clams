@@ -100,7 +100,7 @@ fn balance_sheet(args: &BalanceSheetArgs, json_output: bool) -> CliResult<String
                 "clams.balance-sheet-pdf.v1",
                 json_output,
                 balance_sheet_document::TITLE,
-                balance_sheet_document::sections(&receipt, &assets)?,
+                balance_sheet_document::sections(&receipt, &assets, balance_sheet_display(args))?,
             );
         }
         None => {}
@@ -116,8 +116,21 @@ fn balance_sheet(args: &BalanceSheetArgs, json_output: bool) -> CliResult<String
     } else {
         document::text(
             balance_sheet_document::TITLE,
-            balance_sheet_document::sections(&receipt, &assets)?,
+            balance_sheet_document::sections(&receipt, &assets, balance_sheet_display(args))?,
         )
+    }
+}
+
+const fn balance_sheet_display(
+    args: &BalanceSheetArgs,
+) -> balance_sheet_document::BalanceSheetDisplay {
+    balance_sheet_document::BalanceSheetDisplay {
+        mode: if args.detail {
+            balance_sheet_document::BalanceSheetMode::Detail
+        } else {
+            balance_sheet_document::BalanceSheetMode::Standard
+        },
+        btc_unit: args.btc_unit,
     }
 }
 
@@ -244,6 +257,8 @@ fn balance_sheet_total_json(
     let liabilities = net_json(total.liabilities());
     let equity = net_json(total.equity());
     let unclosed_earnings = net_json(total.unclosed_earnings());
+    let total_equity = net_json(total.total_equity());
+    let total_liabilities_and_equity = net_json(total.total_liabilities_and_equity());
     let residual = net_json(total.residual());
     ::serde_json::json!({
         "asset": asset,
@@ -251,6 +266,8 @@ fn balance_sheet_total_json(
         "liabilities": liabilities,
         "equity": equity,
         "unclosed_earnings": unclosed_earnings,
+        "total_equity": total_equity,
+        "total_liabilities_and_equity": total_liabilities_and_equity,
         "residual": residual,
     })
 }

@@ -12,6 +12,8 @@ pub struct BalanceSheetAssetTotals {
     pub(super) liabilities: NetBalance,
     pub(super) equity: NetBalance,
     pub(super) unclosed_earnings: NetBalance,
+    pub(super) total_equity: NetBalance,
+    pub(super) total_liabilities_and_equity: NetBalance,
     pub(super) residual: NetBalance,
 }
 
@@ -44,6 +46,18 @@ impl BalanceSheetAssetTotals {
     #[must_use]
     pub const fn unclosed_earnings(&self) -> NetBalance {
         self.unclosed_earnings
+    }
+
+    #[doc = r" Returns equity accounts plus unclosed earnings on raw sides."]
+    #[must_use]
+    pub const fn total_equity(&self) -> NetBalance {
+        self.total_equity
+    }
+
+    #[doc = r" Returns liabilities plus total equity on raw sides."]
+    #[must_use]
+    pub const fn total_liabilities_and_equity(&self) -> NetBalance {
+        self.total_liabilities_and_equity
     }
 
     #[doc = r" Returns assets, liabilities, equity and unclosed earnings on raw sides."]

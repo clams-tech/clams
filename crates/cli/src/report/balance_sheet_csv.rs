@@ -52,6 +52,11 @@ pub(super) fn records(receipt: &BalanceSheetReceipt) -> Vec<Vec<String>> {
                 ("liabilities", total.liabilities()),
                 ("equity", total.equity()),
                 ("unclosed_earnings", total.unclosed_earnings()),
+                ("total_equity", total.total_equity()),
+                (
+                    "total_liabilities_and_equity",
+                    total.total_liabilities_and_equity(),
+                ),
                 ("residual", total.residual()),
             ] {
                 let mut record = prefix(section, "total");

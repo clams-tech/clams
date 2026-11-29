@@ -1,8 +1,8 @@
-#![doc = "The balance history document, shown on the terminal and drawn as a PDF: the calendar, then per network the sample statuses and the account balances at each cutoff, then the retained issues."]
+#![doc = "The balance history document, shown on the terminal and drawn as a PDF: the calendar, then per network the sample status summary and canonical account balances at each cutoff, then the retained issues."]
 
 use std::collections::BTreeMap;
 
-use clams_chart::NormalBalance;
+use clams_chart::{AccountKind, NormalBalance};
 use clams_engine::balance_history::{BalanceHistoryReceipt, BalanceHistoryRequest};
 use clams_ledger::{AccountId, AssetId, Zone, balances::NetBalance};
 use clams_reports::{
@@ -12,10 +12,11 @@ use clams_reports::{
 };
 
 use crate::{
-    display::{balance, zoned},
+    args::report::BtcDisplayUnit,
+    display::zoned,
     report::{
         balance_sheet_document::TREE_NOTE,
-        balance_text::{OWN_POSTINGS, asset_text, indented, origin_text, tree},
+        balance_text::{OWN_POSTINGS, asset_balance, asset_label, indented, origin_text, tree},
         document::{fields, issues, section, table},
         journal_coverage,
     },
@@ -28,29 +29,46 @@ pub(super) const TITLE: &str = "Balance history";
 #[doc = "Most cutoffs side by side: a document table has at most 16 columns, two of them for the account and asset."]
 const MAX_CUTOFFS_PER_TABLE: usize = 14;
 
+#[doc = "Human and PDF presentation options for balance history."]
+#[derive(Clone, Copy)]
+pub(super) struct DisplayOptions {
+    pub detail: bool,
+    pub btc_unit: BtcDisplayUnit,
+}
+
 #[doc = "The sections of balance history."]
 pub(super) fn sections(
     receipt: &BalanceHistoryReceipt,
     request: &BalanceHistoryRequest,
+    display: DisplayOptions,
 ) -> CliResult<Vec<Section>> {
     let zone = request.timezone;
+    let mut calendar_fields = vec![
+        ("From (inclusive)", zoned(request.from, zone)),
+        ("To (inclusive)", zoned(request.to, zone)),
+        ("Interval", request.interval.as_str().to_owned()),
+        ("Timezone", zone.to_string()),
+        ("Source journals", receipt.scanned_journals.to_string()),
+    ];
+    if receipt.excluded_journals > 0 {
+        calendar_fields.push(("Excluded journals", receipt.excluded_journals.to_string()));
+    }
     let mut sections = vec![section(
         "Calendar",
         vec![
-            fields([
-                ("From (inclusive)", zoned(request.from, zone)),
-                ("To (inclusive)", zoned(request.to, zone)),
-                ("Interval", request.interval.as_str().to_owned()),
-                ("Timezone", zone.to_string()),
-                ("Source journals", receipt.scanned_journals.to_string()),
-                ("Excluded journals", receipt.excluded_journals.to_string()),
-            ]),
+            fields(calendar_fields),
             Block::Paragraph(TREE_NOTE.to_owned()),
         ],
     )];
+    let include_pnl = display.detail || request.postings.account.is_some();
     for network in &receipt.networks {
-        let mut blocks = vec![status_table(&network.samples, zone)];
-        blocks.extend(balance_tables(&network.samples, zone));
+        let mut blocks = vec![status_block(&network.samples, zone)];
+        blocks.extend(balance_tables(
+            &network.samples,
+            zone,
+            include_pnl,
+            display.btc_unit,
+        ));
         sections.push(section(format!("Network: {}", network.network), blocks));
     }
     sections.push(issues(
@@ -61,21 +79,40 @@ pub(super) fn sections(
     Ok(sections)
 }
 
-fn status_table(samples: &[BalanceHistorySample], zone: Zone) -> Block {
+#[doc = "Summarizes uniform cutoff status in fields, expanding to a per-cutoff table only when samples differ."]
+fn status_block(samples: &[BalanceHistorySample], zone: Zone) -> Block {
+    let Some(first) = samples.first() else {
+        return Block::Paragraph("No cutoffs.".to_owned());
+    };
+    let first_key = status_key(first);
+    if samples.iter().all(|sample| status_key(sample) == first_key) {
+        let range = if let Some(last) = samples.last().filter(|_| samples.len() > 1) {
+            format!(
+                "{} ({} to {})",
+                samples.len(),
+                cutoff_heading(first, zone),
+                cutoff_heading(last, zone)
+            )
+        } else {
+            zoned(first.as_of(), zone)
+        };
+        return fields([
+            ("Cutoffs", range),
+            ("Status", first.status().as_str().to_owned()),
+            ("Coverage", journal_coverage(first.coverage()).to_owned()),
+            ("Origin", origin_text(first.origin())),
+            ("Closing", closing_label(first).to_owned()),
+        ]);
+    }
     let rows = samples
         .iter()
         .map(|sample| {
-            let closing = if sample.closing_accounts().is_some() {
-                "available"
-            } else {
-                "unavailable"
-            };
             vec![
                 zoned(sample.as_of(), zone),
                 sample.status().as_str().to_owned(),
                 journal_coverage(sample.coverage()).to_owned(),
                 origin_text(sample.origin()),
-                closing.to_owned(),
+                closing_label(sample).to_owned(),
             ]
         })
         .collect();
@@ -91,9 +128,31 @@ fn status_table(samples: &[BalanceHistorySample], zone: Zone) -> Block {
     )
 }
 
-#[doc = "Balances of every account and asset with postings, as columns of cutoffs split across tables."]
-fn balance_tables(samples: &[BalanceHistorySample], zone: Zone) -> Vec<Block> {
-    let lines = account_lines(samples);
+fn status_key(sample: &BalanceHistorySample) -> (&'static str, &'static str, String, bool) {
+    (
+        sample.status().as_str(),
+        journal_coverage(sample.coverage()),
+        origin_text(sample.origin()),
+        sample.closing_accounts().is_some(),
+    )
+}
+
+fn closing_label(sample: &BalanceHistorySample) -> &'static str {
+    if sample.closing_accounts().is_some() {
+        "available"
+    } else {
+        "unavailable"
+    }
+}
+
+#[doc = "Balances of every selected account and asset with postings, as columns of cutoffs split across tables."]
+fn balance_tables(
+    samples: &[BalanceHistorySample],
+    zone: Zone,
+    include_pnl: bool,
+    btc_unit: BtcDisplayUnit,
+) -> Vec<Block> {
+    let lines = account_lines(samples, include_pnl);
     if lines.is_empty() {
         return vec![Block::Paragraph(
             "No account has postings at any cutoff.".to_owned(),
@@ -108,11 +167,13 @@ fn balance_tables(samples: &[BalanceHistorySample], zone: Zone) -> Vec<Block> {
             let rows = lines
                 .iter()
                 .map(|line| {
-                    let mut cells = vec![line.label.clone(), asset_text(&line.asset)];
+                    let mut cells = vec![line.label.clone(), asset_label(&line.asset, btc_unit)];
                     cells.extend(balances.iter().map(|balances| {
                         balances
                             .get(&(line.account, line.asset.id(), line.view))
-                            .map_or_else(String::new, |net| balance(*net, line.normal))
+                            .map_or_else(String::new, |net| {
+                                asset_balance(*net, line.normal, &line.asset, btc_unit)
+                            })
                     }));
                     cells
                 })
@@ -164,8 +225,8 @@ struct Held {
     own_differs: bool,
 }
 
-#[doc = "Every account and asset with postings at some cutoff, in tree order and then asset order; an account whose own postings differ from its subtree also gets an own-postings line."]
-fn account_lines(samples: &[BalanceHistorySample]) -> Vec<AccountLine> {
+#[doc = "Every account and asset with postings at some cutoff, in canonical statement order and tree order; an account whose own postings differ from its subtree also gets an own-postings line."]
+fn account_lines(samples: &[BalanceHistorySample], include_pnl: bool) -> Vec<AccountLine> {
     let Some(last) = samples.last() else {
         return Vec::new();
     };
@@ -180,24 +241,47 @@ fn account_lines(samples: &[BalanceHistorySample]) -> Vec<AccountLine> {
             entry.own_differs |= asset.direct().is_some_and(|own| own != asset.subtree());
         }
     }
+    let kinds: &[AccountKind] = if include_pnl {
+        &[
+            AccountKind::Asset,
+            AccountKind::Liability,
+            AccountKind::Equity,
+            AccountKind::Income,
+            AccountKind::Expense,
+        ]
+    } else {
+        &[
+            AccountKind::Asset,
+            AccountKind::Liability,
+            AccountKind::Equity,
+        ]
+    };
     let mut lines = Vec::new();
-    for (row, depth) in tree(last.accounts()) {
-        let account = row.account();
-        let Some(assets) = held.remove(&account.id()) else {
-            continue;
-        };
-        for held in assets.into_values() {
-            let mut views = vec![(View::Subtree, indented(account.label().as_str(), depth))];
-            if held.own_differs {
-                views.push((View::Own, indented(OWN_POSTINGS, depth.saturating_add(1))));
+    for &kind in kinds {
+        let rows = last
+            .accounts()
+            .iter()
+            .filter(|row| row.account().kind() == kind)
+            .cloned()
+            .collect::<Vec<_>>();
+        for (row, depth) in tree(&rows) {
+            let account = row.account();
+            let Some(assets) = held.remove(&account.id()) else {
+                continue;
+            };
+            for held in assets.into_values() {
+                let mut views = vec![(View::Subtree, indented(account.label().as_str(), depth))];
+                if held.own_differs {
+                    views.push((View::Own, indented(OWN_POSTINGS, depth.saturating_add(1))));
+                }
+                lines.extend(views.into_iter().map(|(view, label)| AccountLine {
+                    account: account.id(),
+                    view,
+                    label,
+                    normal: account.normal_balance(),
+                    asset: held.asset.clone(),
+                }));
             }
-            lines.extend(views.into_iter().map(|(view, label)| AccountLine {
-                account: account.id(),
-                view,
-                label,
-                normal: account.normal_balance(),
-                asset: held.asset.clone(),
-            }));
         }
     }
     lines

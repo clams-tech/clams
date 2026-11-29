@@ -113,4 +113,13 @@ pub enum ReportError {
         #[doc = r" Precision carried by the posting amount."]
         actual: u8,
     },
+    #[doc = r" Summing per-asset debit or credit totals overflowed."]
+    #[error("asset {asset_id} journal-entry total overflowed: {source}")]
+    TotalOverflow {
+        #[doc = r" Asset whose debit or credit sum overflowed."]
+        asset_id: AssetId,
+        #[doc = r" Underlying exact-amount arithmetic error."]
+        #[source]
+        source: clams_ledger::AmountError,
+    },
 }

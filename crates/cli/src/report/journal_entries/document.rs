@@ -1,15 +1,16 @@
-#![doc = "The journal entries document, shown on the terminal and drawn as a PDF: the range, status, coverage and counts, each journal's postings as debits and credits under its time and connection, then the retained issues."]
+#![doc = "The journal entries document, shown on the terminal and drawn as a PDF: the range, status, coverage and counts, each journal's postings separated cleanly with per-asset debit/credit totals, then the retained issues."]
 
 use clams_engine::JournalEntriesReceipt;
-use clams_ledger::EntrySide;
+use clams_ledger::{Amount, EntrySide};
 use clams_reports::{
     document::{Block, MAX_DOCUMENT_TEXT_BYTES, Section},
-    journal_entries::JournalEntryRow,
+    journal_entries::{JournalAssetTotal, JournalEntryRow},
 };
 
 use super::render::coverage_name;
 use crate::{
-    display::{amount, utc},
+    args::report::BtcDisplayUnit,
+    display::{amount, asset_unit, sat_amount, utc},
     report::document::{fields, issues, section, table},
     storage::CliResult,
 };
@@ -21,13 +22,22 @@ pub(super) const TITLE: &str = "Journal entries";
 const ROW_HEADINGS: [&str; 6] = ["Time", "Entry", "Account", "Asset", "Debit", "Credit"];
 
 #[doc = "The sections of a journal entries report."]
-pub(super) fn sections(receipt: &JournalEntriesReceipt) -> CliResult<Vec<Section>> {
-    let rows = receipt
+pub(super) fn sections(
+    receipt: &JournalEntriesReceipt,
+    btc_unit: BtcDisplayUnit,
+) -> CliResult<Vec<Section>> {
+    let mut rows = Vec::new();
+    for (index, group) in receipt
         .report
         .rows()
         .chunk_by(|left, right| left.journal_id() == right.journal_id())
-        .flat_map(journal_rows)
-        .collect::<Vec<_>>();
+        .enumerate()
+    {
+        if index > 0 {
+            rows.push(vec![String::new(); ROW_HEADINGS.len()]);
+        }
+        rows.extend(journal_rows(group, btc_unit));
+    }
     let mut blocks = vec![fields(header_fields(receipt))];
     if rows.is_empty() {
         blocks.push(Block::Paragraph(
@@ -35,6 +45,11 @@ pub(super) fn sections(receipt: &JournalEntriesReceipt) -> CliResult<Vec<Section
         ));
     } else {
         blocks.push(table(&ROW_HEADINGS, rows));
+        let totals = receipt.report.asset_totals()?;
+        if !totals.is_empty() {
+            blocks.push(Block::Heading("Totals".to_owned()));
+            blocks.push(totals_table(&totals, btc_unit));
+        }
     }
     Ok(vec![
         section("Postings", blocks),
@@ -63,19 +78,28 @@ fn header_fields(receipt: &JournalEntriesReceipt) -> Vec<(&'static str, String)>
             "Coverage",
             coverage_name(receipt.coverage.input()).to_owned(),
         ),
-        (
-            "Journals",
-            format!(
-                "{} selected; {} scanned; {} excluded",
-                receipt.report.journal_count(),
-                receipt.scanned_journals,
-                receipt.excluded_journals,
-            ),
-        ),
+        ("Journals", journals_summary(receipt)),
         ("Postings", receipt.report.rows().len().to_string()),
         ("Networks", networks(receipt)),
-        ("Journal generation", receipt.generation.0.to_string()),
     ]
+}
+
+fn journals_summary(receipt: &JournalEntriesReceipt) -> String {
+    let selected = receipt.report.journal_count();
+    let scanned = receipt.scanned_journals;
+    let excluded = receipt.excluded_journals;
+    let selected_u64 = u64::try_from(selected).unwrap_or(u64::MAX);
+    if selected_u64 == scanned && excluded == 0 {
+        return selected.to_string();
+    }
+    let mut qualifiers = Vec::new();
+    if selected_u64 != scanned {
+        qualifiers.push(format!("{scanned} scanned"));
+    }
+    if excluded > 0 {
+        qualifiers.push(format!("{excluded} excluded"));
+    }
+    format!("{selected} selected ({})", qualifiers.join("; "))
 }
 
 #[doc = "The networks of the report's postings, each once, in posting order."]
@@ -96,7 +120,7 @@ fn networks(receipt: &JournalEntriesReceipt) -> String {
 
 #[doc = "One journal's postings; the time and its description lines run down the first rows."]
 #[doc = "The entry names the first posting's connection and instrument; a posting from another one names its own beside its account."]
-fn journal_rows(postings: &[JournalEntryRow]) -> Vec<Vec<String>> {
+fn journal_rows(postings: &[JournalEntryRow], btc_unit: BtcDisplayUnit) -> Vec<Vec<String>> {
     let Some(first) = postings.first() else {
         return Vec::new();
     };
@@ -113,11 +137,10 @@ fn journal_rows(postings: &[JournalEntryRow]) -> Vec<Vec<String>> {
                 String::new()
             };
             let mut cells = vec![time, entry.get(index).cloned().unwrap_or_default()];
-            cells.extend(
-                postings
-                    .get(index)
-                    .map_or_else(|| vec![String::new(); 4], |row| posting_cells(row, &source)),
-            );
+            cells.extend(postings.get(index).map_or_else(
+                || vec![String::new(); 4],
+                |row| posting_cells(row, &source, btc_unit),
+            ));
             cells
         })
         .collect()
@@ -156,13 +179,18 @@ fn provenance(row: &JournalEntryRow) -> String {
 }
 
 #[doc = "A posting's account, asset, debit and credit; the account names the posting's own provenance when it differs from the entry's `source`."]
-fn posting_cells(row: &JournalEntryRow, source: &str) -> Vec<String> {
-    let value = amount(row.amount());
+fn posting_cells(row: &JournalEntryRow, source: &str, btc_unit: BtcDisplayUnit) -> Vec<String> {
+    let value = format_posting_amount(row.amount(), row.unit(), btc_unit);
     let (debit, credit) = match row.side() {
         EntrySide::Debit => (value, String::new()),
         EntrySide::Credit => (String::new(), value),
     };
-    let asset = crate::display::asset_unit(row.asset_code(), row.unit());
+    let asset = format_asset_label(
+        row.asset_code(),
+        row.unit(),
+        row.amount().precision(),
+        btc_unit,
+    );
     let own = provenance(row);
     let account = if own == source {
         row.account_label().to_owned()
@@ -170,4 +198,43 @@ fn posting_cells(row: &JournalEntryRow, source: &str) -> Vec<String> {
         format!("{} ({own})", row.account_label())
     };
     vec![account, asset, debit, credit]
+}
+
+fn totals_table(totals: &[JournalAssetTotal], btc_unit: BtcDisplayUnit) -> Block {
+    let rows = totals
+        .iter()
+        .map(|total| {
+            vec![
+                format_asset_label(
+                    total.asset_code(),
+                    total.unit(),
+                    total.debit().precision(),
+                    btc_unit,
+                ),
+                format_posting_amount(total.debit(), total.unit(), btc_unit),
+                format_posting_amount(total.credit(), total.unit(), btc_unit),
+            ]
+        })
+        .collect();
+    table(&["Asset", "Debit", "Credit"], rows)
+}
+
+fn is_satoshi(unit: &str, precision: u8) -> bool {
+    unit == "sat" && precision == 3
+}
+
+fn format_asset_label(code: &str, unit: &str, precision: u8, btc_unit: BtcDisplayUnit) -> String {
+    if matches!(btc_unit, BtcDisplayUnit::Btc) && is_satoshi(unit, precision) {
+        code.to_owned()
+    } else {
+        asset_unit(code, unit)
+    }
+}
+
+fn format_posting_amount(value: Amount, unit: &str, btc_unit: BtcDisplayUnit) -> String {
+    if is_satoshi(unit, value.precision()) {
+        sat_amount(value, btc_unit)
+    } else {
+        amount(value)
+    }
 }

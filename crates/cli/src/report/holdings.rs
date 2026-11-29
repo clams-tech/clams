@@ -76,7 +76,7 @@ pub(super) fn run(args: &HoldingsArgs, json_output: bool) -> CliResult<String> {
                 "clams.holdings-pdf.v1",
                 json_output,
                 document::TITLE,
-                document::sections(&receipts, &labels),
+                document::sections(&receipts, &labels, args.btc_unit),
             );
         }
         None => {}
@@ -87,6 +87,9 @@ pub(super) fn run(args: &HoldingsArgs, json_output: bool) -> CliResult<String> {
     } else if crate::presentation::plain() {
         Ok(crate::presentation::plain_record(&json_document()))
     } else {
-        super::document::text(document::TITLE, document::sections(&receipts, &labels))
+        super::document::text(
+            document::TITLE,
+            document::sections(&receipts, &labels, args.btc_unit),
+        )
     }
 }

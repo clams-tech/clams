@@ -23,8 +23,6 @@ pub enum AssetAccount {
     AssetClearing,
     #[doc = r" Transfers between locations controlled by the entity."]
     InternalTransferClearing,
-    #[doc = r" Independently balanced asset legs of a trade."]
-    TradeClearing,
     #[doc = r" Historical channel-close amounts awaiting proven claim, fee or settlement classification."]
     ChannelCloseClearing,
 }
@@ -40,7 +38,7 @@ impl AssetAccount {
             | Self::Cash
             | Self::ChannelClaims
             | Self::AssetClearing => Some(StandardAccount::Asset(Self::Root)),
-            Self::InternalTransferClearing | Self::TradeClearing | Self::ChannelCloseClearing => {
+            Self::InternalTransferClearing | Self::ChannelCloseClearing => {
                 Some(StandardAccount::Asset(Self::AssetClearing))
             }
         }
@@ -83,13 +81,17 @@ pub enum EquityAccount {
     Root,
     #[doc = r" Cumulative earnings retained by the entity."]
     RetainedEarnings,
+    #[doc = r" Independently balanced native-unit counterlegs of multi-currency trades."]
+    CurrencyTrading,
 }
 
 impl EquityAccount {
     pub(super) const fn parent(self) -> Option<StandardAccount> {
         match self {
             Self::Root => None,
-            Self::RetainedEarnings => Some(StandardAccount::Equity(Self::Root)),
+            Self::RetainedEarnings | Self::CurrencyTrading => {
+                Some(StandardAccount::Equity(Self::Root))
+            }
         }
     }
 }

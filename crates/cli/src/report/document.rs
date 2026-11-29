@@ -100,6 +100,12 @@ pub(super) fn issues(
     declared: u64,
     evidence_complete: bool,
 ) -> CliResult<Section> {
+    if issues.is_empty() && declared == 0 && evidence_complete {
+        return Ok(section(
+            "Issues",
+            vec![Block::Paragraph("No accounting issues.".to_owned())],
+        ));
+    }
     let rows = issues
         .iter()
         .map(|issue| {

@@ -11,7 +11,8 @@ use clams_reports::{
 };
 
 use crate::{
-    display::{amount, decimal, negative, utc},
+    args::report::BtcDisplayUnit,
+    display::{amount, btc_amount, btc_unit_label, decimal, negative, sat_amount, utc},
     report::{
         document::{fields, section, table},
         lots::json::input_coverage_name,
@@ -25,7 +26,10 @@ pub(super) const TITLE: &str = "Bitcoin holdings";
 pub(super) fn sections(
     receipts: &[HoldingsReceipt],
     labels: &BTreeMap<ConnectionId, String>,
+    btc_unit: BtcDisplayUnit,
 ) -> Vec<Section> {
+    let unit = btc_unit_label(btc_unit);
+    let custody_heading = format!("Quantity ({unit})");
     receipts
         .iter()
         .map(|receipt| {
@@ -39,11 +43,11 @@ pub(super) fn sections(
                     .iter()
                     .map(|issue| Block::Paragraph(issue.detail().to_owned())),
             );
-            blocks.push(fields(total_fields(receipt)));
+            blocks.push(fields(total_fields(receipt, btc_unit)));
             if !receipt.connections.is_empty() {
                 blocks.push(Block::Heading("Custody by connection".to_owned()));
                 blocks.push(table(
-                    &["Connection", "Quantity (sat)"],
+                    &["Connection", custody_heading.as_str()],
                     receipt
                         .connections
                         .iter()
@@ -53,7 +57,7 @@ pub(super) fn sections(
                                     .get(&custody.connection_id)
                                     .cloned()
                                     .unwrap_or_else(|| custody.connection_id.to_string()),
-                                amount(custody.quantity),
+                                sat_amount(custody.quantity, btc_unit),
                             ]
                         })
                         .collect(),
@@ -64,7 +68,7 @@ pub(super) fn sections(
                 receipt.report.rows().len()
             )));
             if !receipt.report.rows().is_empty() {
-                blocks.push(lot_table(receipt));
+                blocks.push(lot_table(receipt, btc_unit));
             }
             section(format!("Network: {}", receipt.network), blocks)
         })
@@ -74,7 +78,7 @@ pub(super) fn sections(
 #[doc = "The cutoff and history status of one network."]
 fn status_fields(receipt: &HoldingsReceipt) -> Vec<(&'static str, String)> {
     let report = &receipt.report;
-    vec![
+    let mut pairs = vec![
         ("Cutoff (inclusive)", utc(report.context().as_of)),
         (
             "History status",
@@ -85,46 +89,73 @@ fn status_fields(receipt: &HoldingsReceipt) -> Vec<(&'static str, String)> {
             input_coverage_name(report.context().coverage.input()).to_owned(),
         ),
         ("Lot method", report.policy().as_str().to_owned()),
-        ("History gaps", receipt.history_gaps.to_string()),
-    ]
+    ];
+    if receipt.history_gaps > 0 {
+        pairs.push(("History gaps", receipt.history_gaps.to_string()));
+    }
+    pairs
 }
 
 #[doc = "The totals and market price of one network."]
-fn total_fields(receipt: &HoldingsReceipt) -> Vec<(&'static str, String)> {
+fn total_fields(
+    receipt: &HoldingsReceipt,
+    btc_unit: BtcDisplayUnit,
+) -> Vec<(&'static str, String)> {
     let totals = receipt.report.totals();
     let fiat = receipt.fiat.as_str();
-    vec![
-        ("Quantity", format!("{} sat", amount(totals.quantity()))),
-        (
+    let unit = btc_unit_label(btc_unit);
+    let quantity_text = match btc_unit {
+        BtcDisplayUnit::Sat => format!(
+            "{} sat ({} BTC)",
+            amount(totals.quantity()),
+            btc_amount(totals.quantity())
+        ),
+        BtcDisplayUnit::Btc => format!("{} BTC", btc_amount(totals.quantity())),
+    };
+    let mut pairs = vec![("Quantity", quantity_text)];
+    if !totals.in_transit_quantity().value().is_zero() {
+        pairs.push((
             "In custody",
-            format!("{} sat", amount(totals.custody_quantity())),
-        ),
-        (
+            format!("{} {unit}", sat_amount(totals.custody_quantity(), btc_unit)),
+        ));
+        pairs.push((
             "In transit",
-            format!("{} sat", amount(totals.in_transit_quantity())),
-        ),
-        (
+            format!(
+                "{} {unit}",
+                sat_amount(totals.in_transit_quantity(), btc_unit)
+            ),
+        ));
+    }
+    let has_unknown_basis = !totals.unknown_basis_quantity().value().is_zero();
+    if has_unknown_basis {
+        pairs.push((
             "Unknown cost basis",
-            format!("{} sat", amount(totals.unknown_basis_quantity())),
-        ),
-        (
-            "Known cost basis",
-            format!("{} {fiat}", amount(totals.known_basis())),
-        ),
-        (
-            "Market price",
-            price_text(&receipt.market_rate, &receipt.fiat),
-        ),
-        ("Market value", value_text(totals.total_value(), fiat)),
-        (
+            format!(
+                "{} {unit}",
+                sat_amount(totals.unknown_basis_quantity(), btc_unit)
+            ),
+        ));
+    }
+    pairs.push((
+        "Known cost basis",
+        format!("{} {fiat}", amount(totals.known_basis())),
+    ));
+    pairs.push((
+        "Market price",
+        price_text(&receipt.market_rate, &receipt.fiat),
+    ));
+    pairs.push(("Market value", value_text(totals.total_value(), fiat)));
+    if has_unknown_basis {
+        pairs.push((
             "Value with unknown cost basis",
             value_text(totals.unknown_basis_value(), fiat),
-        ),
-        (
-            "Known unrealized gain",
-            gain_text(totals.known_gain(), fiat),
-        ),
-    ]
+        ));
+    }
+    pairs.push((
+        "Known unrealized gain",
+        gain_text(totals.known_gain(), fiat),
+    ));
+    pairs
 }
 
 fn price_text(lookup: &RateLookup, fiat: &clams_rates::FiatCode) -> String {
@@ -154,10 +185,12 @@ fn price_text(lookup: &RateLookup, fiat: &clams_rates::FiatCode) -> String {
     }
 }
 
-#[doc = "The remaining lots, one row each."]
-fn lot_table(receipt: &HoldingsReceipt) -> Block {
+#[doc = "The remaining lots, one row each, followed by a Total row from the precomputed network totals."]
+fn lot_table(receipt: &HoldingsReceipt, btc_unit: BtcDisplayUnit) -> Block {
     let fiat = receipt.fiat.as_str();
-    let rows = receipt
+    let unit = btc_unit_label(btc_unit);
+    let totals = receipt.report.totals();
+    let mut rows: Vec<Vec<String>> = receipt
         .report
         .rows()
         .iter()
@@ -168,17 +201,33 @@ fn lot_table(receipt: &HoldingsReceipt) -> Block {
             };
             vec![
                 utc(row.lot().acquisition().recognized_at()),
-                amount(row.lot().remaining_quantity()),
+                sat_amount(row.lot().remaining_quantity(), btc_unit),
                 basis,
                 row.value().map_or_else(|| "unpriced".to_owned(), amount),
                 row.gain().map_or_else(|| "unknown".to_owned(), signed),
             ]
         })
         .collect();
+    let basis_total = if totals.unknown_basis_quantity().value().is_zero() {
+        amount(totals.known_basis())
+    } else {
+        format!("{} (known)", amount(totals.known_basis()))
+    };
+    rows.push(vec![
+        "Total".to_owned(),
+        sat_amount(totals.quantity(), btc_unit),
+        basis_total,
+        totals
+            .total_value()
+            .map_or_else(|| "unpriced".to_owned(), amount),
+        totals
+            .known_gain()
+            .map_or_else(|| "unknown".to_owned(), signed),
+    ]);
     table(
         &[
             "Acquired",
-            "Remaining (sat)",
+            &format!("Remaining ({unit})"),
             &format!("Cost basis ({fiat})"),
             &format!("Market value ({fiat})"),
             &format!("Unrealized gain ({fiat})"),

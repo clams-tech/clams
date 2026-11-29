@@ -1,8 +1,9 @@
 #![doc = r" Journal entry report rows."]
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::{JournalAnnotation, ReportRange};
+use super::{JournalAnnotation, ReportError, ReportRange};
 use crate::{ReportCoverage, ReportStatus};
 use chrono::{DateTime, Utc};
 use clams_ledger::{
@@ -252,5 +253,94 @@ impl JournalEntriesReport {
     #[must_use]
     pub fn status(&self) -> ReportStatus {
         self.coverage.status()
+    }
+
+    #[doc = r" Returns checked debit and credit totals for every asset present in `rows`, in first-seen asset order."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r""]
+    #[doc = r" Returns [`ReportError::TotalOverflow`] if any asset total overflows."]
+    pub fn asset_totals(&self) -> Result<Vec<JournalAssetTotal>, ReportError> {
+        let mut order = Vec::new();
+        let mut by_asset = BTreeMap::<AssetId, JournalAssetTotal>::new();
+        for row in &self.rows {
+            let asset_id = row.asset_id;
+            let entry = if let Some(existing) = by_asset.get_mut(&asset_id) {
+                existing
+            } else {
+                let zero = Amount::zero(row.amount.precision())
+                    .map_err(|source| ReportError::TotalOverflow { asset_id, source })?;
+                order.push(asset_id);
+                by_asset
+                    .entry(asset_id)
+                    .or_insert_with(|| JournalAssetTotal {
+                        asset_id,
+                        asset_code: row.asset_code.clone(),
+                        unit: row.unit.clone(),
+                        debit: zero,
+                        credit: zero,
+                    })
+            };
+            match row.side {
+                EntrySide::Debit => {
+                    entry.debit = entry
+                        .debit
+                        .checked_add(row.amount)
+                        .map_err(|source| ReportError::TotalOverflow { asset_id, source })?;
+                }
+                EntrySide::Credit => {
+                    entry.credit = entry
+                        .credit
+                        .checked_add(row.amount)
+                        .map_err(|source| ReportError::TotalOverflow { asset_id, source })?;
+                }
+            }
+        }
+        Ok(order
+            .into_iter()
+            .filter_map(|asset_id| by_asset.remove(&asset_id))
+            .collect())
+    }
+}
+
+#[doc = r" Total debits and credits of one asset across every selected journal posting."]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalAssetTotal {
+    asset_id: AssetId,
+    asset_code: String,
+    unit: String,
+    debit: Amount,
+    credit: Amount,
+}
+
+impl JournalAssetTotal {
+    #[doc = r" Returns the asset identifier."]
+    #[must_use]
+    pub const fn asset_id(&self) -> AssetId {
+        self.asset_id
+    }
+
+    #[doc = r" Returns the asset code."]
+    #[must_use]
+    pub fn asset_code(&self) -> &str {
+        &self.asset_code
+    }
+
+    #[doc = r" Returns the explicit asset unit."]
+    #[must_use]
+    pub fn unit(&self) -> &str {
+        &self.unit
+    }
+
+    #[doc = r" Returns total debits for this asset across the selected rows."]
+    #[must_use]
+    pub const fn debit(&self) -> Amount {
+        self.debit
+    }
+
+    #[doc = r" Returns total credits for this asset across the selected rows."]
+    #[must_use]
+    pub const fn credit(&self) -> Amount {
+        self.credit
     }
 }

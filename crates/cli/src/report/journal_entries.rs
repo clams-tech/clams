@@ -96,7 +96,7 @@ pub(super) fn run(args: &JournalEntriesArgs, json_output: bool) -> CliResult<Str
             "clams.journal-entries-pdf.v1",
             json_output,
             document::TITLE,
-            document::sections(&receipt)?,
+            document::sections(&receipt, args.btc_unit)?,
         );
     }
     if json_output {
@@ -107,7 +107,7 @@ pub(super) fn run(args: &JournalEntriesArgs, json_output: bool) -> CliResult<Str
     } else {
         super::document::text_within(
             document::TITLE,
-            document::sections(&receipt)?,
+            document::sections(&receipt, args.btc_unit)?,
             DISPLAY_BYTES,
         )
     }

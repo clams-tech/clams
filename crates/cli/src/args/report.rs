@@ -32,6 +32,16 @@ pub(crate) enum BalanceBy {
     Instrument,
 }
 
+#[doc = r" Display unit for satoshi-denominated Bitcoin assets in human and PDF reports."]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub(crate) enum BtcDisplayUnit {
+    #[doc = r" Display Bitcoin quantities in satoshis (catalogue native unit)."]
+    #[default]
+    Sat,
+    #[doc = r" Display Bitcoin quantities in whole BTC (8 decimals, or 11 when millisatoshis are non-zero)."]
+    Btc,
+}
+
 #[doc = r" Lot selection method for disposals."]
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum LotMethod {
@@ -96,6 +106,7 @@ pub(crate) enum ReportCommand {
 #[derive(Args)]
 #[command(after_help = r#"Examples:
   clams report realized-gains
+  clams report realized-gains --btc-unit btc
   clams report realized-gains --fiat AUD --method average-cost --json
   clams report realized-gains --from 2026-07-01T00:00:00Z --to 2027-07-01T00:00:00Z
   clams report realized-gains --output gains.csv --json
@@ -116,7 +127,7 @@ A matching manual source-event rate set by event rate set takes precedence for a
 
 JSON and CSV distinguish acquisition_lot_id/disposal_lot_id from retained source event IDs accepted by event edits. Matching manual prices affect basis and principal proceeds; inspect them with journals get. Source notes and owned Bitcoin posting connection details come from the report snapshot. An unfunded synthetic acquisition has no source event; its unknown-basis evidence explains the gap. Connection provenance describes source postings, not the custodian from which an economic lot was selected.
 
-Without --output, displays a human table or JSON with schema clams.realized-gains.v1; --plain prints the same sections as tab-separated tables and fields with exact amounts. --output FILE writes CSV by atomic replacement, preserving existing output at preserved_previous in its receipt. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.realized-gains-csv.v1 rather than turning CSV into JSON. CSV contains selected lot rows only; keep its receipt for the overall report status, per-network totals and generation. Output and scan limits apply; narrow the disposal period if a limit is reached.
+Without --output, displays a human table or JSON with schema clams.realized-gains.v1; --plain prints the same sections as tab-separated tables and fields with exact amounts. Human and PDF output include total disposed quantity on the Known total row, omit Status and Settlement table columns when every row is complete or final (summarizing Settlement in the header), omit zero Disallowed loss, and accept --btc-unit btc to format quantities in whole BTC (default: sat; JSON, --plain and CSV retain exact satoshis). --output FILE writes CSV by atomic replacement, preserving existing output at preserved_previous in its receipt. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.realized-gains-csv.v1 rather than turning CSV into JSON. CSV contains selected lot rows only; keep its receipt for the overall report status, per-network totals and generation. Output and scan limits apply; narrow the disposal period if a limit is reached.
 
 The gains policy decides each disposal's cost. --method fifo, lifo, hifo or lofo selects lots in that order. average-cost costs each disposal at the average cost of one pooled position per location: the pool, or under --scope custody each custody, whose transfers move quantity and cost pro rata. Its rows name no acquisition: each leg has at most one known-basis row and one unknown-basis row, whose unknown-basis evidence is that of the earliest unknown-basis lot still held, and acquisition_lot_id, acquisition_at and the other acquisition fields are null in JSON and empty in CSV and the human table, with no holding period. specific-identification consumes the lots saved with designation set and uses --undesignated (default fifo) for other disposals; a designation that cannot apply stops the report with an error and is never replaced. tax-optimized, which needs --long-term THRESHOLD (more-than: or at-least: followed by a number of days, months or years such as more-than:1y or at-least:12m), takes for each disposal with known proceeds the lots that minimize tax at its price: short-term losses, then long-term losses, long-term gains and short-term gains, each class largest loss or smallest gain per unit first, then unknown-basis lots; a lot is long-term once its holding meets the threshold in --tz calendar dates. A disposal with unknown proceeds takes the highest unit cost first, as hifo. periodic-average costs every disposal of a --period (default year) at the period's total average: opening cost plus the period's acquisitions over opening quantity plus acquisitions. portfolio-proportional (France, form 2086) costs each disposal as the remaining portfolio cost times its gross price before fees over the portfolio's value at the stored rate for its hour; without a usable rate the cost is unknown, never zero. Both cost each leg in one pooled row that names no acquisition. Under portfolio-proportional fees reduce only a disposal's proceeds: a fee leg, attached or alone, is never a cession of its own, so it is one row of zero cost and zero proceeds, and a lone fee's value is still reported as fee_cost. The portfolio's value must include every digital asset held, and Clams values only Bitcoin: from the first disposal at which an owned account holds another digital asset (a registered native or token asset that is not Bitcoin-denominated), that disposal's cost and every later one are unknown and a review issue names its journal. --scope custody consumes only lots held by the spending custody (lot methods, specific-identification and tax-optimized only). Each --match rule matches acquisitions before the method, in the order given: same-day matches the disposal's calendar day, whose acquisitions and disposals each count as one averaged transaction, and days-after:N and days-before:N the N following or preceding days (pool scope and lot methods only); with average-cost, rule rows name their acquisitions and only the rest is pooled. --loss-deferral BEFORE:AFTER disallows a loss on units replaced from BEFORE days before to AFTER days after the disposal, adds it to the replacements' basis, earliest replacements first, and with --holding-period inherited also moves their acquisition time earlier by the time the replaced units were held; --replacement-held window-end also limits replacements to the holdings at the window's end. With average-cost, loss deferral follows Canada's superficial loss on the adjusted cost base: of a disposal's loss L it disallows L x min(S, P, B) / S, where S is the quantity disposed, P the quantity acquired in the window and B the holdings at the window's end (only with --replacement-held window-end), and adds it to the pooled position's cost instead of to any acquisition. Calendar days and periods use --tz (default UTC): UTC, a signed HH:MM fixed offset such as +09:00, or an IANA zone name such as Europe/London, whose daylight-saving changes move each day's boundaries. Matching rules and loss deferral cannot be combined. Without --method or a building-block flag the policies saved by settings set --method apply, each from its --effective-from instant, else the saved lot method or fifo; --method or a building-block flag applies one policy to the whole history, and building-block flags without --method use the saved lot method or fifo. With several saved policies each event is settled under the one in force at it, and each row's cost_method is that policy's method; settings set --help explains how windows close and lots carry over at each change.
 
@@ -146,6 +157,9 @@ pub(crate) struct RealizedGainsArgs {
     #[doc = r" Exclusive RFC 3339 upper bound on disposal recognition time."]
     #[arg(long, value_name = "RFC3339")]
     pub to: Option<String>,
+    #[doc = r" Display unit for Bitcoin quantities in human and PDF output (default: sat)."]
+    #[arg(long, value_enum, value_name = "UNIT", default_value_t = BtcDisplayUnit::Sat)]
+    pub btc_unit: BtcDisplayUnit,
     #[command(flatten)]
     pub output: ReportOutputArgs,
 }
@@ -153,6 +167,7 @@ pub(crate) struct RealizedGainsArgs {
 #[derive(Args)]
 #[command(after_help = r#"Examples:
   clams report journal-entries
+  clams report journal-entries --btc-unit btc
   clams report journal-entries --from 2026-11-01T00:00:00Z --to 2026-11-02T00:00:00Z --json
   clams report journal-entries --tag business --tag reviewed --json
   clams report journal-entries --connection "My node" --kind lightning.send --note-contains invoice
@@ -164,7 +179,7 @@ Reads a fresh accepted journal generation in an existing book. Use setup to init
 
 Ranges include --from and exclude --to. Omitted bounds are unbounded; timestamps must be RFC 3339 with a timezone. The one-day example includes November 1 and stops before November 2. A reversed range is rejected. --connection, --account, --kind, --asset, --tag and --note-contains select whole journals exactly as journals list does: a posting from the connection, an effective posting account, the exact journal kind, a posting in any supplied asset, every supplied source-event tag and a case-insensitive note substring. All postings of a selected journal stay together.
 
-Amounts use the exact native asset unit and precision from the catalogue. JSON and CSV posting rows include event_id, the retained source event ID accepted by event edits. Journals from the same event share its note and tags. CSV leaves event_id empty when no retained origin is available; it never substitutes a journal ID.
+Amounts use the exact native asset unit and precision from the catalogue. Pass --btc-unit btc to format satoshi-denominated Bitcoin postings and totals in whole BTC in human and PDF output (default: sat); JSON, --plain and CSV always retain exact catalogue native units. Human and PDF output separate consecutive journals visually and append a per-asset Debit/Credit Totals table. JSON and CSV posting rows include event_id, the retained source event ID accepted by event edits. Journals from the same event share its note and tags. CSV leaves event_id empty when no retained origin is available; it never substitutes a journal ID.
 
 Without --output, displays human text or JSON with schema clams.journal-entries.v1, range, rows, status, coverage, provenance and issues; --plain prints the same fields as key/value lines. Display size is bounded: narrow the range or use --output for large reports. CSV also has output and scan limits and includes posting, report, issue and summary records distinguished by record_type.
 
@@ -176,6 +191,9 @@ Exit 0 means the report was produced, including incomplete or unknown status; in
 pub(crate) struct JournalEntriesArgs {
     #[command(flatten)]
     pub filters: super::journals::JournalFilters,
+    #[doc = r" Display unit for Bitcoin quantities in human and PDF output (default: sat)."]
+    #[arg(long, value_enum, value_name = "UNIT", default_value_t = BtcDisplayUnit::Sat)]
+    pub btc_unit: BtcDisplayUnit,
     #[command(flatten)]
     pub output: ReportOutputArgs,
 }
@@ -183,6 +201,7 @@ pub(crate) struct JournalEntriesArgs {
 #[derive(Args)]
 #[command(after_help = r#"Examples:
   clams report holdings
+  clams report holdings --btc-unit btc
   clams report holdings --fiat EUR --json
   clams report holdings --as-of 2026-11-01T00:00:00Z --network bitcoin --method lifo
   clams report holdings --output holdings.csv
@@ -198,7 +217,7 @@ Reads Bitcoin acquisition lots remaining at an inclusive cutoff in an existing b
 
 Market value and unrealized gain use only a cached BTC-to-fiat rate whose coverage includes the cutoff hour. A missing or stale rate leaves market values unpriced; future rates are never substituted. When the price is missing or stale, next_command names the rate sync for the selected fiat. This command never contacts a server. Unknown cost basis and incomplete history remain explicit even when a market price is available.
 
-Human output shows quantities in satoshis, cost basis, market value, unrealized gains and a table of remaining lots. --json emits schema clams.holdings.v1 with network sections, fiat, cutoff, status, coverage, market_rate, valuation, rows and totals. --plain prints the same fields as key/value lines with numbered array elements (networks.0.totals.quantity.value). Market-rate status is found, stale or missing; unavailable values are null. Status describes history, so inspect unknown_basis_quantity and market_rate separately. Results go to stdout; errors go to stderr.
+Human and PDF output show quantities (with BTC equivalent alongside satoshis, or in whole BTC with --btc-unit btc), cost basis, market value, unrealized gains and a Remaining lots table with a Total row, omitting zero diagnostic lines such as History gaps, In transit and Unknown cost basis. --json emits schema clams.holdings.v1 with network sections, fiat, cutoff, status, coverage, market_rate, valuation, rows and totals in exact native satoshis. --plain prints the same fields as key/value lines with numbered array elements (networks.0.totals.quantity.value). Market-rate status is found, stale or missing; unavailable values are null. Status describes history, so inspect unknown_basis_quantity and market_rate separately. Results go to stdout; errors go to stderr.
 
 --output FILE writes CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.holdings-csv.v1. CSV has one lot record per remaining lot and one total record per network (record_type), each repeating network, fiat, cutoff_utc, status, coverage, selection_policy, market_rate_status and market_price. Amounts are exact decimals; a blank field means unavailable or not applicable (unknown cost basis, unpriced value, unknown gain), never zero. Losses are negative.
 
@@ -219,6 +238,9 @@ pub(crate) struct HoldingsArgs {
     #[doc = "Show the custody each connection holds at the cutoff."]
     #[arg(long, value_enum, value_name = "DIMENSION")]
     pub by: Option<HoldingsBy>,
+    #[doc = "Display unit for Bitcoin quantities in human and PDF output (default: sat)."]
+    #[arg(long, value_enum, value_name = "UNIT", default_value_t = BtcDisplayUnit::Sat)]
+    pub btc_unit: BtcDisplayUnit,
     #[command(flatten)]
     pub output: ReportOutputArgs,
 }
@@ -233,6 +255,8 @@ pub(crate) enum HoldingsBy {
 #[derive(Args)]
 #[command(after_help = r#"Examples:
   clams report balance-sheet
+  clams report balance-sheet --btc-unit btc
+  clams report balance-sheet --detail
   clams report balance-sheet --as-of 2026-11-07T00:00:00Z --json
   clams report balance-sheet --by connection
   clams report balance-sheet --by instrument --json
@@ -247,13 +271,13 @@ Assumes a zero opening balance before the recorded history. Missing source cover
 
 --account (UUID or exact label, with its descendants), --connection and --asset restrict which postings count toward every row and total; omitted filters keep all postings. Restricted totals describe only the selected postings, so they need not balance.
 
-Reports native asset units from the saved catalogue, separately for each network. It does not convert balances into a reporting currency. --by connection adds each connection's direct contribution beneath its account and asset; --by instrument splits it further into each wallet, node wallet, channel (by funding outpoint), managed account or unattributed position. Direct, subtree and breakdown amounts are overlapping views; do not add them together.
+Reports native asset units from the saved catalogue, separately for each network. It does not convert balances into a reporting currency. Human and PDF output show a standard balance sheet by default: a Summary table (Assets, Liabilities, Total Equity, and Residual when non-zero) followed by Assets, Liabilities and Equity sections with Unclosed Earnings rolled up under Equity and Currency Trading shown in Equity. Up to four assets appear side-by-side as columns; five or more assets split into per-asset tables. Pass --detail to include lifetime Debits, Credits, Opening (when non-inception) and the Income and Expenses breakdown behind Unclosed Earnings. Pass --btc-unit btc to format satoshi-denominated Bitcoin assets in whole BTC in human and PDF output (default: sat); JSON and CSV always retain exact catalogue native units. --by connection adds each connection's direct contribution beneath its account and asset; --by instrument splits it further into each wallet, node wallet, channel (by funding outpoint), managed account or unattributed position. Direct, subtree and breakdown amounts are overlapping views; do not add them together.
 
-Results go to stdout; errors go to stderr. JSON uses schema clams.balance-sheet.v1 with selection, networks, provenance and issues. Each network includes as_of, status, coverage, origin, accounts and totals. --plain prints the same fields as key/value lines.
+Results go to stdout; errors go to stderr. JSON uses schema clams.balance-sheet.v1 with selection, networks, provenance and issues. Each network includes as_of, status, coverage, origin, accounts and totals (assets, liabilities, equity, unclosed_earnings, total_equity, total_liabilities_and_equity and residual). --plain prints the same fields as key/value lines.
 
---output FILE writes CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.balance-sheet-csv.v1. CSV record_type is account or total. Account records carry view direct, subtree, connection (with --by connection) or instrument (with --by instrument, filling instrument_kind, instrument_id and instrument_label); total records carry view assets, liabilities, equity, unclosed_earnings or residual. Amounts are exact native decimals. A blank opening means unknown, a blank side means a zero net, and absent direct rows stay absent.
+--output FILE writes CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.balance-sheet-csv.v1. CSV record_type is account or total. Account records carry view direct, subtree, connection (with --by connection) or instrument (with --by instrument, filling instrument_kind, instrument_id and instrument_label); total records carry view assets, liabilities, equity, unclosed_earnings, total_equity, total_liabilities_and_equity or residual. Amounts are exact native decimals. A blank opening means unknown, a blank side means a zero net, and absent direct rows stay absent.
 
---output FILE.pdf (or --format pdf / --paper SIZE) writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.balance-sheet-pdf.v1. The PDF shows the report's parameters, status, coverage and issues as text and its rows as tables with the human output's columns and values. Each network has its totals table and one account table with direct, subtree and --by rows. It holds only text, tables and rules in embedded Noto Sans fonts supporting Latin, Greek and Cyrillic letters, digits, punctuation and currency symbols; unsupported characters are refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal.
+--output FILE.pdf (or --format pdf / --paper SIZE) writes the report as a PDF on A4 pages, or US Letter with --paper letter, by atomic replacement with the same receipt and preserved_previous; --json formats that receipt as clams.balance-sheet-pdf.v1. The PDF shows the report's parameters, status, coverage, summary, statement sections and issues with the human output's columns and values (respecting --detail and --btc-unit). It holds only text, tables and rules in embedded Noto Sans fonts supporting Latin, Greek and Cyrillic letters, digits, punctuation and currency symbols; unsupported characters are refused. --output - --format pdf sends the PDF to stdout and is refused when stdout is a terminal.
 
 Exit 0 means a report was produced, including incomplete or unknown status; inspect status and coverage. Exit 1 means invalid input, a missing book or an unavailable/stale generation. Exit 2 means invalid command arguments."#)]
 pub(crate) struct BalanceSheetArgs {
@@ -265,6 +289,12 @@ pub(crate) struct BalanceSheetArgs {
     #[doc = r" Show each connection's or instrument's direct contribution to each account and asset balance."]
     #[arg(long, value_enum, value_name = "DIMENSION")]
     pub by: Option<BalanceBy>,
+    #[doc = r" Include lifetime debits, credits, opening balances and the income and expense breakdown behind unclosed earnings."]
+    #[arg(long)]
+    pub detail: bool,
+    #[doc = r" Display unit for Bitcoin quantities in human and PDF output (default: sat)."]
+    #[arg(long, value_enum, value_name = "UNIT", default_value_t = BtcDisplayUnit::Sat)]
+    pub btc_unit: BtcDisplayUnit,
     #[command(flatten)]
     pub output: ReportOutputArgs,
 }

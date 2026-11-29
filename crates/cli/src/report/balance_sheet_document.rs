@@ -1,198 +1,207 @@
-#![doc = "The balance sheet document, shown on the terminal and drawn as a PDF: each network's cutoff, status and origin, its asset totals and its account tree, then the retained issues."]
+#![doc = "The balance sheet document, shown on the terminal and drawn as a PDF: each network's status, summary and statement sections, then retained issues."]
+
+mod detail;
+mod statement;
 
 use clams_chart::NormalBalance;
 use clams_engine::balance_sheet::{BalanceSheetReceipt, NetworkBalanceSheet};
-use clams_ledger::balances::BalanceOrigin;
 use clams_reports::{
     AssetMetadata,
-    account_balances::{AccountAssetRow, AccountBalanceRow, BalanceQuantities},
+    balance_sheet::BalanceSheetAssetTotals,
     document::{Block, Section},
 };
 
-use super::balance_text::{OWN_POSTINGS, asset_text, connection_text, indented, origin_text, tree};
+use super::balance_text::{asset_balance, asset_label, origin_text};
 use super::document::{fields, issues, section, table};
 use super::{balance_status, journal_coverage};
-use crate::display::{amount, balance};
+use crate::args::report::BtcDisplayUnit;
 use crate::storage::CliResult;
 
 #[doc = "The document title of a balance sheet."]
 pub(super) const TITLE: &str = "Balance sheet";
 
-#[doc = "Column headings of the account tree; Opening is left out when the history starts from a known zero."]
-const ACCOUNT_HEADINGS: [&str; 6] = [
-    "Account", "Asset", "Opening", "Debits", "Credits", "Balance",
-];
-
-#[doc = "Whether the account tree shows opening balances: only an opening snapshot or unknown origin has any to show."]
-#[derive(Clone, Copy)]
-enum Opening {
-    Shown,
-    Hidden,
-}
-
-#[doc = "Column headings of the asset totals."]
-const TOTAL_HEADINGS: [&str; 6] = [
-    "Asset",
-    "Assets",
-    "Liabilities",
-    "Equity",
-    "Unclosed earnings",
-    "Residual",
-];
-
-#[doc = "How the account tree reads, shown above it."]
+#[doc = "How the detailed account tree reads, shared with balance history."]
 pub(super) const TREE_NOTE: &str = "Each balance includes the account's subaccounts. Assets and expenses are positive as debits; liabilities, equity and income are positive as credits.";
 
 #[doc = "How breakdown rows read, shown above a tree broken down by connection or instrument."]
-const BREAKDOWN_NOTE: &str =
+pub(super) const BREAKDOWN_NOTE: &str =
     "Rows under an account split the account's own postings by connection or instrument.";
+
+#[doc = "Standard balance sheet or detailed view with lifetime movements and earnings accounts."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BalanceSheetMode {
+    #[doc = "Assets, liabilities and equity ending balances with unclosed earnings rolled into equity."]
+    Standard,
+    #[doc = "Includes opening, debit and credit columns plus the income and expense breakdown."]
+    Detail,
+}
+
+#[doc = "Presentation choices for human and PDF balance-sheet output."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct BalanceSheetDisplay {
+    #[doc = "Standard balance sheet or detailed breakdown."]
+    pub mode: BalanceSheetMode,
+    #[doc = "Display unit for satoshi-denominated Bitcoin assets."]
+    pub btc_unit: BtcDisplayUnit,
+}
 
 #[doc = "The sections of a balance sheet."]
 pub(super) fn sections(
     receipt: &BalanceSheetReceipt,
     assets: &[AssetMetadata],
+    display: BalanceSheetDisplay,
 ) -> CliResult<Vec<Section>> {
     let mut sections = receipt
         .networks
         .iter()
-        .map(|network| network_section(receipt, assets, network))
+        .map(|network| network_section(receipt, assets, network, display))
         .collect::<Vec<_>>();
-    sections.push(issues(
+    sections.push(issues_section(receipt)?);
+    Ok(sections)
+}
+
+fn issues_section(receipt: &BalanceSheetReceipt) -> CliResult<Section> {
+    if receipt.issues.is_empty()
+        && receipt.generation.issue_count == 0
+        && receipt.issue_evidence_complete
+    {
+        return Ok(section(
+            "Issues",
+            vec![Block::Paragraph("No accounting issues.".to_owned())],
+        ));
+    }
+    issues(
         &receipt.issues,
         receipt.generation.issue_count,
         receipt.issue_evidence_complete,
-    )?);
-    Ok(sections)
+    )
 }
 
 fn network_section(
     receipt: &BalanceSheetReceipt,
     assets: &[AssetMetadata],
     network: &NetworkBalanceSheet,
+    display: BalanceSheetDisplay,
 ) -> Section {
     let balances = network.report.account_balances();
-    let summary = vec![
+    let totals = network.report.totals();
+    let summary_fields = header_fields(receipt, assets, balances, totals, display.btc_unit);
+    let mut blocks = vec![
+        fields(summary_fields),
+        Block::Heading("Summary".to_owned()),
+        summary_table(totals, display),
+    ];
+    match display.mode {
+        BalanceSheetMode::Standard => {
+            statement::append_blocks(&mut blocks, balances, totals, display.btc_unit);
+        }
+        BalanceSheetMode::Detail => {
+            detail::append_blocks(&mut blocks, balances, display.btc_unit);
+        }
+    }
+    section(format!("Network: {}", network.network), blocks)
+}
+
+fn header_fields(
+    receipt: &BalanceSheetReceipt,
+    assets: &[AssetMetadata],
+    balances: &clams_reports::account_balances::AccountBalancesReport,
+    totals: &[BalanceSheetAssetTotals],
+    btc_unit: BtcDisplayUnit,
+) -> Vec<(&'static str, String)> {
+    let mut pairs = vec![
         ("Cutoff (inclusive)", crate::display::utc(balances.as_of())),
         ("Status", balance_status(balances.status()).to_owned()),
         ("Coverage", journal_coverage(balances.coverage()).to_owned()),
         ("Origin", origin_text(balances.origin())),
         (
             "Assets",
-            assets.iter().map(asset_text).collect::<Vec<_>>().join(", "),
+            assets
+                .iter()
+                .map(|asset| asset_label(asset, btc_unit))
+                .collect::<Vec<_>>()
+                .join(", "),
         ),
-        ("Excluded journals", receipt.excluded_journals.to_string()),
     ];
-    let totals = network
-        .report
-        .totals()
-        .iter()
-        .map(|total| {
-            vec![
-                asset_text(total.asset()),
-                balance(total.assets(), NormalBalance::Debit),
-                balance(total.liabilities(), NormalBalance::Credit),
-                balance(total.equity(), NormalBalance::Credit),
-                balance(total.unclosed_earnings(), NormalBalance::Credit),
-                balance(total.residual(), NormalBalance::Debit),
-            ]
-        })
-        .collect::<Vec<_>>();
-    let opening = match balances.origin() {
-        BalanceOrigin::Inception => Opening::Hidden,
-        BalanceOrigin::Opening { .. } | BalanceOrigin::Unknown => Opening::Shown,
+    if !totals.is_empty() {
+        let text = if totals.iter().all(|total| total.residual().is_zero()) {
+            "balanced (Assets = Liabilities + Equity)"
+        } else {
+            "unbalanced (non-zero residual)"
+        };
+        pairs.push(("Equation", text.to_owned()));
+    }
+    if receipt.excluded_journals > 0 {
+        pairs.push(("Excluded journals", receipt.excluded_journals.to_string()));
+    }
+    pairs
+}
+
+fn summary_table(totals: &[BalanceSheetAssetTotals], display: BalanceSheetDisplay) -> Block {
+    if totals.is_empty() {
+        return Block::Paragraph("No asset has a balance.".to_owned());
+    }
+    let show_residual = totals.iter().any(|total| !total.residual().is_zero());
+    let mut headings = match display.mode {
+        BalanceSheetMode::Standard => vec!["Asset", "Assets", "Liabilities", "Total Equity"],
+        BalanceSheetMode::Detail => vec![
+            "Asset",
+            "Assets",
+            "Liabilities",
+            "Equity",
+            "Unclosed earnings",
+            "Total Equity",
+        ],
     };
-    let rows = tree(balances.accounts())
-        .into_iter()
-        .flat_map(|(row, depth)| account_rows(row, depth, opening))
-        .collect::<Vec<_>>();
-    let mut blocks = vec![fields(summary), Block::Heading("Totals".to_owned())];
-    blocks.push(if totals.is_empty() {
-        Block::Paragraph("No asset has a balance.".to_owned())
-    } else {
-        table(&TOTAL_HEADINGS, totals)
-    });
-    blocks.push(Block::Heading("Accounts".to_owned()));
-    if rows.is_empty() {
-        blocks.push(Block::Paragraph("No account has postings.".to_owned()));
-    } else {
-        blocks.push(Block::Paragraph(TREE_NOTE.to_owned()));
-        if balances.accounts().iter().any(has_breakdown) {
-            blocks.push(Block::Paragraph(BREAKDOWN_NOTE.to_owned()));
-        }
-        let headings = ACCOUNT_HEADINGS
-            .into_iter()
-            .filter(|heading| matches!(opening, Opening::Shown) || *heading != "Opening")
-            .collect::<Vec<_>>();
-        blocks.push(table(&headings, rows));
+    if show_residual {
+        headings.push("Residual");
     }
-    section(format!("Network: {}", network.network), blocks)
-}
-
-fn has_breakdown(row: &AccountBalanceRow) -> bool {
-    row.assets()
+    let rows = totals
         .iter()
-        .any(|asset| !asset.connections().is_empty())
+        .map(|total| summary_row(total, display, show_residual))
+        .collect();
+    table(&headings, rows)
 }
 
-#[doc = "An account's rows: its balance in each asset, its own postings where they differ, and its breakdown rows. An account with no postings has none."]
-fn account_rows(row: &AccountBalanceRow, depth: usize, opening: Opening) -> Vec<Vec<String>> {
-    let account = row.account();
-    let label = indented(account.label().as_str(), depth);
-    let normal = account.normal_balance();
-    row.assets()
-        .iter()
-        .flat_map(|asset| {
-            asset_rows(asset, &label, depth.saturating_add(1))
-                .into_iter()
-                .map(|(label, asset, quantities)| {
-                    quantity_row(label, asset, quantities, normal, opening)
-                })
-        })
-        .collect()
-}
-
-fn asset_rows(
-    asset: &AccountAssetRow,
-    label: &str,
-    child_depth: usize,
-) -> Vec<(String, String, BalanceQuantities)> {
-    let name = asset_text(asset.asset());
-    let mut rows = vec![(label.to_owned(), name.clone(), asset.subtree())];
-    if let Some(direct) = asset.direct()
-        && direct != asset.subtree()
-    {
-        rows.push((indented(OWN_POSTINGS, child_depth), name.clone(), direct));
-    }
-    rows.extend(asset.connections().iter().map(|connection| {
-        (
-            indented(&connection_text(connection), child_depth),
-            name.clone(),
-            connection.quantities(),
-        )
-    }));
-    rows
-}
-
-#[doc = "One row of the account tree under [`ACCOUNT_HEADINGS`]."]
-fn quantity_row(
-    label: String,
-    asset: String,
-    quantities: BalanceQuantities,
-    normal: NormalBalance,
-    opening: Opening,
+fn summary_row(
+    total: &BalanceSheetAssetTotals,
+    display: BalanceSheetDisplay,
+    show_residual: bool,
 ) -> Vec<String> {
-    let mut cells = vec![label, asset];
-    if matches!(opening, Opening::Shown) {
-        cells.push(
-            quantities
-                .opening()
-                .map_or_else(|| "unknown".to_owned(), |opening| balance(opening, normal)),
-        );
+    let asset = total.asset();
+    let unit = display.btc_unit;
+    let mut cells = vec![
+        asset_label(asset, unit),
+        asset_balance(total.assets(), NormalBalance::Debit, asset, unit),
+        asset_balance(total.liabilities(), NormalBalance::Credit, asset, unit),
+    ];
+    if matches!(display.mode, BalanceSheetMode::Detail) {
+        cells.push(asset_balance(
+            total.equity(),
+            NormalBalance::Credit,
+            asset,
+            unit,
+        ));
+        cells.push(asset_balance(
+            total.unclosed_earnings(),
+            NormalBalance::Credit,
+            asset,
+            unit,
+        ));
     }
-    cells.extend([
-        amount(quantities.movement_debits()),
-        amount(quantities.movement_credits()),
-        balance(quantities.observed_net(), normal),
-    ]);
+    cells.push(asset_balance(
+        total.total_equity(),
+        NormalBalance::Credit,
+        asset,
+        unit,
+    ));
+    if show_residual {
+        cells.push(asset_balance(
+            total.residual(),
+            NormalBalance::Debit,
+            asset,
+            unit,
+        ));
+    }
     cells
 }

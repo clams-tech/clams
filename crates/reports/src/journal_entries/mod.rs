@@ -17,8 +17,8 @@ pub use csv::{
     JournalEntriesCsvWriter, write_journal_entries_csv,
 };
 pub use report::{
-    AnnotatedJournal, JournalAnnotation, JournalEntriesProjector, JournalEntriesReport,
-    JournalEntriesStreamSummary, JournalEntryBatch, JournalEntryRow, ReportError, ReportRange,
-    ReportStreamLimits, TAG_LIST_SEPARATOR, build_annotated_journal_entries_report,
-    build_journal_entries_report,
+    AnnotatedJournal, JournalAnnotation, JournalAssetTotal, JournalEntriesProjector,
+    JournalEntriesReport, JournalEntriesStreamSummary, JournalEntryBatch, JournalEntryRow,
+    ReportError, ReportRange, ReportStreamLimits, TAG_LIST_SEPARATOR,
+    build_annotated_journal_entries_report, build_journal_entries_report,
 };

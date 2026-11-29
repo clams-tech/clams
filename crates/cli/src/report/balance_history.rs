@@ -49,6 +49,10 @@ pub(super) fn run(
     let receipt = prepared
         .calculate(&chart, &metadata, cancellation)
         .map_err(read_error)?;
+    let display = document::DisplayOptions {
+        detail: args.detail,
+        btc_unit: args.btc_unit,
+    };
     match super::output_file::destination(&args.output)? {
         Some(Destination::Csv(output)) => csv(&read, output, &receipt, json_output),
         Some(Destination::Pdf { path, paper }) => super::output_file::pdf(
@@ -58,22 +62,26 @@ pub(super) fn run(
             "clams.balance-history-pdf.v1",
             json_output,
             document::TITLE,
-            document::sections(&receipt, &request)?,
+            document::sections(&receipt, &request, display)?,
         ),
-        None => display(&receipt, &request, &assets, json_output),
+        None => display_report(&receipt, &request, &assets, display, json_output),
     }
 }
 
-fn display(
+fn display_report(
     receipt: &BalanceHistoryReceipt,
     request: &BalanceHistoryRequest,
     assets: &[clams_reports::AssetMetadata],
+    display: document::DisplayOptions,
     json_output: bool,
 ) -> CliResult<String> {
     if json_output {
         json::render(receipt, request, assets)
     } else {
-        super::document::text(document::TITLE, document::sections(receipt, request)?)
+        super::document::text(
+            document::TITLE,
+            document::sections(receipt, request, display)?,
+        )
     }
 }
 

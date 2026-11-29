@@ -184,7 +184,7 @@ fn validate_unique_journal_ids<'a>(
 mod annotation;
 pub use annotation::{AnnotatedJournal, JournalAnnotation, TAG_LIST_SEPARATOR};
 mod rows;
-pub use rows::{JournalEntriesReport, JournalEntryBatch, JournalEntryRow};
+pub use rows::{JournalAssetTotal, JournalEntriesReport, JournalEntryBatch, JournalEntryRow};
 mod stream;
 pub use stream::{JournalEntriesProjector, JournalEntriesStreamSummary, ReportStreamLimits};
 mod errors;

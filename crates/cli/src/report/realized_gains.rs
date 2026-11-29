@@ -64,12 +64,15 @@ pub(super) fn run(args: &RealizedGainsArgs, json_output: bool) -> CliResult<Stri
             "clams.realized-gains-pdf.v1",
             json_output,
             document::TITLE,
-            document::sections(&receipts)?,
+            document::sections(&receipts, args.btc_unit)?,
         );
     }
     if json_output {
         render::bounded_document(&receipts)
     } else {
-        super::document::text(document::TITLE, document::sections(&receipts)?)
+        super::document::text(
+            document::TITLE,
+            document::sections(&receipts, args.btc_unit)?,
+        )
     }
 }

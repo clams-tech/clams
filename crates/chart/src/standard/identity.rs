@@ -22,13 +22,13 @@ impl StandardAccount {
         Asset(AssetAccount::ChannelClaims),
         Asset(AssetAccount::AssetClearing),
         Asset(AssetAccount::InternalTransferClearing),
-        Asset(AssetAccount::TradeClearing),
         Asset(AssetAccount::ChannelCloseClearing),
         Liability(LiabilityAccount::CreditCards),
         Liability(LiabilityAccount::LiabilityClearing),
         Liability(LiabilityAccount::CounterpartyClearing),
         Liability(LiabilityAccount::OverpaymentClearing),
         Equity(EquityAccount::RetainedEarnings),
+        Equity(EquityAccount::CurrencyTrading),
         Income(IncomeAccount::RoutingIncome),
         Income(IncomeAccount::PenaltyIncome),
         Income(IncomeAccount::Tips),
@@ -102,7 +102,6 @@ impl AssetAccount {
                 "assets.clearing.internal_transfer",
                 "Internal Transfer Clearing",
             ),
-            Self::TradeClearing => ("assets.clearing.trade", "Trade Clearing"),
             Self::ChannelCloseClearing => {
                 ("assets.clearing.channel_close", "Unresolved Channel Close")
             }
@@ -120,7 +119,6 @@ impl AssetAccount {
             Self::ChannelClaims => 0x0189_0be1_0000_7000_8000_0000_0000_0105,
             Self::AssetClearing => 0x0189_0be1_0000_7000_8000_0000_0000_0110,
             Self::InternalTransferClearing => 0x0189_0be1_0000_7000_8000_0000_0000_0112,
-            Self::TradeClearing => 0x0189_0be1_0000_7000_8000_0000_0000_0113,
             Self::ChannelCloseClearing => 0x0189_0be1_0000_7000_8000_0000_0000_0115,
         }
     }
@@ -157,6 +155,7 @@ impl EquityAccount {
         match self {
             Self::Root => ("equity", "Equity"),
             Self::RetainedEarnings => ("equity.retained_earnings", "Retained Earnings"),
+            Self::CurrencyTrading => ("equity.currency_trading", "Currency Trading"),
         }
     }
 
@@ -164,6 +163,7 @@ impl EquityAccount {
         match self {
             Self::Root => 0x0189_0be1_0000_7000_8000_0000_0000_0003,
             Self::RetainedEarnings => 0x0189_0be1_0000_7000_8000_0000_0000_0201,
+            Self::CurrencyTrading => 0x0189_0be1_0000_7000_8000_0000_0000_0202,
         }
     }
 }
