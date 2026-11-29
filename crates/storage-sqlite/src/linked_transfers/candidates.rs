@@ -148,7 +148,7 @@ fn candidate_query(side: &Side<'_>, effective: bool) -> String {
              LEFT JOIN posting_lines cl ON cl.line_key=c.line_key \
              LEFT JOIN main.journal_account_adjustments ca ON ca.event_id=j.canonical_entity_id \
                  AND ca.journal_id=j.journal_id AND ca.line_id=cl.line_id \
-             WHERE {filter} AND COALESCE(m.excluded,0)=0"
+             WHERE {filter} AND COALESCE(m.excluded,0)=0 AND m.custody_asset_account IS NULL"
         )
     } else {
         format!(

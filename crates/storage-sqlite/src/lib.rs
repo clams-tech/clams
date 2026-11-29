@@ -8,6 +8,7 @@ mod backup;
 mod catalogue;
 mod codec;
 mod connection_material;
+mod custody;
 mod event_metadata;
 mod journal;
 mod journal_counts;
@@ -65,16 +66,17 @@ pub use archive::{
 };
 pub use backup::inspect_database;
 pub use connection_material::{ConnectionMaterial, ConnectionMaterialBinding};
+pub use custody::{CustodyResolutionError, resolve_custodial_lines, validate_custody_targets};
 pub use event_metadata::EventMetadataScan;
 pub use journal::{
     ISSUE_CODE_BITCOIN_FAILED, ISSUE_CODE_BITCOIN_NEEDS_REVIEW, ISSUE_CODE_LIGHTNING_FAILED,
     ISSUE_CODE_LIGHTNING_NEEDS_REVIEW, ISSUE_CODE_LIGHTNING_SKIPPED,
     ISSUE_CODE_LIQUID_ACCOUNT_REVIEW, ISSUE_CODE_LIQUID_NEEDS_EVIDENCE,
-    ISSUE_CODE_LIQUID_NEEDS_REVIEW, ISSUE_CODE_MANAGED_BALANCE_REVIEW, ISSUE_CODE_STATEMENT_REVIEW,
-    IssueCounts, UNIT_KIND_BITCOIN_TX, UNIT_KIND_LIGHTNING_HASH, UNIT_KIND_LIGHTNING_RECORD,
-    UNIT_KIND_LIQUID_TRANSACTION, UNIT_KIND_MANAGED_BALANCE, UNIT_KIND_STATEMENT_EVENT,
-    is_unit_issue_key, lightning_partition, managed_balance_link_key, managed_balance_unit,
-    movement_units, plugin_exchange_connection, plugin_exchange_unit,
+    ISSUE_CODE_LIQUID_NEEDS_REVIEW, ISSUE_CODE_MANAGED_BALANCE_REVIEW, ISSUE_CODE_METADATA_REVIEW,
+    ISSUE_CODE_STATEMENT_REVIEW, IssueCounts, UNIT_KIND_BITCOIN_TX, UNIT_KIND_LIGHTNING_HASH,
+    UNIT_KIND_LIGHTNING_RECORD, UNIT_KIND_LIQUID_TRANSACTION, UNIT_KIND_MANAGED_BALANCE,
+    UNIT_KIND_STATEMENT_EVENT, is_unit_issue_key, lightning_partition, managed_balance_link_key,
+    managed_balance_unit, movement_units, plugin_exchange_connection, plugin_exchange_unit,
 };
 pub use journal_read::{ActivitySpan, JournalChannelFacts, LightningChannel, SqliteJournalRead};
 pub use linked_transfers::lightning_payment_hash;

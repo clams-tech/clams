@@ -5,13 +5,14 @@ use clams_ledger::{AccountId, DateTime, JournalId, LineId, Utc};
 use clams_source::EventId;
 use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::api::event_metadata::{
-    EventBtcFiatOverride, EventMetadata, EventNote, EventTag, EventTaxTreatment,
+    EventBtcFiatOverride, EventCustody, EventMetadata, EventNote, EventTag, EventTaxTreatment,
 };
 use thiserror::Error;
 
 use crate::JournalReadError;
 
 mod account;
+mod custody;
 mod edit;
 mod orphans;
 mod plan;
@@ -44,6 +45,10 @@ pub enum EventAnnotationEdit {
     SetTaxTreatment(EventTaxTreatment),
     #[doc = "Removes the event's tax treatment override, including on stored orphan decisions."]
     ClearTaxTreatment,
+    #[doc = "Sets an event-level third-party custody classification evaluated over the event's journals."]
+    SetCustody(EventCustody),
+    #[doc = "Removes the event's third-party custody classification, including on stored orphan decisions."]
+    ClearCustody,
     #[doc = r" Re-accounts one posting line to a live chart account; the same account leaves the"]
     #[doc = r" record unchanged."]
     SetAccount {
@@ -77,7 +82,8 @@ impl EventAnnotationEdit {
             | Self::SetAccount { .. }
             | Self::SetExcluded(true)
             | Self::SetBtcFiatRate(_)
-            | Self::SetTaxTreatment(_) => true,
+            | Self::SetTaxTreatment(_)
+            | Self::SetCustody(_) => true,
             Self::RemoveTag(_) => !has_stored_metadata,
             Self::ClearNote
             | Self::ClearAccount { .. }
@@ -85,7 +91,8 @@ impl EventAnnotationEdit {
             | Self::ClearAll
             | Self::SetExcluded(false)
             | Self::ClearBtcFiatRate
-            | Self::ClearTaxTreatment => false,
+            | Self::ClearTaxTreatment
+            | Self::ClearCustody => false,
         }
     }
 }
@@ -168,6 +175,30 @@ pub enum EventAnnotationError {
         acquired_at: DateTime<Utc>,
         #[doc = r" Timestamp of the annotated event."]
         event_at: DateTime<Utc>,
+    },
+    #[doc = r" The event's state cannot be classified as third-party custody."]
+    #[error("event `{event}` cannot be classified as third-party custody: {reason}")]
+    UnsupportedCustodialEvent {
+        #[doc = r" Event that was rejected."]
+        event: EventId,
+        #[doc = r" Specific reason the event is ineligible."]
+        reason: String,
+    },
+    #[doc = r" A supplied account is not allowed for the requested custodial role."]
+    #[error("account {account_id} cannot be used as {expected}")]
+    InvalidCustodialAccount {
+        #[doc = r" Live account that failed role validation."]
+        account_id: AccountId,
+        #[doc = r" Human-readable requirement for the custodial role."]
+        expected: &'static str,
+    },
+    #[doc = r" The journal's postings or state cannot be classified as third-party custody."]
+    #[error("journal `{journal}` cannot be classified as third-party custody: {reason}")]
+    UnsupportedCustodialJournal {
+        #[doc = r" Journal that was rejected."]
+        journal: JournalId,
+        #[doc = r" Specific reason the journal is ineligible."]
+        reason: String,
     },
 }
 

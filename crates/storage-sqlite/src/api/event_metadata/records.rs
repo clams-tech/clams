@@ -43,6 +43,41 @@ pub struct EventBtcFiatOverride {
     pub pair: String,
 }
 
+#[doc = r" Who bears transaction fees on an event classified as third-party custody."]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CustodialFeePayer {
+    #[doc = r" Fees are borne by the custodial funds and posted against the custodial liability."]
+    #[default]
+    Custodial,
+    #[doc = r" Fees remain on their original owned and fee-expense accounts."]
+    Owner,
+}
+
+impl CustodialFeePayer {
+    #[doc = r" Stable lowercase spelling of this fee payer."]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Custodial => "custodial",
+            Self::Owner => "owner",
+        }
+    }
+}
+
+#[doc = r" Event-level third-party custody classification evaluated dynamically over the event's journals."]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct EventCustody {
+    #[doc = r" Non-owned asset account within the Third-Party Custody subtree."]
+    #[serde(with = "account_id_serde")]
+    pub asset_account: AccountId,
+    #[doc = r" Non-clearing liability account recording the custodial obligation."]
+    #[serde(with = "account_id_serde")]
+    pub liability_account: AccountId,
+    #[doc = r" Whether fee postings are charged to the custodial liability or kept as owner expense."]
+    pub fee_payer: CustodialFeePayer,
+}
+
 #[doc = r" Optional user-declared tax treatment for one source event."]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -113,6 +148,9 @@ pub struct EventMetadata {
     #[doc = r" Optional user-declared tax treatment for acquisitions or disposals."]
     #[serde(default)]
     pub tax_treatment: Option<EventTaxTreatment>,
+    #[doc = r" Optional event-level third-party custody classification."]
+    #[serde(default)]
+    pub custody: Option<EventCustody>,
 }
 
 impl EventMetadata {
@@ -128,6 +166,7 @@ impl EventMetadata {
             account_adjustments: Vec::new(),
             btc_fiat_override: None,
             tax_treatment: None,
+            custody: None,
         }
     }
 
@@ -142,7 +181,7 @@ impl EventMetadata {
     }
 
     #[doc = r" Reports whether the record holds any user decision that would be lost if the"]
-    #[doc = r" record were dropped: tags, note, exclusion, fiat override, tax treatment or account adjustments."]
+    #[doc = r" record were dropped: tags, note, exclusion, fiat override, tax treatment, custody or account adjustments."]
     #[must_use]
     pub const fn carries_user_decisions(&self) -> bool {
         self.note.is_some()
@@ -151,6 +190,7 @@ impl EventMetadata {
             || !self.account_adjustments.is_empty()
             || self.btc_fiat_override.is_some()
             || self.tax_treatment.is_some()
+            || self.custody.is_some()
     }
 
     #[doc = r" Validates canonical ordering, field bounds, and exact override values."]

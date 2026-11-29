@@ -11,12 +11,21 @@ pub(super) fn append(
     connection: &Connection,
     selected: &SelectedJournal,
     linked: &[(LineId, AccountId)],
+    custody: &[(LineId, AccountId)],
     items: &mut Vec<JournalPostingProjection>,
 ) -> Result<(), StorageError> {
     let journal_id = JournalId::new(&selected.candidate.id)
         .map_err(StorageError::corrupt_because("invalid selected journal ID"))?;
     let start = items.len();
-    append_projection_rows(connection, selected, &journal_id, start, linked, items)
+    append_projection_rows(
+        connection,
+        selected,
+        &journal_id,
+        start,
+        linked,
+        custody,
+        items,
+    )
 }
 
 fn append_projection_rows(
@@ -25,6 +34,7 @@ fn append_projection_rows(
     journal_id: &JournalId,
     start: usize,
     linked: &[(LineId, AccountId)],
+    custody: &[(LineId, AccountId)],
     items: &mut Vec<JournalPostingProjection>,
 ) -> Result<(), StorageError> {
     let metadata = &selected.metadata;
@@ -57,11 +67,15 @@ fn append_projection_rows(
             .iter()
             .find(|(line, _)| line == posting.line_id())
             .map(|(_, account)| *account);
+        let custodial = custody
+            .iter()
+            .find(|(line, _)| line == posting.line_id())
+            .map(|(_, account)| *account);
         let effective_account_id = metadata
             .adjustments_for(journal_id)
             .find(|adjustment| &adjustment.line_id == posting.line_id())
             .map_or_else(
-                || linked.unwrap_or_else(|| posting.account_id()),
+                || custodial.or(linked).unwrap_or_else(|| posting.account_id()),
                 |adjustment| adjustment.account_id,
             );
         items.push(JournalPostingProjection {

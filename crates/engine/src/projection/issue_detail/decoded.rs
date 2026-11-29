@@ -16,6 +16,22 @@ pub struct StatementReview {
     pub reason: String,
 }
 
+#[doc = r" Reason saved event metadata (a stale line override or incompatible custody) needs review."]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub struct MetadataReview {
+    #[doc = r" Specific metadata review category (`stale_account_adjustment` or `incompatible_custody`)."]
+    pub metadata_review: String,
+    #[doc = r" Journal whose current lines conflict with the saved metadata."]
+    pub journal_id: String,
+    #[doc = r" Source event holding the saved metadata."]
+    pub event_id: String,
+    #[doc = r" Absent posting line ID when `metadata_review` is `stale_account_adjustment`."]
+    #[serde(default)]
+    pub line_id: Option<String>,
+    #[doc = r" Readable explanation and recovery action."]
+    pub reason: String,
+}
+
 #[doc = r" Typed detail of one retained build issue, grouped by the subsystem that raised it."]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum IssueDetail {
@@ -32,11 +48,14 @@ pub enum IssueDetail {
     StatementReview(StatementReview),
     #[doc = r" A plugin connection's managed-balance activity with accounting unknowns."]
     ManagedBalance(ManagedBalanceReview),
+    #[doc = r" Saved event metadata that conflicts with the rebuilt journal's lines."]
+    MetadataReview(MetadataReview),
 }
 
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum SharedKindDetail {
+    MetadataReview(MetadataReview),
     NodeWallet(NodeReview),
     Liquid(LiquidReview),
     ArchivedLightning(ArchivedLightningIssue),
@@ -59,6 +78,7 @@ pub fn decode(issue: &JournalIssue) -> Result<IssueDetail, ProjectionError> {
 
 fn shared_kind(issue: &JournalIssue) -> Result<IssueDetail, ProjectionError> {
     match from_bytes(issue)? {
+        SharedKindDetail::MetadataReview(detail) => Ok(IssueDetail::MetadataReview(detail)),
         SharedKindDetail::NodeWallet(detail) => Ok(IssueDetail::NodeWallet(detail)),
         SharedKindDetail::Liquid(detail) => Ok(IssueDetail::Liquid(detail)),
         SharedKindDetail::ArchivedLightning(detail) => Ok(IssueDetail::ArchivedLightning(detail)),

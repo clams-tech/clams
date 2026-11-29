@@ -53,6 +53,8 @@ pub const ISSUE_CODE_BITCOIN_NEEDS_REVIEW: i64 = 9;
 pub const ISSUE_CODE_BITCOIN_FAILED: i64 = 10;
 #[doc = "Issue code of a managed-balance activity with an accounting unknown, such as an unclassified leg or an unmatched transfer."]
 pub const ISSUE_CODE_MANAGED_BALANCE_REVIEW: i64 = 11;
+#[doc = "Issue code of saved event metadata (stale line override or incompatible custody) that needs review."]
+pub const ISSUE_CODE_METADATA_REVIEW: i64 = 12;
 
 #[doc = "Whether `id` is the key of an issue in the issues table: a numeric issue code, a numeric unit kind, then the unit."]
 #[must_use]

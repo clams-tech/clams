@@ -69,18 +69,6 @@ impl SqliteReadView {
                 StorageError::MissingDependency("published journal generation".to_owned())
             })?
             .generation;
-        if validate_overrides {
-            let unknown_adjustment: bool = self.connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM main.journal_account_adjustments a JOIN journals j ON j.journal_id=a.journal_id AND j.canonical_entity_id=a.event_id WHERE NOT EXISTS(SELECT 1 FROM postings p JOIN posting_lines l ON l.line_key=p.line_key WHERE p.journal_key=j.journal_key AND l.line_id=a.line_id))",
-                [],
-                |row| row.get(0),
-            ).map_err(|error| map_sql_error("validating journal account adjustments", error))?;
-            if unknown_adjustment {
-                return Err(StorageError::Corruption(
-                    "event metadata adjusts an unknown posting line".to_owned(),
-                ));
-            }
-        }
         Ok(SqliteJournalRead {
             view: self,
             generation,
@@ -143,7 +131,7 @@ use metadata_decode::{
     load_connection_catalogue_records, load_text_catalogue_records,
 };
 mod candidate_decode;
-use candidate_decode::{read_candidates, validate_overlay};
+use candidate_decode::read_candidates;
 mod query_identity;
 use query_identity::{add_asset_membership_clause, add_time_window_clauses, query_digest};
 mod errors;

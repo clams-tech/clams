@@ -25,8 +25,12 @@ pub(super) fn unchanged(
     else {
         return Ok(None);
     };
+    let refresh_metadata_issues = read
+        .view()
+        .metadata_review_issues_need_refresh()
+        .map_err(ProjectionError::SourceStorage)?;
     drop(read);
-    if !generation_is_current(&active, &root) {
+    if !generation_is_current(&active, &root) || refresh_metadata_issues {
         return Ok(None);
     }
     Ok(Some(ProcessJournalsReceipt {

@@ -1,8 +1,9 @@
 #![doc = r" Reads of event metadata headers."]
 
 use super::{
-    BTreeMap, Connection, Decimal, EventBtcFiatOverride, EventId, EventMetadata, EventTaxTreatment,
-    Revision, StorageError, Value, decode_datetime, decode_i128, map_sql_error, params_from_iter,
+    BTreeMap, Connection, CustodialFeePayer, Decimal, EventBtcFiatOverride, EventCustody, EventId,
+    EventMetadata, EventTaxTreatment, Revision, StorageError, Value, decode_account,
+    decode_datetime, decode_i128, map_sql_error, params_from_iter,
 };
 use rusqlite::Row;
 
@@ -13,7 +14,7 @@ pub(super) fn read_headers(
 ) -> Result<BTreeMap<String, EventMetadata>, StorageError> {
     let mut records = BTreeMap::<String, EventMetadata>::new();
     let sql = format!(
-        "SELECT event_id, revision, note, excluded, btc_fiat_rate_mantissa, btc_fiat_rate_precision, btc_fiat_pair, tax_treatment, carryover_basis_mantissa, carryover_basis_precision, carryover_pair, carryover_acquired_seconds, carryover_acquired_nanos, carryover_loss_basis_mantissa, carryover_loss_basis_precision FROM event_metadata WHERE event_id IN ({placeholders}) ORDER BY event_id"
+        "SELECT event_id, revision, note, excluded, btc_fiat_rate_mantissa, btc_fiat_rate_precision, btc_fiat_pair, tax_treatment, carryover_basis_mantissa, carryover_basis_precision, carryover_pair, carryover_acquired_seconds, carryover_acquired_nanos, carryover_loss_basis_mantissa, carryover_loss_basis_precision, custody_asset_account, custody_liability_account, custody_fee_payer FROM event_metadata WHERE event_id IN ({placeholders}) ORDER BY event_id"
     );
     let mut statement = connection
         .prepare(&sql)
@@ -33,6 +34,7 @@ pub(super) fn read_headers(
         })?;
         let btc_fiat_override = decode_fiat_override(row)?;
         let tax_treatment = decode_tax_treatment(row)?;
+        let custody = decode_custody(row)?;
         let record = EventMetadata {
             event_id,
             revision: Revision(
@@ -50,12 +52,47 @@ pub(super) fn read_headers(
             account_adjustments: Vec::new(),
             btc_fiat_override,
             tax_treatment,
+            custody,
         };
         records.insert(journal_text, record);
     }
     drop(rows);
     drop(statement);
     Ok(records)
+}
+
+fn decode_custody(row: &Row<'_>) -> Result<Option<EventCustody>, StorageError> {
+    let asset: Option<Vec<u8>> = row
+        .get(15)
+        .map_err(|error| map_sql_error("decoding event custody asset account", error))?;
+    let liability: Option<Vec<u8>> = row
+        .get(16)
+        .map_err(|error| map_sql_error("decoding event custody liability account", error))?;
+    let fee_payer: Option<String> = row
+        .get(17)
+        .map_err(|error| map_sql_error("decoding event custody fee payer", error))?;
+    match (asset, liability, fee_payer) {
+        (None, None, None) => Ok(None),
+        (Some(asset_bytes), Some(liability_bytes), Some(payer)) => {
+            let fee_payer = match payer.as_str() {
+                "custodial" => CustodialFeePayer::Custodial,
+                "owner" => CustodialFeePayer::Owner,
+                _ => {
+                    return Err(StorageError::Corruption(
+                        "unknown event custody fee payer stored in event_metadata".to_owned(),
+                    ));
+                }
+            };
+            Ok(Some(EventCustody {
+                asset_account: decode_account(&asset_bytes)?,
+                liability_account: decode_account(&liability_bytes)?,
+                fee_payer,
+            }))
+        }
+        _ => Err(StorageError::Corruption(
+            "event custody columns are inconsistent".to_owned(),
+        )),
+    }
 }
 
 fn decode_fiat_override(row: &Row<'_>) -> Result<Option<EventBtcFiatOverride>, StorageError> {

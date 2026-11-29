@@ -19,6 +19,7 @@ impl SqliteJournalRead<'_> {
         let journals = self.groups(&ids)?;
         let details = self.details(&ids)?;
         let mut linked = self.linked_accounts(&ids)?;
+        let mut custody = self.custody_accounts(&ids)?;
         let mut items = Vec::with_capacity(journals.len());
         for ((item, journal), detail) in selected.items.into_iter().zip(journals).zip(details) {
             let journal = journal.ok_or_else(|| {
@@ -27,11 +28,9 @@ impl SqliteJournalRead<'_> {
             let detail = detail.ok_or_else(|| {
                 StorageError::Corruption("selected journal origin disappeared".to_owned())
             })?;
-            if !self.raw_source {
-                validate_overlay(&journal, &item.metadata)?;
-            }
             items.push(JournalEvent {
                 linked_accounts: linked.remove(journal.id()).unwrap_or_default(),
+                custody_accounts: custody.remove(journal.id()).unwrap_or_default(),
                 journal,
                 kind: item.candidate.kind,
                 metadata: item.metadata,

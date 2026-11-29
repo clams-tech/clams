@@ -176,6 +176,10 @@ pub(super) fn detail(read: &EngineRead<'_>, event: &JournalEvent) -> CliResult<O
                     "Tax treatment".to_owned(),
                     crate::metadata::tax_treatment_text(event.metadata.tax_treatment.as_ref()),
                 ],
+                vec![
+                    "Custody".to_owned(),
+                    crate::metadata::custody_text(read, event.metadata.custody.as_ref())?,
+                ],
             ]),
             table::render(
                 &[

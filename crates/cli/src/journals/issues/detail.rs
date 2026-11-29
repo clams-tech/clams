@@ -30,5 +30,16 @@ pub(super) fn present(detail: &IssueDetail) -> CliResult<Presented> {
                 "reasons": review.reasons,
             }),
         )),
+        IssueDetail::MetadataReview(review) => Ok(Presented::new(
+            "metadata_review",
+            serde_json::json!({
+                "detail_kind": "metadata_review",
+                "metadata_review": review.metadata_review,
+                "journal_id": review.journal_id,
+                "event_id": review.event_id,
+                "line_id": review.line_id,
+                "reason": review.reason,
+            }),
+        )),
     }
 }

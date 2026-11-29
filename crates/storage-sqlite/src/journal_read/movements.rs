@@ -185,7 +185,13 @@ impl SqliteJournalRead<'_> {
         let mut statement = self
             .view
             .connection
-            .prepare(&format!("WITH RECURSIVE {} SELECT j.journal_key,l.line_key,a.account_id FROM effective_adjustments a JOIN journals j ON j.journal_id=a.journal_id AND j.canonical_entity_id=a.event_id JOIN posting_lines l ON l.line_id=a.line_id", crate::read::transfer_links::adjustments_cte(self.view.transfer_links()?)))
+            .prepare(&format!(
+                "WITH RECURSIVE {} SELECT j.journal_key,l.line_key,a.account_id FROM effective_adjustments a JOIN journals j ON j.journal_id=a.journal_id AND j.canonical_entity_id=a.event_id JOIN posting_lines l ON l.line_id=a.line_id",
+                crate::read::transfer_links::adjustments_cte(
+                    self.view.transfer_links()?,
+                    self.view.custody_overlays()?
+                )
+            ))
             .map_err(|error| map_sql_error(operation, error))?;
         let mut rows = statement
             .query([])

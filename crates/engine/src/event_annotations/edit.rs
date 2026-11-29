@@ -61,6 +61,14 @@ impl EngineRead<'_> {
                 metadata: current,
             });
         };
+        if let Some(custody) = &next.custody
+            && request
+                .edits
+                .iter()
+                .any(|edit| matches!(edit, EventAnnotationEdit::SetCustody(_)))
+        {
+            self.validate_custody_target(&request.event_id, custody, next.excluded)?;
+        }
         let mut set = replacement_set(&current, next)?;
         set.validate()?;
         let metadata = set.records.pop().ok_or_else(|| {

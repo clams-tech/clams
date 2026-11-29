@@ -87,6 +87,9 @@ pub(super) fn encoded_metadata_len(record: &EventMetadata) -> Result<u64, Storag
         };
         bytes = bytes.saturating_add(extra);
     }
+    if record.custody.is_some() {
+        bytes = bytes.saturating_add(48);
+    }
     Ok(bytes)
 }
 

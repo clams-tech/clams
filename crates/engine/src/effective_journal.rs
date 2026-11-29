@@ -55,7 +55,10 @@ fn adjusted_journal_cow(event: &JournalEvent) -> Result<Cow<'_, JournalGroup>, S
             "event metadata identity mismatch".to_owned(),
         ));
     }
-    if event.linked_accounts.is_empty() && event.metadata.account_adjustments.is_empty() {
+    if event.linked_accounts.is_empty()
+        && event.custody_accounts.is_empty()
+        && event.metadata.account_adjustments.is_empty()
+    {
         return Ok(Cow::Borrowed(&event.journal));
     }
     with_account_overrides(
@@ -64,6 +67,12 @@ fn adjusted_journal_cow(event: &JournalEvent) -> Result<Cow<'_, JournalGroup>, S
             .linked_accounts
             .iter()
             .map(|(line, account)| (line, *account))
+            .chain(
+                event
+                    .custody_accounts
+                    .iter()
+                    .map(|(line, account)| (line, *account)),
+            )
             .chain(
                 event
                     .metadata
@@ -77,19 +86,16 @@ fn with_account_overrides<'a>(
     source: &'a JournalGroup,
     overrides: impl Iterator<Item = (&'a LineId, AccountId)>,
 ) -> Result<Cow<'a, JournalGroup>, StorageError> {
-    let accounts: BTreeMap<&LineId, AccountId> = overrides.collect();
+    let accounts: BTreeMap<&LineId, AccountId> = overrides
+        .filter(|(line, _)| {
+            source
+                .postings()
+                .binary_search_by(|posting| posting.line_id().cmp(line))
+                .is_ok()
+        })
+        .collect();
     if accounts.is_empty() {
         return Ok(Cow::Borrowed(source));
-    }
-    if let Some(line) = accounts.keys().find(|line| {
-        source
-            .postings()
-            .binary_search_by(|posting| posting.line_id().cmp(line))
-            .is_err()
-    }) {
-        return Err(StorageError::Corruption(format!(
-            "journal account override names absent line {line}"
-        )));
     }
     let postings = source
         .postings()

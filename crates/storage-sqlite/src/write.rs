@@ -23,6 +23,7 @@ pub use place_journals::JournalWriteCache;
 mod process_transaction;
 mod prune_metadata;
 mod replace_units;
+pub(crate) use replace_units::metadata_reviews::collect_metadata_review_issues;
 mod settings;
 mod transaction;
 mod transfer_links;

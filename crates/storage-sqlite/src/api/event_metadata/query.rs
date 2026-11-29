@@ -40,6 +40,8 @@ pub enum EventMetadataField {
     Rate,
     #[doc = "A user-declared tax treatment."]
     Treatment,
+    #[doc = "An event-level third-party custody classification."]
+    Custody,
     #[doc = "One or more posting-line account remaps."]
     Account,
 }
@@ -54,6 +56,7 @@ impl EventMetadataField {
             Self::Excluded => "excluded",
             Self::Rate => "rate",
             Self::Treatment => "treatment",
+            Self::Custody => "custody",
             Self::Account => "account",
         }
     }

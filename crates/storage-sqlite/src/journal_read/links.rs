@@ -30,4 +30,24 @@ impl SqliteJournalRead<'_> {
         }
         Ok(accounts)
     }
+
+    pub(super) fn custody_accounts(
+        &self,
+        ids: &[JournalId],
+    ) -> Result<BTreeMap<JournalId, Vec<(LineId, AccountId)>>, crate::api::StorageError> {
+        let mut accounts = BTreeMap::<JournalId, Vec<(LineId, AccountId)>>::new();
+        if self.raw_source {
+            return Ok(accounts);
+        }
+        let ids = ids.iter().collect::<BTreeSet<_>>();
+        for overlay in self.view.custody_overlays()? {
+            if ids.contains(&overlay.journal) {
+                accounts
+                    .entry(overlay.journal.clone())
+                    .or_default()
+                    .push((overlay.line.clone(), overlay.account));
+            }
+        }
+        Ok(accounts)
+    }
 }

@@ -171,6 +171,10 @@ fn build_clear_edits(args: &ClearArgs) -> CliResult<(Vec<EventAnnotationEdit>, S
         edits.push(EventAnnotationEdit::ClearTaxTreatment);
         labels.push("tax treatment");
     }
+    if args.classifications.custody {
+        edits.push(EventAnnotationEdit::ClearCustody);
+        labels.push("third-party custody");
+    }
     if args.classifications.all_accounts {
         edits.push(EventAnnotationEdit::ClearAllAccounts);
         labels.push("all account remaps");

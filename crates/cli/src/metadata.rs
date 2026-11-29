@@ -2,13 +2,14 @@
 
 mod account;
 mod cursor;
+mod custody;
 mod edit;
 mod list;
 mod present;
 mod prune;
 mod tag;
 
-pub(crate) use present::{metadata_json, tax_treatment_text};
+pub(crate) use present::{custody_text, metadata_json, tax_treatment_text};
 
 use crate::args::metadata::MetadataCommand;
 use crate::storage::{CliResult, Output};
@@ -21,6 +22,7 @@ pub(crate) fn run(command: MetadataCommand) -> CliResult<Output> {
         MetadataCommand::Clear(args) => edit::clear(&args),
         MetadataCommand::Prune(args) => prune::run(&args),
         MetadataCommand::Account(args) => account::run(args.command),
+        MetadataCommand::Custody(args) => custody::run(args.command),
         MetadataCommand::Tag(args) => tag::run(args.command),
     }
 }

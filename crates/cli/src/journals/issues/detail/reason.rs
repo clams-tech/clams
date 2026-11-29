@@ -45,6 +45,7 @@ pub(in crate::journals::issues) fn summary(detail: &IssueDetail, source: Option<
             review.provider_id,
             review.reasons.join("; ")
         ),
+        IssueDetail::MetadataReview(review) => review.reason.clone(),
     }
 }
 

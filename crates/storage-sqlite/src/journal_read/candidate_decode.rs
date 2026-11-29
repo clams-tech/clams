@@ -10,7 +10,10 @@ pub(super) fn read_candidates(
 ) -> Result<Vec<Candidate>, StorageError> {
     let sql = format!(
         "WITH RECURSIVE {} {sql}",
-        crate::read::transfer_links::adjustments_cte(view.transfer_links()?)
+        crate::read::transfer_links::adjustments_cte(
+            view.transfer_links()?,
+            view.custody_overlays()?
+        )
     );
     let mut statement = view
         .connection
@@ -64,24 +67,4 @@ pub(super) fn sort_and_deduplicate_report_candidates(candidates: &mut Vec<Candid
         (left.seconds, left.nanos, &left.id).cmp(&(right.seconds, right.nanos, &right.id))
     });
     candidates.dedup_by(|left, right| left.id == right.id);
-}
-
-pub(super) fn validate_overlay(
-    journal: &clams_ledger::JournalGroup,
-    metadata: &crate::api::event_metadata::EventMetadata,
-) -> Result<(), StorageError> {
-    for adjustment in metadata.adjustments_for(journal.id()) {
-        if !journal
-            .postings()
-            .iter()
-            .any(|posting| posting.line_id() == &adjustment.line_id)
-        {
-            return Err(StorageError::Corruption(format!(
-                "event metadata adjusts unknown line {} in {}",
-                adjustment.line_id,
-                journal.id()
-            )));
-        }
-    }
-    Ok(())
 }

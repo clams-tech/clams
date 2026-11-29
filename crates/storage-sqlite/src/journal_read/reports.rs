@@ -10,9 +10,7 @@ use clams_ledger::JournalId;
 use rusqlite::types::Value;
 
 use super::SqliteJournalRead;
-use super::candidate_decode::{
-    read_candidates, sort_and_deduplicate_report_candidates, validate_overlay,
-};
+use super::candidate_decode::{read_candidates, sort_and_deduplicate_report_candidates};
 use super::errors::limit;
 use super::query_identity::{
     add_account_clause, add_asset_membership_clause, add_time_window_clauses, report_query_digest,
@@ -74,6 +72,7 @@ impl SqliteJournalRead<'_> {
         let metadata = self.metadata_many(&details)?;
         let journals = self.groups(accepted_ids)?;
         let mut linked = self.linked_accounts(accepted_ids)?;
+        let mut custody = self.custody_accounts(accepted_ids)?;
         let mut items = Vec::with_capacity(accepted);
         for (((candidate, journal), metadata), detail) in candidates
             .iter()
@@ -91,11 +90,9 @@ impl SqliteJournalRead<'_> {
             let detail = detail.ok_or_else(|| {
                 StorageError::Corruption("selected report journal origin disappeared".to_owned())
             })?;
-            if !self.raw_source {
-                validate_overlay(&journal, &metadata)?;
-            }
             items.push(JournalEvent {
                 linked_accounts: linked.remove(journal.id()).unwrap_or_default(),
+                custody_accounts: custody.remove(journal.id()).unwrap_or_default(),
                 journal,
                 kind: candidate.kind.clone(),
                 metadata,

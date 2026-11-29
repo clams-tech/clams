@@ -21,7 +21,7 @@ pub(crate) use bitcoin_reason::{
 pub use bitcoin_reason::{OutcomeReason, ReasonCode, SpendIssue};
 pub(crate) use clams_core::bitcoin::processing::BitcoinGroupReview as GroupReview;
 pub use decode_cause::DecodeCause;
-pub use decoded::{IssueDetail, StatementReview, decode};
+pub use decoded::{IssueDetail, MetadataReview, StatementReview, decode};
 pub use liquid::LiquidReview;
 pub use managed_balance::ManagedBalanceReview;
 pub use node_wallet::NodeReview;

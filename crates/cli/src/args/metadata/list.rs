@@ -18,6 +18,8 @@ pub(crate) enum FieldFilterArg {
     Rate,
     #[doc = "Events carrying a tax treatment override."]
     Treatment,
+    #[doc = "Events carrying an event-level third-party custody classification."]
+    Custody,
     #[doc = "Events carrying at least one posting-line account remap."]
     Account,
 }
@@ -30,6 +32,7 @@ impl From<FieldFilterArg> for EventMetadataField {
             FieldFilterArg::Excluded => Self::Excluded,
             FieldFilterArg::Rate => Self::Rate,
             FieldFilterArg::Treatment => Self::Treatment,
+            FieldFilterArg::Custody => Self::Custody,
             FieldFilterArg::Account => Self::Account,
         }
     }

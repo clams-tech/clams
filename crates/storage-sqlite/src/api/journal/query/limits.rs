@@ -45,6 +45,8 @@ impl JournalReadLimits {
 pub struct JournalEvent {
     #[doc = "Active user-link account overlays; original event metadata remains independently editable."]
     pub linked_accounts: Vec<(clams_ledger::LineId, clams_ledger::AccountId)>,
+    #[doc = "Active event-level third-party custody overlays evaluated over the journal's current lines."]
+    pub custody_accounts: Vec<(clams_ledger::LineId, clams_ledger::AccountId)>,
     #[doc = r" Validated whole journal."]
     pub journal: JournalGroup,
     #[doc = r" Immutable source kind used for ordering and filtering."]

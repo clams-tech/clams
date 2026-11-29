@@ -3,7 +3,7 @@
 use crate::api::StorageError;
 use clams_journal::JournalEnvelope;
 use clams_journal::artifact::{ArtifactError, DirtyUnits, UnitIssue};
-use rusqlite::{OptionalExtension as _, params};
+use rusqlite::params;
 
 use crate::codec::map_sql_error;
 use crate::journal::derived;
@@ -12,6 +12,8 @@ use crate::journal::{
 };
 
 pub(super) mod dirty;
+pub(crate) mod metadata_reviews;
+pub(super) use metadata_reviews::record_metadata_review_issues;
 
 pub(super) fn artifact(error: &ArtifactError) -> StorageError {
     StorageError::InvalidInput(format!("stored journal is unusable: {error}"))
@@ -167,23 +169,4 @@ pub(super) fn unit_of(
         );
         Unit { kind, key }
     })
-}
-
-pub(super) fn reject_orphaned_adjustments(
-    transaction: &rusqlite::Connection,
-) -> Result<(), StorageError> {
-    let missing: Option<(String, String)> = transaction
-        .query_row(
-            "SELECT a.journal_id, a.line_id FROM journal_account_adjustments a JOIN journals j ON j.journal_id = a.journal_id AND j.canonical_entity_id = a.event_id WHERE NOT EXISTS(SELECT 1 FROM postings p JOIN posting_lines l ON l.line_key = p.line_key WHERE p.journal_key = j.journal_key AND l.line_id = a.line_id) ORDER BY a.journal_id, a.line_id LIMIT 1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .map_err(|error| map_sql_error("validating account overrides against the stored journals", error))?;
-    if let Some((journal_id, line_id)) = missing {
-        return Err(StorageError::InvalidInput(format!(
-            "journal {journal_id} metadata adjusts posting line {line_id}, which is absent from the replacement generation"
-        )));
-    }
-    Ok(())
 }

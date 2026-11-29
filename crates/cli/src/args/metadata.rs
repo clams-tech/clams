@@ -1,6 +1,7 @@
 #![doc = "Arguments for inspecting, setting, clearing and pruning event metadata, account remaps and tags."]
 
 pub(crate) mod account;
+pub(crate) mod custody;
 pub(crate) mod edit;
 pub(crate) mod list;
 pub(crate) mod tag;
@@ -9,7 +10,7 @@ use super::{Args, Subcommand, removal};
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams metadata list\n  clams metadata list --orphaned\n  clams metadata get '<EVENT_ID>'\n  clams metadata set '<EVENT_ID>' --note 'Invoice 42' --tag business\n  clams metadata clear '<EVENT_ID>' --all --dry-run\n  clams metadata prune --dry-run\n  clams metadata tag list\n\nManages user-authored metadata attached to source events: notes, tags, report exclusion, manual BTC-fiat rates, tax treatments and posting account remaps. Metadata survives journal rebuilds and connection deletions; inspect metadata whose source event is gone with `clams metadata list --orphaned`."
+    after_help = "Examples:\n  clams metadata list\n  clams metadata list --orphaned\n  clams metadata get '<EVENT_ID>'\n  clams metadata set '<EVENT_ID>' --note 'Invoice 42' --tag business\n  clams metadata custody set '<EVENT_ID>' --liability 'Funds Held for Others'\n  clams metadata clear '<EVENT_ID>' --all --dry-run\n  clams metadata prune --dry-run\n  clams metadata tag list\n\nManages user-authored metadata attached to source events: notes, tags, report exclusion, manual BTC-fiat rates, tax treatments, third-party custody classifications and posting account remaps. Metadata survives journal rebuilds and connection deletions; inspect metadata whose source event is gone with `clams metadata list --orphaned`."
 )]
 pub(crate) struct MetadataArgs {
     #[command(subcommand)]
@@ -30,13 +31,15 @@ pub(crate) enum MetadataCommand {
     Prune(PruneArgs),
     #[doc = "Set or clear a posting-line account remap by journal ID and line ID."]
     Account(account::AccountArgs),
+    #[doc = "Classify or clear a source event as third-party custody."]
+    Custody(custody::CustodyArgs),
     #[doc = "List, rename or delete tags across every event in the book."]
     Tag(tag::TagArgs),
 }
 
 #[derive(Args)]
 #[command(
-    after_help = "Example:\n  clams metadata get '<EVENT_ID>'\n  clams metadata get '<EVENT_ID>' --json\n\nCopy EVENT_ID from journals list, journals get, journals issues list or metadata list. Works for attached events, review events without journals, and orphaned metadata records. JSON uses schema clams.metadata-get.v1 with event_id, status (attached or orphaned), journals_stale, journal_ids, revision, tags, note, excluded, btc_fiat_override, tax_treatment and account_adjustments. Results go to stdout; notices and errors go to stderr. Exit 0 means found; 1 means no saved metadata or retained event exists for EVENT_ID, or a storage failure; 2 means invalid arguments."
+    after_help = "Example:\n  clams metadata get '<EVENT_ID>'\n  clams metadata get '<EVENT_ID>' --json\n\nCopy EVENT_ID from journals list, journals get, journals issues list or metadata list. Works for attached events, review events without journals, and orphaned metadata records. JSON uses schema clams.metadata-get.v1 with event_id, status (attached or orphaned), journals_stale, journal_ids, revision, tags, note, excluded, btc_fiat_override, tax_treatment, custody and account_adjustments. Results go to stdout; notices and errors go to stderr. Exit 0 means found; 1 means no saved metadata or retained event exists for EVENT_ID, or a storage failure; 2 means invalid arguments."
 )]
 pub(crate) struct GetArgs {
     #[doc = "Source event ID from journals list, journals get or metadata list."]

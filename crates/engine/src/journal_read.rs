@@ -313,6 +313,7 @@ impl<'a> LightningUnitPeers<'a> {
             });
             if touches
                 || !event.linked_accounts.is_empty()
+                || !event.custody_accounts.is_empty()
                 || !event.metadata.account_adjustments.is_empty()
             {
                 clearing_ids.push(event.journal.id().clone());

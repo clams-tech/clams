@@ -28,8 +28,8 @@ pub use query::{
     EventMetadataFilter, EventMetadataStatus, PruneOrphansOutcome,
 };
 pub use records::{
-    EventAccountAdjustment, EventBtcFiatOverride, EventMetadata, EventTagUse, EventTaxTreatment,
-    MAX_EVENT_ACCOUNT_ADJUSTMENTS, MAX_EVENT_NOTE_BYTES, MAX_EVENT_TAG_BYTES, MAX_EVENT_TAGS,
-    TaggedEvent,
+    CustodialFeePayer, EventAccountAdjustment, EventBtcFiatOverride, EventCustody, EventMetadata,
+    EventTagUse, EventTaxTreatment, MAX_EVENT_ACCOUNT_ADJUSTMENTS, MAX_EVENT_NOTE_BYTES,
+    MAX_EVENT_TAG_BYTES, MAX_EVENT_TAGS, TaggedEvent,
 };
 pub use tag_edit::{EventTagEdit, EventTagEditCounts};

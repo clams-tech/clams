@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use clams_engine::EngineRead;
 use clams_ledger::AccountId;
 use clams_storage_sqlite::api::event_metadata::{
-    EventBtcFiatOverride, EventMetadata, EventMetadataEntry, EventTaxTreatment,
+    EventBtcFiatOverride, EventCustody, EventMetadata, EventMetadataEntry, EventTaxTreatment,
 };
 use serde_json::{Map, Value, json};
 
@@ -26,6 +26,10 @@ pub(crate) fn metadata_json(metadata: &EventMetadata) -> Map<String, Value> {
         (
             "tax_treatment".to_owned(),
             tax_treatment_json(metadata.tax_treatment.as_ref()),
+        ),
+        (
+            "custody".to_owned(),
+            custody_json(metadata.custody.as_ref()),
         ),
         (
             "account_adjustments".to_owned(),
@@ -80,6 +84,9 @@ pub(super) fn fields_label(metadata: &EventMetadata) -> String {
     if metadata.tax_treatment.is_some() {
         names.push("treatment".to_owned());
     }
+    if metadata.custody.is_some() {
+        names.push("custody".to_owned());
+    }
     if !metadata.account_adjustments.is_empty() {
         names.push(format!("account({})", metadata.account_adjustments.len()));
     }
@@ -104,6 +111,12 @@ pub(super) fn summary_text(metadata: &EventMetadata) -> String {
     }
     if let Some(treatment) = &metadata.tax_treatment {
         parts.push(tax_treatment_short(treatment));
+    }
+    if let Some(custody) = &metadata.custody {
+        parts.push(format!(
+            "third-party custody (fee: {})",
+            custody.fee_payer.as_str()
+        ));
     }
     if !metadata.account_adjustments.is_empty() {
         parts.push(format!(
@@ -165,6 +178,10 @@ pub(super) fn detail_text(read: &EngineRead<'_>, entry: &EventMetadataEntry) -> 
         vec![
             "Tax treatment".to_owned(),
             tax_treatment_text(metadata.tax_treatment.as_ref()),
+        ],
+        vec![
+            "Custody".to_owned(),
+            custody_text(read, metadata.custody.as_ref())?,
         ],
     ]);
     if !metadata.account_adjustments.is_empty() {
@@ -251,4 +268,30 @@ fn rate_override_json(value: Option<&EventBtcFiatOverride>) -> Value {
         Value::Null,
         |value| json!({"pair": value.pair, "rate": value.rate.to_string()}),
     )
+}
+
+fn custody_json(value: Option<&EventCustody>) -> Value {
+    value.map_or(Value::Null, |custody| {
+        json!({
+            "asset_account": custody.asset_account.to_string(),
+            "liability_account": custody.liability_account.to_string(),
+            "fee_payer": custody.fee_payer.as_str(),
+        })
+    })
+}
+
+#[doc = "Human-readable description of an optional event-level third-party custody classification."]
+pub(crate) fn custody_text(
+    read: &EngineRead<'_>,
+    value: Option<&EventCustody>,
+) -> CliResult<String> {
+    let Some(custody) = value else {
+        return Ok("none".to_owned());
+    };
+    Ok(format!(
+        "third-party ({} / {}, fee: {})",
+        account_label(read, custody.asset_account)?,
+        account_label(read, custody.liability_account)?,
+        custody.fee_payer.as_str()
+    ))
 }

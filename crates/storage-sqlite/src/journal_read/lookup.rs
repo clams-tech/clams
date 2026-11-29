@@ -9,7 +9,6 @@ use clams_ledger::JournalId;
 use rusqlite::params;
 
 use super::SqliteJournalRead;
-use super::candidate_decode::validate_overlay;
 use super::errors::{artifact_error, limit};
 use super::{Detail, checked_u64_length};
 use crate::codec::map_sql_error;
@@ -145,6 +144,7 @@ impl SqliteJournalRead<'_> {
         let metadata = self.metadata_many(&details)?;
         let journals = self.groups(ids)?;
         let mut linked = self.linked_accounts(ids)?;
+        let mut custody = self.custody_accounts(ids)?;
         ids.iter()
             .cloned()
             .zip(journals)
@@ -167,11 +167,9 @@ impl SqliteJournalRead<'_> {
                         let metadata = metadata.unwrap_or_else(|| {
                             crate::api::event_metadata::EventMetadata::empty(event_id)
                         });
-                        if !self.raw_source {
-                            validate_overlay(&journal, &metadata)?;
-                        }
                         Some(JournalEvent {
                             linked_accounts: linked.remove(journal.id()).unwrap_or_default(),
+                            custody_accounts: custody.remove(journal.id()).unwrap_or_default(),
                             metadata,
                             journal,
                             kind: detail.kind,

@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use crate::api::event_metadata::{
-    EventAccountAdjustment, EventBtcFiatOverride, EventMetadata, EventTaxTreatment,
+    CustodialFeePayer, EventAccountAdjustment, EventBtcFiatOverride, EventCustody, EventMetadata,
+    EventTaxTreatment,
 };
 use crate::api::{PageLimit, StorageError};
 use clams_ledger::Revision;
@@ -99,9 +100,17 @@ pub(crate) fn replace(
         None => (None, None, None),
     };
     let treatment = encode_treatment(record.tax_treatment.as_ref());
+    let (custody_asset, custody_liability, custody_fee_payer) = match &record.custody {
+        Some(custody) => (
+            Some(account_blob(custody.asset_account)),
+            Some(account_blob(custody.liability_account)),
+            Some(custody.fee_payer.as_str()),
+        ),
+        None => (None, None, None),
+    };
     transaction
         .execute(
-            "INSERT INTO event_metadata(event_id, revision, note, note_search, excluded, btc_fiat_rate_mantissa, btc_fiat_rate_precision, btc_fiat_pair, tax_treatment, carryover_basis_mantissa, carryover_basis_precision, carryover_pair, carryover_acquired_seconds, carryover_acquired_nanos, carryover_loss_basis_mantissa, carryover_loss_basis_precision) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) ON CONFLICT(event_id) DO UPDATE SET revision = excluded.revision, note = excluded.note, note_search = excluded.note_search, excluded = excluded.excluded, btc_fiat_rate_mantissa = excluded.btc_fiat_rate_mantissa, btc_fiat_rate_precision = excluded.btc_fiat_rate_precision, btc_fiat_pair = excluded.btc_fiat_pair, tax_treatment = excluded.tax_treatment, carryover_basis_mantissa = excluded.carryover_basis_mantissa, carryover_basis_precision = excluded.carryover_basis_precision, carryover_pair = excluded.carryover_pair, carryover_acquired_seconds = excluded.carryover_acquired_seconds, carryover_acquired_nanos = excluded.carryover_acquired_nanos, carryover_loss_basis_mantissa = excluded.carryover_loss_basis_mantissa, carryover_loss_basis_precision = excluded.carryover_loss_basis_precision",
+            "INSERT INTO event_metadata(event_id, revision, note, note_search, excluded, btc_fiat_rate_mantissa, btc_fiat_rate_precision, btc_fiat_pair, tax_treatment, carryover_basis_mantissa, carryover_basis_precision, carryover_pair, carryover_acquired_seconds, carryover_acquired_nanos, carryover_loss_basis_mantissa, carryover_loss_basis_precision, custody_asset_account, custody_liability_account, custody_fee_payer) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) ON CONFLICT(event_id) DO UPDATE SET revision = excluded.revision, note = excluded.note, note_search = excluded.note_search, excluded = excluded.excluded, btc_fiat_rate_mantissa = excluded.btc_fiat_rate_mantissa, btc_fiat_rate_precision = excluded.btc_fiat_rate_precision, btc_fiat_pair = excluded.btc_fiat_pair, tax_treatment = excluded.tax_treatment, carryover_basis_mantissa = excluded.carryover_basis_mantissa, carryover_basis_precision = excluded.carryover_basis_precision, carryover_pair = excluded.carryover_pair, carryover_acquired_seconds = excluded.carryover_acquired_seconds, carryover_acquired_nanos = excluded.carryover_acquired_nanos, carryover_loss_basis_mantissa = excluded.carryover_loss_basis_mantissa, carryover_loss_basis_precision = excluded.carryover_loss_basis_precision, custody_asset_account = excluded.custody_asset_account, custody_liability_account = excluded.custody_liability_account, custody_fee_payer = excluded.custody_fee_payer",
             params![
                 record.event_id.as_str(),
                 record.revision.0,
@@ -119,6 +128,9 @@ pub(crate) fn replace(
                 treatment.acquired_nanos,
                 treatment.loss_mantissa,
                 treatment.loss_precision,
+                custody_asset,
+                custody_liability,
+                custody_fee_payer,
             ],
         )
         .map_err(|error| map_sql_error("writing event metadata", error))?;
@@ -309,7 +321,7 @@ fn load_adjustments(
 }
 
 #[doc = "SQL predicate selecting `event_metadata` rows `m` that carry at least one user decision."]
-pub(crate) const NON_EMPTY_METADATA_SQL: &str = "(m.note IS NOT NULL OR m.excluded = 1 OR m.btc_fiat_pair IS NOT NULL OR m.tax_treatment IS NOT NULL OR EXISTS(SELECT 1 FROM event_metadata_tags t WHERE t.event_id = m.event_id) OR EXISTS(SELECT 1 FROM journal_account_adjustments a WHERE a.event_id = m.event_id))";
+pub(crate) const NON_EMPTY_METADATA_SQL: &str = "(m.note IS NOT NULL OR m.excluded = 1 OR m.btc_fiat_pair IS NOT NULL OR m.tax_treatment IS NOT NULL OR m.custody_asset_account IS NOT NULL OR EXISTS(SELECT 1 FROM event_metadata_tags t WHERE t.event_id = m.event_id) OR EXISTS(SELECT 1 FROM journal_account_adjustments a WHERE a.event_id = m.event_id))";
 
 #[doc = "Deletes `event_metadata` rows that no longer carry any user metadata."]
 pub(crate) fn delete_empty_rows(transaction: &Transaction<'_>) -> Result<(), StorageError> {

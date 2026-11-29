@@ -9,7 +9,7 @@ pub(super) fn facts_cte() -> &'static str {
             COALESCE(a.account_id,p.account_id) account_id,i.connection_id,i.kind instrument_kind,i.provider_key,p.asset_id,p.side,
             p.amount_mantissa,p.precision,p.role ledger_role,COALESCE(m.excluded,0) excluded,
             a.line_id IS NOT NULL overridden,j.unit_kind,j.timestamp_seconds,j.timestamp_nanos,
-            g.network,COALESCE(ca.account_id,c.account_id) custody_account,ci.connection_id custody_connection,
+            g.network,COALESCE(ca.account_id,m.custody_asset_account,c.account_id) custody_account,ci.connection_id custody_connection,
             EXISTS(SELECT 1 FROM journals peer WHERE peer.unit_kind=j.unit_kind
                 AND substr(peer.unit_key,-16)=substr(j.unit_key,-16)
                 AND peer.unit_key=j.unit_key AND peer.journal_key<>j.journal_key) unit_has_peers,config.record_json,
@@ -32,11 +32,25 @@ pub(super) fn facts_cte() -> &'static str {
     )"
 }
 
+fn sql_text(value: &str) -> String {
+    let mut out = String::with_capacity(value.len().saturating_add(2));
+    out.push('\'');
+    for ch in value.chars() {
+        if ch == '\'' {
+            out.push('\'');
+        }
+        out.push(ch);
+    }
+    out.push('\'');
+    out
+}
+
 pub(crate) fn adjustments_cte(
     links: &[crate::api::transfer_links::ResolvedTransferLink],
+    custody_overlays: &[crate::custody::CustodyLineOverlay],
 ) -> String {
     use clams_journal::decisions::TransferLinkStatus;
-    let values = links
+    let link_values = links
         .iter()
         .filter_map(|resolved| match resolved.status {
             TransferLinkStatus::Active(terms) => Some(format!(
@@ -47,12 +61,29 @@ pub(crate) fn adjustments_cte(
             TransferLinkStatus::Inactive(_) => None,
         })
         .collect::<Vec<_>>();
-    let values = if values.is_empty() {
+    let link_values = if link_values.is_empty() {
         "SELECT NULL,NULL WHERE 0".to_owned()
     } else {
-        format!("VALUES {}", values.join(","))
+        format!("VALUES {}", link_values.join(","))
     };
-    format!("resolved_links(id,account_id) AS ({values}),
+    let custody_values = custody_overlays
+        .iter()
+        .map(|overlay| {
+            format!(
+                "({},{},{},X'{}')",
+                sql_text(&overlay.event),
+                sql_text(overlay.journal.as_str()),
+                sql_text(overlay.line.as_str()),
+                overlay.account.into_uuid().simple()
+            )
+        })
+        .collect::<Vec<_>>();
+    let custody_values = if custody_values.is_empty() {
+        "SELECT NULL,NULL,NULL,NULL WHERE 0".to_owned()
+    } else {
+        format!("VALUES {}", custody_values.join(","))
+    };
+    format!("resolved_links(id,account_id) AS ({link_values}),
     link_endpoints AS (
         SELECT r.account_id,l.from_journal journal_id,l.from_line line_id FROM resolved_links r JOIN main.transfer_links l ON l.id=r.id
         UNION ALL SELECT r.account_id,l.to_journal,l.to_line FROM resolved_links r JOIN main.transfer_links l ON l.id=r.id
@@ -61,8 +92,30 @@ pub(crate) fn adjustments_cte(
         FROM link_endpoints e JOIN journals j ON j.journal_id=e.journal_id
         JOIN posting_lines l ON l.line_id=e.line_id
         JOIN postings p ON p.journal_key=j.journal_key AND p.line_key=l.line_key
+    ), custody_accounts(event_id,journal_id,line_id,account_id) AS ({custody_values}),
+    live_manual AS (
+        SELECT a.event_id,a.journal_id,a.line_id,a.account_id
+        FROM main.journal_account_adjustments a
+        JOIN journals j ON j.journal_id=a.journal_id AND j.canonical_entity_id=a.event_id
+        JOIN posting_lines l ON l.line_id=a.line_id
+        JOIN postings p ON p.journal_key=j.journal_key AND p.line_key=l.line_key
     ), effective_adjustments AS (
-        SELECT event_id,journal_id,line_id,account_id FROM main.journal_account_adjustments
-        UNION SELECT event_id,journal_id,line_id,account_id FROM link_accounts
+        SELECT event_id,journal_id,line_id,account_id FROM live_manual
+        UNION ALL
+        SELECT c.event_id,c.journal_id,c.line_id,c.account_id FROM custody_accounts c
+        WHERE NOT EXISTS (
+            SELECT 1 FROM live_manual m
+            WHERE m.event_id=c.event_id AND m.journal_id=c.journal_id AND m.line_id=c.line_id
+        )
+        UNION ALL
+        SELECT l.event_id,l.journal_id,l.line_id,l.account_id FROM link_accounts l
+        WHERE NOT EXISTS (
+            SELECT 1 FROM live_manual m
+            WHERE m.event_id=l.event_id AND m.journal_id=l.journal_id AND m.line_id=l.line_id
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM custody_accounts c
+            WHERE c.event_id=l.event_id AND c.journal_id=l.journal_id AND c.line_id=l.line_id
+        )
     )")
 }

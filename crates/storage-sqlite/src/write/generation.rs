@@ -4,7 +4,7 @@ use crate::api::{PublishedGeneration, StorageError};
 use clams_journal::artifact::{ArtifactCoverage, SourceContext};
 use rusqlite::{OptionalExtension as _, params};
 
-use super::replace_units::reject_orphaned_adjustments;
+use super::replace_units::record_metadata_review_issues;
 use super::{checked_next, to_sql_u64};
 use crate::codec::{connection_blob, coverage_name, map_sql_error};
 use crate::read::{GENERATION_COLUMNS, row_generation};
@@ -16,14 +16,14 @@ impl SqliteStorage {
     #[doc = "the per-connection revisions and `contexts` the journals were built from."]
     #[doc = ""]
     #[doc = "# Errors"]
-    #[doc = "Fails when a saved account override names a posting line the journals lack, or a write fails."]
+    #[doc = "Fails when a generation or metadata-review issue write fails."]
     pub fn write_generation(
         &self,
         code_version: &str,
         coverage: ArtifactCoverage,
         contexts: &[SourceContext],
     ) -> Result<PublishedGeneration, StorageError> {
-        reject_orphaned_adjustments(&self.connection)?;
+        record_metadata_review_issues(&self.connection)?;
         let root = read_root(&self.connection)?;
         let active: Option<u64> = self
             .connection

@@ -29,12 +29,14 @@ impl SqliteJournalRead<'_> {
             .collect::<Result<Vec<_>, _>>()
             .map_err(StorageError::corrupt_because("invalid journal identity"))?;
         let mut linked = self.linked_accounts(&ids)?;
+        let mut custody = self.custody_accounts(&ids)?;
         let mut items = Vec::new();
         for (item, id) in selected.items.into_iter().zip(ids) {
             super::posting_projection::append(
                 &self.view.connection,
                 &item,
                 &linked.remove(&id).unwrap_or_default(),
+                &custody.remove(&id).unwrap_or_default(),
                 &mut items,
             )?;
         }

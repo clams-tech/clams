@@ -18,6 +18,8 @@ pub struct SqliteReadView {
     pub(crate) root: RootInfo,
     #[doc = "Resolved transfer links retained for the lifetime of this read snapshot."]
     pub(crate) links: std::cell::OnceCell<Vec<crate::api::transfer_links::ResolvedTransferLink>>,
+    #[doc = "Resolved third-party custody posting overlays retained for this read snapshot."]
+    pub(crate) custody_overlays: std::cell::OnceCell<Vec<crate::custody::CustodyLineOverlay>>,
     readers: std::sync::Arc<crate::reader_pool::ReaderPool>,
 }
 
@@ -50,8 +52,47 @@ impl SqliteReadView {
             connection,
             root,
             links: std::cell::OnceCell::new(),
+            custody_overlays: std::cell::OnceCell::new(),
             readers: std::sync::Arc::clone(readers),
         })
+    }
+
+    pub(crate) fn custody_overlays(
+        &self,
+    ) -> Result<&[crate::custody::CustodyLineOverlay], StorageError> {
+        if let Some(overlays) = self.custody_overlays.get() {
+            return Ok(overlays);
+        }
+        let evaluated = crate::custody::evaluate_connection_custody(&self.connection)?;
+        Ok(self.custody_overlays.get_or_init(|| evaluated.overlays))
+    }
+
+    #[doc = "Reports whether stored metadata-review issues differ from the live metadata state."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns SQLite read or metadata decoding failures."]
+    pub fn metadata_review_issues_need_refresh(&self) -> Result<bool, StorageError> {
+        let operation = "reading stored metadata review issues";
+        let mut statement = self
+            .connection
+            .prepare_cached(
+                "SELECT issue_key, detail FROM issues WHERE code = ?1 ORDER BY issue_key",
+            )
+            .map_err(|error| map_sql_error(operation, error))?;
+        let stored: Vec<(String, Vec<u8>)> = statement
+            .query_map(
+                rusqlite::params![crate::ISSUE_CODE_METADATA_REVIEW],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|error| map_sql_error(operation, error))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| map_sql_error(operation, error))?;
+        let expected: Vec<(String, Vec<u8>)> =
+            crate::write::collect_metadata_review_issues(&self.connection)?
+                .into_iter()
+                .map(|item| (item.issue_key, item.detail))
+                .collect();
+        Ok(stored != expected)
     }
 }
 

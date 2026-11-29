@@ -25,7 +25,10 @@ pub(crate) fn counts(
     let sql = grouped_counts_sql(
         &driver,
         &predicate,
-        &crate::read::transfer_links::adjustments_cte(view.transfer_links()?),
+        &crate::read::transfer_links::adjustments_cte(
+            view.transfer_links()?,
+            view.custody_overlays()?,
+        ),
     );
     let mut statement = view
         .connection

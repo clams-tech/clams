@@ -30,6 +30,9 @@ CREATE TABLE event_metadata (
     carryover_acquired_nanos INTEGER,
     carryover_loss_basis_mantissa BLOB,
     carryover_loss_basis_precision INTEGER,
+    custody_asset_account BLOB,
+    custody_liability_account BLOB,
+    custody_fee_payer TEXT,
     CHECK ((note IS NULL) = (note_search IS NULL)),
     CHECK (
         (btc_fiat_rate_mantissa IS NULL AND btc_fiat_rate_precision IS NULL AND btc_fiat_pair IS NULL)
@@ -56,9 +59,15 @@ CREATE TABLE event_metadata (
                 (carryover_loss_basis_mantissa IS NULL AND carryover_loss_basis_precision IS NULL)
                 OR (length(carryover_loss_basis_mantissa) = 16 AND carryover_loss_basis_precision BETWEEN 0 AND 28)
             ))
+    ),
+    CHECK (
+        (custody_asset_account IS NULL AND custody_liability_account IS NULL AND custody_fee_payer IS NULL)
+        OR
+        (length(custody_asset_account) = 16 AND length(custody_liability_account) = 16 AND custody_fee_payer IN ('custodial', 'owner'))
     )
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX event_metadata_excluded ON event_metadata(event_id) WHERE excluded = 1;
+CREATE INDEX event_metadata_custody ON event_metadata(event_id) WHERE custody_asset_account IS NOT NULL;
 CREATE TABLE event_metadata_tags (
     event_id TEXT NOT NULL,
     tag TEXT NOT NULL,

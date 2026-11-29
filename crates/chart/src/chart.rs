@@ -78,18 +78,26 @@ impl ChartOfAccounts {
         Ok(Self { by_key, id_to_key })
     }
 
-    #[doc = "Returns asset accounts outside the technical clearing subtree, which hold owned value."]
+    #[doc = "Returns asset accounts outside technical clearing and third-party custody subtrees, which hold owned value."]
     #[must_use]
     pub fn owned_asset_accounts(&self) -> BTreeSet<AccountId> {
         let clearing = StandardAccount::Asset(AssetAccount::AssetClearing).id();
+        let third_party = StandardAccount::Asset(AssetAccount::ThirdPartyCustody).id();
         self.accounts()
             .filter(|account| account.kind() == AccountKind::Asset)
             .filter(|account| {
-                self.path(account.id())
-                    .is_some_and(|path| path.iter().all(|ancestor| ancestor.id() != clearing))
+                !self.is_descendant_or_self(account.id(), clearing)
+                    && !self.is_descendant_or_self(account.id(), third_party)
             })
             .map(Account::id)
             .collect()
+    }
+
+    #[doc = "Reports whether `account_id` is `ancestor_id` or lies beneath it in this chart."]
+    #[must_use]
+    pub fn is_descendant_or_self(&self, account_id: AccountId, ancestor_id: AccountId) -> bool {
+        self.path(account_id)
+            .is_some_and(|path| path.iter().any(|ancestor| ancestor.id() == ancestor_id))
     }
 
     #[doc = r" Returns the number of accounts in the chart."]

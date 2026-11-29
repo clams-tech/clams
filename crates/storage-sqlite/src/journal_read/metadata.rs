@@ -119,7 +119,10 @@ impl SqliteJournalRead<'_> {
             .query_row(
                 &format!(
                     "WITH RECURSIVE {}, {sql}",
-                    crate::read::transfer_links::adjustments_cte(self.view.transfer_links()?)
+                    crate::read::transfer_links::adjustments_cte(
+                        self.view.transfer_links()?,
+                        self.view.custody_overlays()?
+                    )
                 ),
                 [],
                 |row| row.get::<_, u64>(0),
@@ -161,7 +164,10 @@ impl SqliteJournalRead<'_> {
             .connection
             .prepare(&format!(
                 "WITH RECURSIVE {}, {}",
-                crate::read::transfer_links::adjustments_cte(self.view.transfer_links()?),
+                crate::read::transfer_links::adjustments_cte(
+                    self.view.transfer_links()?,
+                    self.view.custody_overlays()?
+                ),
                 scan.sql
             ))
             .map_err(|error| map_sql_error(scan.prepare, error))?;

@@ -32,7 +32,7 @@ pub(crate) struct SetArgs {
     #[doc = "Attach a normalized tag (trimmed and lowercased); repeat to add multiple tags."]
     #[arg(long = "tag", value_name = "TAG")]
     pub tags: Vec<String>,
-    #[doc = "Exclude every journal from this event from reports, keeping original postings inspectable."]
+    #[doc = "Exclude every journal from this event from reports (for spam, dust or duplicate/out-of-scope records); use `metadata custody set` for funds held on behalf of others."]
     #[arg(long)]
     pub exclude: bool,
     #[doc = "Positive plain decimal fiat units per BTC for lot valuation; no exponent or float."]
@@ -76,6 +76,9 @@ pub(crate) struct ClearClassificationFlags {
     #[doc = "Clear the tax treatment override."]
     #[arg(long)]
     pub treatment: bool,
+    #[doc = "Clear the event-level third-party custody classification."]
+    #[arg(long)]
+    pub custody: bool,
     #[doc = "Clear every posting-line account remap on this event (works on orphans)."]
     #[arg(long, conflicts_with = "accounts")]
     pub all_accounts: bool,
@@ -83,19 +86,19 @@ pub(crate) struct ClearClassificationFlags {
 
 #[derive(Args)]
 #[command(group(clap::ArgGroup::new("metadata_clear_fields").required(true).multiple(true).args([
-    "all", "note", "tags", "excluded", "rate", "treatment", "accounts", "all_accounts"
+    "all", "note", "tags", "excluded", "rate", "treatment", "custody", "accounts", "all_accounts"
 ])))]
 #[command(after_help = removal::help(
-    "Examples:\n  clams metadata clear '<EVENT_ID>' --note --tag old\n  clams metadata clear '<EVENT_ID>' --excluded --yes\n  clams metadata clear '<EVENT_ID>' --account '<JOURNAL_ID>=<LINE_ID>' --yes\n  clams metadata clear '<EVENT_ID>' --all --dry-run\n\nClears the requested fields from one event, including orphaned records whose source event is gone. --all clears every saved field (note, tags, excluded, rate, treatment and all account remaps) in one edit. When no fields remain, the empty metadata record is removed. JSON uses schema clams.metadata-clear.v1 with status (applied, unchanged or dry_run) and the resulting metadata. Results go to stdout; prompts and errors go to stderr. Exit 0 means cleared, unchanged or previewed; 1 means invalid values, declined confirmation or storage failure; 2 means invalid arguments."
+    "Examples:\n  clams metadata clear '<EVENT_ID>' --note --tag old\n  clams metadata clear '<EVENT_ID>' --excluded --yes\n  clams metadata clear '<EVENT_ID>' --custody --yes\n  clams metadata clear '<EVENT_ID>' --account '<JOURNAL_ID>=<LINE_ID>' --yes\n  clams metadata clear '<EVENT_ID>' --all --dry-run\n\nClears the requested fields from one event, including orphaned records whose source event is gone. --all clears every saved field (note, tags, excluded, rate, treatment, custody and all account remaps) in one edit. When no fields remain, the empty metadata record is removed. JSON uses schema clams.metadata-clear.v1 with status (applied, unchanged or dry_run) and the resulting metadata. Results go to stdout; prompts and errors go to stderr. Exit 0 means cleared, unchanged or previewed; 1 means invalid values, declined confirmation or storage failure; 2 means invalid arguments."
 ))]
 pub(crate) struct ClearArgs {
     #[doc = "Source event ID, including orphaned event IDs from metadata list --orphaned."]
     #[arg(value_name = "EVENT_ID")]
     pub event_id: String,
-    #[doc = "Clear every metadata field on this event (note, tags, excluded, rate, treatment, accounts)."]
+    #[doc = "Clear every metadata field on this event (note, tags, excluded, rate, treatment, custody, accounts)."]
     #[arg(
         long,
-        conflicts_with_all = ["note", "tags", "excluded", "rate", "treatment", "accounts", "all_accounts"]
+        conflicts_with_all = ["note", "tags", "excluded", "rate", "treatment", "custody", "accounts", "all_accounts"]
     )]
     pub all: bool,
     #[doc = "Remove one tag from this event; repeat to remove multiple tags."]
