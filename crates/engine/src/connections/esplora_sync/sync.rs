@@ -13,8 +13,8 @@ use super::{
 };
 use crate::connections::chain_sync::{
     ChainSyncKind, ChainSyncOutcome, DeriveError, MemberProgress, MemberSpec, ScriptEntry,
-    SyncStats, TipRelation, chain_tip, checkpoint_fits, initial_progress, needs_stored_header,
-    relate,
+    SyncStats, TipRelation, chain_tip, checkpoint_fits, has_rows_above_tip, initial_progress,
+    needs_stored_header, relate,
 };
 
 #[doc = "Per-sync bounds."]
@@ -90,6 +90,9 @@ impl Session<'_> {
         let Some(old) = stored else {
             return Ok((self.rpc.tip()?, TipRelation::Advanced));
         };
+        if has_rows_above_tip(self.store, self.connection, Some(old))? {
+            return Ok((self.rpc.tip()?, TipRelation::Reorged));
+        }
         if self.rpc.tip_hash()? == old.hash {
             return Ok((coordinates(old.height, old.hash), TipRelation::Unchanged));
         }

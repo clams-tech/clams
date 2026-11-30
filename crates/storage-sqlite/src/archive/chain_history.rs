@@ -146,4 +146,34 @@ impl SqliteStorage {
             .map(read_history_entry)
             .transpose()
     }
+
+    #[doc = "Highest confirmation height stored in `connection_transactions` for `connection_id`, if any."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Fails on database errors or an out-of-range stored height."]
+    pub fn max_connection_transaction_height(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<Option<u32>, StorageError> {
+        let mut statement = self
+            .connection
+            .prepare_cached(
+                "SELECT MAX(height) FROM connection_transactions WHERE connection_id = ?1",
+            )
+            .map_err(|error| {
+                map_sql_error("reading highest connection transaction height", error)
+            })?;
+        let height: Option<i64> = statement
+            .query_row(params![connection_blob(connection_id)], |row| row.get(0))
+            .map_err(|error| {
+                map_sql_error("reading highest connection transaction height", error)
+            })?;
+        height
+            .map(|value| {
+                u32::try_from(value).map_err(StorageError::corrupt_because(
+                    "stored transaction height is out of range",
+                ))
+            })
+            .transpose()
+    }
 }

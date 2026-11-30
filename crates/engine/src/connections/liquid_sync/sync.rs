@@ -17,7 +17,9 @@ use super::{
     session::Session,
     tip::{TipRelation, relate},
 };
-use crate::connections::chain_sync::{ChainSyncKind, ChainSyncOutcome, SyncStats};
+use crate::connections::chain_sync::{
+    ChainSyncKind, ChainSyncOutcome, SyncStats, has_rows_above_tip,
+};
 
 #[doc = "Everything a Liquid sync needs to know about one connection."]
 pub struct LiquidSyncSpec<'a> {
@@ -122,6 +124,26 @@ fn network(
     Ok((genesis, policy_asset))
 }
 
+fn liquid_tip_relation(
+    session: &mut Session<'_>,
+    stored: Option<clams_storage_sqlite::ChainTip>,
+    tip: &clams_storage_sqlite::LiquidHeader,
+    rows_above_tip: bool,
+) -> Result<TipRelation, LiquidSyncError> {
+    if rows_above_tip {
+        return Ok(TipRelation::Reorged);
+    }
+    match stored {
+        Some(old) if tip.height > old.height => {
+            let at_stored = session.rpc.header_at(old.height)?;
+            session.stats.headers_fetched = session.stats.headers_fetched.saturating_add(1);
+            Ok(relate(old, tip, Some(&at_stored)))
+        }
+        Some(old) => Ok(relate(old, tip, None)),
+        None => Ok(TipRelation::Advanced),
+    }
+}
+
 fn run(
     provider: Provider<'_>,
     store: &mut SqliteStorage,
@@ -153,7 +175,12 @@ fn run(
     let complete = stored
         .as_ref()
         .filter(|stored| stored.completed_at.is_some());
-    if let Some(complete) = complete
+    let rows_above_tip = complete
+        .map(|stored| has_rows_above_tip(session.store, session.connection, stored.frontier.tip))
+        .transpose()?
+        .unwrap_or(false);
+    if !rows_above_tip
+        && let Some(complete) = complete
         && let Some(outcome) = session.unchanged_tip(spec, complete)?
     {
         return Ok(outcome);
@@ -163,15 +190,7 @@ fn run(
     let Some(complete) = complete else {
         return session.catch_up(spec, &mut stop, &tip, &all, ChainSyncKind::Scan);
     };
-    let relation = match complete.frontier.tip {
-        Some(old) if tip.height > old.height => {
-            let at_stored = session.rpc.header_at(old.height)?;
-            session.stats.headers_fetched = session.stats.headers_fetched.saturating_add(1);
-            relate(old, &tip, Some(&at_stored))
-        }
-        Some(old) => relate(old, &tip, None),
-        None => TipRelation::Advanced,
-    };
+    let relation = liquid_tip_relation(&mut session, complete.frontier.tip, &tip, rows_above_tip)?;
     if relation == TipRelation::Reorged {
         return session.catch_up(spec, &mut stop, &tip, &all, ChainSyncKind::Reorg);
     }

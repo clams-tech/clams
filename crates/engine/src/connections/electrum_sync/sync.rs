@@ -8,8 +8,8 @@ use clams_storage_sqlite::{SqliteStorage, StopReason};
 use super::{error::ElectrumSyncError, rpc::Rpc, session::Session};
 use crate::connections::chain_sync::{
     ChainSyncKind, ChainSyncOutcome, DeriveError, MemberProgress, MemberSpec, ScriptEntry,
-    SyncStats, TipRelation, chain_tip, checkpoint_fits, initial_progress, needs_stored_header,
-    relate,
+    SyncStats, TipRelation, chain_tip, checkpoint_fits, has_rows_above_tip, initial_progress,
+    needs_stored_header, relate,
 };
 
 #[doc = "Per-sync bounds."]
@@ -101,14 +101,19 @@ pub fn sync_electrum(
     else {
         return session.scan(spec, &mut derive, &mut stop, &tip, members);
     };
-    let relation = match complete.frontier.tip {
-        Some(old) if needs_stored_header(old, &tip) => {
-            let at_stored = session.rpc.headers(&[old.height])?;
-            session.stats.headers_fetched = session.stats.headers_fetched.saturating_add(1);
-            relate(old, &tip, at_stored.first())
+    let relation = if has_rows_above_tip(session.store, session.connection, complete.frontier.tip)?
+    {
+        TipRelation::Reorged
+    } else {
+        match complete.frontier.tip {
+            Some(old) if needs_stored_header(old, &tip) => {
+                let at_stored = session.rpc.headers(&[old.height])?;
+                session.stats.headers_fetched = session.stats.headers_fetched.saturating_add(1);
+                relate(old, &tip, at_stored.first())
+            }
+            Some(old) => relate(old, &tip, None),
+            None => TipRelation::Advanced,
         }
-        Some(old) => relate(old, &tip, None),
-        None => TipRelation::Advanced,
     };
     let probed = match relation {
         TipRelation::Unchanged => ChainSyncOutcome::new(

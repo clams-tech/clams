@@ -19,4 +19,4 @@ pub(crate) use plan::{
 pub(crate) use reorg::{fork_start, vanished};
 pub(crate) use source::{ArchivePlan, ChainPlan, ScriptSource};
 pub use source::{DeriveError, ScriptEntry};
-pub(crate) use tip::{TipRelation, chain_tip, needs_stored_header, relate};
+pub(crate) use tip::{TipRelation, chain_tip, has_rows_above_tip, needs_stored_header, relate};
