@@ -14,32 +14,34 @@ pub(in crate::projection) struct Settled {
 }
 
 #[doc = r" Turns the node-wallet `outcome` of `txid` on `network` into its journals and issues:"]
-#[doc = r" the review (or failure) issue of the outcome itself, then its related issues."]
+#[doc = r" the review (or failure) issue of the outcome itself, then its related issues. When"]
+#[doc = r" `related` already captures the review reasons of a non-failed outcome, the wrapper"]
+#[doc = r" outcome issue at ordinal 0 is omitted so the transaction is not reported twice."]
 pub(in crate::projection) fn settle(
     network: &str,
     txid: &str,
     ((kind, disposition, journal_ids, journals, reason, review), related): SpecializedOutcome,
 ) -> Result<Settled, ProjectionError> {
-    let outcome_origin = match journals.first() {
-        Some(journal) if kind != "funding" => origin_key(journal.origin()),
-        Some(_) | None => origin_key(&origin(
-            network.parse().map_err(ProjectionError::invalid_because(
-                "invalid Bitcoin scope network",
-            ))?,
-            txid,
-        )?),
-    };
-    let outcome = BitcoinOutcome {
-        txid: Some(txid.to_owned()),
-        origin: Some(outcome_origin),
-        kind: kind.into(),
-        disposition: disposition.into(),
-        reason,
-        spend_issues: Vec::new(),
-        journal_ids,
-    };
     let mut issues = Vec::new();
-    if review {
+    if review && (related.is_empty() || disposition == "failed") {
+        let outcome_origin = match journals.first() {
+            Some(journal) if kind != "funding" => origin_key(journal.origin()),
+            Some(_) | None => origin_key(&origin(
+                network.parse().map_err(ProjectionError::invalid_because(
+                    "invalid Bitcoin scope network",
+                ))?,
+                txid,
+            )?),
+        };
+        let outcome = BitcoinOutcome {
+            txid: Some(txid.to_owned()),
+            origin: Some(outcome_origin),
+            kind: kind.into(),
+            disposition: disposition.into(),
+            reason,
+            spend_issues: Vec::new(),
+            journal_ids,
+        };
         issues.push(unit_issue(
             network,
             txid,
