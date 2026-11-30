@@ -2,7 +2,7 @@
 
 use super::super::{
     EntityStatus, Map, NormalizeError, PaymentAttemptFact, SourceLimits, Timestamp, Value,
-    parse_hash,
+    enforce_limit, parse_hash,
 };
 use super::route::{decode_lnd_payment_route, route_hop_count};
 use super::values::{
@@ -10,6 +10,39 @@ use super::values::{
 };
 use crate::Cause;
 use std::collections::BTreeMap;
+
+#[doc = r" Counts non-failed payment attempts and their cumulative route hops against"]
+#[doc = r" `SourceLimits::max_edges`. Failed retries have no accounting effect and are"]
+#[doc = r" already bounded by `SourceLimits::max_payload_bytes`."]
+#[derive(Default)]
+pub(in crate::normalize) struct ActiveAttemptCounts {
+    attempts: usize,
+    hops: usize,
+}
+
+impl ActiveAttemptCounts {
+    pub(in crate::normalize) fn record(
+        &mut self,
+        status: NativeAttemptStatus,
+        route_hops: usize,
+        limits: SourceLimits,
+    ) -> Result<(), NormalizeError> {
+        if status == NativeAttemptStatus::Failed {
+            return Ok(());
+        }
+        let max_edges = u64::try_from(limits.max_edges).unwrap_or(u64::MAX);
+        self.attempts = self
+            .attempts
+            .checked_add(1)
+            .ok_or_else(|| invalid_record("payment attempt count overflow"))?;
+        enforce_limit("nested records", self.attempts, max_edges)?;
+        self.hops = self
+            .hops
+            .checked_add(route_hops)
+            .ok_or_else(|| invalid_record("payment route hop count overflow"))?;
+        enforce_limit("payment route hops", self.hops, max_edges)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::normalize) enum NativeAttemptStatus {
@@ -43,7 +76,7 @@ pub(in crate::normalize) fn decode_lnd_payment_attempts(
     let values = values
         .as_array()
         .ok_or_else(|| invalid_record("htlcs must be an array"))?;
-    let mut hop_count = 0_usize;
+    let mut active_counts = ActiveAttemptCounts::default();
     let mut by_id = BTreeMap::new();
     for value in values {
         let htlc = value
@@ -57,17 +90,9 @@ pub(in crate::normalize) fn decode_lnd_payment_attempts(
             .get("route")
             .and_then(Value::as_object)
             .ok_or_else(|| invalid_record("payment htlc route must be an object"))?;
-        hop_count = hop_count
-            .checked_add(route_hop_count(route)?)
-            .ok_or_else(|| invalid_record("payment route hop count overflow"))?;
-        if hop_count > limits.max_edges {
-            return Err(NormalizeError::LimitExceeded {
-                resource: "payment route hops",
-                actual: u64::try_from(hop_count).unwrap_or(u64::MAX),
-                limit: u64::try_from(limits.max_edges).unwrap_or(u64::MAX),
-            });
-        }
-        let attempt = decode_attempt(htlc, route, attempt_id)?;
+        let native_status = attempt_status(htlc)?;
+        active_counts.record(native_status, route_hop_count(route)?, limits)?;
+        let attempt = decode_attempt(htlc, route, attempt_id, native_status)?;
         by_id.insert(attempt_id, attempt);
     }
     Ok(by_id.into_values().collect())
@@ -77,10 +102,10 @@ fn decode_attempt(
     htlc: &Map<String, Value>,
     route: &Map<String, Value>,
     attempt_id: u64,
+    native_status: NativeAttemptStatus,
 ) -> Result<DecodedAttempt, NormalizeError> {
     let decoded_route = decode_lnd_payment_route(route)?;
     let started_at = required_positive_nanos(htlc, "attempt_time_ns")?;
-    let native_status = attempt_status(htlc)?;
     let resolved_at = resolved_time(htlc, native_status, started_at)?;
     let final_evidence = decoded_route.final_evidence;
     let preimage = validate_attempt_preimage(htlc, native_status)?;

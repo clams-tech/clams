@@ -1,8 +1,8 @@
 #![doc = r" Native HTLC attempt decoding for one protobuf payment."]
 
 use super::super::super::{
-    DecodedAttempt, EntityStatus, NativeAttemptStatus, NormalizeError, PaymentAttemptFact,
-    SourceLimits, invalid, resolved_time_core, validate_attempt_preimage_bytes,
+    ActiveAttemptCounts, DecodedAttempt, EntityStatus, NativeAttemptStatus, NormalizeError,
+    PaymentAttemptFact, SourceLimits, invalid, resolved_time_core, validate_attempt_preimage_bytes,
 };
 use super::super::{DATASET, PROTOCOL};
 use super::fields::{optional_nanos, positive_nanos};
@@ -16,7 +16,7 @@ pub(super) fn decode_attempts(
     htlcs: &[HtlcAttempt],
     limits: SourceLimits,
 ) -> Result<Vec<DecodedAttempt>, NormalizeError> {
-    let mut hop_count = 0_usize;
+    let mut active_counts = ActiveAttemptCounts::default();
     let mut by_id = BTreeMap::new();
     for htlc in htlcs {
         let attempt_id = htlc.attempt_id;
@@ -30,31 +30,26 @@ pub(super) fn decode_attempts(
                 "payment htlc route must be present",
             ));
         };
-        hop_count = hop_count
-            .checked_add(route.hops.len())
-            .ok_or_else(|| invalid(PROTOCOL, DATASET, "payment route hop count overflow"))?;
-        if hop_count > limits.max_edges {
-            return Err(NormalizeError::LimitExceeded {
-                resource: "payment route hops",
-                actual: u64::try_from(hop_count).unwrap_or(u64::MAX),
-                limit: u64::try_from(limits.max_edges).unwrap_or(u64::MAX),
-            });
-        }
-        let attempt = decode_attempt(htlc, attempt_id)?;
+        let native_status = attempt_status(htlc.status)?;
+        active_counts.record(native_status, route.hops.len(), limits)?;
+        let attempt = decode_attempt(htlc, attempt_id, native_status)?;
         by_id.insert(attempt_id, attempt);
     }
     Ok(by_id.into_values().collect())
 }
 
 #[doc = r" Decodes one HTLC attempt, reusing shared route, profile, preimage and time rules."]
-fn decode_attempt(htlc: &HtlcAttempt, attempt_id: u64) -> Result<DecodedAttempt, NormalizeError> {
+fn decode_attempt(
+    htlc: &HtlcAttempt,
+    attempt_id: u64,
+    native_status: NativeAttemptStatus,
+) -> Result<DecodedAttempt, NormalizeError> {
     let route = htlc
         .route
         .as_ref()
         .ok_or_else(|| invalid(PROTOCOL, DATASET, "payment htlc route must be present"))?;
     let decoded_route = decode_route(route)?;
     let started_at = positive_nanos(htlc.attempt_time_ns, "attempt_time_ns")?;
-    let native_status = attempt_status(htlc.status)?;
     let resolved_at = resolved_time_core(
         optional_nanos(htlc.resolve_time_ns)?,
         native_status,

@@ -22,20 +22,27 @@ pub(super) fn encode_component(value: &str) -> String {
 }
 
 pub(super) fn check_decoded_cardinality(
+    protocol: SourceProtocol,
+    dataset: DatasetKind,
     object: &Map<String, Value>,
     limits: SourceLimits,
 ) -> Result<(), NormalizeError> {
-    let count = [
-        "inputs",
-        "previous_outpoints",
-        "outputs",
-        "output_details",
-        "htlcs",
-    ]
-    .iter()
-    .filter_map(|field| object.get(*field).and_then(Value::as_array))
-    .try_fold(0_usize, |count, values| count.checked_add(values.len()))
-    .unwrap_or(usize::MAX);
+    let fields: &[&str] = if protocol == SourceProtocol::Lnd && dataset == DatasetKind::Payments {
+        &["inputs", "previous_outpoints", "outputs", "output_details"]
+    } else {
+        &[
+            "inputs",
+            "previous_outpoints",
+            "outputs",
+            "output_details",
+            "htlcs",
+        ]
+    };
+    let count = fields
+        .iter()
+        .filter_map(|field| object.get(*field).and_then(Value::as_array))
+        .try_fold(0_usize, |count, values| count.checked_add(values.len()))
+        .unwrap_or(usize::MAX);
     enforce_limit(
         "nested records",
         count,

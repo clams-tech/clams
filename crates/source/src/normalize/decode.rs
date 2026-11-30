@@ -22,7 +22,7 @@ pub fn decode_record(
 ) -> Result<DecodedRecord, NormalizeError> {
     enforce_limit("payload", bytes.len(), limits.max_payload_bytes)?;
     let object = json_object(bytes, protocol, dataset)?;
-    check_decoded_cardinality(&object, limits)?;
+    check_decoded_cardinality(protocol, dataset, &object, limits)?;
     decode_object(protocol, dataset, &object, bytes, limits)
 }
 

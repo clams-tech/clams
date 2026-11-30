@@ -72,13 +72,14 @@ use lnd::{decode_lnd_forward, decode_lnd_invoice, lnd_forward_identity};
 #[cfg(feature = "lnd-grpc")]
 use lnd_attempt_profiles::final_hop_profile;
 use lnd_attempt_profiles::{FinalHopEvidence, final_hop_evidence};
+#[cfg(feature = "lnd-grpc")]
+use lnd_attempts::{
+    ActiveAttemptCounts, DecodedPaymentRoute, resolved_time_core, route_semantics,
+    validate_attempt_preimage_bytes,
+};
 use lnd_attempts::{
     DecodedAttempt, NativeAttemptProfile, NativeAttemptStatus, decode_lnd_payment_attempts,
     native_msat, native_u64, optional_nanos,
-};
-#[cfg(feature = "lnd-grpc")]
-use lnd_attempts::{
-    DecodedPaymentRoute, resolved_time_core, route_semantics, validate_attempt_preimage_bytes,
 };
 pub use lnd_channel_identity::{LndChannelIdentity, LndChannelIdentityError, identify_lnd_channel};
 #[cfg(feature = "lnd-grpc")]
