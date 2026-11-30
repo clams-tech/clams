@@ -22,8 +22,14 @@ impl FsOps for OsFs {
         fs::rename(from, to)
     }
 
+    #[cfg(unix)]
     fn sync_directory(&self, directory: &Path) -> io::Result<()> {
         File::open(directory)?.sync_all()
+    }
+
+    #[cfg(not(unix))]
+    fn sync_directory(&self, _directory: &Path) -> io::Result<()> {
+        Ok(())
     }
 
     fn sync_file(&self, file: &File, _path: &Path) -> io::Result<()> {

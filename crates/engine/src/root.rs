@@ -49,7 +49,15 @@ impl Root {
     pub fn has_manifest(path: &Path) -> io::Result<bool> {
         match fs::symlink_metadata(path.join(MANIFEST_FILE)) {
             Ok(_) => Ok(true),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => match fs::metadata(path) {
+                Ok(metadata) if !metadata.is_dir() => Err(io::Error::new(
+                    io::ErrorKind::NotADirectory,
+                    "root path is not a directory",
+                )),
+                Ok(_) => Ok(false),
+                Err(parent_error) if parent_error.kind() == io::ErrorKind::NotFound => Ok(false),
+                Err(parent_error) => Err(parent_error),
+            },
             Err(error) => Err(error),
         }
     }

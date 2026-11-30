@@ -136,12 +136,12 @@ pub(super) fn write_manifest(
             path: temporary.clone(),
             source,
         })?;
-    let result: io::Result<()> = (|| {
+    let written: io::Result<()> = (|| {
         file.write_all(&bytes)?;
-        file.sync_all()?;
-        durable.rename(&temporary, &path)?;
-        Ok(())
+        file.sync_all()
     })();
+    drop(file);
+    let result = written.and_then(|()| durable.rename(&temporary, &path));
     if let Err(source) = result {
         drop(fs::remove_file(&temporary));
         return Err(RootError::Io {
@@ -159,8 +159,8 @@ pub(super) fn write_manifest(
 }
 
 pub(crate) fn sync_directory(path: &Path) -> Result<(), RootError> {
-    File::open(path)
-        .and_then(|directory| directory.sync_all())
+    DurableFs::os()
+        .sync_directory(path)
         .map_err(|source| RootError::Io {
             action: "synchronize directory",
             path: path.to_path_buf(),

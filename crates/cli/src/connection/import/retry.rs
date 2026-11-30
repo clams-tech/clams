@@ -66,7 +66,8 @@ fn file_command(
     ))
 }
 
-#[doc = r" `word` as one POSIX shell word: bare when it holds only safe characters, else single-quoted."]
+#[doc = r" `word` as one shell argument: bare when it holds only safe characters, else quoted for the host shell."]
+#[cfg(unix)]
 fn shell_word(word: &str) -> String {
     let safe = !word.is_empty()
         && word
@@ -76,4 +77,17 @@ fn shell_word(word: &str) -> String {
         return word.to_owned();
     }
     format!("'{}'", word.replace('\'', "'\\''"))
+}
+
+#[doc = r" `word` as one shell argument: bare when it holds only safe characters, else double-quoted on Windows."]
+#[cfg(not(unix))]
+fn shell_word(word: &str) -> String {
+    let safe = !word.is_empty()
+        && word.chars().all(|character| {
+            character.is_ascii_alphanumeric() || "-_./\\:=@%+,".contains(character)
+        });
+    if safe {
+        return word.to_owned();
+    }
+    format!("\"{}\"", word.replace('"', "\\\""))
 }

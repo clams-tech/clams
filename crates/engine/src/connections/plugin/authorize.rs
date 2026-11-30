@@ -30,7 +30,7 @@ pub enum PluginAuthorizationError {
     Plugin(#[from] PluginStoreError),
     #[doc = r" The connection's endpoint, CA or options no longer suit its plugin's manifest."]
     #[error(transparent)]
-    Settings(#[from] PluginSetupError),
+    Settings(Box<PluginSetupError>),
     #[doc = r" The connector expects the other credential setup method."]
     #[error("plugin {plugin} requires {method}")]
     CredentialMethod {
@@ -56,6 +56,12 @@ pub enum PluginAuthorizationError {
     #[doc = r" The user did not answer before the deadline; nothing was saved."]
     #[error("the authorization was not approved before the deadline; nothing was saved")]
     TimedOut,
+}
+
+impl From<PluginSetupError> for PluginAuthorizationError {
+    fn from(error: PluginSetupError) -> Self {
+        Self::Settings(Box::new(error))
+    }
 }
 
 #[doc = r" An authorization the plugin started: the page the user approves it on, kept until it is answered."]

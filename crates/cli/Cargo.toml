@@ -42,5 +42,10 @@ tracing-subscriber.workspace = true
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", default-features = false, features = ["std", "termios"] }
 
+[target.'cfg(windows)'.dependencies]
+anstyle-query = "1.1"
+rpassword = "7.5"
+winapi-util = "0.1"
+
 [lints]
 workspace = true

@@ -36,13 +36,11 @@ pub(crate) async fn resolve(endpoint: &RelayEndpoint) -> Result<Vec<SocketAddr>,
         .await
         .map_err(DnsError::Task)?
         .map_err(DnsError::SystemConfig)?;
-    let first = system
-        .name_servers()
-        .first()
-        .ok_or(DnsError::NoNameServer)?
-        .clone();
-    let config =
-        ResolverConfig::from_parts(None, Vec::new(), NameServerConfigGroup::from(vec![first]));
+    let servers = system.name_servers().to_vec();
+    if servers.is_empty() {
+        return Err(DnsError::NoNameServer);
+    }
+    let config = ResolverConfig::from_parts(None, Vec::new(), NameServerConfigGroup::from(servers));
     let options = strict_options();
     let mut builder = Resolver::builder_with_config(config, TokioConnectionProvider::default());
     *builder.options_mut() = options;

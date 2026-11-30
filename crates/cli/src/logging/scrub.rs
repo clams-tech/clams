@@ -11,7 +11,7 @@ use super::mask::{Kind, Masker};
 
 #[doc = r" Characters that end a token and are copied through unchanged."]
 const SEPARATORS: &[char] = &[
-    '\'', '`', '(', ')', '[', ']', '{', '}', ',', ';', '<', '>', '|', '=', '\\',
+    '\'', '`', '(', ')', '[', ']', '{', '}', ',', ';', '<', '>', '|', '=',
 ];
 
 #[doc = r" Shortest run of encoded characters treated as an address, key, invoice or credential."]
@@ -169,7 +169,7 @@ fn classify(token: &str, previous: &str, next: &str) -> Option<Kind> {
     if token.contains("://") {
         return Some(Kind::Host);
     }
-    if token.len() > 1 && token.contains('/') {
+    if is_path(token) {
         return Some(Kind::Path);
     }
     let base = strip_port(token);
@@ -183,6 +183,30 @@ fn classify(token: &str, previous: &str, next: &str) -> Option<Kind> {
         return Some(Kind::Identifier);
     }
     is_amount(token, previous, next).then_some(Kind::Amount)
+}
+
+fn is_path(token: &str) -> bool {
+    if token.len() <= 1 {
+        return false;
+    }
+    if token.contains('/') || token.starts_with(r"\\") {
+        return true;
+    }
+    let bytes = token.as_bytes();
+    if let [drive, b':', b'\\', ..] = bytes
+        && drive.is_ascii_alphabetic()
+    {
+        return true;
+    }
+    !token.contains(' ')
+        && bytes.windows(2).any(|pair| {
+            matches!(
+                pair,
+                [b'\\', next]
+                    if next.is_ascii_alphanumeric()
+                        || matches!(next, b'\\' | b'.' | b'_' | b'-' | b'?')
+            )
+        })
 }
 
 fn is_uuid(token: &str) -> bool {

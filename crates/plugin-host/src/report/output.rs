@@ -61,9 +61,23 @@ pub struct ReportOutput {
     pub document: Option<Document>,
 }
 
+const RESERVED_WINDOWS_NAMES: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+fn is_reserved_windows_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name);
+    RESERVED_WINDOWS_NAMES
+        .iter()
+        .any(|reserved| stem.eq_ignore_ascii_case(reserved))
+}
+
 fn valid_name(name: &str) -> bool {
     name.len() <= MAX_FILE_NAME_BYTES
         && name.bytes().next().is_some_and(|byte| byte != b'.')
+        && !name.ends_with('.')
+        && !is_reserved_windows_name(name)
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))

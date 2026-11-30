@@ -88,11 +88,14 @@ pub(crate) fn list(directory: &Path) -> io::Result<Vec<DailyFile>> {
         let Some(day) = day else {
             continue;
         };
+        let path = entry.path();
         let metadata = entry.metadata()?;
         if metadata.file_type().is_file() {
+            #[cfg(windows)]
+            let metadata = File::open(&path)?.metadata()?;
             files.push(DailyFile {
                 day,
-                path: entry.path(),
+                path,
                 modified: metadata.modified()?,
                 len: metadata.len(),
             });

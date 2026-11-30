@@ -76,7 +76,18 @@
             exit 1
             ;;
     esac
-    python -c 'import hashlib, pathlib, sys; actual = hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest(); expected = sys.argv[2]; sys.exit(0 if actual == expected else f"checksum mismatch: expected {expected}, got {actual}")' "$TEMP_DIR/protoc.zip" "$EXPECTED_SHA256"
+    if command -v sha256sum >/dev/null 2>&1; then
+        ACTUAL_SHA256=$(sha256sum "$TEMP_DIR/protoc.zip" | awk '{print $1}')
+    elif command -v shasum >/dev/null 2>&1; then
+        ACTUAL_SHA256=$(shasum -a 256 "$TEMP_DIR/protoc.zip" | awk '{print $1}')
+    else
+        echo "Neither sha256sum nor shasum is available to verify protoc checksum"
+        exit 1
+    fi
+    if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+        echo "checksum mismatch: expected ${EXPECTED_SHA256}, got ${ACTUAL_SHA256}"
+        exit 1
+    fi
     unzip -q "$TEMP_DIR/protoc.zip" -d "$TEMP_DIR/protoc"
 
     # Install to a platform-appropriate location

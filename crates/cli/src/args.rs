@@ -208,7 +208,9 @@ pub(crate) fn data_root() -> PathBuf {
     if let Some(root) = crate::presentation::explicit_root() {
         return root;
     }
-    if let Some(root) = std::env::var_os("CLAMS_ROOT") {
+    if let Some(root) = std::env::var_os("CLAMS_ROOT")
+        && !root.is_empty()
+    {
         return PathBuf::from(root);
     }
     default_root()
@@ -229,9 +231,23 @@ pub(crate) fn clams_home() -> PathBuf {
     home_dir().map_or_else(|| PathBuf::from(".clams"), |dir| dir.join(".clams"))
 }
 
+#[cfg(not(windows))]
 fn home_dir() -> Option<PathBuf> {
-    let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(variable).map(PathBuf::from)
+    std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+#[cfg(windows)]
+fn home_dir() -> Option<PathBuf> {
+    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(profile));
+    }
+    let drive = std::env::var_os("HOMEDRIVE").filter(|value| !value.is_empty())?;
+    let path = std::env::var_os("HOMEPATH").filter(|value| !value.is_empty())?;
+    let mut combined = drive;
+    combined.push(path);
+    Some(PathBuf::from(combined))
 }
 
 #[derive(Clone, Copy, ValueEnum)]

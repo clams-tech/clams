@@ -1,12 +1,12 @@
 # Create a custom import mapping
 
-A mapping is a JSON file that tells Clams how to read a wallet, exchange or node export without writing code. Start with a small sample that includes a row of each kind you want to import. Identify the source's stable record IDs, what each amount measures, its unit and when the event settled. You can try the examples below in a book initialized with `clams-cli setup`.
+A mapping is a JSON file that tells Clams how to read a wallet, exchange or node export without writing code. Start with a small sample that includes a row of each kind you want to import. Identify the source's stable record IDs, what each amount measures, its unit and when the event settled. You can try the examples below in a book initialized with `clams setup`.
 
 ## Authoring workflow (for humans and agents)
 
 Follow this loop when creating a mapping for a new exchange or wallet export:
 
-1. **Read the live schema from the CLI.** Run `clams-cli config connection import --json` for the complete field reference, and print a close starting point with `--input <format> --example`.
+1. **Read the live schema from the CLI.** Run `clams config connection import --json` for the complete field reference, and print a close starting point with `--input <format> --example`.
 2. **Inspect the raw export before writing JSON.** Check:
    - Leading title/metadata lines before the header row (`dialect.skip_rows`).
    - Delimiter and quoting (`dialect.delimiter`, `dialect.quote`).
@@ -17,14 +17,14 @@ Follow this loop when creating a mapping for a new exchange or wallet export:
 3. **Set `"version": "1.0"`** (the default schema version). Clams validates `version` before parsing fields so unsupported future versions fail with a clear upgrade error instead of syntax errors.
 4. **Register any stablecoin quote assets** in the book before saving the mapping (see [Quote currencies and stablecoins](#quote-currencies-and-stablecoins)). Saving a mapping registers the fiat currencies it quotes.
 5. **Iterate with `--preview --mapping FILE --json` until clean.** Preview validates the draft mapping and returns every decoded row's outcome without writing to the book or saving the mapping. Keep adjusting `layouts` and `patterns` until `review_rows` is `0` (or only intentionally flagged rows remain) and every interpreted event, timestamp, amount, asset and fee matches the source.
-6. **Save, import, process and check reports.** Save the mapping with `clams-cli connection configure --connection LABEL --mapping FILE`, run the import without `--preview` or `--mapping`, run `clams-cli journals process`, and verify `clams-cli report journal-entries` (and `holdings` / `realized-gains` for trades).
+6. **Save, import, process and check reports.** Save the mapping with `clams connection configure --connection LABEL --mapping FILE`, run the import without `--preview` or `--mapping`, run `clams journals process`, and verify `clams report journal-entries` (and `holdings` / `realized-gains` for trades).
 
 ## Choose a starting point
 
 Print an editable mapping for your installed CLI. Omit `--example` to see its field reference, or use `--json` alone for the reference and sample data together.
 
 ```sh
-clams-cli config connection import --input exchange --example > deposits.mapping.json
+clams config connection import --input exchange --example > deposits.mapping.json
 ```
 
 | Your export | Value for `--input` | What the example maps |
@@ -103,10 +103,10 @@ Declare fiat or stablecoin quote currencies at the top level of the mapping:
 ]
 ```
 
-Saving the mapping on a connection registers each fiat currency it quotes that the book lacks. A stablecoin must exist in the book's asset catalogue first; saving the mapping without it fails and prints the `asset add` command. For a USD-pegged stablecoin such as DAI, look up your USD asset ID with `clams-cli asset list` and register DAI with `--class stablecoin` and `--valuation fixed-quote`:
+Saving the mapping on a connection registers each fiat currency it quotes that the book lacks. A stablecoin must exist in the book's asset catalogue first; saving the mapping without it fails and prints the `asset add` command. For a USD-pegged stablecoin such as DAI, look up your USD asset ID with `clams asset list` and register DAI with `--class stablecoin` and `--valuation fixed-quote`:
 
 ```sh
-clams-cli asset add \
+clams asset add \
   --code DAI --label Dai --unit DAI \
   --precision 8 --display-precision 2 \
   --class stablecoin --valuation fixed-quote \
@@ -118,10 +118,10 @@ Journals preserve exact DAI quantities (up to 28 decimal places), while lot cost
 To inspect a complete real-world multi-currency mapping using `layouts`, `join`, `first_non_empty`, `decimal`, `quote_assets`, `column_or_zero`, deposit fees and `not_one_of`, print the bundled Gemini example:
 
 ```sh
-clams-cli config connection import --input gemini --example
+clams config connection import --input gemini --example
 ```
 
-The Gemini, Kraken and node-invoice examples are also bundled templates: `clams-cli connection add custom --label Gemini --template gemini` saves the Gemini mapping without a file.
+The Gemini, Kraken and node-invoice examples are also bundled templates: `clams connection add custom --label Gemini --template gemini` saves the Gemini mapping without a file.
 
 ## Map a CSV exchange deposit
 
@@ -167,16 +167,16 @@ Keep the connection, `stream_id` and source ID stable across imports so overlapp
 Create the connection with its mapping, then preview. The connection saves the mapping, so every later import reads its exports the same way. The first import binds Bitcoin mainnet unless `--network` names another network.
 
 ```sh
-clams-cli connection add custom --label "Example exchange" --mapping deposits.mapping.json
-clams-cli connection import --connection "Example exchange" --input deposits.csv --preview --json
+clams connection add custom --label "Example exchange" --mapping deposits.mapping.json
+clams connection import --connection "Example exchange" --input deposits.csv --preview --json
 ```
 
-Check the preview against the source. This row should give one BTC deposit of 125,000 sats with zero fee and no review rows. If an amount is net of fees or uses a different unit, preview the edited draft with `--preview --mapping deposits.mapping.json`, then save it with `clams-cli connection configure --connection "Example exchange" --mapping deposits.mapping.json`. To write the events, run the import again without `--preview`. Then process the book and inspect its journal entries.
+Check the preview against the source. This row should give one BTC deposit of 125,000 sats with zero fee and no review rows. If an amount is net of fees or uses a different unit, preview the edited draft with `--preview --mapping deposits.mapping.json`, then save it with `clams connection configure --connection "Example exchange" --mapping deposits.mapping.json`. To write the events, run the import again without `--preview`. Then process the book and inspect its journal entries.
 
 ```sh
-clams-cli connection import --connection "Example exchange" --input deposits.csv
-clams-cli journals process
-clams-cli report journal-entries
+clams connection import --connection "Example exchange" --input deposits.csv
+clams journals process
+clams report journal-entries
 ```
 
 ## Map a nested JSON invoice
@@ -210,8 +210,8 @@ Save the following as `invoices.mapping.json`. The keys in `columns` name Clams 
 Set `json_records` to the JSON Pointer for the records in your export. Use `""` for a top-level array or record. A column can select a key directly or use a pointer relative to each record, such as `/received/msat`. For CSV, omit `json_records` and select headers. If a source has several CSV layouts, use `requires` and `excludes` to distinguish them so exactly one layout matches.
 
 ```sh
-clams-cli connection add custom --label "Example node" --mapping invoices.mapping.json
-clams-cli connection import --connection "Example node" --input invoices.json --preview --json
+clams connection add custom --label "Example node" --mapping invoices.mapping.json
+clams connection import --connection "Example node" --input invoices.json --preview --json
 ```
 
 The preview should show one settled invoice for **25.001 sats**, with a settlement time of **2025-01-01 00:00:00.123 UTC**. Remove `--preview` to import it. For other Lightning exports, choose the corresponding `kind` from the `lightning` field reference. For example, a forward needs the incoming and outgoing channels and amounts. A channel's funding outpoint identifies it. Opening contributions and closing allocations need additional movement evidence.
@@ -223,7 +223,7 @@ Generate an `onchain` or `liquid` mapping and point its `txid` column at your ex
 These imports go into the wallet connection, which has no saved mapping, so pass `--mapping` (or `--template`) on each import. The wallet's configured network applies. Preview the mapping first. To look up missing transaction details during import, omit `--preview` and pass `--hydrate`, which uses the wallet's configured onchain source. For example, with a Bitcoin wallet named `Savings`:
 
 ```sh
-clams-cli connection import --connection "Savings" \
+clams connection import --connection "Savings" \
   --mapping onchain.mapping.json --input transactions.csv --hydrate
 ```
 
@@ -240,8 +240,8 @@ Distribute the mapping JSON (including `"version": "1.0"`) and a small synthetic
   cat deposits.mapping.json
   printf '%s\n' "'''"
 } > example-deposits.toml
-clams-cli plugin install ./example-deposits.toml --yes
-clams-cli connection add custom --label "Example exchange" --template example-deposits
+clams plugin install ./example-deposits.toml --yes
+clams connection add custom --label "Example exchange" --template example-deposits
 ```
 
 The template contains mapping data and requires no executable plugin. Keep account identifiers, wallet keys and real transaction histories out of the samples you share.

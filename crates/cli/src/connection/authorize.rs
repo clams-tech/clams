@@ -47,20 +47,36 @@ pub(crate) fn present_browser_url(
     if no_open_browser {
         return Ok(());
     }
-    let opened = opener(url)
+    let mut command = opener(url);
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    let failure = match opened {
-        Ok(status) if status.success() => return Ok(()),
-        Ok(status) => format!("the browser opener exited with {status}"),
-        Err(error) => error.to_string(),
+        .stderr(Stdio::null());
+    let failure = launch_browser(&mut command);
+    let Some(failure) = failure else {
+        return Ok(());
     };
     presentation::write_stderr_text(&format!(
         "Could not open a browser ({failure}); open the page above yourself."
     ))?;
     Ok(())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn launch_browser(command: &mut Command) -> Option<String> {
+    match command.spawn() {
+        Ok(_child) => None,
+        Err(error) => Some(error.to_string()),
+    }
+}
+
+#[cfg(any(target_os = "macos", not(unix)))]
+fn launch_browser(command: &mut Command) -> Option<String> {
+    match command.status() {
+        Ok(status) if status.success() => None,
+        Ok(status) => Some(format!("the browser opener exited with {status}")),
+        Err(error) => Some(error.to_string()),
+    }
 }
 
 #[doc = r" Prints the authorization page to stderr and, unless `no_open_browser`, opens it."]

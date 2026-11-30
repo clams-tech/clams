@@ -42,6 +42,7 @@ fn on_interrupt(
         }
         return;
     }
+    crate::presentation::restore_terminal();
     let _wrote = writeln!(io::stderr(), "Interrupted.");
     std::process::exit(130);
 }

@@ -30,7 +30,10 @@ fn resolve_destination(path: &Path, root: &Path) -> io::Result<PathBuf> {
                 resolved.pop();
             }
             Component::CurDir => {}
-            component @ (Component::Prefix(_) | Component::RootDir | Component::Normal(_)) => {
+            Component::Prefix(prefix) => {
+                resolved.push(prefix.as_os_str());
+            }
+            component @ (Component::RootDir | Component::Normal(_)) => {
                 resolved.push(component.as_os_str());
                 match fs::symlink_metadata(&resolved) {
                     Ok(metadata) => {

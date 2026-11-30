@@ -27,7 +27,6 @@ impl SqliteStorage {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| map_sql_error("starting application material replacement", error))?;
         validate_replacements(&transaction, materials)?;
-        #[cfg(unix)]
         crate::private_file::restrict_database(&self.path).map_err(|error| {
             StorageError::backend(
                 "restricting application credential database permissions",
@@ -68,7 +67,6 @@ pub(crate) fn save_registered(
     material: &ConnectionMaterial,
 ) -> Result<(), StorageError> {
     validate_shape(material)?;
-    #[cfg(unix)]
     crate::private_file::restrict_database(database).map_err(|error| {
         StorageError::backend(
             "restricting application credential database permissions",

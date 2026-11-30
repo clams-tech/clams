@@ -96,7 +96,7 @@ fn collect(command: &Command, matches: &ArgMatches, values: &mut Vec<(String, Ki
                 raw.filter_map(|value| value.to_str())
                     .filter(|value| is_private(value) && !(public && is_vocabulary(value)))
                     .map(|value| {
-                        let kind = if value.contains('/') {
+                        let kind = if value.contains('/') || value.contains('\\') {
                             Kind::Path
                         } else {
                             Kind::Label

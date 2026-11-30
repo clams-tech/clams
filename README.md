@@ -22,12 +22,12 @@ Windows (PowerShell):
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/clams-tech/clams/releases/latest/download/clams-cli-installer.ps1 | iex"
 ```
 
-The installers place `clams-cli` in `~/.clams/bin`. Archives for each platform
+The installers place `clams` (`clams.exe` on Windows) in `~/.clams/bin`. Archives for each platform
 are attached to every [release](https://github.com/clams-tech/clams/releases).
 Then run:
 
 ```sh
-clams-cli --help
+clams --help
 ```
 
 Your books live in `~/.clams/data` unless you pass `--root` or set `CLAMS_ROOT`.
@@ -59,7 +59,7 @@ Buffers compiler) 3.15 or later on your `PATH`.
 
 ```sh
 cargo build --release --locked -p clams-cli
-target/release/clams-cli --help
+target/release/clams --help
 ```
 
 ## Plugins
@@ -79,14 +79,14 @@ Install a WebAssembly plugin from the Clams registry by name, from any publisher
 or from a local file:
 
 ```sh
-clams-cli plugin install acme
-clams-cli plugin install https://plugins.example.com/acme.wasm
-clams-cli plugin install ./acme.wasm
+clams plugin install acme
+clams plugin install https://plugins.example.com/acme.wasm
+clams plugin install ./acme.wasm
 ```
 
 A URL ending in `NAME.wasm` must serve the plugin's manifest beside it as
 `NAME.toml`. Plugins installed by name or URL remember where they came from, and
-`clams-cli plugin update` installs newer versions after you approve their
+`clams plugin update` installs newer versions after you approve their
 origins. `plugin install`, `plugin update` and `plugin list` show each plugin's
 kind and the interface version it targets, such as `clams:report@1.0.0`.
 
@@ -97,7 +97,7 @@ terms in the plugin's manifest, and writes the plugin's files and the PDF into
 the output directory:
 
 ```sh
-clams-cli report export --plugin acme-tax --tax-year 2025 --tz +10:00 --output reports/2025
+clams report export --plugin acme-tax --tax-year 2025 --tz +10:00 --output reports/2025
 ```
 
 Plugin interfaces are versioned like libraries. A minor version only adds, so
@@ -140,7 +140,7 @@ limits on every plugin, whoever wrote it:
   signed by anyone else, is refused. Every plugin in the Clams plugin registry
   is signed by the Clams key built into `clams-cli`.
 - **A license key goes only to its license server.** A paid plugin's manifest
-  names the license server you buy it from. `clams-cli plugin license fetch`
+  names the license server you buy it from. `clams plugin license fetch`
   sends your key to that server alone, together with the plugin id and, for a
   per-tax-year license, the tax year, and stores the signed license it returns.
   The key is never stored, printed or given to the plugin; the plugin receives
@@ -200,7 +200,7 @@ rustup target add wasm32-unknown-unknown
 cargo install --locked wasm-tools
 cargo build --release --target wasm32-unknown-unknown
 wasm-tools component new target/wasm32-unknown-unknown/release/example_bank.wasm -o example-bank.wasm
-clams-cli plugin install ./example-bank.wasm
+clams plugin install ./example-bank.wasm
 ```
 
 Each plugin ships with a manifest, `NAME.toml`. A connector plugin's manifest
@@ -270,7 +270,7 @@ its text must be Latin-1 letters and common punctuation.
 A connector plugin can reach only its origins, over HTTPS, without redirects,
 and users approve them when they install or update it. To publish either kind,
 serve `NAME.wasm` and `NAME.toml` side by side from a stable HTTPS URL; users
-run `clams-cli plugin install https://your.host/NAME.wasm`, and `clams-cli
+run `clams plugin install https://your.host/NAME.wasm`, and `clams
 plugin update` installs each release whose manifest version is higher.
 
 Sign your releases so a compromised host cannot replace your plugin. Create a
@@ -291,7 +291,7 @@ and reinstall the plugin to accept a new one.
 
 ## Run your own rates server
 
-`clams-cli rates sync` fetches exchange rates from `https://exchange-rates.clams.tech/`
+`clams rates sync` fetches exchange rates from `https://exchange-rates.clams.tech/`
 by default. To use your own server instead, run the published image:
 
 ```sh
@@ -300,7 +300,7 @@ docker run --detach --name clams-ratesd --restart unless-stopped \
 	--publish 127.0.0.1:8080:8080 \
 	--mount type=volume,source=clams-ratesd-data,target=/data \
 	ghcr.io/clams-tech/clams-ratesd:latest
-clams-cli rates sync --server http://127.0.0.1:8080/
+clams rates sync --server http://127.0.0.1:8080/
 ```
 
 Set `RATESD_FRED_API_KEY` in the container's environment to fetch fiat

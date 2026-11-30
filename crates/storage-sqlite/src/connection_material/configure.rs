@@ -57,7 +57,6 @@ impl SqliteStorage {
         if registration.is_none() {
             super::write::validate_binding(&transaction, &material.binding)?;
         }
-        #[cfg(unix)]
         crate::private_file::restrict_database(&self.path).map_err(|error| {
             StorageError::backend(
                 "restricting application credential database permissions",

@@ -38,10 +38,10 @@ pub(super) fn restore(args: RestoreArgs) -> CliResult<Output> {
         },
         &factory,
     )?;
-    let processing_root = receipt.root.to_string_lossy().replace('\'', "'\\''");
+    let quoted_root = quote_root_hint(&receipt.root.to_string_lossy());
     record_output(
         format!(
-            "Restored root at {}. Published journals are retained.\nIf journals are missing or stale, run:\n  clams journals process --root '{processing_root}'",
+            "Restored root at {}. Published journals are retained.\nIf journals are missing or stale, run:\n  clams journals process --root {quoted_root}",
             receipt.root.display()
         ),
         json!({
@@ -50,4 +50,14 @@ pub(super) fn restore(args: RestoreArgs) -> CliResult<Output> {
             "data_revision": receipt.data_revision,
         }),
     )
+}
+
+#[cfg(unix)]
+fn quote_root_hint(root: &str) -> String {
+    format!("'{}'", root.replace('\'', "'\\''"))
+}
+
+#[cfg(not(unix))]
+fn quote_root_hint(root: &str) -> String {
+    format!("\"{}\"", root.replace('"', "\\\""))
 }

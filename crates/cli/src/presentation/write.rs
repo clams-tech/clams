@@ -116,7 +116,8 @@ pub(crate) fn stream_stdout(
     if !json_mode()
         && !quiet()
         && io::stdout().is_terminal()
-        && let Ok(mut child) = pager().stdin(Stdio::piped()).spawn()
+        && let Some(mut command) = pager()
+        && let Ok(mut child) = command.stdin(Stdio::piped()).spawn()
         && let Some(stdin) = child.stdin.take()
     {
         let mut stdin = io::BufWriter::new(stdin);
@@ -140,7 +141,10 @@ fn should_page(text: &str) -> bool {
 }
 
 fn page(text: &str) -> io::Result<()> {
-    let mut child = pager().stdin(Stdio::piped()).spawn()?;
+    let Some(mut command) = pager() else {
+        return Err(io::Error::other("pager disabled"));
+    };
+    let mut child = command.stdin(Stdio::piped()).spawn()?;
     let Some(mut stdin) = child.stdin.take() else {
         return Err(io::Error::other("pager accepted no input"));
     };
@@ -154,27 +158,44 @@ fn page(text: &str) -> io::Result<()> {
     }
 }
 
-fn pager() -> Command {
-    if let Some(command) = pager_from_env() {
-        return command;
+fn pager() -> Option<Command> {
+    if let Ok(value) = std::env::var("PAGER") {
+        let mut parts = split_command_words(&value).into_iter();
+        let program = parts.next()?;
+        let mut command = Command::new(program);
+        command.args(parts);
+        return Some(command);
     }
     let mut command = Command::new("less");
     command.args(["-FIRX"]);
-    command
+    Some(command)
 }
 
-fn pager_from_env() -> Option<Command> {
-    let Ok(value) = std::env::var("PAGER") else {
-        return None;
-    };
-    let mut parts = value.split_whitespace();
-    let program = parts.next()?;
-    if program.is_empty() {
-        return None;
+fn split_command_words(value: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    for character in value.chars() {
+        if let Some(open) = quote {
+            if character == open {
+                quote = None;
+            } else {
+                current.push(character);
+            }
+        } else if character == '"' || character == '\'' {
+            quote = Some(character);
+        } else if character.is_whitespace() {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(character);
+        }
     }
-    let mut command = Command::new(program);
-    command.args(parts);
-    Some(command)
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
 }
 
 #[derive(Serialize)]

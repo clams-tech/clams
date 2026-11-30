@@ -101,6 +101,15 @@ pub(crate) fn install(cli: &Cli, mut matches: &clap::ArgMatches) -> SessionGuard
         matches = child;
     }
     help_command.push_str(" --help");
+    let disable = ColorDisable::from_process(cli.style.no_color);
+    let enable = ColorEnable::from_process();
+    let mut color = color_from(disable, enable);
+    if color {
+        let vt_ready = super::terminal::enable_ansi_colors();
+        if !vt_ready && !enable.force_color_env {
+            color = false;
+        }
+    }
     let state = State {
         help_command: has_subcommand.then_some(help_command),
         explicit_root: cli.root.clone(),
@@ -110,10 +119,7 @@ pub(crate) fn install(cli: &Cli, mut matches: &clap::ArgMatches) -> SessionGuard
         },
         tone: Tone {
             quiet: cli.output.quiet,
-            color: color_from(
-                ColorDisable::from_process(cli.style.no_color),
-                ColorEnable::from_process(),
-            ),
+            color,
             verbose: cli.log.verbose || env_nonempty("DEBUG"),
         },
         lines: positive_env("LINES").unwrap_or(24),

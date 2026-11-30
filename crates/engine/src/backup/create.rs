@@ -1,6 +1,6 @@
 #![doc = "Writes a consistent compacted backup copy of the root database."]
 
-use std::fs::{self, File};
+use std::fs::{self, OpenOptions};
 use std::io;
 
 use crate::{Engine, EngineError, Root, RootMode};
@@ -65,12 +65,15 @@ impl Engine {
         } else {
             clams_storage_sqlite::inspect_database(staging, SqliteConfig::default())?
         };
-        let file = File::open(staging)
+        let file = OpenOptions::new()
+            .write(true)
+            .open(staging)
             .map_err(|source| EngineError::io("open backup staging file", staging, source))?;
         self.seams
             .fs
             .sync_file(&file, staging)
             .map_err(|source| EngineError::io("sync backup staging file", staging, source))?;
+        drop(file);
         self.seams
             .fs
             .rename(staging, destination)

@@ -31,10 +31,19 @@ impl Engine {
         request: &RestoreRequest,
         factory: &LocalEngineFactory,
     ) -> Result<RestoreReceipt, EngineError> {
-        if request.destination.exists() {
+        let destination = if request.destination.is_absolute() {
+            request.destination.clone()
+        } else {
+            std::env::current_dir()
+                .map_err(|source| {
+                    EngineError::io("resolve restore destination", &request.destination, source)
+                })?
+                .join(&request.destination)
+        };
+        if destination.exists() {
             return Err(EngineError::Io {
                 action: "restore into new root",
-                path: request.destination.clone(),
+                path: destination,
                 source: io::Error::new(io::ErrorKind::AlreadyExists, "destination exists"),
             });
         }
@@ -42,18 +51,17 @@ impl Engine {
             .inspect_backup(&request.backup)
             .map_err(EngineError::adapter)?;
         require_supported_root(&info)?;
-        let staging =
-            staging_directory(&request.destination, uuid::Uuid::new_v4()).map_err(|source| {
-                EngineError::io("derive restore staging root", &request.destination, source)
-            })?;
+        let staging = staging_directory(&destination, uuid::Uuid::new_v4()).map_err(|source| {
+            EngineError::io("derive restore staging root", &destination, source)
+        })?;
         let built = build_root(&staging, &request.backup, &info, factory);
         if built.is_err() {
             drop(fs::remove_dir_all(&staging));
         }
         built?;
-        publish_root(&staging, &request.destination, factory)?;
-        let root = fs::canonicalize(&request.destination).map_err(|source| {
-            EngineError::io("canonicalize restored root", &request.destination, source)
+        publish_root(&staging, &destination, factory)?;
+        let root = fs::canonicalize(&destination).map_err(|source| {
+            EngineError::io("canonicalize restored root", &destination, source)
         })?;
         Ok(RestoreReceipt {
             root,
@@ -90,13 +98,16 @@ fn build_root(
         .open_sqlite(&root.backend_path())
         .map_err(EngineError::adapter)?;
     drop(store);
-    let file = File::open(&database)
+    let file = OpenOptions::new()
+        .write(true)
+        .open(&database)
         .map_err(|source| EngineError::io("open restored database", &database, source))?;
     factory
         .seams()
         .fs
         .sync_file(&file, &database)
         .map_err(|source| EngineError::io("sync restored database", &database, source))?;
+    drop(file);
     let backend = root.backend_path();
     factory
         .seams()
