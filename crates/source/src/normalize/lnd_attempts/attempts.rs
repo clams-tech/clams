@@ -157,7 +157,8 @@ fn resolved_time(
 }
 
 #[doc = r" Pure attempt resolution-time validation shared by the REST JSON and gRPC"]
-#[doc = r" protobuf decoders."]
+#[doc = r" protobuf decoders. LND records wall-clock timestamps, so a terminal attempt's"]
+#[doc = r" resolve time is clamped up to `started_at` when clock skew reverses their order."]
 pub(in crate::normalize) fn resolved_time_core(
     resolved: Option<Timestamp>,
     status: NativeAttemptStatus,
@@ -171,10 +172,7 @@ pub(in crate::normalize) fn resolved_time_core(
         NativeAttemptStatus::Succeeded | NativeAttemptStatus::Failed => {
             let resolved =
                 resolved.ok_or_else(|| invalid_record("terminal attempt lacks resolve time"))?;
-            if resolved < started_at {
-                return Err(invalid_record("attempt resolves before it starts"));
-            }
-            Ok(Some(resolved))
+            Ok(Some(resolved.max(started_at)))
         }
     }
 }
