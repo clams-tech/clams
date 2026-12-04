@@ -13,13 +13,13 @@ use std::fmt::Write as _;
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams config connection add xpub\n  clams config connection import --example > mapping.json\n  clams config connection policy set --json\n  clams config journals issues resolve --input allocation\n  clams config asset add\n\nSupported paths are connection add KIND, connection import, connection policy set, journals issues resolve, asset add and asset update. For command flags and defaults, use clams spec COMMAND. No book is needed. --json returns clams.config.v1. --example prints only the example input, ready to redirect to a file and edit. Replace placeholders before using it. For connection kinds, run clams connection add --help."
+    after_help = "Examples:\n  clams config connection add xpub\n  clams config connection add lnd --input lnc-pairing --example\n  clams config connection import --example > mapping.json\n  clams config connection policy set --json\n  clams config journals issues resolve --input allocation\n  clams config asset add\n\nSupported paths are connection add KIND (add --input lnc-pairing for LND LNC pairing files), connection update, connection import, connection policy set, journals issues resolve, asset add and asset update. For command flags and defaults, use clams spec COMMAND. No book is needed. --json returns clams.config.v1. --example prints only the example input, ready to redirect to a file and edit. Replace placeholders before using it. For connection kinds, run clams connection add --help."
 )]
 pub(crate) struct ConfigArgs {
     #[doc = "Command whose input you want to prepare, e.g. connection add xpub."]
     #[arg(required = true, num_args = 1.., value_name = "COMMAND")]
     path: Vec<String>,
-    #[doc = "For custom imports, select exchange, gemini, kraken, phoenix, river, lightning, onchain or liquid. For issue resolution, select spend-set or allocation."]
+    #[doc = "For custom imports, select exchange, gemini, kraken, phoenix, river, lightning, onchain or liquid. For issue resolution, select spend-set or allocation. For connection add lnd, select lnc-pairing."]
     #[arg(long)]
     input: Option<String>,
     #[doc = "Write just the example JSON to stdout."]
@@ -30,6 +30,7 @@ pub(crate) struct ConfigArgs {
 #[derive(Clone, Copy)]
 enum Topic<'a> {
     Connection(&'a str),
+    ConnectionUpdate,
     Mapping,
     Policy,
     Issue,
@@ -39,6 +40,7 @@ enum Topic<'a> {
 fn topic<'a>(path: &[&'a str]) -> Option<Topic<'a>> {
     match path {
         ["connection", "add", kind] => Some(Topic::Connection(kind)),
+        ["connection", "update"] => Some(Topic::ConnectionUpdate),
         ["connection", "import"] => Some(Topic::Mapping),
         ["connection", "policy", "set"] => Some(Topic::Policy),
         ["journals", "issues", "resolve"] => Some(Topic::Issue),
@@ -47,16 +49,34 @@ fn topic<'a>(path: &[&'a str]) -> Option<Topic<'a>> {
     }
 }
 
-pub(crate) fn supports(path: &[&str]) -> bool {
-    topic(path).is_some()
+pub(crate) fn reference_command(path: &[&str]) -> Option<String> {
+    match path {
+        ["connection", "add", "custom"] => Some("clams config connection import".to_owned()),
+        [
+            "connection",
+            "add",
+            "core-ln" | "lnd" | "phoenixd" | "xpub" | "descriptor" | "address"
+            | "liquid-descriptor",
+        ]
+        | ["connection", "update" | "import"]
+        | ["connection", "policy", "set"]
+        | ["journals", "issues", "resolve"]
+        | ["asset", "add" | "update"] => Some(format!("clams config {}", path.join(" "))),
+        _ => None,
+    }
 }
 
 pub(crate) fn run(args: &ConfigArgs) -> CliResult<Output> {
     let path: Vec<_> = args.path.iter().map(String::as_str).collect();
     let topic = topic(&path).ok_or("no configuration reference for this command; run clams config --help for the supported paths")?;
-    if args.input.is_some() && !matches!(topic, Topic::Issue | Topic::Mapping) {
+    if args.input.is_some()
+        && !matches!(
+            topic,
+            Topic::Issue | Topic::Mapping | Topic::Connection("lnd")
+        )
+    {
         return Err(
-            "--input selects a custom import mapping or journals issues resolve file; omit it for this command".into(),
+            "--input selects a connection add lnd file (lnc-pairing), a custom import mapping, or a journals issues resolve file; omit it for this command".into(),
         );
     }
     let guide = guide(topic, args.input.as_deref())?;
@@ -87,9 +107,8 @@ struct GuideOutput<'a> {
 
 fn guide(topic: Topic<'_>, input: Option<&str>) -> CliResult<Reference> {
     Ok(match topic {
-        Topic::Connection(kind) => reference::connection(kind).map_err(crate::failure::context(
-            "unknown configuration kind; run clams connection add --help",
-        ))?,
+        Topic::Connection(kind) => reference::connection(kind, input)?,
+        Topic::ConnectionUpdate => reference::connection_update(),
         Topic::Mapping => reference::mapping(input)?,
         Topic::Policy => policy::connection(),
         Topic::Issue => policy::issue(input)?,

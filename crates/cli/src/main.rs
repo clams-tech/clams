@@ -169,7 +169,7 @@ fn dispatch_command(
 ) -> storage::CliResult<CommandOutput> {
     match command {
         Command::Config(args) => run_output(config::run(&args), json),
-        Command::Spec { path } => run_output(spec::run(&path), json),
+        Command::Spec { depth, path } => run_output(spec::run(&path, depth), json),
         Command::Completions { shell } => rendered(completions::run(shell)),
         Command::Status(_) => run_output(status::run(), json),
         Command::Setup(args) => run_output(setup::run(&args, json), json),

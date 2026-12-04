@@ -40,11 +40,18 @@ pub(super) struct Field {
     pub(super) default: Option<Value>,
 }
 
-pub(super) fn connection(kind: &str) -> CliResult<Reference> {
+pub(super) fn connection(kind: &str, input: Option<&str>) -> CliResult<Reference> {
     use ConnectionKind as Kind;
     let kind: Kind = kind.parse().map_err(crate::failure::context(
         "unknown connection configuration; run clams connection add --help to list the kinds",
     ))?;
+    if let Some(selected) = input {
+        return match (kind, selected) {
+            (Kind::Lnd, "lnc-pairing") => Ok(nodes::lnc_pairing()),
+            (Kind::Lnd, _) => Err("for connection add lnd, select --input lnc-pairing or omit --input".into()),
+            _ => Err("--input is only supported for connection add lnd (--input lnc-pairing), connection import and journals issues resolve".into()),
+        };
+    }
     Ok(match kind {
         Kind::CoreLn => nodes::core_ln(),
         Kind::Lnd => nodes::lnd(),
@@ -56,7 +63,7 @@ pub(super) fn connection(kind: &str) -> CliResult<Reference> {
             "Save the wallet's nostr+walletconnect pairing URI in a file and pass --pairing-file FILE. The URI supplies the service public key, relay URLs and client secret. Supply --ca-file for a private relay CA. Sync reads the wallet's network.",
         ),
         Kind::Plugin => without_config(
-            "Use clams plugin list to choose an installed connector, register it with --plugin ID, then run clams connection authorize LABEL.",
+            "Use clams plugin list and clams plugin get ID to inspect connector endpoint and option requirements, register with --plugin ID, then run clams connection authorize LABEL.",
         ),
         Kind::Custom => without_config(
             "Register the connection with --template ID or --mapping FILE, then import exports with clams connection import. Run clams config connection import for the mapping fields and a matching CSV example.",
@@ -66,6 +73,12 @@ pub(super) fn connection(kind: &str) -> CliResult<Reference> {
         ),
         _ => without_config("Unsupported connection kind."),
     })
+}
+
+pub(super) fn connection_update() -> Reference {
+    without_config(
+        "connection update accepts the same structured files as registration, chosen by the connection's kind: pass --config FILE using clams config connection add KIND (core-ln, lnd, phoenixd, xpub, descriptor, address or liquid-descriptor), --lnc-pairing-file FILE using clams config connection add lnd --input lnc-pairing, --mapping FILE using clams config connection import, or --pairing-file FILE with an NWC nostr+walletconnect:// URI. For connector plugins, inspect options with clams plugin get ID.",
+    )
 }
 
 fn without_config(description: &str) -> Reference {
@@ -99,7 +112,7 @@ pub(super) fn field(
     }
 }
 
-fn conditional(
+pub(super) fn conditional(
     path: &str,
     kind: &'static str,
     when: &'static str,
@@ -111,10 +124,25 @@ fn conditional(
     }
 }
 
-fn choice(path: &str, choices: &'static [&'static str], description: &'static str) -> Field {
+pub(super) fn choice(
+    path: &str,
+    choices: &'static [&'static str],
+    description: &'static str,
+) -> Field {
     Field {
         choices,
         ..field(path, "string", true, description)
+    }
+}
+
+pub(super) fn optional_choice(
+    path: &str,
+    choices: &'static [&'static str],
+    description: &'static str,
+) -> Field {
+    Field {
+        choices,
+        ..field(path, "string", false, description)
     }
 }
 

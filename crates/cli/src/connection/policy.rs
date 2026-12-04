@@ -65,8 +65,24 @@ fn set(args: &SetPolicyArgs) -> CliResult<Output> {
         &["connection", "policy", "set"],
         None,
     )?;
-    let (revision, changed) = engine.set_connection_policy(connection_id, &policy)?;
-    let message = if changed {
+    let (revision, changed) = if args.dry_run {
+        engine.preview_connection_policy(connection_id, &policy)?
+    } else {
+        engine.set_connection_policy(connection_id, &policy)?
+    };
+    let status = if args.dry_run {
+        WriteStatus::DryRun {
+            would_change: changed,
+        }
+    } else {
+        WriteStatus::committed(changed)
+    };
+    let message = if args.dry_run {
+        format!(
+            "Dry run: policy for connection {connection_id} is valid (current revision {}, would change: {changed}); nothing was written.",
+            revision.0
+        )
+    } else if changed {
         format!(
             "Stored policy revision {} for connection {connection_id}; run `journals process` to apply it",
             revision.0
@@ -77,13 +93,14 @@ fn set(args: &SetPolicyArgs) -> CliResult<Output> {
             revision.0
         )
     };
+    let next = (!args.dry_run && changed).then_some("clams journals process");
     record_output(
         message,
-        WriteStatus::committed(changed).with(json!({
+        status.with(json!({
             "schema": "clams.connection-policy-set.v1",
             "connection_id": connection_id.to_string(),
             "revision": revision,
-            "next_command": changed.then_some("clams journals process"),
+            "next_command": next,
         })),
     )
 }

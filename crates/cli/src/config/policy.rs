@@ -2,7 +2,7 @@
 
 mod channel;
 
-use super::reference::{Field, Reference, field, reference};
+use super::reference::{Field, Reference, choice, conditional, field, optional_choice, reference};
 use crate::storage::CliResult;
 use serde_json::{Value, json};
 
@@ -10,34 +10,34 @@ pub(super) fn asset() -> Reference {
     reference(
         "Supply one reference to identify an asset in an external system. Choose one variant per object. --reference is the primary identity. Repeat --alias for alternate identities. Updating aliases replaces the whole list.",
         vec![
-            field(
+            conditional(
                 "Fiat.code",
                 "string",
-                true,
+                "using the Fiat variant",
                 "For a Fiat reference, give the canonical currency code, such as AUD.",
             ),
-            field(
+            conditional(
                 "Native.network",
                 "string",
-                true,
+                "using the Native variant",
                 "For a Native reference, give the network that issues the native asset.",
             ),
-            field(
+            conditional(
                 "Native.symbol",
                 "string",
-                true,
+                "using the Native variant",
                 "The native asset symbol on that network.",
             ),
-            field(
+            conditional(
                 "Token.network",
                 "string",
-                true,
+                "using the Token variant",
                 "For a Token reference, give the network on which the token exists.",
             ),
-            field(
+            conditional(
                 "Token.identity",
                 "string",
-                true,
+                "using the Token variant",
                 "The token identifier on that network. Use it to distinguish tokens sharing a display symbol.",
             ),
         ],
@@ -127,11 +127,53 @@ pub(super) fn connection() -> Reference {
             "All connections. Optional receipts and sends are UUIDs of active income and expense accounts respectively. Use chart list to choose them. Omitted sides keep the standard uncategorized accounts.",
         ),
         field(
+            "unknown_counterparties.receipts",
+            "UUID",
+            false,
+            "Active income account UUID receiving inflows from unknown counterparties.",
+        ),
+        field(
+            "unknown_counterparties.sends",
+            "UUID",
+            false,
+            "Active expense account UUID receiving outflows to unknown counterparties.",
+        ),
+        field(
             "lightning_profitability",
             "object",
             false,
-            "Lightning connections. fees maps an activity name to operating, ordinary_payment or out_of_scope. capital accepts owned_operating_capital or outside_operating_capital to describe who benefits from the deployed capital.",
+            "Lightning connections (Core Lightning, LND, NWC, Phoenixd). Configures operating-profit fee attribution and beneficial capital.",
         ),
+        field(
+            "lightning_profitability.fees",
+            "object",
+            false,
+            "Map Lightning or channel activity names to fee treatments. Valid activity names: lightning.receive, lightning.send, lightning.transfer, lightning.rebalance, lightning.forward, channel.open, channel.push, channel.splice, channel.close, channel.htlc_resolution, channel.sweep, channel.anchor, channel.penalty, channel.penalty_loss, channel.rounding.",
+        ),
+        optional_choice(
+            "lightning_profitability.fees.*",
+            &["operating", "ordinary_payment", "out_of_scope"],
+            "Fee treatment for the named Lightning or channel activity.",
+        ),
+        optional_choice(
+            "lightning_profitability.capital",
+            &["owned_operating_capital", "outside_operating_capital"],
+            "Beneficial ownership of the deployed Lightning capital.",
+        ),
+    ];
+    fields.extend(bitcoin_fields());
+    fields.extend(liquid_fields());
+    fields.extend(nwc_receipts());
+    fields.extend(channel::fields());
+    reference(
+        "Setting a policy replaces all saved choices for the connection. An omitted section returns to its defaults. An empty object clears every choice. Read the current policy with connection policy get before editing it. Run journals process to apply your saved choices.",
+        fields,
+        json!({"unknown_counterparties":{"receipts":"<income-account-uuid>"}}),
+    )
+}
+
+fn bitcoin_fields() -> Vec<Field> {
+    vec![
         field(
             "bitcoin",
             "object",
@@ -142,13 +184,50 @@ pub(super) fn connection() -> Reference {
             "bitcoin.ownership",
             "array",
             false,
-            "Each assertion requires owned (boolean) and target, either {\"OutPoint\":{\"txid\":\"<txid>\",\"vout\":0}} or {\"Script\":\"<lowercase-hex>\"}. Use to state ownership of an exact output or script.",
+            "Ownership assertions for exact outputs or scripts.",
+        ),
+        field(
+            "bitcoin.ownership[].owned",
+            "boolean",
+            true,
+            "Whether the referenced output or script is owned by this wallet.",
+        ),
+        field(
+            "bitcoin.ownership[].target",
+            "object",
+            true,
+            r#"Either {"OutPoint":{"txid":"<txid>","vout":0}} or {"Script":"<lowercase-hex>"}."#,
         ),
         field(
             "bitcoin.purposes",
             "array",
             false,
-            "Each entry requires txid, target (Input with txid/vout or Output with an index), and purpose: Ordinary, Unknown, Burn, ChannelFunding, ChannelClaim, ChannelHtlc or ChannelAnchor.",
+            "Economic purpose assertions for transaction inputs or outputs.",
+        ),
+        field(
+            "bitcoin.purposes[].txid",
+            "string",
+            true,
+            "Canonical lowercase Bitcoin transaction ID.",
+        ),
+        field(
+            "bitcoin.purposes[].target",
+            "object",
+            true,
+            r#"Either {"Input":{"txid":"<txid>","vout":0}} or {"Output":0}."#,
+        ),
+        choice(
+            "bitcoin.purposes[].purpose",
+            &[
+                "Ordinary",
+                "Unknown",
+                "Burn",
+                "ChannelFunding",
+                "ChannelClaim",
+                "ChannelHtlc",
+                "ChannelAnchor",
+            ],
+            "Economic purpose of the referenced input or output.",
         ),
         field(
             "bitcoin.spend_sets",
@@ -180,6 +259,11 @@ pub(super) fn connection() -> Reference {
             false,
             "Supply a cooperative-close application and optional support array. application includes txid, evidence, original, observed_transaction, funding_transaction, protocol and parties. Each support entry includes evidence and payload.",
         ),
+    ]
+}
+
+fn liquid_fields() -> Vec<Field> {
+    vec![
         field(
             "liquid",
             "object",
@@ -190,22 +274,56 @@ pub(super) fn connection() -> Reference {
             "liquid.pegs",
             "array",
             false,
-            "Each peg requires liquid_txid, endpoint ({\"input\":0} for a peg-in or {\"output\":0} for a peg-out), bitcoin_network and bitcoin_outpoint as txid:vout.",
+            "Explicit bindings between Liquid peg endpoints and Bitcoin outpoints.",
+        ),
+        field(
+            "liquid.pegs[].liquid_txid",
+            "string",
+            true,
+            "Canonical lowercase Liquid transaction ID.",
+        ),
+        field(
+            "liquid.pegs[].endpoint",
+            "object",
+            true,
+            r#"Either {"input":0} for a peg-in or {"output":0} for a peg-out."#,
+        ),
+        choice(
+            "liquid.pegs[].bitcoin_network",
+            &["bitcoin", "testnet", "testnet4", "signet", "regtest"],
+            "Bitcoin network of the paired peg outpoint.",
+        ),
+        field(
+            "liquid.pegs[].bitcoin_outpoint",
+            "string",
+            true,
+            "Canonical lowercase Bitcoin outpoint as txid:vout.",
         ),
         field(
             "liquid.asset_bindings",
             "array",
             false,
-            "Each binding requires network (Liquid genesis hash), liquid_asset (native asset ID) and ledger_asset (registered asset UUID). Omit to use registered native token references.",
+            "Explicit mappings from native Liquid assets to registered ledger asset UUIDs. Omit to use registered native token references.",
         ),
-    ];
-    fields.extend(nwc_receipts());
-    fields.extend(channel::fields());
-    reference(
-        "Setting a policy replaces all saved choices for the connection. An omitted section returns to its defaults. An empty object clears every choice. Read the current policy with connection policy get before editing it. Run journals process to apply your saved choices.",
-        fields,
-        json!({"unknown_counterparties":{"receipts":"<income-account-uuid>"}}),
-    )
+        field(
+            "liquid.asset_bindings[].network",
+            "string",
+            true,
+            "Canonical lowercase Liquid genesis block hash.",
+        ),
+        field(
+            "liquid.asset_bindings[].liquid_asset",
+            "string",
+            true,
+            "Canonical lowercase native Liquid asset ID.",
+        ),
+        field(
+            "liquid.asset_bindings[].ledger_asset",
+            "UUID",
+            true,
+            "Registered Clams asset UUID from asset list.",
+        ),
+    ]
 }
 
 fn nwc_receipts() -> Vec<Field> {
@@ -246,10 +364,9 @@ fn nwc_receipts() -> Vec<Field> {
             true,
             "Independent reference supporting the gross amount, net amount and fee.",
         ),
-        field(
+        choice(
             "nwc_receipts[].routing_fee_treatment",
-            "string",
-            true,
+            &["not_recipient_debit"],
             "Use not_recipient_debit for a reported routing fee that the recipient did not pay.",
         ),
     ]

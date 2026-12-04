@@ -12,6 +12,28 @@ use crate::{Engine, EngineRead, connections::bitcoin_policy, nwc_receipt_policy}
 pub(crate) mod accounts;
 
 impl Engine {
+    #[doc = "Validates `policy` for `connection_id` without writing and returns the current revision (zero when unset) and whether applying it would change stored policy."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects an unregistered connection, a section that does not fit the connection kind, any"]
+    #[doc = "malformed or duplicate assertion (the message names the part), and storage failures."]
+    pub fn preview_connection_policy(
+        &self,
+        connection_id: ConnectionId,
+        policy: &ConnectionPolicy,
+    ) -> Result<(Revision, bool), StorageError> {
+        let read = self.read()?;
+        validate_for_write(&read, connection_id, policy)?;
+        let stored = read.connection_policy(connection_id)?;
+        let revision = stored
+            .as_ref()
+            .map_or(Revision(0), |record| record.revision);
+        let would_change = stored
+            .as_ref()
+            .is_none_or(|record| record.policy != *policy);
+        Ok((revision, would_change))
+    }
+
     #[doc = "Stores `policy` as the whole policy of `connection_id` and returns its revision and whether it changed."]
     #[doc = ""]
     #[doc = "A policy equal to the stored one writes nothing and returns the stored revision."]
@@ -30,31 +52,39 @@ impl Engine {
         policy: &ConnectionPolicy,
     ) -> Result<(Revision, bool), StorageError> {
         let read = self.read()?;
-        let descriptor = read.connection_descriptor(connection_id)?.ok_or_else(|| {
-            invalid("connection is not registered; register it before setting a policy")
-        })?;
-        validate(connection_id, descriptor.connection.kind, policy)?;
-        if let Some(accounts) = &policy.unknown_counterparties {
-            accounts::validate(&crate::chart_edit::read_chart(&read)?, accounts)?;
-        }
-        if let Some(liquid) = &policy.liquid
-            && let Some(clams_storage_sqlite::api::catalogue::ConnectionSettings::LiquidDescriptor(
-                _,
-            )) = descriptor
-                .configuration
-                .as_ref()
-                .and_then(|record| record.configuration.settings.as_ref())
-        {
-            let genesis = read.view().liquid_genesis(connection_id)?;
-            validate_peg_endpoints(
-                &read,
-                genesis.map(|genesis| genesis.to_string()).as_deref(),
-                liquid,
-            )?;
-        }
+        validate_for_write(&read, connection_id, policy)?;
         drop(read);
         self.store.set_connection_policy(connection_id, policy)
     }
+}
+
+fn validate_for_write(
+    read: &EngineRead<'_>,
+    connection_id: ConnectionId,
+    policy: &ConnectionPolicy,
+) -> Result<(), StorageError> {
+    let descriptor = read.connection_descriptor(connection_id)?.ok_or_else(|| {
+        invalid("connection is not registered; register it before setting a policy")
+    })?;
+    validate(connection_id, descriptor.connection.kind, policy)?;
+    if let Some(accounts) = &policy.unknown_counterparties {
+        accounts::validate(&crate::chart_edit::read_chart(read)?, accounts)?;
+    }
+    if let Some(liquid) = &policy.liquid
+        && let Some(clams_storage_sqlite::api::catalogue::ConnectionSettings::LiquidDescriptor(_)) =
+            descriptor
+                .configuration
+                .as_ref()
+                .and_then(|record| record.configuration.settings.as_ref())
+    {
+        let genesis = read.view().liquid_genesis(connection_id)?;
+        validate_peg_endpoints(
+            read,
+            genesis.map(|genesis| genesis.to_string()).as_deref(),
+            liquid,
+        )?;
+    }
+    Ok(())
 }
 
 impl EngineRead<'_> {

@@ -5,7 +5,12 @@ use super::{Args, sync_timeout::SyncTimeout};
 #[derive(Args)]
 #[command(
     after_help = "Examples:\n  clams connection sync\n  clams connection sync Savings\n  clams connection sync --full --dry-run\n\nSyncs one connection or every configured connection with its saved credentials. Run `clams connection sync --help` for per-kind details, --full removal rules and JSON schema.",
-    after_long_help = "The connection's stored kind selects its sync. Sync uses only the credentials saved by connection add or connection update and takes no credential files; a configured connection with none saved fails, naming the connection update flag that saves them. Credentials are excluded from backups unless --include-credentials is selected. Failures exit with status 1; --json includes the caused_by chain.
+    after_long_help = "Examples:
+  clams connection sync
+  clams connection sync Savings
+  clams connection sync --full --dry-run --json
+
+The connection's stored kind selects its sync. Sync uses only the credentials saved by connection add or connection update and takes no credential files; a configured connection with none saved fails, naming the connection update flag that saves them. Credentials are excluded from backups unless --include-credentials is selected. Failures exit with status 1; --json includes the caused_by chain.
 
 By kind:
   core-ln, lnd: the saved rune, macaroon or LNC pairing, and optional CA. LNC checks that the handshake macaroon is read-only and authorizes every method Clams calls before its first RPC, and a completed sync saves the node's key for later sessions.

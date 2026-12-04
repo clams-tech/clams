@@ -28,7 +28,7 @@ pub(super) fn run(args: &RecordsArgs) -> CliResult<Output> {
                 crate::presentation::decode_optional_cursor(args.cursor.as_deref(), "record")?;
             let page = engine.connection_records_page(
                 connection,
-                selection.kind,
+                selection.kind.into(),
                 cursor.as_deref(),
                 limit,
             )?;
@@ -52,7 +52,7 @@ pub(super) fn run(args: &RecordsArgs) -> CliResult<Output> {
             )
         }
         RecordsCommand::Get(args) => {
-            let record = engine.connection_source_record(connection, selection.kind, &args.record)?
+            let record = engine.connection_source_record(connection, selection.kind.into(), &args.record)?
                 .ok_or("record is not retained by this connection in the selected collection; run connection records list")?;
             let (encoding, bytes) = match record {
                 ConnectionSourceRecord::Bytes { encoding, bytes } => (encoding, bytes),

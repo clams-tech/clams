@@ -18,13 +18,37 @@ pub(crate) fn parse() -> (Cli, ArgMatches) {
     (cli, matches)
 }
 
-fn exit(error: &clap::Error, arguments: &[OsString]) -> ! {
-    let json = arguments
+fn wants_json_error(arguments: &[OsString]) -> bool {
+    let mut skip_next = false;
+    let mut first_subcommand = None;
+    for argument in arguments
         .iter()
         .skip(1)
         .take_while(|argument| argument.as_os_str() != OsStr::new("--"))
-        .any(|argument| argument == "--json");
-    if !json || !error.use_stderr() {
+    {
+        if argument == "--json" {
+            return true;
+        }
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if argument == "--root" {
+            skip_next = true;
+            continue;
+        }
+        if argument.to_string_lossy().starts_with('-') {
+            continue;
+        }
+        if first_subcommand.is_none() {
+            first_subcommand = Some(argument.as_os_str());
+        }
+    }
+    first_subcommand == Some(OsStr::new("spec"))
+}
+
+fn exit(error: &clap::Error, arguments: &[OsString]) -> ! {
+    if !wants_json_error(arguments) || !error.use_stderr() {
         error.exit();
     }
     let code = if crate::presentation::write_json_error(error).is_err() {

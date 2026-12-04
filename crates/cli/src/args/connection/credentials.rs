@@ -14,7 +14,7 @@ pub(crate) struct CredentialArgs {
         conflicts_with = "lnc_pairing"
     )]
     pub macaroon: Option<PathBuf>,
-    #[doc = r" lnd: LNC pairing JSON, used instead of a macaroon file."]
+    #[doc = r" lnd: LNC pairing JSON, used instead of a macaroon file. Run clams config connection add lnd --input lnc-pairing for fields and an example."]
     #[arg(long = "lnc-pairing-file", value_name = "FILE")]
     pub lnc_pairing: Option<PathBuf>,
     #[doc = r" phoenixd: limited-access password file. Surrounding whitespace is trimmed."]

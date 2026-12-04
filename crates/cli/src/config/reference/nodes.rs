@@ -50,7 +50,7 @@ pub(super) fn core_ln() -> Reference {
 pub(super) fn lnd() -> Reference {
     reference(
         &format!(
-            "Each sync reads the node's full history. REST and gRPC use {}. Lightning Node Connect uses --lnc-pairing-file.",
+            "Each sync reads the node's full history. REST and gRPC use {}. Lightning Node Connect uses --lnc-pairing-file; run clams config connection add lnd --input lnc-pairing for its JSON fields and example.",
             crate::args::connection::node_help::lnd_macaroon()
         ),
         vec![
@@ -70,6 +70,44 @@ pub(super) fn lnd() -> Reference {
             ),
         ],
         examples::lnd(),
+    )
+}
+
+pub(super) fn lnc_pairing() -> Reference {
+    reference(
+        "Pass this JSON file to --lnc-pairing-file with --config FILE (transport lnc) on connection add lnd or connection update. The file is at most 64 KiB, rejects unknown fields, and is stored privately apart from public settings. Clams validates the pairing phrase and keys locally and pins the authenticated peer key after the first sync.",
+        vec![
+            field(
+                "server_host",
+                "string",
+                true,
+                "LNC mailbox authority as host:port (no scheme, path or credentials), matching the connection endpoint.",
+            ),
+            field(
+                "pairing_phrase",
+                "string",
+                true,
+                "Ten-word Lightning Node Connect pairing phrase issued by the node's read-only LNC session.",
+            ),
+            field(
+                "local_key",
+                "hex string",
+                true,
+                "Client secp256k1 private key as 64 hexadecimal characters used to authenticate the LNC Noise session.",
+            ),
+            field(
+                "remote_key",
+                "hex string",
+                false,
+                "Optional compressed secp256k1 remote peer public key (66 hexadecimal characters). Omit or leave empty on first sync; Clams saves the authenticated peer automatically.",
+            ),
+        ],
+        serde_json::json!({
+            "server_host": "mailbox.terminal.lightning.today:443",
+            "pairing_phrase": "<ten-word-lnc-pairing-phrase>",
+            "local_key": "<64-hex-char-secp256k1-private-key>",
+            "remote_key": ""
+        }),
     )
 }
 

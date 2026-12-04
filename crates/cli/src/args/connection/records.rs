@@ -1,7 +1,38 @@
 #![doc = "Arguments for offline source-record pages and exact reads."]
 
 use super::{Args, Subcommand};
+use crate::args::ValueEnum;
 use clams_engine::connections::ConnectionRecordKind;
+
+#[doc = "Retained source-record collections accepted by `connection records --kind`."]
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum RecordKindArg {
+    #[doc = "Lightning invoices (Core Lightning and LND)."]
+    Invoices,
+    #[doc = "Lightning payments (Core Lightning, LND and Phoenixd)."]
+    Payments,
+    #[doc = "Lightning routing forwards (Core Lightning and LND)."]
+    Forwards,
+    #[doc = "Lightning open and closed channels (Core Lightning and LND)."]
+    Channels,
+    #[doc = "Node on-chain wallet outputs (Core Lightning and LND)."]
+    WalletOutputs,
+    #[doc = "Confirmed Bitcoin, Liquid or NWC transactions."]
+    Transactions,
+}
+
+impl From<RecordKindArg> for ConnectionRecordKind {
+    fn from(kind: RecordKindArg) -> Self {
+        match kind {
+            RecordKindArg::Invoices => Self::Invoices,
+            RecordKindArg::Payments => Self::Payments,
+            RecordKindArg::Forwards => Self::Forwards,
+            RecordKindArg::Channels => Self::Channels,
+            RecordKindArg::WalletOutputs => Self::WalletOutputs,
+            RecordKindArg::Transactions => Self::Transactions,
+        }
+    }
+}
 
 #[derive(Args)]
 pub(crate) struct RecordsArgs {
@@ -22,9 +53,9 @@ pub(crate) struct RecordSelection {
     #[doc = "Registered active connection UUID or case-sensitive exact label."]
     #[arg(value_name = "CONNECTION")]
     pub connection: String,
-    #[doc = "Collection: invoices, payments, forwards, channels, wallet-outputs or transactions."]
-    #[arg(long, value_name = "KIND")]
-    pub kind: ConnectionRecordKind,
+    #[doc = "Retained source-record collection to inspect."]
+    #[arg(long, value_enum, value_name = "KIND")]
+    pub kind: RecordKindArg,
 }
 
 #[derive(Args)]

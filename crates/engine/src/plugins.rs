@@ -57,9 +57,9 @@ fn is_explicit_loopback(url: &str) -> bool {
 }
 
 pub use clams_plugin_host::{
-    License, LicenseRequirement, LicenseScope, LicenseServer, Manifest, OptionValue, Origin,
-    PluginKind, PluginOption, PluginVersion, ReportDataset, ReportFile, ReportOutput, ReportPlugin,
-    ReportRequirements,
+    License, LicenseRequirement, LicenseScope, LicenseServer, Manifest, OptionDeclaration,
+    OptionValue, Origin, PluginKind, PluginOption, PluginVersion, ReportDataset, ReportFile,
+    ReportOutput, ReportPlugin, ReportRequirements,
 };
 pub use error::PluginStoreError;
 pub use installed::{

@@ -65,6 +65,24 @@ pub(crate) fn decode<T: DeserializeOwned>(
     }
 }
 
+fn append_segment(base: &str, segment: &str) -> String {
+    if base.is_empty() {
+        segment.trim_start_matches('.').to_owned()
+    } else {
+        format!("{base}{segment}")
+    }
+}
+
+fn has_documented_prefix(fields: &[Field], candidate: &str) -> bool {
+    fields.iter().any(|field| {
+        field.path == candidate
+            || field
+                .path
+                .strip_prefix(candidate)
+                .is_some_and(|suffix| suffix.starts_with(['.', '[']))
+    })
+}
+
 fn documented_path(
     path: &Path,
     fields: &[Field],
@@ -74,38 +92,35 @@ fn documented_path(
     let mut display = String::new();
     let mut choices = &[][..];
     let segments = path.iter().map(|part| match part {
-        Segment::Seq { index } => ("[]".to_owned(), format!("[{index}]")),
-        Segment::Map { key } => (format!(".{key}"), format!(".{key}")),
-        Segment::Enum { variant } => (format!(".{variant}"), format!(".{variant}")),
-        Segment::Unknown => (String::new(), String::new()),
+        Segment::Seq { index } => ("[]".to_owned(), format!("[{index}]"), false),
+        Segment::Map { key } => (format!(".{key}"), format!(".{key}"), true),
+        Segment::Enum { variant } => (format!(".{variant}"), format!(".{variant}"), false),
+        Segment::Unknown => (String::new(), String::new(), false),
     });
-    for (step, shown) in
-        segments.chain(missing.map(|name| (format!(".{name}"), format!(".{name}"))))
+    for (step, shown, allow_wildcard) in
+        segments.chain(missing.map(|name| (format!(".{name}"), format!(".{name}"), false)))
     {
-        pattern.push_str(if pattern.is_empty() {
-            step.trim_start_matches('.')
-        } else {
-            &step
-        });
-        if step.is_empty()
-            || !fields.iter().any(|f| {
-                f.path == pattern
-                    || f.path
-                        .strip_prefix(&pattern)
-                        .is_some_and(|suffix| suffix.starts_with(['.', '[']))
-            })
-        {
+        if step.is_empty() {
             break;
         }
-        display.push_str(if display.is_empty() {
-            shown.trim_start_matches('.')
+        let exact = append_segment(&pattern, &step);
+        if has_documented_prefix(fields, &exact) {
+            pattern = exact;
+            display = append_segment(&display, &shown);
+        } else if allow_wildcard {
+            let wildcard = append_segment(&pattern, ".*");
+            if !has_documented_prefix(fields, &wildcard) {
+                break;
+            }
+            pattern = wildcard;
+            display = append_segment(&display, ".*");
         } else {
-            &shown
-        });
+            break;
+        }
         choices = fields
             .iter()
-            .find(|f| f.path == pattern)
-            .map_or(&[], |f| f.choices);
+            .find(|field| field.path == pattern)
+            .map_or(&[], |field| field.choices);
     }
     (display, choices)
 }

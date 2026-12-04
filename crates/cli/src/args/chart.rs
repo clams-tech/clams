@@ -27,6 +27,9 @@ pub(crate) enum ChartCommand {
 }
 
 #[derive(Args)]
+#[command(
+    after_help = "Examples:\n  clams chart list\n  clams chart list --limit 200 --json\n\nJSON uses schema clams.chart-list.v1 with items and next; pass next unchanged to --cursor for another page."
+)]
 pub(crate) struct ListAccountsArgs {
     #[doc = "Maximum accounts returned in this page (1..=1000)."]
     #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N")]
@@ -37,6 +40,9 @@ pub(crate) struct ListAccountsArgs {
 }
 
 #[derive(Args)]
+#[command(
+    after_help = "Examples:\n  clams chart get \"Assets\"\n  clams chart get 00000000-0000-4000-8000-000000000001 --json\n\nJSON uses schema clams.chart-get.v1 with the account's id, key, label, description, kind, normal_balance, parent, order and revision."
+)]
 pub(crate) struct GetAccountArgs {
     #[doc = "Account UUID or case-sensitive exact label, such as \"Assets\"."]
     #[arg(value_name = "ACCOUNT")]
@@ -60,8 +66,11 @@ impl From<BalanceArg> for NormalBalance {
 }
 
 #[derive(Args)]
+#[command(
+    after_help = "Examples:\n  clams chart add --key expenses.travel --label \"Travel\" --parent \"Expenses\"\n  clams chart add --key income.consulting --label \"Consulting\" --parent \"Income\" --dry-run --json\n\nKeys must start with a lowercase ASCII letter and contain lowercase alphanumeric segments separated by single '.', '-' or '_' characters. JSON uses schema clams.chart-add.v1 with account_id, key, label, description, revision, journals_need_reprocessing, root_revision, next_command and status (applied or dry_run)."
+)]
 pub(crate) struct AddAccountArgs {
-    #[doc = "Unique machine-readable key; it cannot be edited later."]
+    #[doc = "Unique machine-readable key (starts with a lowercase letter; lowercase alphanumeric segments separated by single '.', '-' or '_'); it cannot be edited later."]
     #[arg(long)]
     pub key: String,
     #[doc = "Display label, unique among siblings."]
@@ -89,7 +98,7 @@ pub(crate) struct AddAccountArgs {
     "label", "description", "clear_description"
 ])))]
 #[command(after_help = removal::help(
-    "Examples:\n  clams chart update \"Assets\" --label \"Holdings\"\n  clams chart update \"Assets\" --clear-description --yes --json\n\nOmitted fields retain their values. Setting a label or description overwrites it without confirmation; --clear-description removes the description, so it is a removal."
+    "Examples:\n  clams chart update \"Assets\" --label \"Holdings\"\n  clams chart update \"Assets\" --clear-description --yes --json\n\nOmitted fields retain their values. Setting a label or description overwrites it without confirmation; --clear-description removes the description, so it is a removal. JSON uses schema clams.chart-update.v1 with account_id, key, label, description, revision, journals_need_reprocessing, root_revision and status (applied or dry_run)."
 ))]
 pub(crate) struct UpdateAccountArgs {
     #[doc = "Account UUID or case-sensitive exact label."]
@@ -109,6 +118,9 @@ pub(crate) struct UpdateAccountArgs {
 }
 
 #[derive(Args)]
+#[command(
+    after_help = "Examples:\n  clams chart retire \"Travel\" --dry-run --json\n  clams chart retire \"Travel\" --reparent-children --json\n\nKeeps the account identity and existing postings while removing it from the live chart; journals then need reprocessing. JSON uses schema clams.chart-retire.v1 with account_id, key, label, description, revision, journals_need_reprocessing, root_revision, next_command and status (applied or dry_run)."
+)]
 pub(crate) struct RetireAccountArgs {
     #[doc = "Custom subaccount UUID or case-sensitive exact label. Root and system accounts cannot retire."]
     #[arg(value_name = "ACCOUNT")]

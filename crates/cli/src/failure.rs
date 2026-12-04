@@ -79,6 +79,15 @@ fn lookup_and_setup_hint(error: &(dyn Error + 'static)) -> Option<&'static str> 
     if error.is::<clams_engine::connections::SyncCredentialAuthorityError>() {
         return Some("clams connection update --help");
     }
+    if matches!(
+        error.downcast_ref::<clams_engine::connections::runtime_material::RuntimeMaterialError>(),
+        Some(
+            clams_engine::connections::runtime_material::RuntimeMaterialError::PairingJson(_)
+                | clams_engine::connections::runtime_material::RuntimeMaterialError::PairingCredential(_)
+        )
+    ) {
+        return Some("clams config connection add lnd --input lnc-pairing");
+    }
     if let Some(lots) = error.downcast_ref::<clams_engine::LotsError>() {
         return match lots {
             clams_engine::LotsError::Bitcoin(_) => Some("clams setup --help"),

@@ -111,7 +111,7 @@ pub(crate) enum AddKind {
             value_name = "FILE"
         )]
         macaroon_file: Option<PathBuf>,
-        #[doc = "Lightning Node Connect pairing JSON for the LNC transport."]
+        #[doc = "Lightning Node Connect pairing JSON for the LNC transport. Run clams config connection add lnd --input lnc-pairing for fields and an example."]
         #[arg(long, requires = "config", value_name = "FILE")]
         lnc_pairing_file: Option<PathBuf>,
         #[doc = "PEM authority certificate for a private TLS endpoint."]
@@ -120,7 +120,7 @@ pub(crate) enum AddKind {
     },
     #[doc = "Phoenixd node via its read-only HTTP API or payment-history CSV imports."]
     #[command(
-        after_help = "Example:\n  clams connection add phoenixd --label Home --endpoint http://127.0.0.1:9740 --node-id '<nodeId>' --password-file limited-password.txt\n\nCopy the node public key from your daemon's getinfo response. Save the http-password-limited-access value from phoenix.conf in the password file. Registration is offline. History starts at Unix millisecond 0 unless --history-from-millis sets a later inclusive start. Native sync uses whole-satoshi payment history. For millisatoshi-exact CSV payments, run clams connection import --help. Run clams config connection add phoenixd for JSON settings."
+        after_help = "Examples:\n  clams connection add phoenixd --label Home --endpoint http://127.0.0.1:9740 --node-id '<nodeId>' --password-file limited-password.txt\n  clams connection add phoenixd --label Offline\n\nCopy the node public key from your daemon's getinfo response. Save the http-password-limited-access value from phoenix.conf in the password file. Registration is offline. History starts at Unix millisecond 0 unless --history-from-millis sets a later inclusive start. Native sync uses whole-satoshi payment history. For millisatoshi-exact CSV payments, run clams connection import --help. Run clams config connection add phoenixd for JSON settings. JSON uses schema clams.connection-add.v1."
     )]
     Phoenixd {
         #[command(flatten)]
@@ -140,7 +140,7 @@ pub(crate) enum AddKind {
     },
     #[doc = "Nostr Wallet Connect history from the wallet's pairing string."]
     #[command(
-        after_help = "Example:\n  clams connection add nwc --label Spending --pairing-file pairing.txt\n\nUse the pairing string exported by your wallet. It contains a client secret. Update the pairing file later with clams connection update Spending --pairing-file pairing.txt."
+        after_help = "Example:\n  clams connection add nwc --label Spending --pairing-file pairing.txt\n\nUse the pairing string exported by your wallet. It contains a client secret. Update the pairing file later with clams connection update Spending --pairing-file pairing.txt. JSON uses schema clams.connection-add.v1."
     )]
     Nwc {
         #[command(flatten)]
@@ -155,7 +155,7 @@ pub(crate) enum AddKind {
     #[doc = "Bitcoin wallet from an extended public key."]
     #[command(
         group(clap::ArgGroup::new("xpub_input").required(true).args(["config", "xpub_file"])),
-        after_help = "Example:\n  clams connection add xpub --label Savings --xpub-file xpub.txt --script-type wpkh\n\nPass `-` to --xpub-file to read the key from stdin. The account shortcut starts at index 0 on receive (m/0) and change (m/1), with a discovery gap of 20 consecutive unused addresses per branch. Run clams config connection add xpub for custom paths, script types and scan ranges. After registration, run clams connection sync Savings."
+        after_help = "Example:\n  clams connection add xpub --label Savings --xpub-file xpub.txt --script-type wpkh\n\nPass `-` to --xpub-file to read the key from stdin. The account shortcut starts at index 0 on receive (m/0) and change (m/1), with a discovery gap of 20 consecutive unused addresses per branch. Run clams config connection add xpub for custom paths, script types and scan ranges. After registration, run clams connection sync Savings. JSON uses schema clams.connection-add.v1."
     )]
     Xpub {
         #[command(flatten)]
@@ -166,7 +166,7 @@ pub(crate) enum AddKind {
     #[doc = "Bitcoin wallet from public output descriptors."]
     #[command(
         group(clap::ArgGroup::new("descriptor_input").required(true).args(["config", "descriptor_file"])),
-        after_help = "Pass your public receive descriptor with --descriptor-file (`-` for stdin). If change uses a separate descriptor, add --change-descriptor-file (`-` for stdin). A multipath descriptor already includes its branches. Each file contains one public descriptor in UTF-8 text. Fixed descriptors track one script; ranged descriptors start at zero with a gap of 20. --end-exclusive alone selects a finite range; --gap-limit selects gap discovery. Run clams config connection add descriptor for custom per-definition ranges.\n\nExample:\n  clams connection add descriptor --label Savings --descriptor-file receive.txt --change-descriptor-file change.txt --network bitcoin"
+        after_help = "Pass your public receive descriptor with --descriptor-file (`-` for stdin). If change uses a separate descriptor, add --change-descriptor-file (`-` for stdin). A multipath descriptor already includes its branches. Each file contains one public descriptor in UTF-8 text. Fixed descriptors track one script; ranged descriptors start at zero with a gap of 20. --end-exclusive alone selects a finite range; --gap-limit selects gap discovery. Run clams config connection add descriptor for custom per-definition ranges. JSON uses schema clams.connection-add.v1.\n\nExample:\n  clams connection add descriptor --label Savings --descriptor-file receive.txt --change-descriptor-file change.txt --network bitcoin"
     )]
     Descriptor {
         #[command(flatten)]
@@ -177,7 +177,7 @@ pub(crate) enum AddKind {
     #[doc = "Bitcoin history for a fixed set of addresses."]
     #[command(
         group(clap::ArgGroup::new("address_input").required(true).args(["config", "address"])),
-        after_help = "Example:\n  clams connection add address --label Donations --address '<first-address>' --address '<second-address>'\n\nTracks exactly these addresses. Clams selects the network when the addresses identify a single network. Use --network for ambiguous test addresses, and --source UUID when the book contains several Bitcoin sources. Run clams config connection add address for a JSON example."
+        after_help = "Example:\n  clams connection add address --label Donations --address '<first-address>' --address '<second-address>'\n\nTracks exactly these addresses. Clams selects the network when the addresses identify a single network. Use --network for ambiguous test addresses, and --source UUID when the book contains several Bitcoin sources. Run clams config connection add address for a JSON example. JSON uses schema clams.connection-add.v1."
     )]
     Address {
         #[command(flatten)]
@@ -188,7 +188,7 @@ pub(crate) enum AddKind {
     #[doc = "Liquid wallet from watch-only confidential descriptors."]
     #[command(
         group(clap::ArgGroup::new("liquid_input").required(true).args(["config", "descriptor_file"])),
-        after_help = "Example:\n  clams connection add liquid-descriptor --label Savings --descriptor-file receive.txt --descriptor-file change.txt --end-exclusive 50\n\nEach UTF-8 export contains one ct(slip77(...),elwpkh(...)) descriptor per nonempty line. Export separate single-path receive and change members. The example scans indices 0 through 49 on each branch. For fixed keys, pass --end-exclusive 1 and leave --start at its default of 0. Use --config for different ranges per member. Run clams config connection add liquid-descriptor for the JSON fields."
+        after_help = "Example:\n  clams connection add liquid-descriptor --label Savings --descriptor-file receive.txt --descriptor-file change.txt --end-exclusive 50\n\nEach UTF-8 export contains one ct(slip77(...),elwpkh(...)) descriptor per nonempty line. Export separate single-path receive and change members. The example scans indices 0 through 49 on each branch. For fixed keys, pass --end-exclusive 1 and leave --start at its default of 0. Use --config for different ranges per member. Run clams config connection add liquid-descriptor for the JSON fields. JSON uses schema clams.connection-add.v1."
     )]
     LiquidDescriptor {
         #[command(flatten)]
@@ -198,12 +198,12 @@ pub(crate) enum AddKind {
     },
     #[doc = "Import Phoenix payment-history CSV files with connection import."]
     #[command(
-        after_help = "Register the wallet with --label Mobile. Then import its payment-history export with clams connection import Mobile payments.csv."
+        after_help = "Examples:\n  clams connection add phoenix --label Mobile\n  clams connection import Mobile payments.csv\n\nRegister the wallet with --label Mobile. Then import its payment-history export with clams connection import Mobile payments.csv. JSON uses schema clams.connection-add.v1."
     )]
     Phoenix(Named),
     #[doc = "Exchange, wallet or node exports read through a saved statement mapping."]
     #[command(
-        after_help = "Examples:\n  clams connection add custom --label Gemini --template gemini\n  clams connection add custom --label Exchange --mapping mapping.json\n\nSupply exactly one of --template or --mapping. Every import of the connection reads its exports with this mapping, so their records keep the same identities; change it later with clams connection update LABEL --mapping FILE. Bundled templates are gemini, kraken and node-invoices; plugin list shows installed CSV templates. Run clams config connection import --example > mapping.json for an editable mapping. Each fiat quote currency the mapping names that the book lacks is registered with it when the rates service supports it; register a stablecoin with asset add first. Onchain and Liquid mappings import into their wallet connections instead. Then run clams connection import LABEL FILE."
+        after_help = "Examples:\n  clams connection add custom --label Gemini --template gemini\n  clams connection add custom --label Exchange --mapping mapping.json\n\nSupply exactly one of --template or --mapping. Every import of the connection reads its exports with this mapping, so their records keep the same identities; change it later with clams connection update LABEL --mapping FILE. Bundled templates are gemini, kraken and node-invoices; plugin list shows installed CSV templates. Run clams config connection import --example > mapping.json for an editable mapping. Each fiat quote currency the mapping names that the book lacks is registered with it when the rates service supports it; register a stablecoin with asset add first. Onchain and Liquid mappings import into their wallet connections instead. Then run clams connection import LABEL FILE. JSON uses schema clams.connection-add.v1."
     )]
     Custom {
         #[command(flatten)]
@@ -213,12 +213,12 @@ pub(crate) enum AddKind {
     },
     #[doc = "Import River Account Activity CSV files with connection import."]
     #[command(
-        after_help = "Register the account with --label River. Then run clams connection import River activity.csv using the Account Activity export. USD trades use the book's USD fiat asset, which registration adds when the book has none."
+        after_help = "Examples:\n  clams connection add river --label River\n  clams connection import River activity.csv\n\nRegister the account with --label River. Then run clams connection import River activity.csv using the Account Activity export. USD trades use the book's USD fiat asset, which registration adds when the book has none. JSON uses schema clams.connection-add.v1."
     )]
     River(Named),
     #[doc = "Provider history through an installed connector plugin."]
     #[command(
-        after_help = "Example:\n  clams connection add plugin --label Home --plugin acme --endpoint https://node.local:8443 --ca-file ca.pem --option account=main\n\nRun clams plugin list to find an installed connector. Use its ID with --plugin and choose a local --label. A connector whose manifest sets user_endpoint = true syncs from a server you run: --endpoint is then required and names it, as an https:// URL or http:// to a literal loopback address such as http://127.0.0.1:8080; any other connector refuses --endpoint. --ca-file adds a PEM root for that endpoint's TLS certificate and requires --endpoint. Each --option NAME=VALUE sets one option the connector's manifest declares; an unknown name, an invalid value or a missing required option is refused naming the option and listing the declared ones, and omitted options take their declared defaults. The settings are checked against the installed manifest and nothing is contacted. A refused setting writes nothing. The plugin may contact the endpoint, as well as its approved origins, during authorization, sync and revocation. The CA is saved with the connection's credential, kept apart from the public settings and excluded from backups unless --include-credentials is selected. Change the settings later with clams connection update. The registration receipt gives the authorization command for that connection."
+        after_help = "Example:\n  clams connection add plugin --label Home --plugin acme --endpoint https://node.local:8443 --ca-file ca.pem --option account=main\n\nRun clams plugin list to find an installed connector and clams plugin get ID to inspect whether it requires --endpoint and what --option NAME=VALUE pairs it declares. Use its ID with --plugin and choose a local --label. A connector whose manifest sets user_endpoint = true syncs from a server you run: --endpoint is then required and names it, as an https:// URL or http:// to a literal loopback address such as http://127.0.0.1:8080; any other connector refuses --endpoint. --ca-file adds a PEM root for that endpoint's TLS certificate and requires --endpoint. Each --option NAME=VALUE sets one option the connector's manifest declares; an unknown name, an invalid value or a missing required option is refused naming the option and listing the declared ones, and omitted options take their declared defaults. The settings are checked against the installed manifest and nothing is contacted. A refused setting writes nothing. The plugin may contact the endpoint, as well as its approved origins, during authorization, sync and revocation. The CA is saved with the connection's credential, kept apart from the public settings and excluded from backups unless --include-credentials is selected. Change the settings later with clams connection update. The registration receipt gives the authorization command for that connection. JSON uses schema clams.connection-add.v1."
     )]
     Plugin {
         #[command(flatten)]

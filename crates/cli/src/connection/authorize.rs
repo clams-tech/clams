@@ -42,11 +42,17 @@ pub(crate) fn present_browser_url(
     no_open_browser: bool,
 ) -> CliResult<()> {
     if presentation::json_mode() {
-        return Ok(());
+        let notice = presentation::format_json(&json!({
+            "schema": "clams.browser-approval.v1",
+            "subject": subject,
+            "url": url,
+        }))?;
+        presentation::write_stderr_text(&notice)?;
+    } else {
+        presentation::write_stderr_text(&format!(
+            "Approve {subject} in your browser at:\n  {url}\nWaiting for approval; press Ctrl-C to stop."
+        ))?;
     }
-    presentation::write_stderr_text(&format!(
-        "Approve {subject} in your browser at:\n  {url}\nWaiting for approval; press Ctrl-C to stop."
-    ))?;
     if no_open_browser {
         return Ok(());
     }
@@ -59,9 +65,11 @@ pub(crate) fn present_browser_url(
     let Some(failure) = failure else {
         return Ok(());
     };
-    presentation::write_stderr_text(&format!(
-        "Could not open a browser ({failure}); open the page above yourself."
-    ))?;
+    if !presentation::json_mode() {
+        presentation::write_stderr_text(&format!(
+            "Could not open a browser ({failure}); open the page above yourself."
+        ))?;
+    }
     Ok(())
 }
 

@@ -3,17 +3,16 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use clams_engine::plugins::{PluginKind, installed_plugin, list_stored_licenses};
+use clams_engine::plugins::{
+    Manifest, OptionDeclaration, PluginKind, installed_plugin, list_stored_licenses,
+};
 use clams_journal::plugin::PluginId;
 use serde_json::{Value, json};
 
 use super::license::status::{format_license_line, license_entry_json, now_unix_seconds};
 use crate::storage::{CliResult, Output, record_output};
 
-fn append_metadata(
-    manifest: &clams_engine::plugins::Manifest,
-    message: &mut String,
-) -> CliResult<()> {
+fn append_metadata(manifest: &Manifest, message: &mut String) -> CliResult<()> {
     if let Some(name) = manifest.name() {
         write!(message, "\nName: {name}")?;
     }
@@ -33,6 +32,55 @@ fn append_metadata(
         write!(message, "\nCredential help: {help}")?;
     }
     Ok(())
+}
+
+fn render_options(
+    heading: &str,
+    empty_note: &str,
+    declarations: &[OptionDeclaration],
+    message: &mut String,
+) -> CliResult<Vec<Value>> {
+    let mut options = Vec::with_capacity(declarations.len());
+    write!(message, "\n{heading}")?;
+    for option in declarations {
+        write!(message, "\n  {}", option.summary())?;
+        let mut item = json!({
+            "name": option.name(),
+            "kind": option.kind().as_str(),
+            "description": option.description(),
+            "required": option.required(),
+            "default": option.default_value(),
+        });
+        if !option.choices().is_empty()
+            && let Some(object) = item.as_object_mut()
+        {
+            object.insert("choices".to_owned(), json!(option.choices()));
+        }
+        options.push(item);
+    }
+    if options.is_empty() {
+        write!(message, "\n{empty_note}")?;
+    }
+    Ok(options)
+}
+
+fn connector_settings(manifest: &Manifest, message: &mut String) -> CliResult<Value> {
+    if manifest.user_endpoint() {
+        message
+            .push_str("\nUser endpoint: required (pass --endpoint URL on connection add plugin)");
+    } else {
+        message.push_str("\nUser endpoint: none");
+    }
+    let options = render_options(
+        "Connector options (pass each with --option NAME=VALUE)",
+        "This connector declares no options.",
+        manifest.connector_options(),
+        message,
+    )?;
+    Ok(json!({
+        "user_endpoint": manifest.user_endpoint(),
+        "options": options,
+    }))
 }
 
 fn report_settings(
@@ -65,27 +113,12 @@ fn report_settings(
     if let Some(zone) = report.default_time_zone() {
         write!(message, "\nDefault time zone: {zone}")?;
     }
-    let mut options = Vec::new();
-    message.push_str("\nExport options (pass each with --option NAME=VALUE)");
-    for option in report.options() {
-        write!(message, "\n  {}", option.summary())?;
-        let mut item = json!({
-            "name": option.name(),
-            "kind": option.kind().as_str(),
-            "description": option.description(),
-            "required": option.required(),
-            "default": option.default_value(),
-        });
-        if !option.choices().is_empty()
-            && let Some(object) = item.as_object_mut()
-        {
-            object.insert("choices".to_owned(), json!(option.choices()));
-        }
-        options.push(item);
-    }
-    if options.is_empty() {
-        message.push_str("\nThis plugin declares no export options.");
-    }
+    let options = render_options(
+        "Export options (pass each with --option NAME=VALUE)",
+        "This plugin declares no export options.",
+        report.options(),
+        message,
+    )?;
     Ok(json!({
         "inputs": inputs,
         "currencies": report.currencies(),
@@ -116,6 +149,11 @@ pub(super) fn run(directory: &Path, id: &PluginId) -> CliResult<Output> {
             "\nUse clams connection add custom --label LABEL --template {id} to import matching CSVs."
         )?;
     }
+    let connector = if manifest.kind() == PluginKind::Connector {
+        connector_settings(manifest, &mut message)?
+    } else {
+        Value::Null
+    };
     let settings = match manifest.report() {
         Some(report) => report_settings(report, &mut message)?,
         None => Value::Null,
@@ -136,6 +174,7 @@ pub(super) fn run(directory: &Path, id: &PluginId) -> CliResult<Output> {
     };
     if let Some(object) = value.as_object_mut() {
         object.insert("schema".to_owned(), json!("clams.plugin-get.v1"));
+        object.insert("connector".to_owned(), connector);
         object.insert("report".to_owned(), settings);
         if let Some(licenses) = stored_licenses {
             object.insert("stored_licenses".to_owned(), json!(licenses));

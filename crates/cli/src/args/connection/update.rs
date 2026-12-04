@@ -65,7 +65,7 @@ core-ln:
   Settings JSON requires transport, endpoint, node_id and network. transport accepts rest or commando. REST uses an HTTPS URL. Commando uses node_id@host:port; it uses Noise and rejects --ca-file. Credentials: {rune}, and --ca-file for REST with a private CA.
 
 lnd:
-  Settings JSON requires transport (rest, grpc or lnc), a transport-specific endpoint, node_id and network. Every run applies the bounded node-wallet opening and wallet-receipt journals; there is no setting to disable them. Assumptions and unsupported evidence remain in balance-sheet issues. Credentials: {macaroon} for REST or gRPC, or --lnc-pairing-file for LNC, and optionally --ca-file.
+  Settings JSON requires transport (rest, grpc or lnc), a transport-specific endpoint, node_id and network. Every run applies the bounded node-wallet opening and wallet-receipt journals; there is no setting to disable them. Assumptions and unsupported evidence remain in balance-sheet issues. Credentials: {macaroon} for REST or gRPC, or --lnc-pairing-file for LNC (run clams config connection add lnd --input lnc-pairing for its JSON fields), and optionally --ca-file.
 
 nwc:
   Updated with --pairing-file instead of --config: a file holding the wallet's nostr+walletconnect:// pairing string (client secret stored privately), plus optional --ca-file.
@@ -74,7 +74,7 @@ phoenixd:
   Settings JSON requires endpoint, node_id, network and history_from_millis. Native sync journals completed Lightning payments from whole-satoshi amounts; use connection import for millisatoshi-exact CSV fees. Credentials: --password-file (http-password-limited-access) and optional --ca-file.
 
 plugin:
-  Updated with --endpoint, --ca-file and --option NAME=VALUE. Omitting --endpoint keeps the saved endpoint; omitting an --option keeps its saved value. The saved authorization is kept.
+  Updated with --endpoint, --ca-file and --option NAME=VALUE (run clams plugin get ID for endpoint requirements and declared options). Omitting --endpoint keeps the saved endpoint; omitting an --option keeps its saved value. The saved authorization is kept.
 
 custom:
   Updated with --mapping FILE or --template ID to replace the saved statement mapping. Later imports read the new mapping.
