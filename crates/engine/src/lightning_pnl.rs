@@ -288,7 +288,9 @@ fn report_coverage(
     let mut input = match crate::projection::process::connection_coverage(read, scope.node)? {
         crate::JournalSourceCoverage::Complete => InputCoverage::Complete,
         crate::JournalSourceCoverage::Partial => InputCoverage::Partial,
-        crate::JournalSourceCoverage::None => InputCoverage::Unknown,
+        crate::JournalSourceCoverage::Unknown | crate::JournalSourceCoverage::None => {
+            InputCoverage::Unknown
+        }
     };
     let reader = read.view().open_journals(JournalReadLimits::default())?;
     if reader.has_lightning_issues(scope.node, scope.bitcoin_asset, from, to)? {

@@ -20,7 +20,7 @@ fn select_node(
     let coverage = if completed {
         JournalSourceCoverage::Complete
     } else {
-        JournalSourceCoverage::Partial
+        JournalSourceCoverage::Unknown
     };
     let mut row = Row::new(plan.source, id, coverage);
     row.records = Records::Archive(Box::new(plan));
@@ -61,7 +61,7 @@ pub(super) fn csv(
     let mut row = Row::new(
         plan.source,
         plan.connection_id,
-        JournalSourceCoverage::Partial,
+        JournalSourceCoverage::Unknown,
     );
     row.records = Records::Archive(Box::new(plan));
     Ok(Some(row))
@@ -86,7 +86,9 @@ pub(super) fn lnd(
         return Ok(None);
     };
     if let Some(source) = Source::capture_lnd(engine, id)? {
-        if !source.scope.transaction_history_complete {
+        if row.outcome.coverage == JournalSourceCoverage::Complete
+            && !source.scope.transaction_history_complete
+        {
             row.outcome.coverage = JournalSourceCoverage::Partial;
         }
         row.bitcoin = Some(Bitcoin::Source(Box::new(source)));

@@ -17,6 +17,8 @@ pub(super) enum Readiness {
     Missing(JournalSourceStatus),
     #[doc = "The scan stopped before covering the wallet scope; the stored transactions still journal."]
     Unfinished(Box<Resolved>),
+    #[doc = "Offline imported transactions exist without a live scan; history coverage is unknown."]
+    Imported(Box<Resolved>),
     #[doc = "The scan covered the whole wallet scope."]
     Ready(Box<Resolved>),
 }
@@ -50,10 +52,19 @@ pub(super) fn readiness(
         return Ok(Readiness::Missing(JournalSourceStatus::NotSynced));
     }
     let resolved = Box::new(Resolved { connection });
-    if !status.complete {
-        return Ok(Readiness::Unfinished(resolved));
+    if status.complete {
+        return Ok(Readiness::Ready(resolved));
     }
-    Ok(Readiness::Ready(resolved))
+    let scanned = read
+        .view()
+        .liquid_archive_state(connection)
+        .map_err(ProjectionError::SourceStorage)?
+        .is_some_and(|state| state.tip_height.is_some());
+    if scanned {
+        Ok(Readiness::Unfinished(resolved))
+    } else {
+        Ok(Readiness::Imported(resolved))
+    }
 }
 
 pub(super) fn prepare(

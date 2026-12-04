@@ -305,7 +305,7 @@ pub(super) fn lightning(
     let next = receipt.changed.then_some("clams journals process");
     let message = if receipt.changed {
         format!(
-            "Imported {} Lightning records with {} review rows; the file replaces this connection's mapped Lightning records\nNext: clams journals process",
+            "Imported {} Lightning records with {} review rows; history coverage is unknown; the file replaces this connection's mapped Lightning records\nNext: clams journals process",
             receipt.records, receipt.reviews
         )
     } else {
@@ -316,7 +316,7 @@ pub(super) fn lightning(
         serde_json::json!({
             "schema": "clams.connection-import-nodes.v1",
             "source": "mapped-lightning",
-            "history_coverage": "complete",
+            "history_coverage": "unknown",
             "imported": receipt.changed,
             "records": receipt.records,
             "review_rows": receipt.reviews,

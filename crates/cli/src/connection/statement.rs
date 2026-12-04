@@ -26,7 +26,7 @@ const fn disposition_label(disposition: StatementEventDisposition) -> &'static s
 #[doc = r" History coverage reported by receipts for `source`."]
 pub(super) fn history_coverage(source: &str) -> &'static str {
     if matches!(source, "mapped-onchain" | "mapped-liquid") {
-        "unasserted"
+        "unknown"
     } else {
         "complete"
     }

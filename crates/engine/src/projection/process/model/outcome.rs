@@ -1,7 +1,6 @@
 #![doc = r" Per-source journal process outcomes and their retained wire form."]
 
 use clams_ledger::ConnectionId;
-use clams_storage_sqlite::api::catalogue::ConnectionSyncState;
 use serde::{Deserialize, Serialize};
 
 #[doc = r" Closed source families considered by root-wide journal processing."]
@@ -59,6 +58,8 @@ pub enum JournalSourceCoverage {
     Complete,
     #[doc = r" The retained source is a prefix, current view or otherwise incomplete history."]
     Partial,
+    #[doc = r" The retained source comes from offline imports whose completeness cannot be established."]
+    Unknown,
     #[doc = r" No journal-eligible retained evidence was available."]
     None,
 }
@@ -76,14 +77,6 @@ pub enum JournalSourcePending {
 }
 
 impl JournalSourcePending {
-    #[doc = r" Names the pending work of a source whose bound sync run is in `state`."]
-    pub(in crate::projection) const fn from_sync_state(state: ConnectionSyncState) -> Self {
-        match state {
-            ConnectionSyncState::Running => Self::UnfinishedSync,
-            ConnectionSyncState::TraversedPartial | _ => Self::None,
-        }
-    }
-
     #[doc = r" Returns the disposition of retained evidence that awaits this work and, when"]
     #[doc = r" `needs_review`, produced an explicit review outcome."]
     pub(in crate::projection) const fn status(self, needs_review: bool) -> JournalSourceStatus {

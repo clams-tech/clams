@@ -11,7 +11,7 @@ use crate::projection::process_liquid::{self, Readiness, Resolved};
 use crate::projection::statement::history_coverage;
 use crate::{Engine, EngineRead, ProjectionError};
 use clams_ledger::ConnectionId;
-use clams_storage_sqlite::api::catalogue::{ConnectionSettings, ConnectionSyncState};
+use clams_storage_sqlite::api::catalogue::ConnectionSettings;
 use clams_storage_sqlite::api::{ConnectionKind, ConnectionState};
 
 #[doc = r" How a source's Lightning records are counted."]
@@ -199,23 +199,33 @@ fn eligible(
     }
 }
 
-#[doc = r" The sync state of a wallet or address archive a journal process can read, absent when it has none"]
-#[doc = r" yet; an address archive is read only once its scan finished."]
+#[doc = r" Retained history state of a wallet or address archive."]
+pub(in crate::projection::process) enum WalletArchiveState {
+    #[doc = r" A live scan reached its natural end."]
+    Complete,
+    #[doc = r" A live scan stopped before finishing."]
+    UnfinishedSync,
+    #[doc = r" Offline imported transactions exist without a live scan."]
+    OfflineImport,
+}
+
+#[doc = r" The archive state of a wallet or address a journal process can read, absent when it has none"]
+#[doc = r" yet; an address archive is read only once its live scan finished or it holds imported CSV rows."]
 pub(in crate::projection::process) fn wallet_state(
     engine: &Engine,
     kind: ConnectionKind,
     id: ConnectionId,
-) -> Result<Option<ConnectionSyncState>, ProjectionError> {
+) -> Result<Option<WalletArchiveState>, ProjectionError> {
     let state = engine
         .store
         .load_scan_frontier(id)
         .map_err(ProjectionError::SourceStorage)?
         .map(|stored| match stored.frontier.coverage {
-            clams_storage_sqlite::Coverage::Complete => ConnectionSyncState::TraversedPartial,
-            clams_storage_sqlite::Coverage::Partial => ConnectionSyncState::Running,
+            clams_storage_sqlite::Coverage::Complete => WalletArchiveState::Complete,
+            clams_storage_sqlite::Coverage::Partial => WalletArchiveState::UnfinishedSync,
         })
         .filter(|state| {
-            kind != ConnectionKind::Address || *state == ConnectionSyncState::TraversedPartial
+            kind != ConnectionKind::Address || matches!(state, WalletArchiveState::Complete)
         });
     if state.is_some() {
         return Ok(state);
@@ -223,7 +233,7 @@ pub(in crate::projection::process) fn wallet_state(
     Ok(
         crate::onchain_csv::has_statement_transactions(&engine.store, id)
             .map_err(ProjectionError::SourceStorage)?
-            .then_some(ConnectionSyncState::Running),
+            .then_some(WalletArchiveState::OfflineImport),
     )
 }
 
@@ -241,13 +251,23 @@ fn wallet(
     } else {
         JournalSource::Wallet
     };
-    let coverage = if source.scope.transaction_history_complete {
-        JournalSourceCoverage::Complete
-    } else {
-        JournalSourceCoverage::Partial
+    let (coverage, pending) = match state {
+        WalletArchiveState::Complete if source.scope.transaction_history_complete => {
+            (JournalSourceCoverage::Complete, JournalSourcePending::None)
+        }
+        WalletArchiveState::Complete => {
+            (JournalSourceCoverage::Partial, JournalSourcePending::None)
+        }
+        WalletArchiveState::UnfinishedSync => (
+            JournalSourceCoverage::Partial,
+            JournalSourcePending::UnfinishedSync,
+        ),
+        WalletArchiveState::OfflineImport => {
+            (JournalSourceCoverage::Unknown, JournalSourcePending::None)
+        }
     };
     let mut row = Row::new(family, id, coverage);
-    row.outcome.pending = JournalSourcePending::from_sync_state(state);
+    row.outcome.pending = pending;
     row.outcome.status = row.outcome.pending.status(false);
     row.bitcoin = Some(Bitcoin::Source(Box::new(source)));
     Ok(Some(row))
@@ -261,6 +281,10 @@ fn liquid(read: &EngineRead<'_>, id: ConnectionId) -> Result<Option<Row>, Projec
             row.outcome.coverage = JournalSourceCoverage::Partial;
             row.outcome.pending = JournalSourcePending::UnfinishedSync;
             row.outcome.status = row.outcome.pending.status(false);
+            row.liquid = Some(resolved);
+        }
+        Readiness::Imported(resolved) => {
+            row.outcome.coverage = JournalSourceCoverage::Unknown;
             row.liquid = Some(resolved);
         }
         Readiness::Ready(resolved) => {

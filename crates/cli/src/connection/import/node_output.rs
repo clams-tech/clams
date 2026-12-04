@@ -56,7 +56,7 @@ pub(crate) fn preview_output(summary: &NodePreviewSummary<'_>) -> CliResult<Outp
             "source": summary.source,
             "dataset": summary.dataset,
             "network": summary.network,
-            "history_coverage": "partial",
+            "history_coverage": "unknown",
             "records": summary.records,
             "skipped": summary.skipped,
             "review_rows": summary.review_rows,
@@ -86,7 +86,7 @@ pub(crate) fn receipt_output(summary: &NodeReceiptSummary<'_>) -> CliResult<Outp
     let next = summary.changed.then_some("clams journals process");
     let mut message = if summary.changed {
         format!(
-            "Imported {} {} {} record(s) on {} ({} skipped, {} review row(s)); history coverage is partial",
+            "Imported {} {} {} record(s) on {} ({} skipped, {} review row(s)); history coverage is unknown",
             summary.records,
             summary.family,
             summary.dataset,
@@ -120,7 +120,7 @@ pub(crate) fn receipt_output(summary: &NodeReceiptSummary<'_>) -> CliResult<Outp
             "source": summary.source,
             "dataset": summary.dataset,
             "network": summary.network,
-            "history_coverage": "partial",
+            "history_coverage": "unknown",
             "imported": summary.changed,
             "records": summary.records,
             "skipped": summary.skipped,
