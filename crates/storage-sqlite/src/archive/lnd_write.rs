@@ -17,10 +17,7 @@ use crate::codec::connection_blob;
 use crate::write::to_sql_u64;
 
 pub(super) fn record_column(record: &LndRecordBytes) -> Vec<u8> {
-    let mut column = Vec::with_capacity(record.bytes.len().saturating_add(1));
-    column.push(record.encoding.tag());
-    column.extend_from_slice(&record.bytes);
-    column
+    record.encoding.encode_tagged(&record.bytes)
 }
 
 fn optional(value: Option<u64>, what: &'static str) -> Result<Option<i64>, StorageError> {
@@ -226,12 +223,12 @@ pub(super) fn write_channel(
     run(
         transaction,
         "storing LND channel",
-        "INSERT INTO ln_channels(connection_id, provider_id, state, funding_txid, funding_vout, capacity_sat, opened_height, closed_height, closing_txid, push_sat, channel_id, record, revision) \
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, (SELECT data_revision + 1 FROM root_state WHERE singleton = 1)) \
+        "INSERT INTO ln_channels(connection_id, provider_id, state, funding_txid, funding_vout, capacity_sat, opened_height, closed_height, closing_txid, push_sat, channel_id, remote_node, record, revision) \
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, (SELECT data_revision + 1 FROM root_state WHERE singleton = 1)) \
          ON CONFLICT(connection_id, provider_id) DO UPDATE SET state = excluded.state, funding_txid = excluded.funding_txid, \
          funding_vout = excluded.funding_vout, capacity_sat = excluded.capacity_sat, opened_height = excluded.opened_height, \
-         closed_height = excluded.closed_height, closing_txid = excluded.closing_txid, push_sat = excluded.push_sat, channel_id = excluded.channel_id, record = excluded.record, revision = excluded.revision \
-          WHERE state IS NOT excluded.state OR funding_txid IS NOT excluded.funding_txid OR funding_vout IS NOT excluded.funding_vout OR capacity_sat IS NOT excluded.capacity_sat OR opened_height IS NOT excluded.opened_height OR closed_height IS NOT excluded.closed_height OR closing_txid IS NOT excluded.closing_txid OR push_sat IS NOT excluded.push_sat OR channel_id IS NOT excluded.channel_id OR record IS NOT excluded.record OR ln_channels.revision <= ?13",
+         closed_height = excluded.closed_height, closing_txid = excluded.closing_txid, push_sat = excluded.push_sat, channel_id = excluded.channel_id, remote_node = excluded.remote_node, record = excluded.record, revision = excluded.revision \
+          WHERE state IS NOT excluded.state OR funding_txid IS NOT excluded.funding_txid OR funding_vout IS NOT excluded.funding_vout OR capacity_sat IS NOT excluded.capacity_sat OR opened_height IS NOT excluded.opened_height OR closed_height IS NOT excluded.closed_height OR closing_txid IS NOT excluded.closing_txid OR push_sat IS NOT excluded.push_sat OR channel_id IS NOT excluded.channel_id OR remote_node IS NOT excluded.remote_node OR record IS NOT excluded.record OR ln_channels.revision <= ?14",
         params![
             connection,
             item.provider_id,
@@ -244,6 +241,7 @@ pub(super) fn write_channel(
             item.closing_txid.map(bitcoin::hashes::Hash::to_byte_array),
             optional(item.push_sat, "channel push")?,
             item.channel_id,
+            item.remote_node,
             record_column(&item.record),
             restamp
         ],
@@ -276,14 +274,24 @@ fn write_ownership(
     (txid, provider_id, kind): ([u8; 32], Vec<u8>, i64),
     (index, height): (u32, u32),
 ) -> Result<usize, StorageError> {
+    let empty_record = [clams_source::RecordEncoding::OpaqueBytes.tag()];
     run(
         transaction,
         "storing LND ownership assertion",
         "INSERT INTO ln_chain_moves(connection_id, provider_id, kind, credit_msat, debit_msat, txid, vout, height, occurred_at, record, revision) \
-         VALUES(?1, ?2, ?3, 0, 0, ?4, ?5, ?6, 0, x'01', (SELECT data_revision + 1 FROM root_state WHERE singleton = 1)) \
-         ON CONFLICT(connection_id, provider_id) DO UPDATE SET kind = excluded.kind, height = excluded.height, revision = excluded.revision \
-          WHERE kind IS NOT excluded.kind OR height IS NOT excluded.height OR ln_chain_moves.revision <= ?7",
-        params![connection, provider_id, kind, txid, index, height, restamp],
+         VALUES(?1, ?2, ?3, 0, 0, ?4, ?5, ?6, 0, ?7, (SELECT data_revision + 1 FROM root_state WHERE singleton = 1)) \
+         ON CONFLICT(connection_id, provider_id) DO UPDATE SET kind = excluded.kind, height = excluded.height, record = excluded.record, revision = excluded.revision \
+          WHERE kind IS NOT excluded.kind OR height IS NOT excluded.height OR record IS NOT excluded.record OR ln_chain_moves.revision <= ?8",
+        params![
+            connection,
+            provider_id,
+            kind,
+            txid,
+            index,
+            height,
+            empty_record.as_slice(),
+            restamp
+        ],
     )
 }
 
@@ -345,20 +353,19 @@ pub(super) fn write_wallet_rows(
         run(
             transaction,
             "storing LND wallet row",
-            "INSERT INTO ln_chain_moves(connection_id, provider_id, kind, credit_msat, debit_msat, txid, height, occurred_at, record, revision) \
-             VALUES(?1, ?2, ?3, 0, 0, ?2, ?4, ?5, ?6, (SELECT data_revision + 1 FROM root_state WHERE singleton = 1)) \
-             ON CONFLICT(connection_id, provider_id) DO UPDATE SET height = excluded.height, \
+            "INSERT INTO ln_chain_moves(connection_id, provider_id, kind, credit_msat, debit_msat, txid, height, block_hash, occurred_at, record, revision) \
+             VALUES(?1, ?2, ?3, 0, 0, ?2, ?4, ?5, ?6, ?7, (SELECT data_revision + 1 FROM root_state WHERE singleton = 1)) \
+             ON CONFLICT(connection_id, provider_id) DO UPDATE SET height = excluded.height, block_hash = excluded.block_hash, \
              occurred_at = excluded.occurred_at, record = excluded.record, revision = excluded.revision \
-              WHERE height IS NOT excluded.height OR occurred_at IS NOT excluded.occurred_at OR record IS NOT excluded.record OR ln_chain_moves.revision <= ?7",
+              WHERE height IS NOT excluded.height OR block_hash IS NOT excluded.block_hash OR occurred_at IS NOT excluded.occurred_at OR record IS NOT excluded.record OR ln_chain_moves.revision <= ?8",
             params![
                 connection,
                 txid.to_vec(),
                 WALLET_ROW,
                 item.height,
+                item.block_hash.map(|hash| hash.to_vec()),
                 optional(item.timestamp, "wallet transaction time")?.unwrap_or(0),
-                item.block_hash
-                    .map(|hash| hash.to_vec())
-                    .unwrap_or_default(),
+                record_column(&item.record),
                 restamp
             ],
         )

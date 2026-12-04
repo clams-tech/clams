@@ -24,9 +24,9 @@ impl AccountDefinition {
                     key: account.key().as_str().to_owned(),
                     label: account.label().as_str().to_owned(),
                     description: None,
-                    kind: AccountKind::from(account.kind()),
-                    normal_balance: normal_balance(account.normal_balance()),
-                    origin: account_origin(account.provenance()),
+                    kind: AccountKind::try_from(account.kind())?,
+                    normal_balance: normal_balance(account.normal_balance())?,
+                    origin: account_origin(account.provenance())?,
                     parent_id: account.parent_id(),
                     order: i64::try_from(index).map_err(StorageError::invalid_because(
                         "standard account display order is not representable",
@@ -37,16 +37,23 @@ impl AccountDefinition {
     }
 }
 
-const fn normal_balance(value: clams_chart::NormalBalance) -> NormalBalance {
+fn normal_balance(value: clams_chart::NormalBalance) -> Result<NormalBalance, StorageError> {
     match value {
-        clams_chart::NormalBalance::Debit => NormalBalance::Debit,
-        clams_chart::NormalBalance::Credit => NormalBalance::Credit,
+        clams_chart::NormalBalance::Debit => Ok(NormalBalance::Debit),
+        clams_chart::NormalBalance::Credit => Ok(NormalBalance::Credit),
+        _ => Err(StorageError::InvalidInput(format!(
+            "unsupported standard account normal balance: {}",
+            value.as_str()
+        ))),
     }
 }
 
-const fn account_origin(value: Provenance) -> AccountOrigin {
+fn account_origin(value: Provenance) -> Result<AccountOrigin, StorageError> {
     match value {
-        Provenance::System => AccountOrigin::System,
-        Provenance::Custom => AccountOrigin::Custom,
+        Provenance::System => Ok(AccountOrigin::System),
+        Provenance::Custom => Ok(AccountOrigin::Custom),
+        _ => Err(StorageError::InvalidInput(
+            "unsupported standard account provenance".into(),
+        )),
     }
 }

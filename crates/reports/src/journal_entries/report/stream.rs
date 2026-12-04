@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use super::{JournalAnnotation, JournalEntryBatch, ReportError, ReportRange, project_rows};
 use crate::{ReportCoverage, ReportMetadata};
-use chrono::{DateTime, Utc};
-use clams_ledger::{JournalGroup, JournalId};
+use clams_ledger::{JournalGroup, JournalId, Timestamp};
 
 #[doc = r" Work limits for a bounded journal report stream."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReportStreamLimits {
     journals: u64,
@@ -56,6 +56,7 @@ impl ReportStreamLimits {
 }
 
 #[doc = r" Counts and coverage returned after a complete report stream."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JournalEntriesStreamSummary {
     journal_count: u64,
@@ -105,7 +106,7 @@ pub struct JournalEntriesProjector {
     input_count: u64,
     journal_count: u64,
     row_count: u64,
-    last_order: Option<(DateTime<Utc>, JournalId)>,
+    last_order: Option<(Timestamp, JournalId)>,
     failed: bool,
 }
 

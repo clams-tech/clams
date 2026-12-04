@@ -8,7 +8,7 @@ use clams_journal::decisions::TransferLinkKey;
 use clams_journal::transfer::{
     ManagedTransferEndpoint, ManagedTransferEndpointInput, TransferDirection, TransferFee,
 };
-use clams_ledger::{AssetId, ConnectionId, DateTime, Uuid};
+use clams_ledger::{AssetId, ConnectionId, Timestamp};
 use rusqlite::{Connection, Row, Transaction, params};
 
 use super::{
@@ -20,22 +20,22 @@ use super::{
 use crate::SqliteStorage;
 use crate::api::StorageError;
 use crate::codec::{
-    asset_blob, connection_blob, decode_datetime, decode_i128, i128_blob, map_sql_error,
+    asset_blob, connection_blob, decode_asset, decode_i128, decode_timestamp, i128_blob,
+    map_sql_error,
 };
 
 const SELECT: &str = "SELECT provider_id, revision, transfer_settled_at, transfer_settled_nanos, \
-    transfer_direction, transfer_asset, transfer_principal_msat, transfer_txid, transfer_payment_hash \
-    FROM plugin_records";
-
-#[doc = r" The network every plugin transfer settles on."]
-const NETWORK: &str = "bitcoin";
+    transfer_direction, transfer_asset, transfer_principal_mantissa, transfer_principal_precision, \
+    transfer_network, transfer_txid, transfer_payment_hash FROM plugin_records";
 
 struct TransferColumns {
     settled_at: i64,
     settled_nanos: u32,
     direction: i64,
     asset: [u8; 16],
-    principal_msat: i64,
+    principal_mantissa: [u8; 16],
+    principal_precision: u8,
+    network: String,
     txid: Option<[u8; 32]>,
     payment_hash: Option<[u8; 32]>,
 }
@@ -45,7 +45,7 @@ impl TryFrom<&ManagedTransferEndpoint> for TransferColumns {
 
     fn try_from(transfer: &ManagedTransferEndpoint) -> Result<Self, Self::Error> {
         let facts = transfer.facts();
-        let settled_at = DateTime::parse_from_rfc3339(&facts.settled_at).map_err(
+        let settled_at = Timestamp::parse_from_rfc3339(&facts.settled_at).map_err(
             StorageError::invalid_because("invalid plugin transfer settlement time"),
         )?;
         let asset = facts
@@ -59,9 +59,9 @@ impl TryFrom<&ManagedTransferEndpoint> for TransferColumns {
             settled_nanos: settled_at.timestamp_subsec_nanos(),
             direction: direction_code(facts.direction),
             asset: asset_blob(asset),
-            principal_msat: i64::try_from(facts.principal_msat).map_err(
-                StorageError::invalid_because("plugin transfer principal overflows"),
-            )?,
+            principal_mantissa: i128_blob(i128::from(facts.principal_msat)),
+            principal_precision: MSAT_PRECISION,
+            network: facts.network.clone(),
             txid: transfer
                 .txid()
                 .map(|txid| {
@@ -123,10 +123,12 @@ pub(super) fn replace(
         .prepare_cached(
             "UPDATE plugin_records SET \
              transfer_settled_at = ?3, transfer_settled_nanos = ?4, transfer_direction = ?5, transfer_asset = ?6, \
-             transfer_principal_msat = ?7, transfer_txid = ?8, transfer_payment_hash = ?9, revision = ?10 \
+             transfer_principal_mantissa = ?7, transfer_principal_precision = ?8, transfer_network = ?9, \
+             transfer_txid = ?10, transfer_payment_hash = ?11, revision = ?12 \
              WHERE connection_id = ?1 AND provider_id = ?2 AND \
-             (transfer_settled_at, transfer_settled_nanos, transfer_direction, transfer_asset, transfer_principal_msat, transfer_txid, transfer_payment_hash) \
-             IS NOT (?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             (transfer_settled_at, transfer_settled_nanos, transfer_direction, transfer_asset, \
+              transfer_principal_mantissa, transfer_principal_precision, transfer_network, transfer_txid, transfer_payment_hash) \
+             IS NOT (?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         )
         .and_then(|mut statement| {
             statement.execute(params![
@@ -136,7 +138,9 @@ pub(super) fn replace(
                 columns.settled_nanos,
                 columns.direction,
                 columns.asset,
-                columns.principal_msat,
+                columns.principal_mantissa,
+                columns.principal_precision,
+                columns.network,
                 columns.txid,
                 columns.payment_hash,
                 next_revision
@@ -163,7 +167,8 @@ pub(super) fn clear(
     transaction
         .prepare_cached(
             "UPDATE plugin_records SET transfer_settled_at = NULL, transfer_settled_nanos = NULL, transfer_direction = NULL, \
-             transfer_asset = NULL, transfer_principal_msat = NULL, transfer_txid = NULL, transfer_payment_hash = NULL, revision = ?3 \
+             transfer_asset = NULL, transfer_principal_mantissa = NULL, transfer_principal_precision = NULL, transfer_network = NULL, \
+             transfer_txid = NULL, transfer_payment_hash = NULL, revision = ?3 \
              WHERE connection_id = ?1 AND provider_id = ?2 AND transfer_settled_at IS NOT NULL",
         )
         .and_then(|mut statement| {
@@ -234,7 +239,7 @@ fn decode(
     let source_id = String::from_utf8(provider_id).map_err(StorageError::corrupt_because(
         "plugin transfer provider id is not UTF-8",
     ))?;
-    let settled_at = decode_datetime(
+    let settled_at = decode_timestamp(
         row.get(2).map_err(read_error)?,
         row.get(3).map_err(read_error)?,
         "plugin transfer",
@@ -249,22 +254,30 @@ fn decode(
         }
     };
     let asset: Vec<u8> = row.get(5).map_err(read_error)?;
+    let principal_bytes: Vec<u8> = row.get(6).map_err(read_error)?;
+    let principal_precision: u8 = row.get(7).map_err(read_error)?;
+    if principal_precision != MSAT_PRECISION {
+        return Err(StorageError::Corruption(format!(
+            "unsupported plugin transfer principal precision {principal_precision}"
+        )));
+    }
+    let principal_msat = u64::try_from(decode_i128(&principal_bytes, "plugin transfer principal")?)
+        .map_err(StorageError::corrupt_because(
+            "invalid plugin transfer principal",
+        ))?;
+    let network: String = row.get(8).map_err(read_error)?;
     ManagedTransferEndpoint::try_from(ManagedTransferEndpointInput {
         source_id,
         wallet_id: connection.to_string(),
-        asset_id: Uuid::from_slice(&asset)
-            .map_err(StorageError::corrupt_because(
-                "invalid plugin transfer asset",
-            ))?
-            .to_string(),
+        asset_id: decode_asset(&asset)?.to_string(),
         revision: row.get(1).map_err(read_error)?,
-        network: NETWORK.to_owned(),
+        network,
         settled_at: settled_at.to_rfc3339(),
         direction,
-        principal_msat: row.get(6).map_err(read_error)?,
+        principal_msat,
         fees,
-        txid: hash_text::<Txid>(row, 7)?,
-        payment_hash: hash_text::<sha256::Hash>(row, 8)?,
+        txid: hash_text::<Txid>(row, 9)?,
+        payment_hash: hash_text::<sha256::Hash>(row, 10)?,
     })
     .map_err(StorageError::corrupt_because(
         "invalid stored plugin transfer",
@@ -283,7 +296,7 @@ impl SqliteStorage {
         let mut statement = self
             .connection
             .prepare_cached(
-                "SELECT transfer_txid, transfer_payment_hash FROM plugin_records \
+                "SELECT transfer_network, transfer_txid, transfer_payment_hash FROM plugin_records \
                  WHERE connection_id = ?1 AND transfer_settled_at IS NOT NULL \
                  AND (transfer_txid IS NOT NULL OR transfer_payment_hash IS NOT NULL) ORDER BY provider_id",
             )
@@ -293,17 +306,18 @@ impl SqliteStorage {
             .map_err(read_error)?;
         let mut keys = Vec::new();
         while let Some(row) = rows.next().map_err(read_error)? {
+            let network: String = row.get(0).map_err(read_error)?;
             let key = match (
-                hash_text::<Txid>(row, 0)?,
-                hash_text::<sha256::Hash>(row, 1)?,
+                hash_text::<Txid>(row, 1)?,
+                hash_text::<sha256::Hash>(row, 2)?,
             ) {
                 (Some(txid), _) => TransferLinkKey::Txid {
-                    network: NETWORK,
+                    network: &network,
                     txid: &txid,
                 }
                 .to_bytes(),
                 (None, Some(hash)) => TransferLinkKey::PaymentHash {
-                    network: NETWORK,
+                    network: &network,
                     hash: &hash,
                 }
                 .to_bytes(),

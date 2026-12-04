@@ -21,6 +21,7 @@ mod realized_gains;
 
 use clams_chart::{AccountKind, NormalBalance, Provenance};
 use clams_engine::CancellationToken;
+use clams_engine::api::journal::JournalReadLimits;
 use clams_ledger::{
     EntrySide,
     balances::{BalanceBasis, BalanceOrigin, BalanceStatus, JournalCoverage, NetBalance},
@@ -32,7 +33,6 @@ use clams_reports::{
         BalanceQuantities, ConnectionBreakdown,
     },
 };
-use clams_storage_sqlite::api::journal::JournalReadLimits;
 use serde_json::{Value, json};
 
 use crate::{
@@ -54,33 +54,38 @@ pub(crate) fn run(
         ReportCommand::PortfolioHistory(args) => {
             portfolio_history::run(&args, json_output, cancellation)
         }
-        ReportCommand::BalanceSheet(args) => balance_sheet(&args, json_output),
-        ReportCommand::JournalEntries(args) => journal_entries::run(&args, json_output),
-        ReportCommand::Holdings(args) => holdings::run(&args, json_output),
-        ReportCommand::RealizedGains(args) => realized_gains::run(&args, json_output),
-        ReportCommand::Export(args) => export::run(&args, json_output),
+        ReportCommand::BalanceSheet(args) => balance_sheet(&args, json_output, cancellation),
+        ReportCommand::JournalEntries(args) => {
+            journal_entries::run(&args, json_output, cancellation)
+        }
+        ReportCommand::Holdings(args) => holdings::run(&args, json_output, cancellation),
+        ReportCommand::RealizedGains(args) => realized_gains::run(&args, json_output, cancellation),
+        ReportCommand::Export(args) => export::run(&args, json_output, cancellation),
     }
 }
 
-fn balance_sheet(args: &BalanceSheetArgs, json_output: bool) -> CliResult<String> {
+fn balance_sheet(
+    args: &BalanceSheetArgs,
+    json_output: bool,
+    cancellation: &CancellationToken,
+) -> CliResult<String> {
     let as_of = crate::time_input::parse_optional("--as-of", args.as_of.as_deref(), None)?
-        .unwrap_or_else(|| std::time::SystemTime::now().into());
+        .unwrap_or_else(crate::display::now_timestamp);
     let engine = crate::book::open()?;
     let read = engine.read()?;
-    let request = clams_engine::balance_sheet::BalanceSheetRequest {
+    let request = clams_engine::balance_sheet::BalanceSheetRequest::new(
         as_of,
-        basis: BalanceBasis::Inception,
-        account_options: account_options(args.by),
-        postings: postings::selection(&args.postings, &engine, &read)?,
-        read_limits: JournalReadLimits::default(),
-    };
-    let cancellation = CancellationToken::default();
-    let prepared = read.prepare_balance_sheet(&request, &cancellation)?;
+        BalanceBasis::Inception,
+        account_options(args.by),
+    )
+    .with_postings(postings::selection(&args.postings, &engine, &read)?)
+    .with_read_limits(JournalReadLimits::default());
+    let prepared = read.prepare_balance_sheet(&request, cancellation)?;
     let generation_metadata = prepared.generation_report_metadata()?;
     let chart = persisted_chart_with_history(&read, &generation_metadata.account_definitions)?;
     let assets = catalogue::assets(&generation_metadata)?;
     let metadata = catalogue::balance_metadata(&generation_metadata, &assets, args.by)?;
-    let receipt = prepared.calculate(&chart, &metadata, &cancellation)?;
+    let receipt = prepared.calculate(&chart, &metadata, cancellation)?;
     match output_file::destination(&args.output)? {
         Some(output_file::Destination::Csv(output)) => {
             let records = balance_sheet_csv::records(&receipt);
@@ -135,13 +140,11 @@ const fn balance_sheet_display(
 }
 
 const fn account_options(by: Option<BalanceBy>) -> AccountBalanceOptions {
-    AccountBalanceOptions {
-        connection_breakdown: match by {
-            None => ConnectionBreakdown::Omit,
-            Some(BalanceBy::Connection) => ConnectionBreakdown::Connection,
-            Some(BalanceBy::Instrument) => ConnectionBreakdown::Instrument,
-        },
-    }
+    AccountBalanceOptions::new(match by {
+        None => ConnectionBreakdown::Omit,
+        Some(BalanceBy::Connection) => ConnectionBreakdown::Connection,
+        Some(BalanceBy::Instrument) => ConnectionBreakdown::Instrument,
+    })
 }
 
 fn json_receipt(
@@ -158,9 +161,7 @@ fn json_receipt(
 }
 
 #[doc = "Retained report issues as JSON, each with the reason `journals issues list` gives."]
-pub(super) fn issues_json(
-    issues: &[clams_storage_sqlite::api::JournalIssue],
-) -> CliResult<Vec<Value>> {
+pub(super) fn issues_json(issues: &[clams_engine::api::JournalIssue]) -> CliResult<Vec<Value>> {
     issues
         .iter()
         .map(crate::journals::issue_report_json)
@@ -299,8 +300,8 @@ fn balance_sheet_provenance_json(
 fn quantities_json(quantities: BalanceQuantities) -> Value {
     json!({
         "movement": {
-            "debit": quantities.movement_debits().to_string(),
-            "credit": quantities.movement_credits().to_string(),
+            "debit": lots::json::amount_json(quantities.movement_debits()),
+            "credit": lots::json::amount_json(quantities.movement_credits()),
         },
         "opening": quantities.opening().map(net_json),
         "observed_net": net_json(quantities.observed_net()),
@@ -310,7 +311,7 @@ fn quantities_json(quantities: BalanceQuantities) -> Value {
 fn net_json(net: NetBalance) -> Value {
     json!({
         "side": net.side().map(EntrySide::as_str),
-        "amount": net.amount().to_string(),
+        "amount": lots::json::amount_json(net.amount()),
     })
 }
 
@@ -330,6 +331,7 @@ const fn account_kind(kind: AccountKind) -> &'static str {
         AccountKind::Equity => "equity",
         AccountKind::Income => "income",
         AccountKind::Expense => "expense",
+        _ => "unknown",
     }
 }
 
@@ -337,6 +339,7 @@ const fn normal_balance(balance: NormalBalance) -> &'static str {
     match balance {
         NormalBalance::Debit => "debit",
         NormalBalance::Credit => "credit",
+        _ => "unknown",
     }
 }
 
@@ -344,6 +347,7 @@ const fn provenance(value: Provenance) -> &'static str {
     match value {
         Provenance::System => "system",
         Provenance::Custom => "custom",
+        _ => "unknown",
     }
 }
 
@@ -351,7 +355,7 @@ const fn journal_coverage(coverage: JournalCoverage) -> &'static str {
     match coverage {
         JournalCoverage::Complete => "complete",
         JournalCoverage::Partial => "partial",
-        JournalCoverage::Unknown => "unknown",
+        JournalCoverage::Unknown | _ => "unknown",
     }
 }
 
@@ -359,7 +363,7 @@ const fn balance_status(status: BalanceStatus) -> &'static str {
     match status {
         BalanceStatus::Complete => "complete",
         BalanceStatus::Incomplete => "incomplete",
-        BalanceStatus::Unknown => "unknown",
+        BalanceStatus::Unknown | _ => "unknown",
     }
 }
 
@@ -371,6 +375,6 @@ fn origin_json(origin: &BalanceOrigin) -> Value {
             "reference": reference.as_str(),
             "as_of": as_of.to_rfc3339(),
         }),
-        BalanceOrigin::Unknown => json!({ "kind": "unknown" }),
+        BalanceOrigin::Unknown | _ => json!({ "kind": "unknown" }),
     }
 }

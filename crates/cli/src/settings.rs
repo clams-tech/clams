@@ -8,12 +8,12 @@ use crate::{
     storage::{CliResult, Output, record_output},
     write_status::WriteStatus,
 };
+use clams_engine::api::catalogue::AssetDefinition;
 use clams_engine::{EngineRead, Settings};
 use clams_ledger::AssetId;
 use clams_lots::{GainsPolicy, SelectionPolicy};
 use clams_rates::FiatCode;
 use clams_source::proxy::TorProxy;
-use clams_storage_sqlite::api::catalogue::AssetDefinition;
 use serde_json::json;
 
 pub(crate) fn run(command: SettingsCommand) -> CliResult<Output> {

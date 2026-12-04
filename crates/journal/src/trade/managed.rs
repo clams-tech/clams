@@ -1,5 +1,5 @@
 #![doc = "Managed trade input, quantity and charge types with their validation."]
-use clams_ledger::{Amount, ConnectionId, DateTime, IdError, JournalId, LineId, Utc};
+use clams_ledger::{Amount, ConnectionId, IdError, JournalId, LineId, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::{TradeError, TradeExecution, plan_execution};
@@ -74,6 +74,7 @@ pub struct ManagedTrade {
     facts: ManagedTradeInput,
 }
 #[doc = r" Invalid retained trade facts."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ManagedTradeError {
     #[doc = r" Invalid bounds, revision, or timestamp."]
@@ -191,7 +192,7 @@ fn bounded_id(value: &str) -> Result<(), ManagedTradeError> {
     JournalId::new(value)?;
     Ok(())
 }
-fn timestamp(value: &str) -> Result<DateTime<Utc>, ManagedTradeError> {
+fn timestamp(value: &str) -> Result<Timestamp, ManagedTradeError> {
     if value.len() > 64
         || value
             .split_once('.')
@@ -200,11 +201,11 @@ fn timestamp(value: &str) -> Result<DateTime<Utc>, ManagedTradeError> {
         return Err(ManagedTradeError::InvalidSnapshot);
     }
     let time =
-        DateTime::parse_from_rfc3339(value).map_err(|error| ManagedTradeError::Timestamp {
+        Timestamp::parse_from_rfc3339(value).map_err(|error| ManagedTradeError::Timestamp {
             reason: error.to_string(),
         })?;
     if time.timestamp_subsec_nanos() >= 1_000_000_000 {
         return Err(ManagedTradeError::InvalidSnapshot);
     }
-    Ok(time.with_timezone(&Utc))
+    Ok(time)
 }

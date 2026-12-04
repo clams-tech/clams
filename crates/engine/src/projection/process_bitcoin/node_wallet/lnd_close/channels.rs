@@ -75,7 +75,7 @@ fn decode(support: &SupportInput, lnd: &LndSource) -> Result<Option<LndClosedCha
                 .map_err(|error| invalid(&error))?,
             decode_lnd_grpc_closing_record(payload, max_bytes).map_err(|error| invalid(&error))?,
         ),
-        RecordEncoding::BitcoinConsensus | RecordEncoding::OpaqueBytes => return Ok(None),
+        RecordEncoding::BitcoinConsensus | RecordEncoding::OpaqueBytes | _ => return Ok(None),
     };
     let Some(closing_txid) = routing
         .closing_txid()

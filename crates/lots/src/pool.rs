@@ -15,7 +15,7 @@ pub(crate) use order::{DisposalPrice, Take};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Pool {
     policy: SelectionPolicy,
-    max_selections: usize,
+    max_selections: Option<usize>,
     lots: BTreeMap<EventKey, OpenLot>,
     ranked: BTreeSet<order::CostRank>,
     totals: LotTotals,
@@ -31,7 +31,11 @@ pub(crate) struct PreparedConsumption {
 }
 
 impl Pool {
-    pub(crate) fn new(policy: SelectionPolicy, zero_basis: Amount, max_selections: usize) -> Self {
+    pub(crate) fn new(
+        policy: SelectionPolicy,
+        zero_basis: Amount,
+        max_selections: Option<usize>,
+    ) -> Self {
         Self {
             policy,
             max_selections,
@@ -47,10 +51,6 @@ impl Pool {
 
     pub(crate) const fn totals(&self) -> &LotTotals {
         &self.totals
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.lots.len()
     }
 
     pub(crate) fn lots(&self) -> impl ExactSizeIterator<Item = &OpenLot> {

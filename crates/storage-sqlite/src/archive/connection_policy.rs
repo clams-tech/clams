@@ -1,7 +1,7 @@
 #![doc = r" A connection's stored policy."]
 
-use crate::api::StorageError;
 use crate::api::connection_policy::{ConnectionPolicy, StoredConnectionPolicy};
+use crate::api::{StorageError, WriteMode};
 use clams_bitcoin::policy::PolicyResolution;
 use clams_ledger::ConnectionId;
 use clams_ledger::Revision;
@@ -61,7 +61,7 @@ impl crate::SqliteStorage {
 
     #[doc = "Patches one Bitcoin choice into the latest policy in one immediate transaction."]
     #[doc = "Returns the current or written revision and whether the policy differs."]
-    #[doc = "Unrelated choices are retained, and an identical policy does not advance revisions. Dry runs return the current revision, zero when no policy is stored."]
+    #[doc = "Unrelated choices are retained, and an identical policy does not advance revisions. [`WriteMode::DryRun`] returns the current revision, zero when no policy is stored."]
     #[doc = "# Errors"]
     #[doc = "Returns an unregistered connection, invalid stored policy or write failure without changes."]
     pub fn resolve_bitcoin_policy(
@@ -69,12 +69,13 @@ impl crate::SqliteStorage {
         connection_id: ConnectionId,
         txid: &str,
         resolution: &PolicyResolution,
-        dry_run: bool,
+        mode: WriteMode,
         validate: fn(
             ConnectionId,
             &clams_bitcoin::policy::BitcoinWalletPolicy,
         ) -> Result<(), String>,
     ) -> Result<(Revision, bool), StorageError> {
+        let dry_run = matches!(mode, WriteMode::DryRun);
         if dry_run {
             return proposal(&self.connection, connection_id, txid, resolution, validate)
                 .map(|(stored, changed)| (stored.revision, changed));

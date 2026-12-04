@@ -16,12 +16,24 @@ use elements::encode::serialize;
 use super::error::LiquidSyncError;
 
 #[doc = "Largest accepted history, transaction and header bodies for one session."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LiquidSyncLimits {
     #[doc = "Largest accepted response body in bytes."]
     pub max_response_bytes: usize,
     #[doc = "Largest accepted decoded header in bytes."]
     pub max_header_bytes: usize,
+}
+
+impl LiquidSyncLimits {
+    #[doc = "Builds body and header bounds for a Liquid archive sync session."]
+    #[must_use]
+    pub const fn new(max_response_bytes: usize, max_header_bytes: usize) -> Self {
+        Self {
+            max_response_bytes,
+            max_header_bytes,
+        }
+    }
 }
 
 #[doc = "Pipelined, decoding view of one Liquid Electrum session."]

@@ -4,6 +4,7 @@ use crate::connections::{NativeSyncProgress, NwcSyncStatus, PhoenixdSyncStatus, 
 use clams_journal::plugin::PluginId;
 
 #[doc = "Closed typed state used by legacy family adapters and omitted from generic JSON.\n"]
+#[non_exhaustive]
 pub enum ConnectionSyncFamilyDetail {
     #[doc = "Result of one archive-backed Electrum sync of an xpub, descriptor or Address connection.\n"]
     Archive {

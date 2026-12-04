@@ -16,6 +16,7 @@ mod read_chart;
 pub(crate) use read_chart::read_chart;
 
 #[doc = r" A new custom account."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NewAccount {
     #[doc = r" Stable ledger identity chosen by the caller; postings will reference it forever."]
@@ -34,7 +35,44 @@ pub struct NewAccount {
     pub order: i64,
 }
 
+impl NewAccount {
+    #[doc = r" Creates a new custom account definition with optional description and conventional normal balance."]
+    #[must_use]
+    pub fn new(
+        id: AccountId,
+        key: impl Into<String>,
+        label: impl Into<String>,
+        parent_id: AccountId,
+        order: i64,
+    ) -> Self {
+        Self {
+            id,
+            key: key.into(),
+            label: label.into(),
+            description: None,
+            normal_balance: None,
+            parent_id,
+            order,
+        }
+    }
+
+    #[doc = r" Sets the optional account description."]
+    #[must_use]
+    pub fn with_description(mut self, description: Option<String>) -> Self {
+        self.description = description;
+        self
+    }
+
+    #[doc = r" Sets an explicit contra normal balance."]
+    #[must_use]
+    pub const fn with_normal_balance(mut self, normal_balance: Option<NormalBalance>) -> Self {
+        self.normal_balance = normal_balance;
+        self
+    }
+}
+
 #[doc = r" One edit of the chart."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ChartEdit {
     #[doc = r" Adds a custom account; the identity and the semantic key must be unused."]
@@ -58,6 +96,7 @@ pub enum ChartEdit {
 }
 
 #[doc = r" Result of a committed chart edit and its stated effect on published views."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct ChartEditOutcome {
     #[doc = r" Root revision after the commit."]
@@ -70,6 +109,7 @@ pub struct ChartEditOutcome {
 }
 
 #[doc = r" Failure to plan or commit a chart edit."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum ChartEditError {
     #[doc = r" The semantic key is not a valid key."]

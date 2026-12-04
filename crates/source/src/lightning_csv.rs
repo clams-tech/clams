@@ -5,12 +5,17 @@ mod movement;
 mod settlement;
 
 use crate::csv_mapping::CsvRow;
-use crate::{Cause, DecodedFact, SourceProtocol, SourceRecordId, SourceVersion};
+use crate::{
+    Cause, ChannelFact, DecodedFact, ExactAmount, SourceProtocol, SourceRecordId, SourceVersion,
+};
+use bitcoin::hashes::Hash as _;
 use bitcoin::{OutPoint, Txid};
+use clams_ledger::Amount;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[doc = "Error locating invalid Lightning evidence in a mapped CSV row."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 #[error("Lightning CSV data row {row} has invalid or missing {field}: {cause}")]
 pub struct RowError {
@@ -21,6 +26,7 @@ pub struct RowError {
 }
 
 #[doc = "One mapped Lightning settlement or channel record."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "kind", content = "record")]
 pub enum Record {
@@ -47,6 +53,8 @@ pub struct Channel {
     pub channel_id: SourceRecordId,
     #[doc = "The funding transaction and its exact output index."]
     pub funding: OutPoint,
+    #[doc = "The counterparty node public key, when present."]
+    pub remote_node: Option<String>,
     #[doc = "Channel state and any available closing transaction."]
     pub state: ChannelState,
     #[doc = "The channel's reported capacity in satoshis."]
@@ -57,7 +65,32 @@ pub struct Channel {
     pub closed_height: Option<u32>,
 }
 
+impl Channel {
+    #[doc = "Converts this CSV channel record into a lossless normalized [`ChannelFact`]."]
+    #[must_use]
+    pub fn to_channel_fact(&self) -> ChannelFact {
+        let (active, closing_txid) = match self.state {
+            ChannelState::Open => (true, None),
+            ChannelState::Closed(txid) => (false, txid.map(bitcoin::hashes::Hash::to_byte_array)),
+        };
+        ChannelFact {
+            channel_id: self.channel_id.as_str().to_owned(),
+            funding_txid: Some(self.funding.txid.to_byte_array()),
+            funding_output_index: Some(self.funding.vout),
+            remote_node: self.remote_node.clone(),
+            capacity: self
+                .capacity_sat
+                .map(|sats| ExactAmount::new(Amount::from_sats(sats))),
+            active: Some(active),
+            opened_height: self.opened_height,
+            closed_height: self.closed_height,
+            closing_txid,
+        }
+    }
+}
+
 #[doc = "State reported by a channel export."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelState {
@@ -124,6 +157,7 @@ fn channel(fields: &fields::Fields<'_>) -> Result<Channel, RowError> {
             fields.required_parsed("funding_txid")?,
             fields.required_parsed("funding_vout")?,
         ),
+        remote_node: fields.value("remote_node").map(ToOwned::to_owned),
         state,
         capacity_sat: fields.parse("capacity_sat")?,
         opened_height: fields.parse("opened_height")?,

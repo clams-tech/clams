@@ -1,10 +1,11 @@
 #![doc = "Serializes typed holdings receipts with exact quantities and explicit unknown values."]
 
-use clams_lots::Basis;
 use clams_reports::holdings::{HoldingGain, HoldingsValuation};
 use serde_json::{Value, json};
 
-use crate::report::lots::json::{amount_json, coverage_json, key_json, origin_json, scope_json};
+use crate::report::lots::json::{
+    amount_json, basis_json, coverage_json, key_json, origin_json, scope_json, signed_json,
+};
 
 pub(super) fn receipt(receipt: &clams_engine::HoldingsReceipt) -> Value {
     let report = &receipt.report;
@@ -82,19 +83,11 @@ fn valuation_json(value: &HoldingsValuation) -> Value {
     })
 }
 
-fn basis_json(basis: &Basis) -> Value {
-    match basis {
-        Basis::Known(amount) => json!({"kind": "known", "amount": amount_json(*amount)}),
-        Basis::Unknown { reference } => {
-            json!({"kind": "unknown", "evidence": reference.as_str()})
-        }
-    }
-}
-
 fn gain_json(gain: HoldingGain) -> Value {
     match gain {
-        HoldingGain::Gain(amount) => json!({"kind": "gain", "amount": amount_json(amount)}),
-        HoldingGain::Loss(amount) => json!({"kind": "loss", "amount": amount_json(amount)}),
+        HoldingGain::Gain(amount) => signed_json("gain", amount),
+        HoldingGain::Loss(amount) => signed_json("loss", amount),
+        _ => Value::Null,
     }
 }
 
@@ -108,5 +101,6 @@ fn market_rate_json(lookup: &clams_engine::rates::RateLookup) -> Value {
             json!({"status": "stale", "rate": crate::rates::rate_json(rate), "age_hours": age_hours})
         }
         RateLookup::Missing => json!({"status": "missing", "rate": null, "age_hours": null}),
+        _ => json!({"status": "unknown", "rate": null, "age_hours": null}),
     }
 }

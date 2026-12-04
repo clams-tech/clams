@@ -2,9 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use clams_engine::api::journal::JournalEvent;
 use clams_engine::{EngineRead, adjusted_journal};
 use clams_ledger::{AccountId, AssetId, ConnectionId};
-use clams_storage_sqlite::api::journal::JournalEvent;
 use serde_json::{Value, json};
 
 use crate::{

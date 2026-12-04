@@ -1,21 +1,22 @@
 #![doc = r" What one render call hands a report plugin: the tax year, currency, cost methods, options, each network's gain rows labelled with the manifest's holding-period terms, and the plugin's license when its manifest declares one."]
 
-use clams_ledger::{Amount, DateTime, ReportStatus, Utc};
+use clams_ledger::{Amount, ReportStatus, Timestamp};
 use clams_lots::{Basis, CostMethod, DisposalTreatment, MatchedBy, PortfolioTerms, Settlement};
-use clams_reports::realized_gains::{DisposalLeg, ProceedsValue, SignedAmount, SignedGain};
+use clams_reports::realized_gains::{DisposalLeg, ProceedsValue, SignedGain};
 use clams_reports::tax_year::TaxYear;
 
-use super::wit;
 use crate::license::License;
 use crate::manifest::PluginOption;
 
 mod datasets;
+mod header;
 mod lower;
 
 pub use datasets::{
     ReportBalanceSheet, ReportBalanceSheetRow, ReportConnectionHolding, ReportHoldingLot,
     ReportHoldings, ReportJournalRow, ReportLightningPnl, ReportUnusedDesignation,
 };
+pub use header::ReportHeader;
 pub(super) use lower::{lower_journal_chunk, lower_network_summary, lower_row};
 
 #[doc = r" The acquisition lot a row's units came from."]
@@ -24,7 +25,7 @@ pub struct ReportAcquisition {
     #[doc = r" The lot's identity."]
     pub id: String,
     #[doc = r" When the lot was acquired."]
-    pub acquired_at: DateTime<Utc>,
+    pub acquired_at: Timestamp,
     #[doc = r" Evidence reference of the acquisition."]
     pub evidence: String,
 }
@@ -36,10 +37,12 @@ pub struct ReportRow {
     pub disposal_id: String,
     #[doc = r" The acquisition lot; `None` for a pooled row, which has no holding period."]
     pub acquisition: Option<ReportAcquisition>,
-    #[doc = r" The bitcoin taken, in millisatoshis."]
-    pub quantity_msat: u64,
+    #[doc = r" Exact asset code, such as `BTC`."]
+    pub asset: String,
+    #[doc = r" Exact non-negative quantity taken in the asset's accounting unit."]
+    pub quantity: Amount,
     #[doc = r" When the disposal happened."]
-    pub disposed_at: DateTime<Utc>,
+    pub disposed_at: Timestamp,
     #[doc = r" Principal or fee."]
     pub leg: DisposalLeg,
     #[doc = r" The allocated proceeds, known or unknown."]
@@ -56,20 +59,20 @@ pub struct ReportRow {
     pub matched_by: MatchedBy,
     #[doc = r" When the user recorded the designation that matched the row; `None` unless"]
     #[doc = r" `matched_by` is a designation."]
-    pub designated_at: Option<DateTime<Utc>>,
-    #[doc = r" The connections whose owned bitcoin the disposal spent, in id order."]
+    pub designated_at: Option<Timestamp>,
+    #[doc = r" The connections whose owned units the disposal spent, in id order."]
     pub connections: Vec<ReportConnection>,
     #[doc = r" The part of the row's loss the policy disallows, already carried into the replacement"]
     #[doc = r" lot's basis; `None` when none is."]
     pub disallowed_loss: Option<Amount>,
     #[doc = r" Gross proceeds before deducting selling expenses."]
     pub gross_proceeds: ProceedsValue,
-    #[doc = r" Selling expense (fiat fee plus attached BTC fee) allocated to this row."]
+    #[doc = r" Selling expense allocated to this row."]
     pub selling_expense: Option<Amount>,
     #[doc = r" Disallowed loss from an earlier disposal carried into this row's cost basis."]
     pub basis_adjustment: Option<Amount>,
     #[doc = r" Effective holding-period start timestamp when different from `acquisition.acquired_at`."]
-    pub holding_period_start: Option<DateTime<Utc>>,
+    pub holding_period_start: Option<Timestamp>,
     #[doc = r" Disposal tax treatment (`Taxable`, `NonRealization`, or `WriteOff`)."]
     pub treatment: DisposalTreatment,
     #[doc = r" Whether this row drew from a pre-cutover grandfathered pool."]
@@ -78,7 +81,7 @@ pub struct ReportRow {
     pub activity_kind: String,
     #[doc = r" User note attached to the disposal event, if any."]
     pub note: Option<String>,
-    #[doc = r" Applied fiat-per-BTC rate price text when proceeds came from a cached rate."]
+    #[doc = r" Applied fiat rate price text when proceeds came from a cached rate."]
     pub rate_price: Option<String>,
     #[doc = r" Applied rate source identifier when proceeds came from a cached rate."]
     pub rate_source: Option<String>,
@@ -101,16 +104,17 @@ pub struct ReportConnection {
     pub label: String,
 }
 
-#[doc = r" One source network's gains for the tax year."]
+#[doc = r" Summary header for one source network before streaming its realized-gain rows."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
-pub struct ReportNetwork {
+pub struct ReportNetworkSummary {
     #[doc = r" The source network."]
     pub network: String,
+    #[doc = r" Exact asset code for the pool's quantities, such as `BTC`."]
+    pub asset: String,
     #[doc = r" The pool's overall status."]
     pub status: ReportStatus,
-    #[doc = r" The rows, in causal order."]
-    pub rows: Vec<ReportRow>,
-    #[doc = r" Known value of unattached fee bitcoin in the tax year."]
+    #[doc = r" Known value of unattached fee units in the tax year."]
     pub fee_cost: Amount,
     #[doc = r" Total disallowed loss in the tax year carried into replacement lots."]
     pub disallowed_loss: Amount,
@@ -120,16 +124,77 @@ pub struct ReportNetwork {
     pub provisional_disposals: u64,
     #[doc = r" Unfunded spends (history gaps) in the network's history."]
     pub history_gaps: u64,
-    #[doc = r" Opening bitcoin inventory at the start of the tax year, in millisatoshis."]
-    pub opening_quantity_msat: u64,
+    #[doc = r" Opening inventory at the start of the tax year."]
+    pub opening_quantity: Amount,
     #[doc = r" Opening cost basis at the start of the tax year."]
     pub opening_basis: Basis,
-    #[doc = r" Total bitcoin acquired during the tax year, in millisatoshis."]
-    pub acquired_quantity_msat: u64,
+    #[doc = r" Total acquired during the tax year."]
+    pub acquired_quantity: Amount,
     #[doc = r" Total cost basis acquired during the tax year."]
     pub acquired_basis: Basis,
-    #[doc = r" Closing bitcoin inventory at the end of the tax year, in millisatoshis."]
-    pub closing_quantity_msat: u64,
+    #[doc = r" Closing inventory at the end of the tax year."]
+    pub closing_quantity: Amount,
+    #[doc = r" Closing cost basis at the end of the tax year."]
+    pub closing_basis: Basis,
+    #[doc = r" Saved lot designations not applied to any disposal in this network."]
+    pub unused_designations: Vec<ReportUnusedDesignation>,
+}
+
+impl ReportNetworkSummary {
+    #[doc = r" Constructs a network summary from a [`ReportNetwork`] without cloning its rows."]
+    #[must_use]
+    pub fn from_network(network: &ReportNetwork) -> Self {
+        Self {
+            network: network.network.clone(),
+            asset: network.asset.clone(),
+            status: network.status,
+            fee_cost: network.fee_cost,
+            disallowed_loss: network.disallowed_loss,
+            rate_gap_disposals: network.rate_gap_disposals,
+            provisional_disposals: network.provisional_disposals,
+            history_gaps: network.history_gaps,
+            opening_quantity: network.opening_quantity,
+            opening_basis: network.opening_basis.clone(),
+            acquired_quantity: network.acquired_quantity,
+            acquired_basis: network.acquired_basis.clone(),
+            closing_quantity: network.closing_quantity,
+            closing_basis: network.closing_basis.clone(),
+            unused_designations: network.unused_designations.clone(),
+        }
+    }
+}
+
+#[doc = r" One source network's gains for the tax year."]
+#[derive(Clone, Debug)]
+pub struct ReportNetwork {
+    #[doc = r" The source network."]
+    pub network: String,
+    #[doc = r" Exact asset code for the pool's quantities, such as `BTC`."]
+    pub asset: String,
+    #[doc = r" The pool's overall status."]
+    pub status: ReportStatus,
+    #[doc = r" The rows, in causal order."]
+    pub rows: Vec<ReportRow>,
+    #[doc = r" Known value of unattached fee units in the tax year."]
+    pub fee_cost: Amount,
+    #[doc = r" Total disallowed loss in the tax year carried into replacement lots."]
+    pub disallowed_loss: Amount,
+    #[doc = r" Disposal legs in the tax year whose proceeds lacked a usable rate."]
+    pub rate_gap_disposals: u64,
+    #[doc = r" Disposal legs in the tax year whose cost is provisional."]
+    pub provisional_disposals: u64,
+    #[doc = r" Unfunded spends (history gaps) in the network's history."]
+    pub history_gaps: u64,
+    #[doc = r" Opening inventory at the start of the tax year."]
+    pub opening_quantity: Amount,
+    #[doc = r" Opening cost basis at the start of the tax year."]
+    pub opening_basis: Basis,
+    #[doc = r" Total acquired during the tax year."]
+    pub acquired_quantity: Amount,
+    #[doc = r" Total cost basis acquired during the tax year."]
+    pub acquired_basis: Basis,
+    #[doc = r" Closing inventory at the end of the tax year."]
+    pub closing_quantity: Amount,
     #[doc = r" Closing cost basis at the end of the tax year."]
     pub closing_basis: Basis,
     #[doc = r" Saved lot designations not applied to any disposal in this network."]
@@ -138,6 +203,7 @@ pub struct ReportNetwork {
 
 #[doc = r" The complete input of one render call. The plugin sees exactly these facts, with each row's"]
 #[doc = r" holding-period term added from its manifest."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct ReportRequest {
     #[doc = r" The reported tax year and its time zone."]
@@ -166,41 +232,82 @@ pub struct ReportRequest {
     pub lightning_pnl: Option<Vec<ReportLightningPnl>>,
 }
 
-fn signed(negative: bool, amount: Amount) -> wit::Amount {
-    if negative {
-        wit::Amount::Known(format!("-{amount}"))
-    } else {
-        wit::Amount::Known(amount.to_string())
+impl ReportRequest {
+    #[doc = r" Constructs a render request with required tax year, currency, precision, and clock."]
+    #[must_use]
+    pub fn new(tax_year: TaxYear, currency: String, precision: u8, now: i64) -> Self {
+        Self::from_header(ReportHeader::new(tax_year, currency, precision, now))
+    }
+
+    #[doc = r" Constructs a render request from pre-built [`ReportHeader`] metadata and non-row datasets."]
+    #[must_use]
+    pub fn from_header(header: ReportHeader) -> Self {
+        Self {
+            tax_year: header.tax_year,
+            currency: header.currency,
+            precision: header.precision,
+            cost_methods: header.cost_methods,
+            options: header.options,
+            networks: Vec::new(),
+            license: header.license,
+            now: header.now,
+            holdings: header.holdings,
+            balance_sheet: header.balance_sheet,
+            journal_entries: None,
+            lightning_pnl: header.lightning_pnl,
+        }
+    }
+
+    #[doc = r" Replaces the header metadata and non-row datasets on this request."]
+    #[must_use]
+    pub fn with_header(mut self, header: ReportHeader) -> Self {
+        self.tax_year = header.tax_year;
+        self.currency = header.currency;
+        self.precision = header.precision;
+        self.cost_methods = header.cost_methods;
+        self.options = header.options;
+        self.license = header.license;
+        self.now = header.now;
+        self.holdings = header.holdings;
+        self.balance_sheet = header.balance_sheet;
+        self.lightning_pnl = header.lightning_pnl;
+        self
+    }
+
+    #[doc = r" Sets the per-network realized gains inputs."]
+    #[must_use]
+    pub fn with_networks(mut self, networks: Vec<ReportNetwork>) -> Self {
+        self.networks = networks;
+        self
+    }
+
+    #[doc = r" Sets the journal entries dataset."]
+    #[must_use]
+    pub fn with_journal_entries(mut self, journal_entries: Option<Vec<ReportJournalRow>>) -> Self {
+        self.journal_entries = journal_entries;
+        self
+    }
+
+    #[doc = r" Extracts the compact header metadata and non-row datasets for streaming."]
+    #[must_use]
+    pub fn header(&self) -> ReportHeader {
+        ReportHeader {
+            tax_year: self.tax_year,
+            currency: self.currency.clone(),
+            precision: self.precision,
+            cost_methods: self.cost_methods.clone(),
+            options: self.options.clone(),
+            license: self.license.clone(),
+            now: self.now,
+            holdings: self.holdings.clone(),
+            balance_sheet: self.balance_sheet.clone(),
+            lightning_pnl: self.lightning_pnl.clone(),
+        }
     }
 }
 
-fn proceeds(value: &ProceedsValue) -> wit::Amount {
-    match value {
-        ProceedsValue::Known(SignedAmount::NonNegative(amount)) => signed(false, *amount),
-        ProceedsValue::Known(SignedAmount::Negative(amount)) => signed(true, *amount),
-        ProceedsValue::Unknown { .. } => wit::Amount::Unknown,
-    }
-}
-
-fn basis(value: &Basis) -> wit::Amount {
-    match value {
-        Basis::Known(amount) => signed(false, *amount),
-        Basis::Unknown { .. } => wit::Amount::Unknown,
-    }
-}
-
-fn gain(value: Option<SignedGain>) -> wit::Amount {
-    match value {
-        Some(SignedGain::Gain(amount)) => signed(false, amount),
-        Some(SignedGain::Loss(amount)) => signed(true, amount),
-        None => wit::Amount::Unknown,
-    }
-}
-
-pub(super) const fn status(status: ReportStatus) -> wit::ReportStatus {
-    match status {
-        ReportStatus::Complete => wit::ReportStatus::Complete,
-        ReportStatus::Incomplete => wit::ReportStatus::Incomplete,
-        ReportStatus::Unknown => wit::ReportStatus::Unknown,
+impl From<ReportHeader> for ReportRequest {
+    fn from(header: ReportHeader) -> Self {
+        Self::from_header(header)
     }
 }

@@ -83,7 +83,7 @@ pub fn parse_recent(
 #[doc = "    UtcHour::from_unix_seconds(1_704_067_200)?,"]
 #[doc = "    parse_price(\"42000.5\")?,"]
 #[doc = "    Granularity::Hour,"]
-#[doc = "    Source::Bitstamp,"]
+#[doc = "    Source::BITSTAMP,"]
 #[doc = ")?;"]
 #[doc = "assert_eq!("]
 #[doc = "    render_rates(&[rate])?,"]
@@ -143,10 +143,14 @@ fn parse_row(line: &str) -> Result<Rate, RowError> {
     ) else {
         return Err(RowError::Fields);
     };
+    let parsed_source = match Source::parse(source) {
+        Ok(parsed) => parsed,
+        Err(error) => return Err(RowError::Source(error.into())),
+    };
     Ok(Rate::new(
         UtcHour::parse_unix_seconds(timestamp)?,
         parse_price(price)?,
         Granularity::parse(granularity).ok_or(RowError::Granularity)?,
-        Source::parse(source).ok_or(RowError::Source)?,
+        parsed_source,
     )?)
 }

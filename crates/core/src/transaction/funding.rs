@@ -36,6 +36,7 @@ pub struct PreparedFundingApplication<'a> {
 }
 
 #[doc = r" Failure before funding preparation runs."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum PreparedFundingApplicationError {
     #[doc = r" The application selected no retained transaction observation."]

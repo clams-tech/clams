@@ -41,7 +41,7 @@ fn record(receipt: &PortfolioHistoryReceipt, sample: &PortfolioSample) -> Vec<St
         PortfolioPrice::Stale {
             per_btc, age_hours, ..
         } => (per_btc.to_string(), age_hours.to_string()),
-        PortfolioPrice::Missing => (String::new(), String::new()),
+        PortfolioPrice::Missing | _ => (String::new(), String::new()),
     };
     vec![
         receipt.network.clone(),

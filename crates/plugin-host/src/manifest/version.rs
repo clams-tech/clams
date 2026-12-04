@@ -25,6 +25,12 @@ impl PluginVersion {
     pub const fn minor(self) -> u32 {
         self.minor
     }
+
+    #[doc = r" The patch version."]
+    #[must_use]
+    pub const fn patch(self) -> u32 {
+        self.patch
+    }
 }
 
 impl FromStr for PluginVersion {

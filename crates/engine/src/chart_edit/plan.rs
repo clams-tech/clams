@@ -24,7 +24,7 @@ fn planned_addition(
     let parent = chart
         .get(new.parent_id)
         .ok_or(ChartEditError::UnknownAccount(new.parent_id))?;
-    let kind = clams_storage_sqlite::api::catalogue::AccountKind::from(parent.kind());
+    let kind = clams_storage_sqlite::api::catalogue::AccountKind::try_from(parent.kind())?;
     let normal_balance = new
         .normal_balance
         .unwrap_or_else(|| kind.conventional_normal_balance());

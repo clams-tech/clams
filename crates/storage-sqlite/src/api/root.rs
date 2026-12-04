@@ -1,6 +1,7 @@
 #![doc = r" Root format version, engine kind, root information and the root-wide size ceilings."]
 
-use super::{Deserialize, Serialize, StorageError, Uuid, uuid_serde};
+use super::{Deserialize, Serialize, StorageError};
+use clams_ledger::{Generation, Revision, UuidId, UuidIdTag};
 
 #[doc = r" Current engine-neutral root format."]
 pub const ROOT_FORMAT_VERSION: u32 = 1;
@@ -12,9 +13,33 @@ pub const MAX_PAGE_BYTES: u64 = 4 * 1024 * 1024;
 pub const MAX_INGEST_DERIVED_BYTES: u64 = 32 * 1024 * 1024;
 #[doc = r" Maximum UTF-8 bytes in one durable source record identity or graph label."]
 pub const MAX_DURABLE_IDENTITY_BYTES: usize = 4 * 1024;
-use clams_ledger::{Generation, Revision};
+
+#[doc = r" Tags a [`UuidId`] as a local data root identifier."]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum RootIdTag {}
+
+impl UuidIdTag for RootIdTag {
+    const NAME: &'static str = "RootId";
+    const LABEL: &'static str = "root id";
+}
+
+#[doc = r" Validated UUID identity of one local data root."]
+pub type RootId = UuidId<RootIdTag>;
+
+#[doc = r" Tags a [`UuidId`] as an asserted transfer link identifier."]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum TransferLinkIdTag {}
+
+impl UuidIdTag for TransferLinkIdTag {
+    const NAME: &'static str = "TransferLinkId";
+    const LABEL: &'static str = "transfer link id";
+}
+
+#[doc = r" Validated UUID identity of one asserted transfer link."]
+pub type TransferLinkId = UuidId<TransferLinkIdTag>;
 
 #[doc = r" Durable engine identity recorded in a root."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum EngineKind {
     #[doc = r" `SQLite` adapter."]
@@ -25,11 +50,9 @@ pub enum EngineKind {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RootInfo {
     #[doc = "Selected reporting fiat asset, absent until setup chooses one. Explicit report currencies override it."]
-    #[serde(with = "super::serialization::optional_asset_id")]
     pub reporting_currency: Option<clams_ledger::AssetId>,
     #[doc = r" Stable identity preserved across logical conversion."]
-    #[serde(with = "uuid_serde")]
-    pub root_id: Uuid,
+    pub root_id: RootId,
     #[doc = r" Adapter which owns the physical files."]
     pub engine: EngineKind,
     #[doc = r" Engine-neutral root format."]

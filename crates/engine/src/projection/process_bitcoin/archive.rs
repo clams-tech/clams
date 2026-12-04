@@ -43,7 +43,8 @@ pub(super) fn source_archive(
         | ConnectionKind::River
         | ConnectionKind::LiquidDescriptor
         | ConnectionKind::Phoenixd
-        | ConnectionKind::Plugin => Err(invalid("connection is not an ordinary Bitcoin source")),
+        | ConnectionKind::Plugin
+        | _ => Err(invalid("connection is not an ordinary Bitcoin source")),
     }
 }
 
@@ -63,7 +64,7 @@ pub(super) fn chain_scope(
                 "compact wallet archive is unavailable",
             ))?
             .ok_or(invalid(
-                "the wallet has no chain archive; run connection sync before processing journals",
+                "the wallet has no chain archive; sync the connection before processing journals",
             )),
         ConnectionKind::Address => engine
             .address_chain_scope(connection_id)
@@ -71,7 +72,7 @@ pub(super) fn chain_scope(
                 "compact Address archive is unavailable",
             ))?
             .ok_or(invalid(
-                "the Address connection has no chain archive; run connection sync before processing journals",
+                "the Address connection has no chain archive; sync the connection before processing journals",
             )),
         ConnectionKind::CoreLn
         | ConnectionKind::Lnd
@@ -81,6 +82,7 @@ pub(super) fn chain_scope(
         | ConnectionKind::River
         | ConnectionKind::LiquidDescriptor
         | ConnectionKind::Phoenixd
-        | ConnectionKind::Plugin => Err(invalid("connection is not a chain-archive source")),
+        | ConnectionKind::Plugin
+        | _ => Err(invalid("connection is not a chain-archive source")),
     }
 }

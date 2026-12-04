@@ -1,10 +1,14 @@
 #![doc = r" Rates model, archive parse and row error types."]
 #[doc = "Violations of the validated domain types."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum ModelError {
-    #[doc = "A fiat code was not one of [`crate::SUPPORTED_FIAT_CODES`]."]
-    #[error("unsupported fiat currency code; use one of {codes}", codes = crate::SUPPORTED_FIAT_CODES.join(", "))]
+    #[doc = "A fiat code was not three uppercase ASCII letters other than `BTC`."]
+    #[error("invalid fiat currency code; expected 3 uppercase ASCII letters other than BTC")]
     UnsupportedFiatCode,
+    #[doc = "A source identifier was empty, oversized, or contained disallowed characters."]
+    #[error("invalid exchange-rate source")]
+    InvalidSource,
     #[doc = "A pair was not `BTC-` followed by a fiat code."]
     #[error("invalid currency pair")]
     InvalidPair,
@@ -37,7 +41,14 @@ pub enum ModelError {
     SampleCount(#[source] std::num::TryFromIntError),
 }
 
+impl From<clams_ledger::RateSourceError> for ModelError {
+    fn from(_error: clams_ledger::RateSourceError) -> Self {
+        Self::InvalidSource
+    }
+}
+
 #[doc = "Strict-parser rejections for archive and recent-rate payloads."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum ParseError {
     #[doc = "The payload exceeded the configured byte bound."]
@@ -73,6 +84,7 @@ pub enum ParseError {
 }
 
 #[doc = "Why one archive row was rejected."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum RowError {
     #[doc = "The row did not have exactly the expected comma-separated fields."]
@@ -81,9 +93,9 @@ pub enum RowError {
     #[doc = "The granularity field was not `hour` or `day`."]
     #[error("unknown granularity")]
     Granularity,
-    #[doc = "The source field named no known provenance."]
-    #[error("unknown source")]
-    Source,
+    #[doc = "The source field was not a valid source identifier."]
+    #[error("invalid source")]
+    Source(#[source] ModelError),
     #[doc = "A field was rejected by the domain model."]
     #[error(transparent)]
     Model(#[from] ModelError),

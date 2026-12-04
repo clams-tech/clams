@@ -3,7 +3,9 @@
 use super::{MAX_WINDOW_DAYS, PolicyError};
 
 #[doc = r" When replacement units must still be held to count."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ReplacementHeld {
     #[doc = r" Every unit acquired in the window that is still an open lot when the disposal settles."]
     Acquired,
@@ -12,7 +14,9 @@ pub enum ReplacementHeld {
 }
 
 #[doc = r" Which holding period a replacement unit carries after taking a disallowed loss."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum HoldingPeriod {
     #[doc = r" The replacement keeps its own acquisition time."]
     Own,
@@ -27,6 +31,7 @@ pub enum HoldingPeriod {
 #[doc = r" units disposed `S`, acquired in the window `P` and, when held at window end, held then `B`,"]
 #[doc = r" and joins the cost of the pooled position instead of any acquisition."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LossDeferral {
     days_before: u16,
     days_after: u16,

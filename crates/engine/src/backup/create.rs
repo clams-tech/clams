@@ -2,8 +2,10 @@
 
 use std::fs::{self, OpenOptions};
 use std::io;
+use std::sync::Arc;
 
-use crate::{Engine, EngineError, Root, RootMode};
+use crate::progress::{OperationProgress, ProgressObserver, ProgressStage, notify};
+use crate::{CancellationToken, Engine, EngineError};
 use clams_storage_sqlite::api::RootInfo;
 use clams_storage_sqlite::{SqliteConfig, SqliteStore};
 
@@ -21,8 +23,20 @@ impl Engine {
     #[doc = r" # Errors"]
     #[doc = r""]
     #[doc = r" Fails if the destination exists or lies inside the root, if the root keeps"]
-    #[doc = r" payloads outside the database, or on a storage or filesystem failure."]
-    pub fn backup(&self, request: &BackupRequest) -> Result<BackupReceipt, EngineError> {
+    #[doc = r" payloads outside the database, on cancellation, or on a storage or filesystem failure."]
+    pub fn backup(
+        &self,
+        request: &BackupRequest,
+        cancel: &CancellationToken,
+        mut progress: Option<&mut dyn ProgressObserver>,
+    ) -> Result<BackupReceipt, EngineError> {
+        if cancel.is_cancelled() {
+            return Err(EngineError::Cancelled);
+        }
+        notify(
+            &mut progress,
+            OperationProgress::new(ProgressStage::Preparing),
+        );
         let destination =
             crate::paths::validate_output_destination(self.root.path(), &request.destination)
                 .map_err(|source| {
@@ -41,11 +55,20 @@ impl Engine {
         let staging = staging_directory(&destination, uuid::Uuid::new_v4()).map_err(|source| {
             EngineError::io("derive backup staging file", &request.destination, source)
         })?;
-        let published = self.write_backup_file(&staging, &destination, request.include_credentials);
+        notify(
+            &mut progress,
+            OperationProgress::new(ProgressStage::BackingUp),
+        );
+        let published =
+            self.write_backup_file(&staging, &destination, request.include_credentials, cancel);
         if published.is_err() {
             drop(fs::remove_file(&staging));
         }
         let root = published?;
+        notify(
+            &mut progress,
+            OperationProgress::new(ProgressStage::Completed),
+        );
         Ok(BackupReceipt {
             destination,
             root_id: root.root_id,
@@ -58,13 +81,23 @@ impl Engine {
         staging: &std::path::Path,
         destination: &std::path::Path,
         include_credentials: bool,
+        cancel: &CancellationToken,
     ) -> Result<RootInfo, EngineError> {
+        if cancel.is_cancelled() {
+            return Err(EngineError::Cancelled);
+        }
         self.store.backup_to(staging, include_credentials)?;
+        if cancel.is_cancelled() {
+            return Err(EngineError::Cancelled);
+        }
         let root = if include_credentials {
             self.include_backup_credentials(staging)?
         } else {
             clams_storage_sqlite::inspect_database(staging, SqliteConfig::default())?
         };
+        clams_storage_sqlite::restrict_database(staging).map_err(|source| {
+            EngineError::io("restrict backup staging permissions", staging, source)
+        })?;
         let file = OpenOptions::new()
             .write(true)
             .open(staging)
@@ -74,6 +107,9 @@ impl Engine {
             .sync_file(&file, staging)
             .map_err(|source| EngineError::io("sync backup staging file", staging, source))?;
         drop(file);
+        if cancel.is_cancelled() {
+            return Err(EngineError::Cancelled);
+        }
         self.seams
             .fs
             .rename(staging, destination)
@@ -100,8 +136,9 @@ impl Engine {
         staging: &std::path::Path,
     ) -> Result<RootInfo, EngineError> {
         let mut staged = Engine {
-            root: Root::open(self.root.path(), RootMode::Shared)?,
+            root: Arc::clone(&self.root),
             store: SqliteStore::open(staging, SqliteConfig::default())?,
+            sqlite: SqliteConfig::default(),
             seams: self.seams.clone(),
         };
         staged.prepare_backup_credentials()?;

@@ -2,12 +2,12 @@
 
 use std::fmt::Write as _;
 
-use clams_engine::LocalEngine;
+use clams_engine::Engine;
+use clams_engine::api::event_metadata::ConnectionDeletionImpact;
+use clams_engine::api::{ConnectionKind, ConnectionState};
 use clams_engine::connections::Revocation;
 use clams_engine::plugins::InstalledPlugins;
 use clams_ledger::ConnectionId;
-use clams_storage_sqlite::api::event_metadata::ConnectionDeletionImpact;
-use clams_storage_sqlite::api::{ConnectionKind, ConnectionState};
 use serde_json::json;
 
 use crate::{
@@ -26,12 +26,12 @@ enum Revoke {
 }
 
 impl Revoke {
-    fn attempt(engine: &LocalEngine, id: ConnectionId) -> Self {
+    fn attempt(engine: &Engine, id: ConnectionId) -> Self {
         let mut plugins = InstalledPlugins::new(crate::args::plugins_dir());
         match engine.revoke_plugin_credential(id, &mut plugins) {
             Ok(Revocation::Revoked) => Self::Revoked,
-            Ok(Revocation::NotAuthorized) => Self::NotApplicable,
             Ok(Revocation::ProviderManaged) => Self::ProviderManaged,
+            Ok(Revocation::NotAuthorized | _) => Self::NotApplicable,
             Err(error) => Self::Failed(error.to_string()),
         }
     }

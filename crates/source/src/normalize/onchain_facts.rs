@@ -19,6 +19,15 @@ pub struct ChannelFact {
     pub capacity: Option<ExactAmount>,
     #[doc = r" Whether the channel is currently active."]
     pub active: Option<bool>,
+    #[doc = r" Reported opening block height when exposed."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_height: Option<u32>,
+    #[doc = r" Reported closing block height when exposed."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_height: Option<u32>,
+    #[doc = r" Closing transaction hash when closed and exposed."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closing_txid: Option<[u8; 32]>,
 }
 
 #[doc = r" Representative on-chain transaction evidence."]

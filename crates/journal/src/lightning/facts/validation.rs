@@ -5,6 +5,7 @@ use super::{
 use clams_ledger::JournalId;
 
 #[doc = r" A monetary or lineage failure in normalized settled Lightning facts."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum LightningFactsError {
     #[doc = r" A payment has no principal."]

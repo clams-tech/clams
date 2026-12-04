@@ -1,7 +1,7 @@
 #![doc = r" Bounded references and custody kinds."]
 
 use super::LotError;
-use clams_ledger::{DateTime, Utc};
+use clams_ledger::Timestamp;
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -49,6 +49,21 @@ impl<Kind> fmt::Display for Reference<Kind> {
     }
 }
 
+#[cfg(feature = "serde")]
+impl<Kind> serde::Serialize for Reference<Kind> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.text)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, Kind> serde::Deserialize<'de> for Reference<Kind> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::try_new(&text).map_err(serde::de::Error::custom)
+    }
+}
+
 #[doc = r" Marker for [`CustodyId`]."]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CustodyKind {}
@@ -81,15 +96,16 @@ pub type EvidenceRef = Reference<EvidenceKind>;
 
 #[doc = "Causal inventory order, breaking timestamp ties by the caller’s ordering slot and immutable event identity."]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EventKey {
-    at: DateTime<Utc>,
+    at: Timestamp,
     slot: EventId,
     identity: Option<EventId>,
 }
 impl EventKey {
     #[doc = "Constructs a causal key whose supplied identity orders events sharing its timestamp."]
     #[must_use]
-    pub const fn new(at: DateTime<Utc>, id: EventId) -> Self {
+    pub const fn new(at: Timestamp, id: EventId) -> Self {
         Self {
             at,
             slot: id,
@@ -116,7 +132,7 @@ impl EventKey {
     }
     #[doc = r" Returns the caller-supplied causal timestamp."]
     #[must_use]
-    pub const fn at(&self) -> DateTime<Utc> {
+    pub const fn at(&self) -> Timestamp {
         self.at
     }
     #[doc = r" Returns the stable event identity."]

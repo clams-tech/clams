@@ -2,11 +2,15 @@
 use clams_http::Kind;
 
 #[doc = r" Closed failures that never retain endpoint, credential, request, or response content."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     #[doc = r" Invalid API root."]
     #[error("invalid Phoenixd HTTP endpoint")]
     InvalidEndpoint,
+    #[doc = r" An onion endpoint requires a configured Tor `SOCKS5h` proxy."]
+    #[error("Phoenixd onion endpoint requires a Tor proxy")]
+    TorProxyRequired,
     #[doc = r" Invalid caller-asserted limited-access password."]
     #[error("invalid Phoenixd limited-access credential")]
     InvalidCredential,
@@ -45,7 +49,8 @@ pub enum Error {
 impl From<clams_http::Error> for Error {
     fn from(error: clams_http::Error) -> Self {
         match error.kind() {
-            Kind::InvalidEndpoint => Self::InvalidEndpoint,
+            Kind::InvalidEndpoint | Kind::DisallowedAddress => Self::InvalidEndpoint,
+            Kind::TorProxyRequired => Self::TorProxyRequired,
             Kind::InvalidLimits => Self::InvalidLimits,
             Kind::InvalidCertificateAuthority => Self::InvalidCertificateAuthority,
             Kind::ClientSetup => Self::ClientSetup,
@@ -53,9 +58,9 @@ impl From<clams_http::Error> for Error {
             Kind::Busy => Self::Busy,
             Kind::RequestEncoding => Self::RequestEncoding,
             Kind::InvalidCredential => Self::InvalidCredential,
-            Kind::Transport => Self::Transport,
             Kind::Timeout => Self::Timeout,
             Kind::ResponseTooLarge => Self::ResponseTooLarge,
+            Kind::Transport | Kind::Cancelled | _ => Self::Transport,
         }
     }
 }

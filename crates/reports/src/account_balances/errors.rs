@@ -4,6 +4,7 @@ use clams_ledger::{AccountId, AmountError, AssetId, ConnectionId};
 use thiserror::Error;
 
 #[doc = r" Quantity operation that failed during subtree consolidation."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountBalanceArithmetic {
     #[doc = r" Gross debit movement addition."]
@@ -28,6 +29,7 @@ impl std::fmt::Display for AccountBalanceArithmetic {
 }
 
 #[doc = r" Contextual validation or exact calculation failure; no report is returned."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum AccountBalanceError {
     #[doc = r" A projection account is absent from the chart."]

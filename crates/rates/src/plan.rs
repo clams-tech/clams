@@ -10,11 +10,13 @@ pub const MAX_RECENT_RATES: i64 = 1000;
 #[doc = "Rate coverage held locally for one pair. This is the planner's only per-pair input."]
 #[doc = ""]
 #[doc = "It describes stored rates, never transactions, wallets, or amounts."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairState {
     pair: CurrencyPair,
     archive_through: Option<UtcHour>,
     latest: Option<UtcHour>,
+    archive_etag: Option<String>,
 }
 
 impl PairState {
@@ -29,6 +31,7 @@ impl PairState {
             pair,
             archive_through,
             latest,
+            archive_etag: None,
         }
     }
 
@@ -38,33 +41,72 @@ impl PairState {
         Self::new(pair, None, None)
     }
 
+    #[doc = "Attach the stored archive `ETag` to send in `If-None-Match` when refreshing the archive."]
+    #[must_use]
+    pub fn with_archive_etag(mut self, etag: Option<String>) -> Self {
+        self.archive_etag = etag;
+        self
+    }
+
     #[doc = "The pair."]
     #[must_use]
     pub const fn pair(&self) -> &CurrencyPair {
         &self.pair
     }
+
+    #[doc = "The stored archive `ETag`, if any."]
+    #[must_use]
+    pub fn archive_etag(&self) -> Option<&str> {
+        self.archive_etag.as_deref()
+    }
 }
 
 #[doc = "Download the complete bulk archive for a pair."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchiveRequest {
     pair: CurrencyPair,
+    if_none_match: Option<String>,
 }
 
 impl ArchiveRequest {
+    #[doc = "Create an archive request for `pair`."]
+    #[must_use]
+    pub const fn new(pair: CurrencyPair) -> Self {
+        Self {
+            pair,
+            if_none_match: None,
+        }
+    }
+
+    #[doc = "Attach an `If-None-Match` validator."]
+    #[must_use]
+    pub fn with_if_none_match(mut self, etag: Option<String>) -> Self {
+        self.if_none_match = etag;
+        self
+    }
+
     #[doc = "The pair to download."]
     #[must_use]
     pub const fn pair(&self) -> &CurrencyPair {
         &self.pair
     }
+
+    #[doc = "The `If-None-Match` header value to send, if any."]
+    #[must_use]
+    pub fn if_none_match(&self) -> Option<&str> {
+        self.if_none_match.as_deref()
+    }
 }
 
 #[doc = "Fetch hourly rates from `start` through `end`, both inclusive."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecentRequest {
     pair: CurrencyPair,
     start: UtcHour,
     end: UtcHour,
+    if_none_match: Option<String>,
 }
 
 impl RecentRequest {
@@ -77,7 +119,19 @@ impl RecentRequest {
         if !(1..=MAX_RECENT_RATES).contains(&candles) {
             return Err(ModelError::InvalidWindow);
         }
-        Ok(Self { pair, start, end })
+        Ok(Self {
+            pair,
+            start,
+            end,
+            if_none_match: None,
+        })
+    }
+
+    #[doc = "Attach an `If-None-Match` validator."]
+    #[must_use]
+    pub fn with_if_none_match(mut self, etag: Option<String>) -> Self {
+        self.if_none_match = etag;
+        self
     }
 
     #[doc = "The pair to fetch."]
@@ -103,9 +157,16 @@ impl RecentRequest {
     pub const fn candles(&self) -> i64 {
         self.end.inclusive_hours_from(self.start)
     }
+
+    #[doc = "The `If-None-Match` header value to send, if any."]
+    #[must_use]
+    pub fn if_none_match(&self) -> Option<&str> {
+        self.if_none_match.as_deref()
+    }
 }
 
 #[doc = "One planned network request."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     #[doc = "Bulk historical archive."]
@@ -115,6 +176,7 @@ pub enum Request {
 }
 
 #[doc = "The requests to make now."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     requests: Vec<Request>,
@@ -165,7 +227,9 @@ pub fn plan(now: UtcHour, states: &[PairState]) -> Result<Plan, ModelError> {
 fn plan_pair(now: UtcHour, state: &PairState) -> Result<Option<Request>, ModelError> {
     let pair = state.pair.clone();
     let Some(archived) = state.archive_through else {
-        return Ok(Some(Request::Archive(ArchiveRequest { pair })));
+        return Ok(Some(Request::Archive(
+            ArchiveRequest::new(pair).with_if_none_match(state.archive_etag.clone()),
+        )));
     };
     let covered = archived.max(state.latest.unwrap_or(archived));
     let gap = now.hours_since(covered);
@@ -173,7 +237,9 @@ fn plan_pair(now: UtcHour, state: &PairState) -> Result<Option<Request>, ModelEr
         return Ok(None);
     }
     if gap > MAX_RECENT_RATES {
-        return Ok(Some(Request::Archive(ArchiveRequest { pair })));
+        return Ok(Some(Request::Archive(
+            ArchiveRequest::new(pair).with_if_none_match(state.archive_etag.clone()),
+        )));
     }
     let window = RecentRequest::new(pair, covered.checked_add_hours(1)?, now)?;
     Ok(Some(Request::Recent(window)))

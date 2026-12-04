@@ -5,8 +5,7 @@ use super::{
     BalanceProjection, BalanceStatus, JournalCoverage, NetBalance, RunningTotals, add_amount,
     build_balance_rows, build_trial_balances, consolidate_account_assets, require_asset_precision,
 };
-use crate::{AssetId, EntrySide, JournalGroup};
-use chrono::{DateTime, Utc};
+use crate::{AssetId, EntrySide, JournalGroup, Timestamp};
 use std::collections::{BTreeMap, btree_map::Entry};
 
 pub(super) struct Accumulator {
@@ -67,7 +66,7 @@ impl Accumulator {
             .ok_or(BalanceError::CountOverflow)
     }
 
-    pub(super) fn validate_cutoff(&self, as_of: DateTime<Utc>) -> Result<(), BalanceError> {
+    pub(super) fn validate_cutoff(&self, as_of: Timestamp) -> Result<(), BalanceError> {
         match self.origin {
             BalanceOrigin::Opening {
                 as_of: opening_as_of,
@@ -83,7 +82,7 @@ impl Accumulator {
         Ok(())
     }
 
-    pub(super) fn after_opening(&self, at: DateTime<Utc>) -> bool {
+    pub(super) fn after_opening(&self, at: Timestamp) -> bool {
         !matches!(self.origin, BalanceOrigin::Opening { as_of, .. } if at <= as_of)
     }
 
@@ -125,7 +124,7 @@ impl Accumulator {
 
     pub(super) fn project(
         &self,
-        as_of: DateTime<Utc>,
+        as_of: Timestamp,
         coverage: JournalCoverage,
     ) -> Result<BalanceProjection, BalanceError> {
         self.validate_cutoff(as_of)?;

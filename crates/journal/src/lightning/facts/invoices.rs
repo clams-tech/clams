@@ -1,9 +1,9 @@
 #![doc = "Settled Lightning invoice fact and its HTLC part accessors."]
 use super::header::SettlementHeader;
 use super::{
-    ConnectionId, DateTime, InternalRoutingFee, InvoiceHtlcPart, InvoiceId, LightningFactsError,
-    Network, PaymentAttemptAmounts, PaymentHtlcPart, SettledPayment, SettlementAssetLocation,
-    SettlementCorrelation, SettlementLinkId, SettlementRail, Utc, checked_sum,
+    ConnectionId, InternalRoutingFee, InvoiceHtlcPart, InvoiceId, LightningFactsError, Network,
+    PaymentAttemptAmounts, PaymentHtlcPart, SettledPayment, SettlementAssetLocation,
+    SettlementCorrelation, SettlementLinkId, SettlementRail, Timestamp, checked_sum,
     payments::PaymentParts, source_journal_id, validate_maximum, validate_positive,
     validate_unique_lineage,
 };
@@ -56,7 +56,7 @@ impl Deref for SettledInvoice {
 impl SettledInvoice {
     #[doc = r" Returns the source settlement timestamp."]
     #[must_use]
-    pub const fn settled_at(&self) -> DateTime<Utc> {
+    pub const fn settled_at(&self) -> Timestamp {
         self.header.settled_at
     }
 }
@@ -76,7 +76,7 @@ impl SettledInvoice {
         correlation: SettlementCorrelation,
         rail: SettlementRail,
         wallet: ConnectionId,
-        settled_at: DateTime<Utc>,
+        settled_at: Timestamp,
         amounts: crate::lightning::InvoiceAmountsMsats,
     ) -> Result<Self, LightningFactsError> {
         let crate::lightning::InvoiceAmountsMsats {

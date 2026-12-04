@@ -14,8 +14,12 @@ impl SqliteJournalRead<'_> {
         if self.raw_source {
             return Ok(accounts);
         }
+        let links = self.view.transfer_links()?;
+        if links.is_empty() {
+            return Ok(accounts);
+        }
         let ids = ids.iter().collect::<BTreeSet<_>>();
-        for resolved in self.view.transfer_links()? {
+        for resolved in links {
             let TransferLinkStatus::Active(terms) = resolved.status else {
                 continue;
             };
@@ -39,8 +43,12 @@ impl SqliteJournalRead<'_> {
         if self.raw_source {
             return Ok(accounts);
         }
+        let overlays = self.view.custody_overlays()?;
+        if overlays.is_empty() {
+            return Ok(accounts);
+        }
         let ids = ids.iter().collect::<BTreeSet<_>>();
-        for overlay in self.view.custody_overlays()? {
+        for overlay in overlays {
             if ids.contains(&overlay.journal) {
                 accounts
                     .entry(overlay.journal.clone())

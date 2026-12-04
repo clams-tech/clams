@@ -41,6 +41,9 @@ pub(crate) fn present_browser_url(
     url: &str,
     no_open_browser: bool,
 ) -> CliResult<()> {
+    if presentation::json_mode() {
+        return Ok(());
+    }
     presentation::write_stderr_text(&format!(
         "Approve {subject} in your browser at:\n  {url}\nWaiting for approval; press Ctrl-C to stop."
     ))?;
@@ -91,12 +94,13 @@ fn unanswered(connection: &str, error: PluginAuthorizationError) -> CliResult<Ou
             ("authorization_denied", Some(reason.clone()))
         }
         PluginAuthorizationError::TimedOut => ("authorization_timed_out", None),
-        PluginAuthorizationError::Connection(..)
+        PluginAuthorizationError::Connection(_)
+        | PluginAuthorizationError::Plugin(_)
+        | PluginAuthorizationError::Settings(_)
         | PluginAuthorizationError::CredentialMethod { .. }
-        | PluginAuthorizationError::Plugin(..)
-        | PluginAuthorizationError::Settings(..)
-        | PluginAuthorizationError::Failed(..)
-        | PluginAuthorizationError::Cancelled => return Err(error.into()),
+        | PluginAuthorizationError::Failed(_)
+        | PluginAuthorizationError::Cancelled
+        | _ => return Err(error.into()),
     };
     let mut output = record_output(
         format!("Authorization failed: {error}"),
@@ -116,7 +120,7 @@ fn unanswered(connection: &str, error: PluginAuthorizationError) -> CliResult<Ou
 
 #[doc = r" Authorizes an already-registered plugin connection from a credential file or via browser."]
 pub(super) fn run_immediate_authorization(
-    engine: &mut clams_engine::LocalEngine,
+    engine: &mut clams_engine::Engine,
     id: ConnectionId,
     credential_file: Option<&std::path::Path>,
     no_open_browser: bool,
@@ -129,11 +133,16 @@ pub(super) fn run_immediate_authorization(
             "plugin credential file",
             MAX_PLUGIN_SECRET_BYTES,
         )?;
-        engine.authorize_plugin_from_file(id, &mut plugins, &credential)?;
+        engine.authorize_plugin_from_file(
+            id,
+            &mut plugins,
+            &credential,
+            crate::display::now_timestamp(),
+        )?;
         return Ok(());
     }
     let pending = engine
-        .begin_plugin_authorization(id, &mut plugins)
+        .begin_plugin_authorization(id, &mut plugins, crate::display::now_timestamp())
         .map_err(context(format!(
             "connection {id} was registered, but starting browser authorization failed; authorize later with `clams connection authorize {id}`"
         )))?;
@@ -146,7 +155,9 @@ pub(super) fn run_immediate_authorization(
         .map_err(context(format!(
             "connection {id} was registered, but authorization did not complete; authorize later with `clams connection authorize {id}`"
         )))?;
-    if let PreviousRevocation::Failed(reason) = outcome.previous_revocation {
+    if let PreviousRevocation::Failed(reason) = outcome.previous_revocation
+        && !presentation::json_mode()
+    {
         presentation::write_stderr_text(&format!(
             "Saved the new authorization for {}, but could not revoke the previous credential ({reason}).",
             pending.label()
@@ -165,11 +176,16 @@ pub(super) fn authorize(args: &AuthorizeArgs) -> CliResult<Output> {
             "plugin credential file",
             MAX_PLUGIN_SECRET_BYTES,
         )?;
-        engine.authorize_plugin_from_file(id, &mut plugins, &credential)?;
+        engine.authorize_plugin_from_file(
+            id,
+            &mut plugins,
+            &credential,
+            crate::display::now_timestamp(),
+        )?;
         return authorized(id, &args.connection);
     }
     let pending = engine
-        .begin_plugin_authorization(id, &mut plugins)
+        .begin_plugin_authorization(id, &mut plugins, crate::display::now_timestamp())
         .map_err(context(format!(
             "could not start authorizing connection {id}"
         )))?;
@@ -181,7 +197,9 @@ pub(super) fn authorize(args: &AuthorizeArgs) -> CliResult<Output> {
         Ok(outcome) => outcome,
         Err(error) => return unanswered(&id.to_string(), error),
     };
-    if let PreviousRevocation::Failed(reason) = outcome.previous_revocation {
+    if let PreviousRevocation::Failed(reason) = outcome.previous_revocation
+        && !presentation::json_mode()
+    {
         presentation::write_stderr_text(&format!(
             "Saved the new authorization for {}, but could not revoke the previous credential ({reason}).",
             pending.label()
@@ -238,7 +256,7 @@ pub(super) fn deauthorize(args: &DeauthorizeArgs) -> CliResult<Output> {
                     "Connection {id}: credential cleared locally; records are kept. Revoke the key at the provider."
                 ),
             ),
-            Ok(Revocation::NotAuthorized) => (
+            Ok(Revocation::NotAuthorized | _) => (
                 WriteStatus::Unchanged,
                 format!("Connection {id} is not authorized; nothing changed."),
             ),

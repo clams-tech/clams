@@ -5,8 +5,8 @@ pub(crate) mod lightning;
 pub(crate) mod liquid;
 
 use super::{Args, PathBuf, Subcommand};
-use crate::args::ValueEnum;
-use clams_storage_sqlite::api::catalogue::WalletScriptType;
+use crate::args::{NetworkArg, ValueEnum};
+use clams_engine::api::catalogue::WalletScriptType;
 
 #[derive(Args)]
 pub(crate) struct Named {
@@ -26,22 +26,22 @@ pub(crate) struct FileArgs {
 
 #[derive(Args)]
 pub(crate) struct XpubArgs {
-    #[doc = "Single-signature account xpub or tpub. Supply --script-type. Derives the receive and change branches. Use --config for other paths, gaps or multiple script types."]
+    #[doc = "UTF-8 file containing one single-signature account xpub or tpub (`-` for stdin). Supply --script-type. Derives the receive and change branches. Use --config for other paths, gaps or multiple script types."]
     #[arg(
         long,
         requires = "script_type",
         conflicts_with = "config",
-        value_name = "KEY"
+        value_name = "FILE"
     )]
-    pub xpub: Option<String>,
-    #[doc = "Required with --xpub. Choose `pkh` for legacy, `sh-wpkh` for wrapped segwit, `wpkh` for native segwit or `tr` for Taproot."]
-    #[arg(long, value_enum, requires = "xpub")]
+    pub xpub_file: Option<PathBuf>,
+    #[doc = "Required with --xpub-file. Choose `pkh` for legacy, `sh-wpkh` for wrapped segwit, `wpkh` for native segwit or `tr` for Taproot."]
+    #[arg(long, value_enum, requires = "xpub_file")]
     pub script_type: Option<ScriptTypeArg>,
-    #[doc = "Bitcoin network for --xpub. Mainnet keys select bitcoin automatically; tpub requires testnet, testnet4, signet or regtest."]
-    #[arg(long, requires = "xpub")]
-    pub network: Option<::bitcoin::Network>,
-    #[doc = "Bitcoin source UUID or exact label for --xpub, from onchain list. Omit when the book has one Bitcoin source."]
-    #[arg(long, requires = "xpub", value_name = "SOURCE")]
+    #[doc = "Bitcoin network for --xpub-file. Mainnet keys select bitcoin automatically; tpub requires testnet, testnet4, signet or regtest."]
+    #[arg(long, value_enum, requires = "xpub_file")]
+    pub network: Option<NetworkArg>,
+    #[doc = "Bitcoin source UUID or exact label for --xpub-file, from onchain list. Omit when the book has one Bitcoin source."]
+    #[arg(long, requires = "xpub_file", value_name = "SOURCE")]
     pub source: Option<String>,
 }
 
@@ -154,8 +154,8 @@ pub(crate) enum AddKind {
     },
     #[doc = "Bitcoin wallet from an extended public key."]
     #[command(
-        group(clap::ArgGroup::new("xpub_input").required(true).args(["config", "xpub"])),
-        after_help = "Example:\n  clams connection add xpub --label Savings --xpub '<account-xpub>' --script-type wpkh\n\nThe account shortcut starts at index 0 on receive (m/0) and change (m/1), with a discovery gap of 20 consecutive unused addresses per branch. Run clams config connection add xpub for custom paths, script types and scan ranges. After registration, run clams connection sync Savings."
+        group(clap::ArgGroup::new("xpub_input").required(true).args(["config", "xpub_file"])),
+        after_help = "Example:\n  clams connection add xpub --label Savings --xpub-file xpub.txt --script-type wpkh\n\nPass `-` to --xpub-file to read the key from stdin. The account shortcut starts at index 0 on receive (m/0) and change (m/1), with a discovery gap of 20 consecutive unused addresses per branch. Run clams config connection add xpub for custom paths, script types and scan ranges. After registration, run clams connection sync Savings."
     )]
     Xpub {
         #[command(flatten)]
@@ -165,8 +165,8 @@ pub(crate) enum AddKind {
     },
     #[doc = "Bitcoin wallet from public output descriptors."]
     #[command(
-        group(clap::ArgGroup::new("descriptor_input").required(true).args(["config", "descriptor", "descriptor_file"])),
-        after_help = "Pass your public receive descriptor with --descriptor or --descriptor-file. If change uses a separate descriptor, add --change-descriptor or --change-descriptor-file. A multipath descriptor already includes its branches. Each file contains one public descriptor in UTF-8 text. Quote descriptor strings in the shell. Fixed descriptors track one script; ranged descriptors start at zero with a gap of 20. --end-exclusive alone selects a finite range; --gap-limit selects gap discovery. Run clams config connection add descriptor for custom per-definition ranges.\n\nExample:\n  clams connection add descriptor --label Savings --descriptor-file receive.txt --change-descriptor-file change.txt --network bitcoin"
+        group(clap::ArgGroup::new("descriptor_input").required(true).args(["config", "descriptor_file"])),
+        after_help = "Pass your public receive descriptor with --descriptor-file (`-` for stdin). If change uses a separate descriptor, add --change-descriptor-file (`-` for stdin). A multipath descriptor already includes its branches. Each file contains one public descriptor in UTF-8 text. Fixed descriptors track one script; ranged descriptors start at zero with a gap of 20. --end-exclusive alone selects a finite range; --gap-limit selects gap discovery. Run clams config connection add descriptor for custom per-definition ranges.\n\nExample:\n  clams connection add descriptor --label Savings --descriptor-file receive.txt --change-descriptor-file change.txt --network bitcoin"
     )]
     Descriptor {
         #[command(flatten)]

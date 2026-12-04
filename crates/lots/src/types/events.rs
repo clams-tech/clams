@@ -2,7 +2,7 @@
 
 use super::{Basis, EventKey, EvidenceRef, LotError, PoolId};
 use crate::CustodyId;
-use clams_ledger::{Amount, DateTime, Utc};
+use clams_ledger::{Amount, Timestamp};
 
 pub(super) const fn validate_quantity(quantity: Amount) -> Result<(), LotError> {
     if quantity.precision() != 3 || quantity.value().is_zero() {
@@ -16,8 +16,8 @@ pub(super) const fn validate_quantity(quantity: Amount) -> Result<(), LotError> 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PositionEvent<Detail> {
     key: EventKey,
-    recognized_at: DateTime<Utc>,
-    holding_period_start: Option<DateTime<Utc>>,
+    recognized_at: Timestamp,
+    holding_period_start: Option<Timestamp>,
     loss_basis: Option<Amount>,
     pool: PoolId,
     evidence: EvidenceRef,
@@ -60,7 +60,7 @@ impl<Detail> PositionEvent<Detail> {
     #[doc = r" # Errors"]
     #[doc = r" Returns [`LotError::InvalidRecognitionTime`] when economic recognition follows"]
     #[doc = r" the causal event key."]
-    pub fn with_recognition_time(mut self, recognized_at: DateTime<Utc>) -> Result<Self, LotError> {
+    pub fn with_recognition_time(mut self, recognized_at: Timestamp) -> Result<Self, LotError> {
         if recognized_at > self.key.at() {
             return Err(LotError::InvalidRecognitionTime);
         }
@@ -74,7 +74,7 @@ impl<Detail> PositionEvent<Detail> {
     }
     #[doc = r" Economic recognition time used for reporting."]
     #[must_use]
-    pub const fn recognized_at(&self) -> DateTime<Utc> {
+    pub const fn recognized_at(&self) -> Timestamp {
         self.recognized_at
     }
     #[doc = r" Caller-asserted economic pool."]
@@ -123,7 +123,7 @@ impl PositionEvent<Basis> {
     #[doc = r" Start of the lot's holding period: either an explicitly carried or tacked instant"]
     #[doc = r" (for carryover-basis gifts or wash sales) or [`Self::recognized_at`]."]
     #[must_use]
-    pub const fn holding_period_start(&self) -> DateTime<Utc> {
+    pub const fn holding_period_start(&self) -> Timestamp {
         match self.holding_period_start {
             Some(at) => at,
             None => self.recognized_at,
@@ -134,7 +134,7 @@ impl PositionEvent<Basis> {
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns [`LotError::InvalidRecognitionTime`] when `start` follows [`Self::recognized_at`]."]
-    pub fn with_holding_period_start(mut self, start: DateTime<Utc>) -> Result<Self, LotError> {
+    pub fn with_holding_period_start(mut self, start: Timestamp) -> Result<Self, LotError> {
         if start > self.recognized_at {
             return Err(LotError::InvalidRecognitionTime);
         }

@@ -58,7 +58,7 @@ pub(crate) struct ListArgs {
     #[arg(long)]
     pub deleted: bool,
     #[doc = r" Maximum rows returned in this page (1-1000)."]
-    #[arg(long, default_value_t = 100)]
+    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N")]
     pub limit: u32,
     #[doc = r" Opaque continuation cursor returned by the previous page."]
     #[arg(long)]

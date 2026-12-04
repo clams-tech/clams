@@ -1,9 +1,35 @@
-#![doc = "Error-cause chaining: the `CauseSource` box and the `Caused` trait that wraps a classified failure with its lower-level source."]
+#![doc = "Error-cause chaining: the `CauseSource` wrapper and the `Caused` trait that wraps a classified failure with its lower-level source."]
 
 use std::error::Error;
+use std::fmt;
 
-#[doc = r" Thread-safe lower-level error that caused a classified failure."]
-pub type CauseSource = Box<dyn Error + Send + Sync + 'static>;
+#[doc = r" Opaque thread-safe lower-level error that caused a classified failure."]
+#[derive(Debug)]
+pub struct CauseSource(Box<dyn Error + Send + Sync + 'static>);
+
+impl CauseSource {
+    pub(crate) fn new(source: impl Error + Send + Sync + 'static) -> Self {
+        Self(Box::new(source))
+    }
+}
+
+impl AsRef<dyn Error + 'static> for CauseSource {
+    fn as_ref(&self) -> &(dyn Error + 'static) {
+        self.0.as_ref()
+    }
+}
+
+impl fmt::Display for CauseSource {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, formatter)
+    }
+}
+
+impl Error for CauseSource {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.0.source()
+    }
+}
 
 #[doc = r" Errors which can wrap a classified failure together with its lower-level cause."]
 pub trait Caused: Sized {
@@ -30,5 +56,5 @@ where
     E: Caused,
     C: Error + Send + Sync + 'static,
 {
-    move |source| error.with_cause(Box::new(source))
+    move |source| error.with_cause(CauseSource::new(source))
 }

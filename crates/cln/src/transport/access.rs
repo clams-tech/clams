@@ -29,7 +29,7 @@ impl RestAccess {
         trust: Trust<'_>,
     ) -> Result<Self, Error> {
         let tls = Tls::from_trust(trust, crate::MAX_CLN_TLS_PEM_BYTES)?;
-        let setup = Setup::new(endpoint.0, limits.0, tls);
+        let setup = Setup::new(endpoint.0, limits.0, tls).allow_private_loopback();
         Ok(Self { setup, credential })
     }
 }

@@ -1,8 +1,6 @@
 #![doc = "The managed-balance activity record: one balanced, single-asset provider event and its validation."]
 
-use clams_ledger::{
-    Amount, AssetId, ConnectionId, DateTime, EntrySide, MAX_INSTRUMENT_KEY_BYTES, Utc,
-};
+use clams_ledger::{Amount, AssetId, ConnectionId, EntrySide, MAX_INSTRUMENT_KEY_BYTES, Timestamp};
 
 use super::ManagedBalanceError;
 
@@ -147,7 +145,7 @@ pub struct ManagedBalanceActivityInput {
     #[doc = r" The provider's event identifier, unique within the connection; printable ASCII."]
     pub source_event_id: String,
     #[doc = r" When the event happened, in whole seconds."]
-    pub occurred_at: DateTime<Utc>,
+    pub occurred_at: Timestamp,
     #[doc = r" The one asset every leg is denominated in."]
     pub asset: AssetId,
     #[doc = r" The provider's description, kept as evidence."]
@@ -230,7 +228,7 @@ impl ManagedBalanceActivity {
 
     #[doc = r" Returns when the event happened."]
     #[must_use]
-    pub const fn occurred_at(&self) -> DateTime<Utc> {
+    pub const fn occurred_at(&self) -> Timestamp {
         self.facts.occurred_at
     }
 

@@ -12,13 +12,24 @@ fn sql(error: rusqlite::Error) -> StorageError {
     crate::codec::map_sql_error("accessing statements", error)
 }
 fn encode(value: &impl serde::Serialize) -> Result<Vec<u8>, StorageError> {
-    serde_json::to_vec(value).map_err(|e| StorageError::backend("encoding statement", e))
+    let json =
+        serde_json::to_vec(value).map_err(|e| StorageError::backend("encoding statement", e))?;
+    Ok(clams_source::RecordEncoding::Json.encode_tagged(&json))
 }
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, StorageError> {
-    if bytes.len() > clams_journal::statement::MAX_STATEMENT_BYTES {
+    let (encoding, payload) =
+        clams_source::RecordEncoding::decode_tagged(bytes).ok_or_else(|| {
+            StorageError::Corruption("missing or invalid statement encoding tag".into())
+        })?;
+    if encoding != clams_source::RecordEncoding::Json {
+        return Err(StorageError::Corruption(
+            "unexpected statement record encoding tag".into(),
+        ));
+    }
+    if payload.len() > clams_journal::statement::MAX_STATEMENT_BYTES {
         return Err(StorageError::Corruption("oversized statement".into()));
     }
-    serde_json::from_slice(bytes)
+    serde_json::from_slice(payload)
         .map_err(|e| StorageError::Corruption(format!("invalid statement: {e}")))
 }
 fn valid_archive_key(id: &str) -> Result<(), StorageError> {
@@ -40,25 +51,38 @@ fn archive_at(
     id: &str,
 ) -> Result<Option<StatementArchiveRecord>, StorageError> {
     valid_archive_key(id)?;
-    connection
+    let row = connection
         .query_row(
-            "SELECT revision,wallet_id,source,policy_binding,imported_at FROM statement_files WHERE id=?1",
+            "SELECT revision,wallet_id,source,policy_binding,imported_at_ms FROM statement_files WHERE id=?1",
             [id],
             |r| {
-                Ok(StatementArchiveRecord {
-                    revision: Revision(r.get(0)?),
-                    archive: StatementArchive {
-                        id: id.to_owned(),
-                        wallet_id: r.get(1)?,
-                        source: r.get(2)?,
-                        policy_binding: r.get(3)?,
-                        imported_at_millis: r.get(4)?,
-                    },
-                })
+                Ok((
+                    r.get::<_, u64>(0)?,
+                    r.get::<_, Vec<u8>>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
             },
         )
         .optional()
-        .map_err(sql)
+        .map_err(sql)?;
+    row.map(
+        |(revision, wallet_bytes, source, policy_binding, imported_at_millis)| {
+            let wallet_id = crate::codec::decode_connection(&wallet_bytes)?.to_string();
+            Ok(StatementArchiveRecord {
+                revision: Revision(revision),
+                archive: StatementArchive {
+                    id: id.to_owned(),
+                    wallet_id,
+                    source,
+                    policy_binding,
+                    imported_at_millis,
+                },
+            })
+        },
+    )
+    .transpose()
 }
 fn event_at(
     connection: &Connection,

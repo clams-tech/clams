@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use clams_http::{ApiRoot, Ceiling, Cleartext, Fetcher, Limits, Tls};
+use clams_http::{ApiRoot, Ceiling, Cleartext, Limits};
 use clams_journal::plugin::PluginId;
 use clams_plugin_host::{License, LicenseError, LicenseRequirement, redacted};
 use clams_reports::tax_year::TaxYearError;
@@ -24,6 +24,7 @@ pub const MAX_LICENSE_RESPONSE_BYTES: usize = 16 * 1024;
 const MAX_REFUSAL_MESSAGE_BYTES: usize = 512;
 
 #[doc = r" Why no license was fetched or stored. Messages never contain the key."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum LicenseFetchError {
     #[doc = r" The plugin's manifest declares no `[license]`."]
@@ -35,14 +36,14 @@ pub enum LicenseFetchError {
         plugin: PluginId,
     },
     #[doc = r" A tax-year license was asked for without a tax year."]
-    #[error("plugin {plugin} sells one license per tax year; pass --tax-year YYYY")]
+    #[error("plugin {plugin} sells one license per tax year; supply a tax year")]
     TaxYearRequired {
         #[doc = r" The plugin."]
         plugin: PluginId,
     },
     #[doc = r" A period license was asked for with a tax year."]
     #[error(
-        "plugin {plugin} sells a period license, which covers no tax year; run the fetch again without --tax-year {year}"
+        "plugin {plugin} sells a period license, which covers no tax year; retry without tax year {year}"
     )]
     TaxYearRefused {
         #[doc = r" The plugin."]
@@ -114,9 +115,7 @@ pub enum LicenseFetchError {
         status: u16,
     },
     #[doc = r" Browser license login timed out before approval completed."]
-    #[error(
-        "timed out waiting for browser license login to complete; run plugin license login again"
-    )]
+    #[error("timed out waiting for browser license login to complete; restart license login")]
     TimedOut,
     #[doc = r" Browser license login was cancelled by the user."]
     #[error("license login was cancelled before approval completed")]
@@ -226,7 +225,7 @@ pub fn fetch_license(
         Some(year) => format!("{{\"plugin\":\"{plugin}\",\"tax_year\":{year}}}"),
         None => format!("{{\"plugin\":\"{plugin}\"}}"),
     };
-    let fetcher = Fetcher::new(root, limits, Tls::WebPki);
+    let fetcher = crate::plugins::fetcher(&server, root, limits);
     let deadline = fetcher.deadline(None::<Instant>).map_err(failed)?;
     let reply = fetcher
         .execute(deadline, |client| {

@@ -83,8 +83,14 @@ pub(crate) fn open_output(
             let Some(viewing) = viewing.get(usize::try_from(script.member)?) else {
                 return Ok(None);
             };
-            match viewing.unblind_output(script.index, output) {
-                Ok(value) => Some((value.asset, value.value)),
+            let encoded_output = elements::encode::serialize(output);
+            let encoded_witness = elements::encode::serialize(&output.witness);
+            match viewing.unblind_output(script.index, &encoded_output, &encoded_witness) {
+                Ok(value) => Some((
+                    elements::AssetId::from_slice(&value.asset())
+                        .or(Err(LiquidSyncError::Opening(UnblindError::MalformedAsset)))?,
+                    value.value(),
+                )),
                 Err(
                     UnblindError::InvalidProof
                     | UnblindError::MissingNonce

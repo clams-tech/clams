@@ -53,6 +53,7 @@ impl ReportFile {
 }
 
 #[doc = r" Everything a render returned, validated: at least one file or a document."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReportOutput {
     #[doc = r" The files, in the order the plugin returned them, with distinct names ignoring case."]

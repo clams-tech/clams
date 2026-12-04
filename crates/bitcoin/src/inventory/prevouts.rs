@@ -8,6 +8,7 @@ use thiserror::Error;
 use crate::EvidenceRef;
 
 #[doc = r" Failure to resolve one previous output."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum PrevoutError {
     #[doc = r" No source supplied the previous output or its creating transaction."]

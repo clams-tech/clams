@@ -4,6 +4,7 @@ use clams_source::electrum::DecodeError;
 use clams_storage_sqlite::api::StorageError;
 
 #[doc = "Safe failure of an Electrum archive sync; nothing here carries payloads, scripts or secrets."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ElectrumSyncError {
     #[doc = "The Electrum session failed."]

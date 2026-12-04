@@ -2,7 +2,7 @@
 
 use std::error::Error;
 
-use clams_storage_sqlite::api::ConnectionKind;
+use clams_engine::api::ConnectionKind;
 
 #[doc = r" Rejects an import-only `kind` before any write or network access."]
 #[doc = r""]

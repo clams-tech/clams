@@ -45,6 +45,7 @@ impl fmt::Display for PublisherKey {
 }
 
 #[doc = r" Who signed a plugin package."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Signer {
     #[doc = r" Its manifest names no publisher, so nothing is verified."]

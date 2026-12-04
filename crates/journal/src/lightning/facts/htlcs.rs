@@ -15,6 +15,9 @@ impl SettlementCorrelation {
         }
     }
 
+    #[doc = "Canonical text prefix of a payment-hash settlement correlation key."]
+    pub const PAYMENT_HASH_PREFIX: &'static str = "hash:";
+
     #[doc = r" Returns the observed AMP payment address, when present."]
     #[must_use]
     pub const fn payment_address(&self) -> Option<PaymentAddress> {
@@ -33,7 +36,7 @@ impl fmt::Display for SettlementCorrelation {
                 payment_hash,
                 group_id,
             } => {
-                write!(formatter, "hash:{payment_hash}")?;
+                write!(formatter, "{}{payment_hash}", Self::PAYMENT_HASH_PREFIX)?;
                 if let Some(group_id) = group_id {
                     write!(formatter, ":group:{group_id}")?;
                 }

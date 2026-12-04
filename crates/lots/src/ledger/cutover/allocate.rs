@@ -7,7 +7,7 @@
 #![doc = r" names more than its lot has open or its custody holds applies what it can and raises an issue;"]
 #![doc = r" the rule fills the rest, so every custody is filled exactly."]
 
-use clams_ledger::{Amount, DateTime, Utc};
+use clams_ledger::{Amount, Timestamp};
 
 use super::holders::Target;
 use super::{HeldLot, ScopedLots};
@@ -23,15 +23,15 @@ impl GainsLedger {
         &mut self,
         active_lots: Vec<HeldLot>,
         gf_lots: Vec<HeldLot>,
-        at: DateTime<Utc>,
+        at: Timestamp,
         allocations: &[CustodyAllocation],
     ) -> Result<ScopedLots, LedgerError> {
         let holders = self.holders.take().ok_or(LedgerError::CutoverInventory)?;
-        let mut active_open = Pool::new(self.policy.order(), self.scope.zero_basis(), usize::MAX);
+        let mut active_open = Pool::new(self.policy.order(), self.scope.zero_basis(), None);
         for (_, lot) in active_lots {
             active_open.receive(lot)?;
         }
-        let mut gf_open = Pool::new(SelectionPolicy::Fifo, self.scope.zero_basis(), usize::MAX);
+        let mut gf_open = Pool::new(SelectionPolicy::Fifo, self.scope.zero_basis(), None);
         for (_, lot) in gf_lots {
             gf_open.receive(lot)?;
         }
@@ -78,7 +78,7 @@ impl GainsLedger {
         active_open: &mut Pool,
         gf_open: &mut Pool,
         targets: &mut [Target],
-        at: DateTime<Utc>,
+        at: Timestamp,
         allocation: &CustodyAllocation,
     ) -> Result<ScopedLots, LedgerError> {
         let holder = Holder::Location(Some(allocation.custody().clone()));

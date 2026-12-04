@@ -54,6 +54,7 @@ impl CoreLnClientAccess {
                         ))?;
                 CoreLnTransportAccess::Commando(access)
             }
+            _ => return Err(CoreLnConnectionError::InvalidTransportConfiguration),
         };
         Ok(Self { transport })
     }
@@ -63,9 +64,14 @@ impl CoreLnClientAccess {
         proxy: Option<&clams_source::proxy::TorProxy>,
     ) -> Result<CoreLnTransportClient, CoreLnConnectionError> {
         match self.transport {
-            CoreLnTransportAccess::Rest(access) => Ok(CoreLnTransportClient::Rest(Box::new(
-                clams_cln::Client::from_access(access),
-            ))),
+            CoreLnTransportAccess::Rest(access) => {
+                let client = clams_cln::Client::from_access(access)
+                    .with_proxy(proxy)
+                    .map_err(because(
+                        CoreLnConnectionError::InvalidTransportConfiguration,
+                    ))?;
+                Ok(CoreLnTransportClient::Rest(Box::new(client)))
+            }
             CoreLnTransportAccess::Commando(access) => {
                 let client = clams_cln::CommandoClient::from_access(access, proxy).map_err(
                     because(CoreLnConnectionError::InvalidTransportConfiguration),

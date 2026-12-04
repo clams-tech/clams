@@ -1,11 +1,11 @@
 #![doc = r" Journal metadata API: annotations, change sets, encoding and records."]
 
-use clams_ledger::{AccountId, DateTime, Decimal, JournalId, LineId, Utc};
+use clams_ledger::{AccountId, Decimal, JournalId, LineId, Timestamp};
 use clams_source::EventId;
 use serde::{Deserialize, Serialize};
 use serialization::{
-    account_id_serde, datetime_serde, decimal_serde, journal_id_serde, line_id_serde,
-    optional_decimal_serde,
+    account_id_serde, decimal_serde, journal_id_serde, line_id_serde, optional_decimal_serde,
+    timestamp_serde,
 };
 
 use crate::api::{MAX_INGEST_DERIVED_BYTES, MAX_PAGE_ROWS, StorageError};

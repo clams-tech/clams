@@ -5,6 +5,7 @@ use thiserror::Error;
 use super::MatchingRule;
 
 #[doc = r" A gains policy combination, rule, window or designation that cannot apply."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum PolicyError {
     #[doc = r" The same matching rule appears twice."]

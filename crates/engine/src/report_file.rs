@@ -6,11 +6,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use clams_ledger::Uuid;
+use uuid::Uuid;
 
 use crate::{EngineRead, ProjectionError, projection::file_publish, seams::DurableFs};
 
 #[doc = "An explicit report file destination and its output bound."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct ReportFileRequest {
     #[doc = "Report file destination outside the active book."]
@@ -21,7 +22,20 @@ pub struct ReportFileRequest {
     pub max_file_bytes: u64,
 }
 
+impl ReportFileRequest {
+    #[doc = "Creates a report file publication request."]
+    #[must_use]
+    pub const fn new(destination: PathBuf, operation_id: Uuid, max_file_bytes: u64) -> Self {
+        Self {
+            destination,
+            operation_id,
+            max_file_bytes,
+        }
+    }
+}
+
 #[doc = "Where a report file was published and what it replaced."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct ReportFilePublication {
     #[doc = "Published report file path."]

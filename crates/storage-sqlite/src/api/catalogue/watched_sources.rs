@@ -7,6 +7,7 @@ use super::{
 };
 
 #[doc = r" Whether a watched source is a derivation chain or one fixed output script."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub enum WatchedSourceKind {
     #[doc = r" An unhardened wildcard chain of output scripts."]
@@ -19,7 +20,6 @@ pub enum WatchedSourceKind {
 #[doc = r""]
 #[doc = r" Storage treats the digest as opaque: equal digests watch the same scripts."]
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WatchedSource {
     kind: WatchedSourceKind,
     digest: [u8; 32],

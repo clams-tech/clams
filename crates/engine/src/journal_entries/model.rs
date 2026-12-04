@@ -9,6 +9,7 @@ use clams_storage_sqlite::api::JournalIssue;
 use thiserror::Error;
 
 #[doc = " Bounded selection and projection limits for one accepted-generation report."]
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct JournalEntriesRequest {
     #[doc = " Inclusive lower and exclusive upper UTC timestamp bounds."]
@@ -24,7 +25,24 @@ pub struct JournalEntriesRequest {
     pub max_materialized_bytes: u64,
 }
 
+impl JournalEntriesRequest {
+    #[doc = "Creates a journal-entries report request."]
+    #[must_use]
+    pub const fn new(
+        range: ReportRange,
+        limits: clams_reports::journal_entries::ReportStreamLimits,
+        max_materialized_bytes: u64,
+    ) -> Self {
+        Self {
+            range,
+            limits,
+            max_materialized_bytes,
+        }
+    }
+}
+
 #[doc = " Completed report from one accepted generation and one committed root view."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct JournalEntriesReceipt {
     #[doc = " Exact posting rows with catalogue labels and the effective coverage status."]
@@ -48,6 +66,7 @@ pub struct JournalEntriesReceipt {
 }
 
 #[doc = " Destination and operation identity for a durable report CSV."]
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct JournalEntriesCsvRequest {
     #[doc = " Report range, catalogue authority, and resource limits."]
@@ -55,13 +74,32 @@ pub struct JournalEntriesCsvRequest {
     #[doc = " Final CSV destination. An existing file remains available during replacement."]
     pub destination: PathBuf,
     #[doc = " Caller-generated identity for staging and preserved-previous names."]
-    pub operation_id: clams_ledger::Uuid,
+    pub operation_id: uuid::Uuid,
     #[doc = " Maximum encoded CSV bytes, separate from input-artifact and read-page bounds."]
     #[doc = " The writer enforces this before publishing the staging file."]
     pub max_csv_bytes: u64,
 }
 
+impl JournalEntriesCsvRequest {
+    #[doc = "Creates a journal-entries CSV publication request."]
+    #[must_use]
+    pub const fn new(
+        report: JournalEntriesRequest,
+        destination: PathBuf,
+        operation_id: uuid::Uuid,
+        max_csv_bytes: u64,
+    ) -> Self {
+        Self {
+            report,
+            destination,
+            operation_id,
+            max_csv_bytes,
+        }
+    }
+}
+
 #[doc = " Completed CSV publication with the provenance used to construct it."]
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct JournalEntriesCsvReceipt {
     #[doc = " Durable file publication result and byte/count summary."]
@@ -81,6 +119,7 @@ pub struct JournalEntriesCsvReceipt {
 }
 
 #[doc = " Failure returns no partial report and leaves the accepted root unchanged."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum JournalEntriesReadError {
     #[doc = " Cancellation requested between bounded units of work."]

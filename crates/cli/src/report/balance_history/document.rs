@@ -305,10 +305,5 @@ fn sample_balances(
 
 #[doc = "A cutoff as a column heading: its date when it falls exactly at midnight in the report's zone, else its time too, with any nonzero fraction."]
 fn cutoff_heading(sample: &BalanceHistorySample, zone: Zone) -> String {
-    let local = sample.as_of().with_timezone(&zone);
-    if local.format("%H:%M:%S%.f").to_string() == "00:00:00" {
-        local.format("%Y-%m-%d").to_string()
-    } else {
-        local.format("%Y-%m-%d %H:%M:%S%.f").to_string()
-    }
+    crate::display::zoned_wall(sample.as_of(), zone)
 }

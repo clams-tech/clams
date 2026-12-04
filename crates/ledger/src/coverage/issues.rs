@@ -3,6 +3,7 @@
 use super::{CoverageError, validate_text};
 
 #[doc = r" An explicit non-posted outcome retained alongside report rows."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReportIssueKind {
     #[doc = r" Facts require review before their accounting can be established."]
@@ -15,6 +16,18 @@ pub enum ReportIssueKind {
     #[doc = r" or an unsuccessful payment attempt with no settled balance movement."]
     #[doc = r" Unsupported or unexamined activity belongs in `NeedsReview` or `Failed`."]
     Skipped,
+}
+
+impl ReportIssueKind {
+    #[doc = r" Returns the stable lowercase label for this issue kind."]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NeedsReview => "needs_review",
+            Self::Failed => "failed",
+            Self::Skipped => "skipped",
+        }
+    }
 }
 
 #[doc = r" A source reference and explanation for an activity that did not produce a row."]
@@ -34,6 +47,7 @@ pub struct ReportIssue {
 #[doc = r" caller must persist every underlying outcome before using the reference in a"]
 #[doc = r" report. The reference identifies that complete external audit record; it is"]
 #[doc = r" not a sample and must not contain raw error text or secrets."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportIssueSummary {
     pub(super) skipped: u64,

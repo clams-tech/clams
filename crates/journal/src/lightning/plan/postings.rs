@@ -76,20 +76,18 @@ pub(super) fn plan_forward(
         Instrument::unattributed(forward.wallet())
     };
     if forward.has_explicit_leg_evidence() {
-        let incoming_suffix = lineage_suffix("forward-incoming", forward.incoming_htlc());
         postings.push(intent(
             incoming,
-            &incoming_suffix,
+            "forward-incoming",
             asset,
             EntrySide::Debit,
             forward.incoming_msats(),
             asset_role(forward.incoming_asset_location()),
             crate::LightningActivityKind::Forward,
         )?);
-        let outgoing_suffix = lineage_suffix("forward-outgoing", forward.outgoing_htlc());
         postings.push(intent(
             lineage_instrument(forward.wallet(), forward.outgoing_htlc()),
-            &outgoing_suffix,
+            "forward-outgoing",
             asset,
             EntrySide::Credit,
             forward.outgoing_msats(),
@@ -166,8 +164,8 @@ pub(super) fn add_external_invoice_credits(
         return Ok(());
     }
 
-    for part in invoice.htlc_parts() {
-        let prefix = htlc_prefix(part.lineage());
+    let disambiguate = invoice.htlc_parts().len() > 1;
+    for (index, part) in invoice.htlc_parts().iter().enumerate() {
         let instrument = lineage_instrument(invoice.wallet(), Some(part.lineage()));
         let ordinary_msats = remaining_requested.min(part.gross_msats());
         remaining_requested = msats_difference(
@@ -175,10 +173,19 @@ pub(super) fn add_external_invoice_credits(
             ordinary_msats,
             "invoice requested remainder",
         )?;
+        let (counterparty_suffix, overpayment_suffix) = if disambiguate {
+            let channel = part.lineage().channel_id().as_str();
+            (
+                format!("part:{index}:{channel}:receipt-counterparty"),
+                format!("part:{index}:{channel}:overpayment"),
+            )
+        } else {
+            ("receipt-counterparty".to_owned(), "overpayment".to_owned())
+        };
         add_invoice_credit(
             postings,
             instrument,
-            &format!("{prefix}:receipt-counterparty"),
+            &counterparty_suffix,
             asset,
             ordinary_msats,
             AccountRole::Counterparty,
@@ -186,7 +193,7 @@ pub(super) fn add_external_invoice_credits(
         add_invoice_credit(
             postings,
             instrument,
-            &format!("{prefix}:overpayment"),
+            &overpayment_suffix,
             asset,
             msats_difference(
                 part.gross_msats(),
@@ -218,22 +225,6 @@ pub(super) fn add_invoice_credit(
         )?);
     }
     Ok(())
-}
-pub(super) fn htlc_prefix(lineage: &super::super::HtlcLineage) -> String {
-    format!(
-        "channel:{}:htlc:{}",
-        lineage.channel_id(),
-        lineage.htlc_id()
-    )
-}
-pub(super) fn lineage_suffix(
-    fallback: &str,
-    lineage: Option<&super::super::HtlcLineage>,
-) -> String {
-    lineage.map_or_else(
-        || fallback.to_owned(),
-        |lineage| format!("{fallback}:{}", htlc_prefix(lineage)),
-    )
 }
 pub(super) const fn asset_role(location: &SettlementAssetLocation) -> AccountRole {
     match location {

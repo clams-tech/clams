@@ -2,10 +2,10 @@
 
 use super::{
     AmpSetId, ArchivedJournalIssue, ArchivedJournalIssueKind, ArchivedLightningOptions,
-    ArchivedLightningProjection, ConnectionId, CorrelationGroupId, DateTime, ExactAmount,
-    ForwardId, InvoiceId, LightningGroupKey, LightningJournalizeOutcome, LightningSkipReason,
-    PaymentAddress, PaymentHash, PaymentId, SettledForward, SettledInvoice, SettledPayment,
-    SettlementCorrelation, SettlementRail, Timestamp, Utc, journalize_lightning,
+    ArchivedLightningProjection, ConnectionId, CorrelationGroupId, ExactAmount, ForwardId,
+    InvoiceId, LightningGroupKey, LightningJournalizeOutcome, LightningSkipReason, PaymentAddress,
+    PaymentHash, PaymentId, SettledForward, SettledInvoice, SettledPayment, SettlementCorrelation,
+    SettlementRail, Timestamp, journalize_lightning,
 };
 
 use crate::connections::archived_record::ArchivedRecord;
@@ -226,10 +226,6 @@ fn base_payment_correlation(hash: [u8; 32]) -> SettlementCorrelation {
     SettlementCorrelation::payment_hash(PaymentHash::from_byte_array(hash))
 }
 
-pub(crate) fn payment_hash_correlation_key(hash: [u8; 32]) -> String {
-    base_payment_correlation(hash).to_string()
-}
-
 #[doc = r" The AMP sets the HTLCs of an invoice name."]
 pub(crate) enum AmpSets {
     #[doc = r" No HTLC names a set: the invoice settles under its payment hash."]
@@ -332,8 +328,8 @@ pub(crate) fn settled_forward(
     })
 }
 
-pub(super) fn ledger_timestamp(timestamp: Timestamp) -> Result<DateTime<Utc>, String> {
-    DateTime::from_timestamp(timestamp.seconds(), timestamp.nanoseconds())
+pub(super) fn ledger_timestamp(timestamp: Timestamp) -> Result<clams_ledger::Timestamp, String> {
+    clams_ledger::Timestamp::from_timestamp(timestamp.seconds(), timestamp.nanoseconds())
         .ok_or_else(|| "source timestamp is outside the ledger range".to_owned())
 }
 

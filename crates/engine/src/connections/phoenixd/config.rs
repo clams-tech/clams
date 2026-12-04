@@ -57,7 +57,7 @@ pub(super) fn status(
     let cursor = |direction| {
         store
             .phoenixd_cursor(id, direction)
-            .map(|cursor| cursor.map(|cursor| cursor.completed_at))
+            .map(|cursor| cursor.map(|cursor| cursor.completed_at_ms))
     };
     Ok(PhoenixdSyncStatus {
         connection_generation: state.connection.generation,

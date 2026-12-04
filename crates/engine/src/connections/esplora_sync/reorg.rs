@@ -4,19 +4,19 @@ use std::collections::BTreeMap;
 
 use bitcoin::Txid;
 use clams_storage_sqlite::{
-    ChainCheckpoint, ChainHeader, FrontierUpdate, MAX_PAGE_ROWS, ScanCompletion, StopReason,
-    StoredFrontier, WatchedScript,
+    ChainCheckpoint, ChainHeader, FrontierUpdate, ScanCompletion, StopReason, StoredFrontier,
+    WatchedScript,
 };
 
 use super::{
     error::EsploraSyncError,
     fold::{Harvest, status_of, watched},
     session::Session,
-    sync::{EsploraSyncSpec, finished},
+    sync::EsploraSyncSpec,
 };
 use crate::connections::chain_sync::{
-    ChainSyncKind, ChainSyncOutcome, MemberProgress, chain_tip, checkpoint_due, fork_start, reopen,
-    vanished,
+    ChainSyncKind, ChainSyncOutcome, MemberProgress, WatchedPages, chain_tip, checkpoint_due,
+    fork_start, reopen, vanished,
 };
 
 #[doc = "What a reorg rescan carries between checkpoints."]
@@ -74,18 +74,17 @@ impl Session<'_> {
             })?,
             ..Rescan::default()
         };
-        let mut after = None;
-        loop {
-            let page = self
-                .store
-                .watched_scripts_page(self.connection, after, MAX_PAGE_ROWS)?;
-            let Some(last) = page.last() else {
-                break;
-            };
-            after = Some((last.member, last.index));
+        let mut pages = WatchedPages::new(self.connection);
+        while let Some(page) = pages.next_page(self.store)? {
             for chunk in page.chunks(chunk_size) {
                 if let Some(reason) = stop() {
-                    return Ok(self.early(ChainSyncKind::Reorg, stored, tip, reason));
+                    return Ok(ChainSyncOutcome::refresh_early(
+                        ChainSyncKind::Reorg,
+                        stored,
+                        chain_tip(tip),
+                        self.stats,
+                        reason,
+                    ));
                 }
                 self.rescan_chunk(chunk, &mut rescan)?;
                 if checkpoint_due(
@@ -119,7 +118,7 @@ impl Session<'_> {
             completed_at: spec.completed_at,
         });
         self.commit(&mut checkpoint)?;
-        Ok(finished(
+        Ok(ChainSyncOutcome::finished(
             ChainSyncKind::Reorg,
             stored.frontier.coverage,
             stored.frontier.stop_reason,

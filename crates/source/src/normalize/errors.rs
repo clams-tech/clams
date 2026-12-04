@@ -3,6 +3,7 @@ use super::{AmountError, DatasetKind, Error, IdentityError, SourceProtocol, Time
 use crate::Cause;
 
 #[doc = r" A source decoding or normalization failure."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum NormalizeError {
     #[doc = r" The caller's payload or edge bound was exceeded."]
@@ -39,7 +40,7 @@ pub enum NormalizeError {
     UnsuccessfulNwcLookup,
     #[doc = r" The source JSON is malformed."]
     #[error("invalid source JSON")]
-    InvalidJson(#[source] serde_json::Error),
+    InvalidJson(#[source] Cause),
     #[doc = r" A field is missing, malformed, or inconsistent."]
     #[error("invalid {} {} record: {detail}", .protocol.as_str(), .dataset.as_str())]
     InvalidRecord {
@@ -68,8 +69,8 @@ impl From<NormalizeError> for Cause {
     fn from(error: NormalizeError) -> Self {
         match error {
             NormalizeError::InvalidRecord { cause, .. }
-            | NormalizeError::InvalidNwcLookup(cause) => cause,
-            NormalizeError::InvalidJson(source) => Self::from(source),
+            | NormalizeError::InvalidNwcLookup(cause)
+            | NormalizeError::InvalidJson(cause) => cause,
             NormalizeError::Identity(_) => Self::Identifier,
             NormalizeError::Timestamp(_) => Self::Timestamp,
             NormalizeError::LimitExceeded { .. }

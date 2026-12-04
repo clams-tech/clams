@@ -9,6 +9,7 @@ const MAX_PRICE_TEXT_BYTES: usize = 40;
 const MAX_PRICE_SCALE: u32 = 12;
 
 #[doc = "How long a rate stays representative after its timestamp."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Granularity {
     #[doc = "Representative for one hour."]
@@ -49,62 +50,14 @@ impl Granularity {
     }
 }
 
-#[doc = "Where a rate came from, as stated by the server that produced it."]
-#[doc = ""]
-#[doc = "The BTC leg is a Bitstamp hourly close or a `CoinCodex` daily close. A `Fred` variant also"]
-#[doc = "multiplied that BTC-USD price by a daily USD cross rate published by the St. Louis Fed (FRED),"]
-#[doc = "which takes effect at the end of the observation's UTC date."]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    #[doc = "A Bitstamp hourly candle close in the pair's own market."]
-    Bitstamp,
-    #[doc = "A `CoinCodex` daily `BTC-USD` close from before Bitstamp history begins."]
-    CoinCodex,
-    #[doc = "A Bitstamp BTC-USD hourly close crossed with a FRED daily rate."]
-    BitstampFred,
-    #[doc = "A `CoinCodex` `BTC-USD` daily close crossed with a FRED daily rate."]
-    CoinCodexFred,
-}
-
-impl Source {
-    #[doc = "Stable lowercase name used by the wire format."]
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Bitstamp => "bitstamp",
-            Self::CoinCodex => "coincodex",
-            Self::BitstampFred => "bitstamp+fred",
-            Self::CoinCodexFred => "coincodex+fred",
-        }
-    }
-
-    #[doc = "Parse the wire-format name. Returns `None` for any other text."]
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        [
-            Self::Bitstamp,
-            Self::CoinCodex,
-            Self::BitstampFred,
-            Self::CoinCodexFred,
-        ]
-        .into_iter()
-        .find(|source| source.as_str() == value)
-    }
-
-    #[doc = "The same BTC leg crossed with a FRED daily rate."]
-    #[must_use]
-    pub const fn crossed(self) -> Self {
-        match self {
-            Self::Bitstamp | Self::BitstampFred => Self::BitstampFred,
-            Self::CoinCodex | Self::CoinCodexFred => Self::CoinCodexFred,
-        }
-    }
-}
+#[doc = "Validated wire provenance identifier for an exchange rate."]
+pub type Source = clams_ledger::RateSource;
 
 #[doc = "An exact fiat price of one BTC. The pair is held by the enclosing batch."]
 #[doc = ""]
 #[doc = "A rate labelled with hour `H` is the close of the hourly candle that ends at `H`, so it was"]
 #[doc = "fully observed at `H` and never looks ahead."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rate {
     at: UtcHour,
@@ -153,8 +106,8 @@ impl Rate {
 
     #[doc = "Fetch source."]
     #[must_use]
-    pub const fn source(&self) -> Source {
-        self.source
+    pub const fn source(&self) -> &Source {
+        &self.source
     }
 }
 

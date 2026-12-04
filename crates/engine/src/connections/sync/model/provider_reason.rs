@@ -8,6 +8,7 @@ use std::fmt;
 
 #[doc = "Closed, credential-free step at which a provider operation failed.\n"]
 #[doc = "Its display names the failing step and how to recover, without endpoints or provider text.\n"]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SyncProviderReason {
     #[doc = "An onion endpoint requires an explicit SOCKS5 proxy setting."]
@@ -48,9 +49,9 @@ pub enum SyncProviderReason {
 impl fmt::Display for SyncProviderReason {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::TorProxyRequired => formatter.write_str(
-                "tor proxy required; configure it with settings set --tor-proxy HOST:PORT",
-            ),
+            Self::TorProxyRequired => {
+                formatter.write_str("tor proxy required; configure a SOCKS5 Tor proxy setting")
+            }
             Self::NwcRelayConnect(kind) => formatter.write_str(nwc::connect_reason(kind)),
             Self::NwcRelayCall(kind) => formatter.write_str(nwc::call_reason(kind)),
             Self::Unreachable { provider } => write!(
@@ -59,7 +60,7 @@ impl fmt::Display for SyncProviderReason {
             ),
             Self::TlsCertificate { provider } => write!(
                 formatter,
-                "the {provider} TLS certificate was rejected; check the endpoint name and its CA, or accept a known replacement with onchain update --trust"
+                "the {provider} TLS certificate was rejected; check the endpoint name and its CA, or update the source TLS trust"
             ),
             Self::HttpStatus { provider, status } => write!(
                 formatter,

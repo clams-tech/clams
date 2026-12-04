@@ -7,13 +7,7 @@ use crate::{
     storage::CliResult,
 };
 use bitcoin::{Address, Network, address::NetworkUnchecked};
-use clams_engine::{
-    LocalEngine,
-    connections::{
-        ConfigurationRejection, ConnectionSetup, DescriptorPaths, inspect_bitcoin_descriptor,
-    },
-};
-use clams_storage_sqlite::api::{
+use clams_engine::api::{
     ConnectionKind,
     catalogue::{
         AddressConnectionConfiguration, BitcoinDescriptorConnectionConfiguration,
@@ -21,8 +15,17 @@ use clams_storage_sqlite::api::{
         OnchainChain, WalletDiscoveryPolicy, WalletDiscoveryTarget,
     },
 };
+use clams_engine::{
+    Engine,
+    connections::{
+        ConfigurationRejection, ConnectionSetup, DescriptorPaths, inspect_bitcoin_descriptor,
+    },
+};
 use serde_json::{Value, json};
-use std::{fmt::Write as _, path::PathBuf};
+use std::{
+    fmt::Write as _,
+    path::{Path, PathBuf},
+};
 
 pub(super) fn address_input(file: FileArgs, args: AddressArgs) -> (ConnectionKind, Named, Input) {
     let input = if args.address.is_empty() {
@@ -37,7 +40,7 @@ pub(super) fn descriptor_input(
     file: FileArgs,
     args: DescriptorArgs,
 ) -> (ConnectionKind, Named, Input) {
-    let input = if args.descriptor.is_some() || args.descriptor_file.is_some() {
+    let input = if args.descriptor_file.is_some() {
         Input::Descriptors(args)
     } else {
         Input::File(file.config)
@@ -45,8 +48,8 @@ pub(super) fn descriptor_input(
     (ConnectionKind::Descriptor, file.name, input)
 }
 
-pub(super) fn addresses(engine: &LocalEngine, args: AddressArgs) -> CliResult<ConnectionSetup> {
-    let network = match args.network {
+pub(super) fn addresses(engine: &Engine, args: AddressArgs) -> CliResult<ConnectionSetup> {
+    let network = match args.network.map(Into::into) {
         Some(network) => network,
         None => address_network(&args.address)?,
     };
@@ -81,33 +84,34 @@ fn address_network(addresses: &[String]) -> CliResult<Network> {
     }
 }
 
-fn exported(direct: Option<String>, file: Option<PathBuf>) -> CliResult<Option<String>> {
-    if let Some(path) = file {
-        let text = config_file::read_text(
-            &path,
-            "Bitcoin descriptor export",
-            MAX_WALLET_DEFINITION_BYTES,
-        )?;
-        let text = text.trim();
-        if text.is_empty() || text.lines().count() != 1 {
-            return Err("a Bitcoin descriptor file must contain one public descriptor on one line; supply a separate change file with --change-descriptor-file".into());
-        }
-        Ok(Some(text.to_owned()))
-    } else {
-        Ok(direct)
+fn exported(file: Option<PathBuf>) -> CliResult<Option<String>> {
+    let Some(path) = file else {
+        return Ok(None);
+    };
+    let text = config_file::read_text(
+        &path,
+        "Bitcoin descriptor export",
+        MAX_WALLET_DEFINITION_BYTES,
+    )?;
+    let text = text.trim();
+    if text.is_empty() || text.lines().count() != 1 {
+        return Err("a Bitcoin descriptor file must contain one public descriptor on one line; supply a separate change file with --change-descriptor-file".into());
     }
+    Ok(Some(text.to_owned()))
 }
 
 pub(super) const DEFAULT_GAP: u32 = 20;
 pub(super) const UNHARDENED_END: u32 = 1 << 31;
 
-pub(super) fn descriptors(
-    engine: &LocalEngine,
-    args: DescriptorArgs,
-) -> CliResult<ConnectionSetup> {
-    let receive = exported(args.descriptor, args.descriptor_file)?
-        .ok_or("supply a public descriptor with --descriptor or --descriptor-file")?;
-    let change = exported(args.change_descriptor, args.change_descriptor_file)?;
+pub(super) fn descriptors(engine: &Engine, args: DescriptorArgs) -> CliResult<ConnectionSetup> {
+    if args.descriptor_file.as_deref() == Some(Path::new("-"))
+        && args.change_descriptor_file.as_deref() == Some(Path::new("-"))
+    {
+        return Err("cannot read both --descriptor-file and --change-descriptor-file from stdin (-); supply at least one as a file path".into());
+    }
+    let receive = exported(args.descriptor_file)?
+        .ok_or("supply a public descriptor with --descriptor-file")?;
+    let change = exported(args.change_descriptor_file)?;
     let mut definitions = Vec::new();
     let mut mainnet_key = false;
     for descriptor in std::iter::once(receive).chain(change) {
@@ -116,7 +120,7 @@ pub(super) fn descriptors(
         let target = scan(shape.ranged, args.start, args.end_exclusive, args.gap_limit);
         definitions.push(DescriptorWalletDefinition { descriptor, target });
     }
-    let network = args.network.or(mainnet_key.then_some(Network::Bitcoin)).ok_or("descriptor network is ambiguous; pass --network bitcoin, testnet, testnet4, signet or regtest")?;
+    let network = args.network.map(Into::into).or(mainnet_key.then_some(Network::Bitcoin)).ok_or("descriptor network is ambiguous; pass --network bitcoin, testnet, testnet4, signet or regtest")?;
     Ok(ConnectionSetup::Descriptor(
         BitcoinDescriptorConnectionConfiguration {
             network,
@@ -165,7 +169,8 @@ pub(super) fn describe(setup: &ConnectionSetup, message: &mut String) -> CliResu
         | ConnectionSetup::Lnd(_)
         | ConnectionSetup::Nwc(_)
         | ConnectionSetup::Phoenixd(_)
-        | ConnectionSetup::Custom(_) => return Ok(None),
+        | ConnectionSetup::Custom(_)
+        | _ => return Ok(None),
     }))
 }
 
@@ -190,6 +195,7 @@ fn describe_descriptors(
             DescriptorPaths::ReceiveChange => ("receive and change", 2),
             DescriptorPaths::Other(1) => ("single path", 1),
             DescriptorPaths::Other(count) => ("multipath", count),
+            _ => ("unknown", 0),
         };
         write!(message, "Definition {index} ({scope}), ")?;
         write_target(message, target)?;

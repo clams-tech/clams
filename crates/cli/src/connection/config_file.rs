@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use clams_engine::LocalEngine;
+use clams_engine::Engine;
+use clams_engine::api::catalogue::{ConfigurationReason, FieldProblem, OnchainChain};
 use clams_ledger::OnchainSourceId;
-use clams_storage_sqlite::api::catalogue::{ConfigurationReason, FieldProblem, OnchainChain};
 use serde::de::DeserializeOwned;
 
 use crate::{failure::context, storage::CliResult};
@@ -41,7 +41,7 @@ pub(super) fn onchain_source_id(text: &str, field: &'static str) -> CliResult<On
 #[doc = r" Rejects a malformed `source_id`, or an omitted one when no source or several sources"]
 #[doc = r" serve `chain`."]
 pub(super) fn settings_source_id(
-    engine: &LocalEngine,
+    engine: &Engine,
     source_id: Option<&str>,
     chain: OnchainChain,
 ) -> CliResult<OnchainSourceId> {
@@ -59,7 +59,7 @@ pub(super) fn settings_source_id(
 #[doc = r" Rejects a malformed UUID, or an omitted one when no Bitcoin source or several serve the"]
 #[doc = r" node, telling the user to set `setting`."]
 pub(super) fn node_source_id(
-    engine: &LocalEngine,
+    engine: &Engine,
     source_id: Option<&str>,
     field: &'static str,
     setting: &'static str,
@@ -78,7 +78,7 @@ pub(super) fn read_text(path: &Path, kind: &str, maximum: usize) -> CliResult<St
 }
 
 pub(super) fn source_flag(
-    engine: &LocalEngine,
+    engine: &Engine,
     selector: Option<&str>,
     chain: OnchainChain,
 ) -> CliResult<OnchainSourceId> {
@@ -89,7 +89,7 @@ pub(super) fn source_flag(
 
 #[doc = "Resolves a CLI `--source` flag on a Lightning node by UUID or exact label, or defaults to the only Bitcoin source."]
 pub(super) fn node_source_flag(
-    engine: &LocalEngine,
+    engine: &Engine,
     selector: Option<&str>,
     setting: &'static str,
 ) -> CliResult<OnchainSourceId> {
@@ -97,7 +97,7 @@ pub(super) fn node_source_flag(
 }
 
 fn resolve_source_flag(
-    engine: &LocalEngine,
+    engine: &Engine,
     selector: Option<&str>,
     chain: OnchainChain,
     setting: &'static str,

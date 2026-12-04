@@ -14,6 +14,8 @@ pub const MAX_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 #[doc = r" Most table elements a plugin may hold across all its tables."]
 pub const MAX_TABLE_ELEMENTS: usize = 100_000;
+#[doc = r" Largest HTTP request body a plugin may send in one request."]
+pub const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
 #[doc = r" Largest plugin component file."]
 pub const MAX_COMPONENT_BYTES: usize = 64 * 1024 * 1024;
 
@@ -32,6 +34,7 @@ pub struct HostLimits {
 }
 
 #[doc = r" Bounds outside their ceilings."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum LimitsError {
     #[doc = r" The wall time is zero or above [`MAX_CALL_WALL_TIME`]."]

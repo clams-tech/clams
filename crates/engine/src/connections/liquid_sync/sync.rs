@@ -22,6 +22,7 @@ use crate::connections::chain_sync::{
 };
 
 #[doc = "Everything a Liquid sync needs to know about one connection."]
+#[non_exhaustive]
 pub struct LiquidSyncSpec<'a> {
     #[doc = "Connection the archive rows belong to."]
     pub connection_id: ConnectionId,
@@ -43,6 +44,46 @@ pub struct LiquidSyncSpec<'a> {
     #[doc = "The root revision a full resync started at: scan from the beginning, restamp every row and keep the"]
     #[doc = "stored position until the scan completes; `None` resumes the stored scan."]
     pub full_resync: Option<clams_ledger::Revision>,
+}
+
+impl<'a> LiquidSyncSpec<'a> {
+    #[doc = "Builds a resuming Liquid archive sync specification."]
+    #[must_use]
+    pub const fn new(
+        connection_id: ConnectionId,
+        settings: &'a clams_storage_sqlite::api::catalogue::LiquidDescriptorConnectionConfiguration,
+        liquid_bitcoin: clams_ledger::AssetId,
+        scripts: &'a [LiquidScript],
+        viewing: &'a [clams_liquid_wallet::Slip77Descriptor],
+        limits: LiquidSyncLimits,
+        completed_at: u64,
+    ) -> Self {
+        Self {
+            connection_id,
+            genesis: None,
+            settings,
+            liquid_bitcoin,
+            scripts,
+            viewing,
+            limits,
+            completed_at,
+            full_resync: None,
+        }
+    }
+
+    #[doc = "Binds the expected genesis block hash for a previously synced Liquid connection."]
+    #[must_use]
+    pub const fn with_genesis(mut self, genesis: Option<elements::BlockHash>) -> Self {
+        self.genesis = genesis;
+        self
+    }
+
+    #[doc = "Configures an optional full-resync root revision."]
+    #[must_use]
+    pub const fn with_full_resync(mut self, full_resync: Option<clams_ledger::Revision>) -> Self {
+        self.full_resync = full_resync;
+        self
+    }
 }
 
 #[doc = "Syncs one Liquid connection's confirmed history through a single Electrum session."]

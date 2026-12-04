@@ -3,6 +3,7 @@
 use crate::api::catalogue::{Deserialize, Serialize};
 
 #[doc = r" Connection-local interpretation of a provider sync run."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum ConnectionSyncState {
     #[doc = r" Provider work remains eligible for traversal."]

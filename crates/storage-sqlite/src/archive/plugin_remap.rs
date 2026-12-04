@@ -7,13 +7,23 @@ use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 use super::{
     chain_write::record_removals,
     checkpoint_transaction::CheckpointTransaction,
-    plugin_checkpoint::{next_revision, store_outcome},
+    plugin_checkpoint::{delete_record, next_revision, store_outcome},
     plugin_read::{MAX_PLUGIN_PAGE_ROWS, StoredPluginRecord, record},
     plugin_trade_rows,
 };
 use crate::SqliteStorage;
 use crate::api::StorageError;
 use crate::codec::{connection_blob, map_sql_error};
+
+#[doc = "Result of re-mapping one stored plugin record."]
+#[non_exhaustive]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RemapAction {
+    #[doc = "Overwrite derived accounting facts with this new outcome at the new mapping version."]
+    Outcome(Box<PluginOutcome>),
+    #[doc = "Delete the stored provider record and cascade-remove all of its derived facts."]
+    Delete,
+}
 
 const OUTDATED: &str = "SELECT provider_id, record, mapping_version FROM plugin_records \
      WHERE connection_id = ?1 AND mapping_version <> ?2 AND provider_id > ?3 ORDER BY provider_id LIMIT ?4";
@@ -84,9 +94,9 @@ fn commit_page(
     connection_id: ConnectionId,
     mapping_version: u32,
     page: &[StoredPluginRecord],
-    outcomes: Vec<PluginOutcome>,
+    actions: Vec<RemapAction>,
 ) -> Result<usize, StorageError> {
-    if outcomes.len() != page.len() {
+    if actions.len() != page.len() {
         return Err(StorageError::InvalidInput(
             "remap returned a different number of outcomes than records".to_owned(),
         ));
@@ -96,22 +106,36 @@ fn commit_page(
     let transaction = writer.transaction();
     let revision = next_revision(transaction)?;
     let blob = connection_blob(connection_id);
-    plugin_trade_rows::validate_assets(transaction, &outcomes)?;
+    plugin_trade_rows::validate_assets(
+        transaction,
+        actions.iter().filter_map(|action| match action {
+            RemapAction::Outcome(outcome) => Some(outcome.as_ref()),
+            RemapAction::Delete => None,
+        }),
+    )?;
     let (mut rows, mut removed) = (0_usize, 0_usize);
-    for (stored, outcome) in page.iter().zip(outcomes) {
+    for (stored, action) in page.iter().zip(actions) {
         let id = stored.provider_id.as_str();
-        outcome
-            .validate_identity(connection_id, id)
-            .map_err(|error| StorageError::InvalidInput(error.to_string()))?;
-        let (changed, deleted) = store_outcome(transaction, connection_id, id, &outcome, revision)?;
-        rows = rows
-            .saturating_add(store_version(
-                transaction,
-                blob,
-                (id, mapping_version, revision),
-            )?)
-            .saturating_add(changed);
-        removed = removed.saturating_add(deleted);
+        match action {
+            RemapAction::Outcome(outcome) => {
+                outcome
+                    .validate_identity(connection_id, id)
+                    .map_err(|error| StorageError::InvalidInput(error.to_string()))?;
+                let (changed, deleted) =
+                    store_outcome(transaction, connection_id, id, &outcome, revision)?;
+                rows = rows
+                    .saturating_add(store_version(
+                        transaction,
+                        blob,
+                        (id, mapping_version, revision),
+                    )?)
+                    .saturating_add(changed);
+                removed = removed.saturating_add(deleted);
+            }
+            RemapAction::Delete => {
+                removed = removed.saturating_add(delete_record(transaction, blob, id)?);
+            }
+        }
     }
     record_removals(transaction, blob, removed)?;
     writer.record_rows(rows.saturating_add(removed));
@@ -132,7 +156,7 @@ impl SqliteStorage {
         &mut self,
         connection_id: ConnectionId,
         mapping_version: u32,
-        mut remap_page: impl FnMut(&[StoredPluginRecord]) -> Result<Vec<PluginOutcome>, E>,
+        mut remap_page: impl FnMut(&[StoredPluginRecord]) -> Result<Vec<RemapAction>, E>,
     ) -> Result<usize, E> {
         if !has_outdated(&self.connection, connection_id, mapping_version)? {
             return Ok(0);
@@ -145,13 +169,13 @@ impl SqliteStorage {
                 break;
             };
             after = last.provider_id.as_bytes().to_vec();
-            let outcomes = remap_page(&page)?;
+            let actions = remap_page(&page)?;
             let committed = commit_page(
                 &mut self.connection,
                 connection_id,
                 mapping_version,
                 &page,
-                outcomes,
+                actions,
             )?;
             remapped = remapped.saturating_add(committed);
         }

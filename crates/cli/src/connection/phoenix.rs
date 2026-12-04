@@ -13,8 +13,8 @@ use crate::{
 
 pub(super) fn import(producer: PhoenixStatementProducer, args: &ImportArgs) -> CliResult<Output> {
     let (family, source) = match producer {
-        PhoenixStatementProducer::Phoenix => ("Phoenix", "phoenix-payment-history"),
         PhoenixStatementProducer::Phoenixd => ("Phoenixd", "phoenixd-payment-history"),
+        PhoenixStatementProducer::Phoenix | _ => ("Phoenix", "phoenix-payment-history"),
     };
     let corrections = args
         .corrections
@@ -31,15 +31,12 @@ pub(super) fn import(producer: PhoenixStatementProducer, args: &ImportArgs) -> C
         bitcoin_asset: read
             .native_bitcoin_asset()?
             .ok_or(UnregisteredBitcoinAsset)?,
-        network: statement::network(&read, owned_connection, args.network)?,
+        network: statement::network(&read, owned_connection, args.network.map(Into::into))?,
     };
     drop(read);
-    let receipt = engine.import_standard_phoenix_statement(&StandardPhoenixImportRequest {
-        producer,
-        imported_at_millis,
-        original,
-        context,
-        corrections,
-    })?;
+    let request =
+        StandardPhoenixImportRequest::new(producer, imported_at_millis, original, context)
+            .with_corrections(corrections);
+    let receipt = engine.import_standard_phoenix_statement(&request)?;
     statement::import_output(family, source, imported_at_millis, &receipt)
 }

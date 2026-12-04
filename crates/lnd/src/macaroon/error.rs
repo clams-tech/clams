@@ -5,6 +5,7 @@ use reqwest::header::InvalidHeaderValue;
 use super::LndAuthorityError;
 
 #[doc = r" Secret-safe macaroon preflight failures."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LndMacaroonError {
     #[doc = r" The binary credential is empty or exceeds its input bound."]

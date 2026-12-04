@@ -9,15 +9,15 @@ use clams_chart::{AssetAccount, ChartOfAccounts, StandardAccount};
 use clams_journal::decisions::{
     JournalLine, TransferEndpointFacts, TransferEndpointKind, resolve_transfer_link,
 };
-use clams_ledger::{AccountId, JournalId, LineId, Uuid};
+use clams_ledger::{AccountId, JournalId, LineId};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::BTreeSet;
 
-use crate::codec::{decode_datetime, map_sql_error};
+use crate::codec::{decode_timestamp, decode_transfer_link, map_sql_error};
 use crate::{
     SqliteReadView,
     api::{
-        Page, PageLimit, StorageError,
+        Page, PageLimit, StorageError, TransferLinkId,
         transfer_links::{ResolvedTransferLink, TransferLink, TransferLinkCursor},
     },
 };
@@ -28,8 +28,8 @@ fn error(error: rusqlite::Error) -> StorageError {
     map_sql_error("reading transfer links", error)
 }
 
-fn id(bytes: &[u8]) -> Result<Uuid, StorageError> {
-    Uuid::from_slice(bytes).map_err(StorageError::corrupt_because("invalid transfer UUID"))
+fn id(bytes: &[u8]) -> Result<TransferLinkId, StorageError> {
+    decode_transfer_link(bytes)
 }
 
 fn decode(row: &Row<'_>) -> Result<TransferLink, StorageError> {
@@ -47,7 +47,7 @@ fn decode(row: &Row<'_>) -> Result<TransferLink, StorageError> {
             line_id: LineId::new(&row.get::<_, String>(4).map_err(error)?)
                 .map_err(StorageError::corrupt_because("invalid arrival line"))?,
         },
-        asserted_at: decode_datetime(
+        asserted_at: decode_timestamp(
             row.get(5).map_err(error)?,
             row.get(6).map_err(error)?,
             "transfer assertion",
@@ -60,12 +60,12 @@ const COLUMNS: &str =
 
 pub(crate) fn by_id(
     connection: &Connection,
-    link: Uuid,
+    link: TransferLinkId,
 ) -> Result<Option<TransferLink>, StorageError> {
     connection
         .query_row(
             &format!("SELECT {COLUMNS} FROM main.transfer_links WHERE id=?1"),
-            params![link.as_bytes()],
+            params![link.as_bytes().as_slice()],
             |row| Ok(decode(row)),
         )
         .optional()
@@ -143,7 +143,7 @@ fn read_page(
 fn resolve_all(
     connection: &Connection,
     links: Vec<TransferLink>,
-    range: Option<(Uuid, Uuid)>,
+    range: Option<(TransferLinkId, TransferLinkId)>,
 ) -> Result<Vec<ResolvedTransferLink>, StorageError> {
     if links.is_empty() {
         return Ok(Vec::new());
@@ -165,16 +165,16 @@ fn clearing_account(
     connection: &Connection,
 ) -> Result<Option<clams_ledger::AccountId>, StorageError> {
     let clearing = StandardAccount::Asset(AssetAccount::InternalTransferClearing).id();
-    let exists = connection.query_row("SELECT EXISTS(SELECT 1 FROM main.catalogue_accounts WHERE id=?1 AND deleted_at IS NULL)",
-        params![clearing.to_string()], |row| row.get::<_, bool>(0)).map_err(error)?;
+    let exists = connection.query_row("SELECT EXISTS(SELECT 1 FROM main.catalogue_accounts WHERE id=?1 AND deleted_revision IS NULL)",
+        params![crate::codec::account_blob(clearing).to_vec()], |row| row.get::<_, bool>(0)).map_err(error)?;
     Ok(exists.then_some(clearing))
 }
 
 #[doc = "Endpoint facts of the links whose identity lies in the inclusive range, or of every link."]
 fn endpoint_facts(
     connection: &Connection,
-    range: Option<(Uuid, Uuid)>,
-) -> Result<BTreeMap<Uuid, EndpointFacts>, StorageError> {
+    range: Option<(TransferLinkId, TransferLinkId)>,
+) -> Result<BTreeMap<TransferLinkId, EndpointFacts>, StorageError> {
     let accounts = crate::catalogue::accounts::all_accounts(connection)?;
     let chart = ChartOfAccounts::try_new(
         accounts
@@ -193,7 +193,7 @@ fn endpoint_facts(
             range.map(|(_, last)| last.as_bytes().to_vec())
         ])
         .map_err(error)?;
-    let mut facts = BTreeMap::<Uuid, EndpointFacts>::new();
+    let mut facts = BTreeMap::<TransferLinkId, EndpointFacts>::new();
     while let Some(row) = rows.next().map_err(error)? {
         let slot = facts
             .entry(id(&row.get::<_, Vec<u8>>(0).map_err(error)?)?)
@@ -281,7 +281,7 @@ fn endpoint(
         account_id: posting.account_id(),
         counterparty: account.kind() != clams_chart::AccountKind::Asset,
         custodies,
-        at: decode_datetime(
+        at: decode_timestamp(
             row.get(16).map_err(error)?,
             row.get(17).map_err(error)?,
             "transfer journal",

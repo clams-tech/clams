@@ -8,7 +8,7 @@ use crate::{
     storage::{CliResult, Output},
 };
 use clams_engine::{
-    CancellationToken, LocalEngine,
+    CancellationToken, Engine,
     connections::{
         ConnectionSyncDisposition, ConnectionSyncError, ConnectionSyncInvocation,
         ConnectionSyncRequest, ConnectionSyncRow, ConnectionSyncSelection, ConnectionSyncSummary,
@@ -81,16 +81,14 @@ pub(super) fn run_one<'a>(
         }
     };
     let saved_proxy = engine.read()?.settings()?.tor_proxy;
-    let summary = match engine.sync_connections(
-        &ConnectionSyncRequest {
-            tor_proxy: saved_proxy,
-            selection: ConnectionSyncSelection::One(connection),
-            action: sync_action(args.full),
-            invocation,
-            material_base,
-        },
-        &mut execution,
-    ) {
+    let request = ConnectionSyncRequest::new(
+        ConnectionSyncSelection::One(connection),
+        sync_action(args.full),
+        invocation,
+        material_base,
+    )
+    .with_tor_proxy(saved_proxy);
+    let summary = match engine.sync_connections(&request, &mut execution, None) {
         Ok(summary) => summary,
         Err(error) => {
             let failure =
@@ -167,16 +165,14 @@ pub(super) fn run_all(args: &SyncArgs, cancellation: &CancellationToken) -> CliR
         Err(error) => return render::failed_output(setup(), error),
     };
     let saved_proxy = engine.read()?.settings()?.tor_proxy;
-    match engine.sync_connections(
-        &ConnectionSyncRequest {
-            tor_proxy: saved_proxy,
-            selection: ConnectionSyncSelection::AllActive,
-            action: sync_action(args.full),
-            invocation,
-            material_base,
-        },
-        &mut execution,
-    ) {
+    let request = ConnectionSyncRequest::new(
+        ConnectionSyncSelection::AllActive,
+        sync_action(args.full),
+        invocation,
+        material_base,
+    )
+    .with_tor_proxy(saved_proxy);
+    match engine.sync_connections(&request, &mut execution, None) {
         Ok(summary) => {
             let labels = super::source_label::of_rows(&engine.read()?, &summary.rows)?;
             render::every_summary(&summary, args.full, &labels)
@@ -188,7 +184,7 @@ pub(super) fn run_all(args: &SyncArgs, cancellation: &CancellationToken) -> CliR
 }
 
 fn selected_connection(
-    engine: &LocalEngine,
+    engine: &Engine,
     selector: &str,
     cancelled: bool,
 ) -> CliResult<Result<ConnectionId, Output>> {
@@ -205,9 +201,7 @@ fn selected_connection(
 }
 
 fn invocation() -> CliResult<ConnectionSyncInvocation> {
-    Ok(ConnectionSyncInvocation {
-        observed_at: super::super::timestamp_now()?,
-    })
+    Ok(ConnectionSyncInvocation::new(super::super::timestamp_now()?))
 }
 
 fn one_row(mut summary: ConnectionSyncSummary) -> CliResult<ConnectionSyncRow> {

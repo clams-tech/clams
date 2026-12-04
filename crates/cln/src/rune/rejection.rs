@@ -9,6 +9,7 @@ const WRITE_RISK: &str = "Clams only reads, and a credential that can write lets
 #[doc = r" Why a well-formed rune cannot serve a Clams sync."]
 #[doc = r""]
 #[doc = r" Messages name only Core Lightning methods, never rune content."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ClnAuthorityError {
     #[doc = r" No restriction bounds the methods, so the rune can call any method."]

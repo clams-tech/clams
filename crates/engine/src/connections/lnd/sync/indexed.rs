@@ -13,7 +13,10 @@ use crate::connections::lnd::{
 use clams_source::lnd_rest::{
     ForwardPageCursor, ForwardPageRequest, InvoicePageRequest, PaymentPageRequest, Request,
 };
-use clams_storage_sqlite::{LndCheckpoint, LndForwardCursor, LndInvoiceCursor, LndPaymentCursor};
+use clams_storage_sqlite::{
+    LndCheckpoint, LndForwardCursor, LndInvoiceCursor, LndPaymentCursor, LndRecordKind,
+};
+use std::collections::VecDeque;
 
 pub(super) enum Page {
     Rows(Decoded),
@@ -83,30 +86,66 @@ impl LndSyncSession {
         }
     }
 
-    pub(super) fn indexed(
+    fn refresh_in_flight_payments(
         &mut self,
-        engine: &mut Engine,
+        engine: &Engine,
         execution: &mut SyncExecution<'_>,
-    ) -> Result<Flow, LndConnectionError> {
+        checkpoint: &mut LndCheckpoint,
+        records: &mut usize,
+    ) -> Result<bool, LndConnectionError> {
         let connection_id = self.state.connection.id;
-        let resume = self.resume(engine)?;
-        let invoices = self.progress.stage == Stage::Invoices;
-        let (mut offset, mut high) = if invoices {
-            let stored = resume.invoices.add_index;
-            (stored, stored)
-        } else {
-            let stored = resume.payments.index_offset;
-            let first = resume
-                .pending_payment_index
-                .map_or(stored, |pending| pending.saturating_sub(1).min(stored));
-            (self.progress.payment_offset.unwrap_or(first), stored)
+        let converter = self.converter();
+        let mut queue = match self.progress.in_flight_payments.take() {
+            Some(queue) => queue,
+            None if self.progress.full.is_some() => VecDeque::new(),
+            None => engine
+                .store
+                .read_lnd_in_flight_payment_indexes(connection_id)?
+                .into(),
         };
-        let mut checkpoint = LndCheckpoint::new(connection_id, self.state.settings.network);
+        let mut retry = false;
+        while *records < RECORDS_PER_CHECKPOINT {
+            let Some(index) = queue.pop_front() else {
+                break;
+            };
+            let request = Request::ListPayments(
+                PaymentPageRequest::new(index.saturating_sub(1), 1)
+                    .map_err(because(LndConnectionError::InvalidConfiguration))?,
+            );
+            let Some(Decoded::Rows { rows, .. }) = self.strict_page(execution, &request)? else {
+                queue.push_front(index);
+                retry = true;
+                break;
+            };
+            *records = records.saturating_add(rows.len());
+            for row in &rows {
+                let record = converter.payment(row);
+                if engine
+                    .store
+                    .lnd_record(connection_id, LndRecordKind::Payments, &record.provider_id)?
+                    .is_some_and(|stored| stored.record == record.record)
+                {
+                    continue;
+                }
+                checkpoint.payments.push(record);
+            }
+        }
+        self.progress.in_flight_payments = Some(queue);
+        Ok(retry)
+    }
+
+    fn collect_indexed_pages(
+        &mut self,
+        execution: &mut SyncExecution<'_>,
+        invoices: bool,
+        (mut offset, mut high): (u64, u64),
+        checkpoint: &mut LndCheckpoint,
+        records: &mut usize,
+    ) -> Result<(u64, u64, bool, bool), LndConnectionError> {
         let converter = self.converter();
         let mut ended = false;
         let mut retry = false;
-        let mut records = 0_usize;
-        while records < RECORDS_PER_CHECKPOINT {
+        while *records < RECORDS_PER_CHECKPOINT {
             let Some(Decoded::Rows { rows, next }) = self.paged(execution, |limit| {
                 Ok(if invoices {
                     Request::ListInvoices(
@@ -128,17 +167,69 @@ impl LndSyncSession {
                 ended = true;
                 break;
             }
-            records = records.saturating_add(rows.len());
-            for row in &rows {
-                if invoices {
-                    checkpoint.invoices.push(converter.invoice(row));
-                } else {
-                    checkpoint.payments.push(converter.payment(row));
-                }
+            *records = records.saturating_add(rows.len());
+            if invoices {
+                checkpoint
+                    .invoices
+                    .extend(crate::connections::archived_record::par_map_in_order(
+                        rows,
+                        |row| converter.invoice(&row),
+                    ));
+            } else {
+                checkpoint
+                    .payments
+                    .extend(crate::connections::archived_record::par_map_in_order(
+                        rows,
+                        |row| converter.payment(&row),
+                    ));
             }
             offset = next;
             high = high.max(next);
         }
+        Ok((offset, high, ended, retry))
+    }
+
+    pub(super) fn indexed(
+        &mut self,
+        engine: &mut Engine,
+        execution: &mut SyncExecution<'_>,
+    ) -> Result<Flow, LndConnectionError> {
+        let connection_id = self.state.connection.id;
+        let resume = self.resume(engine)?;
+        let invoices = self.progress.stage == Stage::Invoices;
+        let mut checkpoint = LndCheckpoint::new(connection_id, self.state.settings.network);
+        let mut records = 0_usize;
+        let mut retry = if invoices {
+            false
+        } else {
+            self.refresh_in_flight_payments(engine, execution, &mut checkpoint, &mut records)?
+        };
+        let in_flight_done = invoices
+            || self
+                .progress
+                .in_flight_payments
+                .as_ref()
+                .is_none_or(VecDeque::is_empty);
+        let (start_offset, start_high) = if invoices {
+            let stored = resume.invoices.add_index;
+            (stored, stored)
+        } else {
+            let stored = resume.payments.index_offset;
+            (self.progress.payment_offset.unwrap_or(stored), stored)
+        };
+        let (offset, high, ended) = if in_flight_done && !retry {
+            let (next_offset, next_high, next_ended, next_retry) = self.collect_indexed_pages(
+                execution,
+                invoices,
+                (start_offset, start_high),
+                &mut checkpoint,
+                &mut records,
+            )?;
+            retry = next_retry;
+            (next_offset, next_high, next_ended)
+        } else {
+            (start_offset, start_high, false)
+        };
         if invoices {
             checkpoint.push_cursor(LndInvoiceCursor { add_index: high }.entry());
         } else {
@@ -149,7 +240,7 @@ impl LndSyncSession {
         if wrote {
             self.commit(engine, &mut checkpoint)?;
         }
-        if ended {
+        if ended && in_flight_done {
             self.progress.stage = if invoices && self.progress.full.is_none() {
                 Stage::PendingInvoices
             } else if invoices {
@@ -158,7 +249,7 @@ impl LndSyncSession {
                 Stage::Forwards
             };
         }
-        Ok(settled(retry, wrote, ended))
+        Ok(settled(retry, wrote, ended && in_flight_done))
     }
 
     pub(super) fn forwards(
@@ -197,7 +288,10 @@ impl LndSyncSession {
             records = records.saturating_add(rows.len());
             checkpoint
                 .forwards
-                .extend(rows.iter().map(|row| converter.forward(row)));
+                .extend(crate::connections::archived_record::par_map_in_order(
+                    rows,
+                    |row| converter.forward(&row),
+                ));
             cursor = next;
         }
         if !checkpoint.forwards.is_empty() {

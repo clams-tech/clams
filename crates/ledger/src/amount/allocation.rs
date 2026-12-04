@@ -1,6 +1,6 @@
 #![doc = r" Exact fixed-unit proportional allocation without a wide intermediate product."]
 
-use rust_decimal::Decimal;
+use crate::Decimal;
 
 use super::{Amount, AmountError, MAX_PRECISION, from_fixed_mantissa};
 

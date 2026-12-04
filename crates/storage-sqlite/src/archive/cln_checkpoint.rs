@@ -15,12 +15,15 @@ use super::{
     cln_write::{replace_wallet_outputs, write_chain_moves, write_channel_moves},
     full_pass::{clear_cursors, remove_unreturned, restamp_through},
     limits::check_bound,
-    lnd_records::{LndChannelSnapshot, LndForward, LndInvoice, LndPayment},
+    lnd_records::{LndChannelSnapshot, LndForward, LndInvoice, LndPayment, LndWalletRow},
     lnd_validation::{check_row, validate_rows},
-    lnd_write::{replace_channels, write_forwards, write_invoices, write_payments},
+    lnd_write::{
+        replace_channels, write_forwards, write_invoices, write_payments, write_wallet_rows,
+    },
 };
 use crate::SqliteStorage;
 use crate::codec::connection_blob;
+use bitcoin::hashes::Hash as _;
 
 #[doc = "Everything one round of Core Lightning work commits at once: records, snapshots and cursors."]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -37,6 +40,8 @@ pub struct ClnCheckpoint {
     pub channel_moves: Vec<ClnMove>,
     #[doc = "Chain movements to insert or overwrite."]
     pub chain_moves: Vec<ClnMove>,
+    #[doc = "Raw `listtransactions` wallet rows to store in `ln_chain_moves` without colliding with `chain_moves`."]
+    pub wallet: Vec<LndWalletRow>,
     #[doc = "A complete `listfunds` answer that replaces the stored wallet outputs."]
     pub wallet_outputs: Option<Vec<ClnWalletOutput>>,
     #[doc = "Complete channel snapshots; each replaces the stored rows of its state."]
@@ -58,6 +63,7 @@ impl ClnCheckpoint {
             forwards: Vec::new(),
             channel_moves: Vec::new(),
             chain_moves: Vec::new(),
+            wallet: Vec::new(),
             wallet_outputs: None,
             channels: Vec::new(),
             completion: None,
@@ -84,12 +90,16 @@ fn validate(checkpoint: &ClnCheckpoint) -> Result<(), StorageError> {
         ("checkpoint forwards", checkpoint.forwards.len()),
         ("checkpoint channel moves", checkpoint.channel_moves.len()),
         ("checkpoint chain moves", checkpoint.chain_moves.len()),
+        ("checkpoint wallet rows", checkpoint.wallet.len()),
         (
             "checkpoint wallet outputs",
             checkpoint.wallet_outputs.as_ref().map_or(0, Vec::len),
         ),
     ] {
         check_bound(what, MAX_CHECKPOINT_ITEMS, count)?;
+    }
+    for item in &checkpoint.wallet {
+        check_row(item.txid.as_byte_array(), &item.record)?;
     }
     for item in checkpoint
         .channel_moves
@@ -131,6 +141,7 @@ fn write_rows(
             restamp,
         )?,
         write_chain_moves(transaction, connection_id, &checkpoint.chain_moves, restamp)?,
+        write_wallet_rows(transaction, connection_id, &checkpoint.wallet, restamp)?,
     ]
     .into_iter()
     .fold(0, usize::saturating_add);

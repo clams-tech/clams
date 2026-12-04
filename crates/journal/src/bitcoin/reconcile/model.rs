@@ -100,6 +100,7 @@ impl ResolvedBitcoinTransaction {
     }
 }
 #[doc = r" A conflict encountered while reconciling observations of one transaction."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum ReconcileError {

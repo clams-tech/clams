@@ -16,6 +16,7 @@ use clams_storage_sqlite::{JournalChannelFacts, LightningChannel, LndChannelStat
 use std::collections::BTreeMap;
 
 #[doc = "One channel's retained funding identity, state and exact operating result."]
+#[non_exhaustive]
 pub struct ChannelPnl {
     #[doc = "Native funding outpoint."]
     pub funding: OutPoint,
@@ -26,6 +27,7 @@ pub struct ChannelPnl {
 }
 
 #[doc = "Channel attribution with an explicit remainder instead of invented fee allocations."]
+#[non_exhaustive]
 pub struct ChannelBreakdown {
     #[doc = "Incomplete when economic amounts cannot be assigned to a unique channel."]
     pub status: ReportStatus,

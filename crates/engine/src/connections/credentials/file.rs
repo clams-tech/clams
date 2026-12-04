@@ -3,6 +3,7 @@
 use clams_storage_sqlite::api::ConnectionKind;
 
 #[doc = "One credential file a connection can be given, and the kinds that accept it.\n"]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CredentialFile {
     #[doc = "Core Lightning rune.\n"]

@@ -47,7 +47,6 @@ impl Inventory {
         }
         let mut source = before.checked_sub(spend.gross_input())?;
         let mut changes = Vec::with_capacity(spend.credits().len().saturating_add(1));
-        let mut count = self.positions.len();
         for credit in spend.credits() {
             if credit.custody_id() == spend.custody_id() {
                 source = source.checked_add(credit.quantity())?;
@@ -55,17 +54,8 @@ impl Inventory {
                 let balance = self
                     .custody_quantity(credit.custody_id())
                     .checked_add(credit.quantity())?;
-                if !self.positions.contains_key(credit.custody_id()) {
-                    count = count.saturating_add(1);
-                }
                 changes.push((credit.custody_id().clone(), balance));
             }
-        }
-        if source.value().is_zero() {
-            count = count.saturating_sub(1);
-        }
-        if count > self.limits.max_custody_positions() {
-            return Err(LotError::CustodyLimit);
         }
         changes.push((spend.custody_id().clone(), source));
         Ok(changes)

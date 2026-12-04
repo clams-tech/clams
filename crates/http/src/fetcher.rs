@@ -1,67 +1,24 @@
 #![doc = r" Blocking HTTP fetcher that bounds time and response size per request."]
-use std::{fmt, io::Read, sync::Mutex, time::Instant};
+use std::{
+    fmt,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 
-use reqwest::{blocking, redirect};
+use reqwest::{blocking, dns, redirect};
 
-use crate::{ApiRoot, Error, Limits, Tls, bounded_deadline, ensure_unexpired, remaining};
+use crate::{
+    ApiRoot, Error, IpPolicy, Limits, Tls, bounded_deadline, ensure_unexpired,
+    ip_policy::validate_resolved_addresses,
+    proxy::{build_socks5h_proxy, parse_socks5h_proxy},
+    remaining,
+    root::is_onion,
+};
 
-#[doc = r" Exact bounded HTTP response evidence."]
-#[derive(Clone, PartialEq, Eq)]
-pub struct Reply {
-    #[doc = r" HTTP status, including non-success statuses."]
-    pub status: u16,
-    #[doc = r" Response headers as received."]
-    pub headers: reqwest::header::HeaderMap,
-    #[doc = r" Exact bounded response body."]
-    pub body: Vec<u8>,
-}
+mod response;
 
-#[doc = r" Exact HTTP response evidence tied to the closed request that produced it."]
-#[doc = r""]
-#[doc = r" Debug output omits the request and the body."]
-#[derive(Clone, PartialEq, Eq)]
-pub struct Response<R> {
-    #[doc = r" Closed request that produced this response."]
-    pub request: R,
-    #[doc = r" HTTP status, including non-success statuses."]
-    pub status: u16,
-    #[doc = r" Exact bounded response body, including malformed protocol payloads."]
-    pub body: Vec<u8>,
-}
-
-impl<R> Response<R> {
-    #[doc = r" Attach the closed request to a bounded reply."]
-    #[must_use]
-    pub fn new(request: R, reply: Reply) -> Self {
-        Self {
-            request,
-            status: reply.status,
-            body: reply.body,
-        }
-    }
-}
-
-impl<R> fmt::Debug for Response<R> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("Response")
-            .field("status", &self.status)
-            .field("body_bytes", &self.body.len())
-            .finish_non_exhaustive()
-    }
-}
-
-#[doc = r" Whether a fetcher hands back response bodies as received or decoded from gzip or deflate."]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum BodyEncoding {
-    #[doc = r" Bodies are returned byte for byte as received; nothing is decompressed."]
-    #[default]
-    Exact,
-    #[doc = r" The client advertises `Accept-Encoding: gzip, deflate` and returns the decoded body,"]
-    #[doc = r" bounded by the response-size limit after decoding, without `Content-Encoding` or"]
-    #[doc = r" `Content-Length` headers."]
-    Decoded,
-}
+pub use response::{BodyEncoding, CancelCheck, Reply, Response};
+use response::{ensure_not_cancelled, retain_cancellable};
 
 #[doc = r" One endpoint's lazily built, bounded blocking HTTP client."]
 pub struct Fetcher {
@@ -71,6 +28,7 @@ pub struct Fetcher {
     tls: Tls,
     proxy: Option<Box<reqwest::Proxy>>,
     encoding: BodyEncoding,
+    ip_policy: IpPolicy,
 }
 
 impl fmt::Debug for Fetcher {
@@ -93,6 +51,7 @@ impl Fetcher {
             tls,
             proxy: None,
             encoding: BodyEncoding::Exact,
+            ip_policy: IpPolicy::PublicOnly,
         }
     }
 
@@ -104,16 +63,44 @@ impl Fetcher {
         self
     }
 
-    #[doc = "Uses an explicit proxy for onion targets, resolving their names remotely."]
+    #[doc = r" Configures the post-DNS IP address policy enforced before connecting."]
+    #[must_use]
+    pub fn with_ip_policy(mut self, ip_policy: IpPolicy) -> Self {
+        self.ip_policy = ip_policy;
+        self.http = Mutex::new(None);
+        self
+    }
+
+    #[doc = r" Permits loopback and private resolved IP addresses for an explicit local endpoint."]
+    #[must_use]
+    pub fn allow_private_loopback(self) -> Self {
+        self.with_ip_policy(IpPolicy::AllowPrivateLoopback)
+    }
+
+    #[doc = "Uses an explicit `SOCKS5h` proxy for onion targets, resolving their names remotely."]
     #[doc = "# Errors"]
-    #[doc = "Returns a client-setup error if reqwest rejects the validated proxy; no network request is made."]
+    #[doc = "Returns [`Error::InvalidProxy`] or [`Error::ClientBuild`] if the proxy is not a valid `SOCKS5h` URL."]
     pub fn with_proxy(mut self, proxy: Option<url::Url>) -> Result<Self, Error> {
-        self.proxy = proxy
-            .map(|proxy| reqwest::Proxy::all(proxy).map(Box::new))
-            .transpose()
-            .map_err(Error::ClientBuild)?;
+        self.proxy = proxy.map(build_socks5h_proxy).transpose()?.map(Box::new);
         self.http = Mutex::new(None);
         Ok(self)
+    }
+
+    #[doc = "Parses and uses an explicit `SOCKS5h` proxy URL string for onion targets."]
+    #[doc = "# Errors"]
+    #[doc = "Returns URL parsing, proxy validation, or client-setup errors without making network requests."]
+    pub fn with_socks5h_proxy(mut self, proxy: Option<&str>) -> Result<Self, Error> {
+        self.set_socks5h_proxy(proxy)?;
+        Ok(self)
+    }
+
+    #[doc = "Replaces the optional `SOCKS5h` proxy configuration in place and resets the cached client."]
+    #[doc = "# Errors"]
+    #[doc = "Returns URL parsing, proxy validation, or client-setup errors without making network requests."]
+    pub fn set_socks5h_proxy(&mut self, proxy: Option<&str>) -> Result<(), Error> {
+        self.proxy = proxy.map(parse_socks5h_proxy).transpose()?.map(Box::new);
+        self.http = Mutex::new(None);
+        Ok(())
     }
 
     #[doc = r" The validated API root requests are joined onto."]
@@ -126,6 +113,12 @@ impl Fetcher {
     #[must_use]
     pub const fn limits(&self) -> &Limits {
         &self.limits
+    }
+
+    #[doc = r" The post-DNS IP address policy enforced by this fetcher."]
+    #[must_use]
+    pub const fn ip_policy(&self) -> IpPolicy {
+        self.ip_policy
     }
 
     #[doc = r" The earlier of the configured timeout and the caller's deadline."]
@@ -142,7 +135,7 @@ impl Fetcher {
     #[doc = r" Non-2xx statuses are returned; over-limit or interrupted bodies never are."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r" Returns setup, DNS, transfer, timeout, or response-size failures."]
+    #[doc = r" Returns setup, Tor proxy, SSRF IP policy, DNS, transfer, timeout, or response-size failures."]
     pub fn execute(
         &self,
         deadline: Instant,
@@ -162,43 +155,65 @@ impl Fetcher {
         max_bytes: usize,
         request: impl FnOnce(&blocking::Client) -> blocking::RequestBuilder,
     ) -> Result<Reply, Error> {
-        let http = self.http_client(deadline)?;
-        let response = request(&http)
-            .timeout(remaining(deadline)?)
-            .send()
-            .map_err(|source| Error::from_send(source, deadline))?;
-        ensure_unexpired(deadline)?;
-        Self::retain(response, deadline, max_bytes)
+        self.execute_with_limit_cancellable(deadline, max_bytes, &never_cancelled, request)
     }
 
-    fn retain(
-        response: blocking::Response,
+    #[doc = r" Send one cancellable request and retain its exact bounded response."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`Error::Cancelled`] when `is_cancelled` triggers before or during body reads,"]
+    #[doc = r" plus the same failures as [`Self::execute`]."]
+    pub fn execute_cancellable(
+        &self,
+        deadline: Instant,
+        is_cancelled: CancelCheck<'_>,
+        request: impl FnOnce(&blocking::Client) -> blocking::RequestBuilder,
+    ) -> Result<Reply, Error> {
+        self.execute_with_limit_cancellable(
+            deadline,
+            self.limits.max_response_bytes(),
+            is_cancelled,
+            request,
+        )
+    }
+
+    #[doc = r" Like [`Self::execute_cancellable`], retaining at most `max_bytes` of the response body."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`Error::Cancelled`] when `is_cancelled` triggers before or during body reads,"]
+    #[doc = r" plus the same failures as [`Self::execute`]."]
+    pub fn execute_with_limit_cancellable(
+        &self,
         deadline: Instant,
         max_bytes: usize,
+        is_cancelled: CancelCheck<'_>,
+        request: impl FnOnce(&blocking::Client) -> blocking::RequestBuilder,
     ) -> Result<Reply, Error> {
-        let status = response.status().as_u16();
-        let headers = response.headers().clone();
-        let bound = u64::try_from(max_bytes).map_err(Error::BoundConversion)?;
-        if response
-            .content_length()
-            .is_some_and(|length| length > bound)
-        {
-            return Err(Error::ResponseTooLarge);
-        }
-        let mut body = Vec::new();
-        response
-            .take(bound.saturating_add(1))
-            .read_to_end(&mut body)
-            .map_err(|source| Error::from_body(source, deadline))?;
+        ensure_not_cancelled(is_cancelled)?;
+        let http = self.http_client(deadline)?;
+        ensure_not_cancelled(is_cancelled)?;
+        let built = request(&http)
+            .timeout(remaining(deadline)?)
+            .build()
+            .map_err(|source| Error::from_send(source, deadline))?;
+        self.validate_request_url(built.url())?;
+        ensure_not_cancelled(is_cancelled)?;
+        let response = http
+            .execute(built)
+            .map_err(|source| Error::from_send(source, deadline))?;
         ensure_unexpired(deadline)?;
-        if body.len() > max_bytes {
-            return Err(Error::ResponseTooLarge);
+        ensure_not_cancelled(is_cancelled)?;
+        retain_cancellable(response, deadline, max_bytes, is_cancelled)
+    }
+
+    fn validate_request_url(&self, url: &reqwest::Url) -> Result<(), Error> {
+        if url.host_str().is_some_and(is_onion) && self.proxy.is_none() {
+            return Err(Error::TorProxyRequired);
         }
-        Ok(Reply {
-            status,
-            headers,
-            body,
-        })
+        if !self.root.matches_url(url) {
+            return Err(Error::InvalidEndpoint);
+        }
+        Ok(())
     }
 
     #[doc = r" The cached client, built on first use; a call that finds another building it waits for it."]
@@ -225,18 +240,17 @@ impl Fetcher {
             .no_zstd()
             .timeout(self.limits.timeout())
             .retry(reqwest::retry::never());
-        let builder = if let Some(proxy) = self.proxy.as_ref().filter(|_| {
-            target
-                .host
-                .rsplit_once('.')
-                .is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case("onion"))
-        }) {
+        let builder = if is_onion(target.dns_host) {
+            let proxy = self.proxy.as_ref().ok_or(Error::TorProxyRequired)?;
             builder.proxy((**proxy).clone())
         } else {
             let addresses = clams_dns::resolve_all(target.dns_host, target.port, deadline)
                 .map_err(Error::Dns)?;
             ensure_unexpired(deadline)?;
-            builder.resolve_to_addrs(target.host, &addresses)
+            validate_resolved_addresses(&addresses, self.ip_policy)?;
+            builder
+                .resolve_to_addrs(target.host, &addresses)
+                .dns_resolver(Arc::new(RejectUnpinnedDns))
         };
         let builder = match &self.tls {
             Tls::WebPki => builder,
@@ -255,6 +269,20 @@ impl Fetcher {
         })?;
         ensure_unexpired(deadline)?;
         Ok(http)
+    }
+}
+
+const fn never_cancelled() -> bool {
+    false
+}
+
+struct RejectUnpinnedDns;
+
+impl dns::Resolve for RejectUnpinnedDns {
+    fn resolve(&self, _name: dns::Name) -> dns::Resolving {
+        let error: Box<dyn std::error::Error + Send + Sync> =
+            Box::new(Error::Dns(clams_dns::Error::Unavailable));
+        Box::pin(std::future::ready(Err(error)))
     }
 }
 

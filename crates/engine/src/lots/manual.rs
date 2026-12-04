@@ -4,19 +4,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bitcoin::hashes::{Hash as _, HashEngine as _, sha256};
 use clams_journal::decisions::{LinkedTransferMatch, TransferLinkStatus, TransferTerms};
-use clams_ledger::{Amount, EntrySide, JournalId, Uuid};
+use clams_ledger::{Amount, EntrySide, JournalId};
 use clams_lots::{
     CustodyId, EventId, EventKey, EvidenceRef, JournalInput, LotError, LotFold, PoolScope,
     PostingInput, TransferEndpoint, TransferId, TransferPlan,
 };
 use clams_storage_sqlite::api::journal::JournalEvent;
+use uuid::Uuid;
 
 use super::{LotsError, LotsRequest, postings};
 use clams_reports::{ReportIssue, ReportIssueKind};
 use clams_storage_sqlite::api::journal::JournalReportQuery;
 
 enum TransferOrigin {
-    Manual(Uuid),
+    Manual(clams_storage_sqlite::api::TransferLinkId),
     Linked(JournalId),
 }
 
@@ -65,12 +66,13 @@ impl ManualTransfers {
             }
             match resolved.status {
                 TransferLinkStatus::Active(terms) => {
+                    let id = Uuid::from_bytes(resolved.link.id.to_bytes());
                     transfers.insert_scheduled(
                         view,
                         network,
                         scope,
                         TransferSpec {
-                            id: resolved.link.id,
+                            id,
                             from: &resolved.link.from.journal_id,
                             to: &resolved.link.to.journal_id,
                             origin: TransferOrigin::Manual(resolved.link.id),

@@ -1,12 +1,12 @@
 #![doc = "Reads remembered material only for a live matching connection configuration."]
 
-use clams_ledger::{ConnectionId, Generation, OnchainSourceId, Revision};
+use clams_ledger::{ConnectionId, Generation, Revision};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{
     ConnectionMaterial, ConnectionMaterialBinding, SqliteReadView, SqliteStorage,
     api::StorageError,
-    codec::{connection_blob, map_sql_error},
+    codec::{connection_blob, decode_onchain_source, map_sql_error},
 };
 
 impl SqliteStorage {
@@ -37,55 +37,104 @@ pub(super) fn read(
     database: &Connection,
     connection_id: ConnectionId,
 ) -> Result<Option<ConnectionMaterial>, StorageError> {
-    database
+    let conn_blob = connection_blob(connection_id);
+    let header = database
         .query_row(
-            "SELECT m.generation,m.configuration_revision,m.source_id,m.source_revision,\
-             m.rune,m.macaroon,m.lnc_pairing,m.client_secret,m.password,m.ca,m.rpc_cookie,\
-             m.liquid_viewing,m.plugin_secret FROM connection_material m \
+            "SELECT m.generation,m.configuration_revision,m.source_id,m.source_revision \
+             FROM connection_material m \
              JOIN connections c ON c.id=m.connection_id AND c.generation=m.generation AND c.state=1 \
              JOIN catalogue_connection_configurations f ON f.id=m.connection_id \
-             AND f.revision=m.configuration_revision AND f.deleted_at IS NULL \
+             AND f.revision=m.configuration_revision AND f.deleted_revision IS NULL \
              WHERE m.connection_id=?1",
-            params![connection_blob(connection_id)],
-            |row| decode(row, connection_id),
+            params![conn_blob],
+            decode_header,
         )
         .optional()
-        .map_err(|error| map_sql_error("reading application connection material", error))
+        .map_err(|error| map_sql_error("reading application connection material", error))?;
+    let Some((generation, configuration_revision, source_id, source_revision)) = header else {
+        return Ok(None);
+    };
+    let source = match (source_id, source_revision) {
+        (None, None) => None,
+        (Some(bytes), Some(revision)) => Some((decode_onchain_source(&bytes)?, Revision(revision))),
+        _ => {
+            return Err(StorageError::Corruption(
+                "application material RPC source binding is incomplete".to_owned(),
+            ));
+        }
+    };
+    let mut material = ConnectionMaterial {
+        binding: ConnectionMaterialBinding {
+            connection_id,
+            generation,
+            configuration_revision,
+            source,
+        },
+        rune: None,
+        macaroon: None,
+        lnc_pairing: None,
+        client_secret: None,
+        password: None,
+        ca: None,
+        rpc_cookie: None,
+        liquid_viewing: None,
+        plugin_secret: None,
+    };
+    let mut statement = database
+        .prepare_cached(
+            "SELECT kind, value FROM connection_material_secrets WHERE connection_id=?1",
+        )
+        .map_err(|error| map_sql_error("reading application connection secrets", error))?;
+    let mut rows = statement
+        .query(params![conn_blob])
+        .map_err(|error| map_sql_error("querying application connection secrets", error))?;
+    while let Some(row) = rows
+        .next()
+        .map_err(|error| map_sql_error("scanning application connection secrets", error))?
+    {
+        let kind: i64 = row
+            .get(0)
+            .map_err(|error| map_sql_error("reading application secret kind", error))?;
+        let value: Vec<u8> = row
+            .get(1)
+            .map_err(|error| map_sql_error("reading application secret bytes", error))?;
+        assign_secret(&mut material, kind, value)?;
+    }
+    Ok(Some(material))
 }
 
-fn decode(row: &Row<'_>, connection_id: ConnectionId) -> rusqlite::Result<ConnectionMaterial> {
-    let source = match (
-        row.get::<_, Option<String>>(2)?,
-        row.get::<_, Option<u64>>(3)?,
-    ) {
-        (None, None) => None,
-        (Some(id), Some(revision)) => Some((
-            id.parse::<OnchainSourceId>()
-                .map_err(crate::codec::to_from_sql)?,
-            Revision(revision),
-        )),
+type HeaderRow = (Generation, Revision, Option<Vec<u8>>, Option<u64>);
+
+fn decode_header(row: &Row<'_>) -> rusqlite::Result<HeaderRow> {
+    Ok((
+        Generation(row.get(0)?),
+        Revision(row.get(1)?),
+        row.get(2)?,
+        row.get(3)?,
+    ))
+}
+
+fn assign_secret(
+    material: &mut ConnectionMaterial,
+    kind: i64,
+    value: Vec<u8>,
+) -> Result<(), StorageError> {
+    let slot = match kind {
+        1 => &mut material.rune,
+        2 => &mut material.macaroon,
+        3 => &mut material.lnc_pairing,
+        4 => &mut material.client_secret,
+        5 => &mut material.password,
+        6 => &mut material.ca,
+        7 => &mut material.rpc_cookie,
+        8 => &mut material.liquid_viewing,
+        9 => &mut material.plugin_secret,
         _ => {
-            return Err(crate::codec::to_from_sql(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "application material RPC source binding is incomplete",
+            return Err(StorageError::Corruption(format!(
+                "unknown connection_material_secrets kind {kind}"
             )));
         }
     };
-    Ok(ConnectionMaterial {
-        binding: ConnectionMaterialBinding {
-            connection_id,
-            generation: Generation(row.get(0)?),
-            configuration_revision: Revision(row.get(1)?),
-            source,
-        },
-        rune: row.get(4)?,
-        macaroon: row.get(5)?,
-        lnc_pairing: row.get(6)?,
-        client_secret: row.get(7)?,
-        password: row.get(8)?,
-        ca: row.get(9)?,
-        rpc_cookie: row.get(10)?,
-        liquid_viewing: row.get(11)?,
-        plugin_secret: row.get(12)?,
-    })
+    *slot = Some(value);
+    Ok(())
 }

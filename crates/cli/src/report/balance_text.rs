@@ -91,7 +91,7 @@ pub(super) fn origin_text(origin: &BalanceOrigin) -> String {
                 crate::display::utc(*as_of)
             )
         }
-        BalanceOrigin::Unknown => "unknown opening position".to_owned(),
+        BalanceOrigin::Unknown | _ => "unknown opening position".to_owned(),
     }
 }
 

@@ -13,6 +13,7 @@ use std::fmt;
 #[doc = r""]
 #[doc = r" Asset codes are unique across every network, and each native, fiat, or token"]
 #[doc = r" reference belongs to one asset. The message names the asset that holds it."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AssetIdentityConflict {
     claim: Claim,
@@ -88,11 +89,13 @@ impl fmt::Display for Described<'_> {
             AssetReference::Token { network, identity } => {
                 write!(formatter, "token {identity} on network {network}")
             }
+            _ => write!(formatter, "other asset reference"),
         }
     }
 }
 
 #[doc = r" Why one asset registration was rejected."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum AssetRegistrationError {
     #[doc = r" Another asset already holds the code or a reference."]

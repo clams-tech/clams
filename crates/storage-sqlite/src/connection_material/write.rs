@@ -9,8 +9,18 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 use crate::{
     ConnectionMaterial, ConnectionMaterialBinding, SqliteStorage,
     api::StorageError,
-    codec::{connection_blob, map_sql_error},
+    codec::{connection_blob, map_sql_error, onchain_source_blob},
 };
+
+const SECRET_RUNE: i64 = 1;
+const SECRET_MACAROON: i64 = 2;
+const SECRET_LNC_PAIRING: i64 = 3;
+const SECRET_CLIENT_SECRET: i64 = 4;
+const SECRET_PASSWORD: i64 = 5;
+const SECRET_CA: i64 = 6;
+const SECRET_RPC_COOKIE: i64 = 7;
+const SECRET_LIQUID_VIEWING: i64 = 8;
+pub(crate) const SECRET_PLUGIN_SECRET: i64 = 9;
 
 impl SqliteStorage {
     #[doc = "Atomically replaces caller-validated private material for matching live bindings."]
@@ -27,18 +37,18 @@ impl SqliteStorage {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| map_sql_error("starting application material replacement", error))?;
         validate_replacements(&transaction, materials)?;
-        crate::private_file::restrict_database(&self.path).map_err(|error| {
-            StorageError::backend(
-                "restricting application credential database permissions",
-                error,
-            )
-        })?;
         for material in materials {
             write(&transaction, material)?;
         }
         transaction
             .commit()
-            .map_err(|error| map_sql_error("committing application material replacement", error))
+            .map_err(|error| map_sql_error("committing application material replacement", error))?;
+        crate::private_file::restrict_database(&self.path).map_err(|error| {
+            StorageError::backend(
+                "restricting application credential database permissions",
+                error,
+            )
+        })
     }
 }
 
@@ -60,19 +70,12 @@ fn validate_replacements(
     Ok(())
 }
 
-#[doc = "Saves `material` of the connection `transaction` has just registered, keeping the database file private."]
+#[doc = "Saves `material` of the connection `transaction` has just registered."]
 pub(crate) fn save_registered(
     transaction: &Transaction<'_>,
-    database: &std::path::Path,
     material: &ConnectionMaterial,
 ) -> Result<(), StorageError> {
     validate_shape(material)?;
-    crate::private_file::restrict_database(database).map_err(|error| {
-        StorageError::backend(
-            "restricting application credential database permissions",
-            error,
-        )
-    })?;
     write(transaction, material)
 }
 
@@ -99,7 +102,7 @@ pub(super) fn validate_binding(
             "SELECT EXISTS(SELECT 1 FROM connections c \
              JOIN catalogue_connection_configurations f ON f.id=c.id \
              WHERE c.id=?1 AND c.generation=?2 AND c.state=1 \
-             AND f.revision=?3 AND f.deleted_at IS NULL)",
+             AND f.revision=?3 AND f.deleted_revision IS NULL)",
             params![
                 connection_blob(binding.connection_id),
                 binding.generation.0,
@@ -114,8 +117,8 @@ pub(super) fn validate_binding(
         transaction
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM catalogue_onchain_sources \
-                 WHERE id=?1 AND revision=?2 AND deleted_at IS NULL)",
-                params![source.to_string(), revision.0],
+                 WHERE id=?1 AND revision=?2 AND deleted_revision IS NULL)",
+                params![onchain_source_blob(source), revision.0],
                 |row| row.get::<_, bool>(0),
             )
             .map_err(|error| map_sql_error("checking application material source binding", error))?
@@ -135,41 +138,57 @@ pub(super) fn write(
     transaction: &Transaction<'_>,
     material: &ConnectionMaterial,
 ) -> Result<(), StorageError> {
+    let connection_id = connection_blob(material.binding.connection_id);
     let source_id = material
         .binding
         .source
-        .map(|(id, _revision)| id.to_string());
-    let source_revision = material.binding.source.map(|(_id, revision)| revision.0);
+        .map(|(id, _)| onchain_source_blob(id));
+    let source_revision = material.binding.source.map(|(_, revision)| revision.0);
     transaction
         .execute(
             "INSERT INTO connection_material(connection_id,generation,configuration_revision,\
-             source_id,source_revision,rune,macaroon,lnc_pairing,client_secret,password,ca,\
-             rpc_cookie,liquid_viewing,plugin_secret) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14) \
+             source_id,source_revision) VALUES(?1,?2,?3,?4,?5) \
              ON CONFLICT(connection_id) DO UPDATE SET generation=excluded.generation,\
              configuration_revision=excluded.configuration_revision,source_id=excluded.source_id,\
-             source_revision=excluded.source_revision,rune=excluded.rune,macaroon=excluded.macaroon,\
-             lnc_pairing=excluded.lnc_pairing,client_secret=excluded.client_secret,\
-             password=excluded.password,ca=excluded.ca,rpc_cookie=excluded.rpc_cookie,\
-             liquid_viewing=excluded.liquid_viewing,plugin_secret=excluded.plugin_secret",
+             source_revision=excluded.source_revision",
             params![
-                connection_blob(material.binding.connection_id),
+                connection_id,
                 material.binding.generation.0,
                 material.binding.configuration_revision.0,
                 source_id,
                 source_revision,
-                material.rune,
-                material.macaroon,
-                material.lnc_pairing,
-                material.client_secret,
-                material.password,
-                material.ca,
-                material.rpc_cookie,
-                material.liquid_viewing,
-                material.plugin_secret
             ],
         )
-        .map(drop)
-        .map_err(|error| map_sql_error("writing application connection material", error))
+        .map_err(|error| map_sql_error("writing application connection material", error))?;
+    transaction
+        .execute(
+            "DELETE FROM connection_material_secrets WHERE connection_id=?1",
+            params![connection_id],
+        )
+        .map_err(|error| map_sql_error("clearing application connection secrets", error))?;
+    let mut insert = transaction
+        .prepare_cached(
+            "INSERT INTO connection_material_secrets(connection_id,kind,value) VALUES(?1,?2,?3)",
+        )
+        .map_err(|error| map_sql_error("preparing application connection secret write", error))?;
+    for (kind, secret) in [
+        (SECRET_RUNE, material.rune.as_deref()),
+        (SECRET_MACAROON, material.macaroon.as_deref()),
+        (SECRET_LNC_PAIRING, material.lnc_pairing.as_deref()),
+        (SECRET_CLIENT_SECRET, material.client_secret.as_deref()),
+        (SECRET_PASSWORD, material.password.as_deref()),
+        (SECRET_CA, material.ca.as_deref()),
+        (SECRET_RPC_COOKIE, material.rpc_cookie.as_deref()),
+        (SECRET_LIQUID_VIEWING, material.liquid_viewing.as_deref()),
+        (SECRET_PLUGIN_SECRET, material.plugin_secret.as_deref()),
+    ] {
+        if let Some(bytes) = secret {
+            insert
+                .execute(params![connection_id, kind, bytes])
+                .map_err(|error| map_sql_error("writing application connection secret", error))?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn configuration_changed(
@@ -199,16 +218,23 @@ pub(crate) fn source_changed(
     source: OnchainSourceId,
     revision: Option<Revision>,
 ) -> Result<(), StorageError> {
+    let source_bytes = onchain_source_blob(source);
     let changed = if let Some(revision) = revision {
         transaction.execute(
             "UPDATE connection_material SET source_revision=?2 WHERE source_id=?1",
-            params![source.to_string(), revision.0],
+            params![source_bytes, revision.0],
         )
     } else {
+        transaction
+            .execute(
+                "DELETE FROM connection_material_secrets WHERE kind=?2 AND connection_id IN (SELECT connection_id FROM connection_material WHERE source_id=?1)",
+                params![source_bytes, SECRET_RPC_COOKIE],
+            )
+            .map_err(|error| map_sql_error("clearing stale RPC cookie secrets", error))?;
         transaction.execute(
-            "UPDATE connection_material SET source_id=NULL,source_revision=NULL,rpc_cookie=NULL \
+            "UPDATE connection_material SET source_id=NULL,source_revision=NULL \
              WHERE source_id=?1",
-            params![source.to_string()],
+            params![source_bytes],
         )
     };
     changed
@@ -220,11 +246,18 @@ pub(crate) fn clear_connection_rpc(
     transaction: &Transaction<'_>,
     connection: ConnectionId,
 ) -> Result<(), StorageError> {
+    let blob = connection_blob(connection);
     transaction
         .execute(
-            "UPDATE connection_material SET source_id=NULL,source_revision=NULL,rpc_cookie=NULL \
+            "DELETE FROM connection_material_secrets WHERE connection_id=?1 AND kind=?2",
+            params![blob, SECRET_RPC_COOKIE],
+        )
+        .map_err(|error| map_sql_error("clearing application material RPC secret", error))?;
+    transaction
+        .execute(
+            "UPDATE connection_material SET source_id=NULL,source_revision=NULL \
              WHERE connection_id=?1",
-            params![connection_blob(connection)],
+            params![blob],
         )
         .map(drop)
         .map_err(|error| map_sql_error("clearing application material RPC binding", error))

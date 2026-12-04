@@ -1,4 +1,4 @@
-#![doc = r" Explicit, bounded, read-only Core Lightning REST fetch."]
+#![doc = r" Explicit, bounded, read-only Core Lightning REST and Commando fetch."]
 #![doc = r""]
 #![doc = r" The adapter validates read-only rune method authority before building a"]
 #![doc = r" client. It returns exact HTTP evidence before semantic decoding. Call this"]
@@ -33,3 +33,11 @@ pub const MAX_CLN_RUNE_ALTERNATIVES: usize = 16;
 pub const MAX_CLN_RUNE_FIELD_BYTES: usize = 128;
 #[doc = r" Maximum rune value length."]
 pub const MAX_CLN_RUNE_VALUE_BYTES: usize = 512;
+
+pub(crate) fn is_onion_host(host: &str) -> bool {
+    let unbracketed = host
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(host);
+    clams_source::proxy::is_onion(unbracketed.trim_end_matches('.'))
+}

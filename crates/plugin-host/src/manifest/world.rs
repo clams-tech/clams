@@ -11,6 +11,7 @@ use std::fmt;
 use super::{ManifestError, PluginVersion};
 
 #[doc = r" What a plugin does for the book."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PluginKind {
     #[doc = r" Syncs one provider's accounts into the book over approved HTTPS origins."]
@@ -40,12 +41,15 @@ impl fmt::Display for PluginKind {
 }
 
 #[doc = r" A world major this host runs."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum World {
     #[doc = r" `clams:connector/connector-plugin@1.x`."]
     ConnectorV1,
     #[doc = r" `clams:report/report-plugin@1.x`."]
     ReportV1,
+    #[doc = r" `clams:report/streaming-report-plugin@1.x`."]
+    StreamingReportV1,
     #[doc = "Data-only `clams:csv-template/csv-template@1.x`."]
     CsvTemplateV1,
 }
@@ -60,20 +64,27 @@ struct Supported {
 }
 
 #[doc = r" Every world major this host runs: the current and previous major of each interface."]
-const SUPPORTED: [Supported; 3] = [
+const SUPPORTED: [Supported; 4] = [
     Supported {
         world: World::ConnectorV1,
         package: "clams:connector",
         name: "connector-plugin",
         major: 1,
-        minor: 0,
+        minor: 1,
     },
     Supported {
         world: World::ReportV1,
         package: "clams:report",
         name: "report-plugin",
         major: 1,
-        minor: 0,
+        minor: 1,
+    },
+    Supported {
+        world: World::StreamingReportV1,
+        package: "clams:report",
+        name: "streaming-report-plugin",
+        major: 1,
+        minor: 1,
     },
     Supported {
         world: World::CsvTemplateV1,
@@ -90,7 +101,7 @@ impl World {
     pub const fn kind(self) -> PluginKind {
         match self {
             Self::ConnectorV1 => PluginKind::Connector,
-            Self::ReportV1 => PluginKind::Report,
+            Self::ReportV1 | Self::StreamingReportV1 => PluginKind::Report,
             Self::CsvTemplateV1 => PluginKind::CsvTemplate,
         }
     }
@@ -100,7 +111,7 @@ impl World {
     pub const fn package(self) -> &'static str {
         match self {
             Self::ConnectorV1 => "clams:connector",
-            Self::ReportV1 => "clams:report",
+            Self::ReportV1 | Self::StreamingReportV1 => "clams:report",
             Self::CsvTemplateV1 => "clams:csv-template",
         }
     }

@@ -2,7 +2,7 @@
 
 mod summary;
 
-use clams_storage_sqlite::api::ConnectionState;
+use clams_engine::api::ConnectionState;
 use serde_json::{Value, json};
 
 use super::{display, selector};
@@ -49,7 +49,7 @@ pub(super) fn run(args: &GetArgs) -> CliResult<Output> {
             "configuration_revision": configuration.map(|record| record.revision),
             "data_revision": read.connection_data_revision(id)?,
         },
-        "last_sync": last_sync.time(),
+        "last_sync": last_sync.time().map(crate::display::source_rfc3339),
         "sync_status": sync_status,
         "archive": archive,
     });

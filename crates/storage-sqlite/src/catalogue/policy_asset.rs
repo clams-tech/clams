@@ -22,7 +22,7 @@ pub(crate) fn register_policy_asset(
         || ASSETS
             .read_one(
                 tx,
-                "code=?1 AND deleted_at IS NULL",
+                "code=?1 AND deleted_revision IS NULL",
                 params![definition.code],
             )?
             .is_some()

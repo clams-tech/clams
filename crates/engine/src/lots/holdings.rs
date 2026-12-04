@@ -1,6 +1,6 @@
 #![doc = "Resolves the owned Bitcoin position and values remaining holdings from the local rate cache."]
 
-use clams_ledger::{DateTime, Revision, Utc};
+use clams_ledger::{Revision, Timestamp};
 use clams_lots::{EvidenceRef, PolicySchedule, fiat_value};
 use clams_rates::{CurrencyPair, FiatCode, UtcHour};
 use clams_reports::holdings::{
@@ -11,13 +11,14 @@ use clams_storage_sqlite::api::{PublishedGeneration, journal::JournalReadLimits}
 
 use super::folded::snapshot;
 use super::realized_gains::snapshots::PolicySnapshotRequest;
-use super::{LotsError, rate_reference};
+use super::{LotsError, rate_price, rate_reference};
 use crate::{
-    EngineRead,
+    CancellationToken, EngineRead,
     rates::{RateLookup, RatesError},
 };
 
 #[doc = "Reads registered Bitcoin holdings in one fiat currency through an inclusive cutoff."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct HoldingsRequest {
     #[doc = "Currency whose registered native-fiat asset supplies the cost and value unit."]
@@ -27,7 +28,7 @@ pub struct HoldingsRequest {
     #[doc = "Exact retained source network, or absent to select the only network present."]
     pub network: Option<String>,
     #[doc = "Inclusive report cutoff, also used for cached market pricing."]
-    pub as_of: DateTime<Utc>,
+    pub as_of: Timestamp,
     #[doc = "Per-page journal read bounds."]
     pub read_limits: JournalReadLimits,
     #[doc = r" Holdings output collection bounds."]
@@ -36,7 +37,50 @@ pub struct HoldingsRequest {
     pub breakdown: HoldingsBreakdown,
 }
 
+impl HoldingsRequest {
+    #[doc = "Builds a holdings request with default read limits and omitted connection breakdown."]
+    #[must_use]
+    pub fn new(
+        fiat: FiatCode,
+        policy: PolicySchedule,
+        as_of: Timestamp,
+        limits: HoldingsLimits,
+    ) -> Self {
+        Self {
+            fiat,
+            policy,
+            network: None,
+            as_of,
+            read_limits: JournalReadLimits::default(),
+            limits,
+            breakdown: HoldingsBreakdown::Omit,
+        }
+    }
+
+    #[doc = "Restricts the holdings calculation to one exact source network."]
+    #[must_use]
+    pub fn with_network(mut self, network: Option<String>) -> Self {
+        self.network = network;
+        self
+    }
+
+    #[doc = "Overrides the per-page journal read bounds."]
+    #[must_use]
+    pub fn with_read_limits(mut self, read_limits: JournalReadLimits) -> Self {
+        self.read_limits = read_limits;
+        self
+    }
+
+    #[doc = "Sets whether remaining custody is aggregated per connection."]
+    #[must_use]
+    pub const fn with_breakdown(mut self, breakdown: HoldingsBreakdown) -> Self {
+        self.breakdown = breakdown;
+        self
+    }
+}
+
 #[doc = r" Which per-connection view of remaining custody a holdings report carries."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HoldingsBreakdown {
     #[doc = r" Network totals and lots only."]
@@ -46,6 +90,7 @@ pub enum HoldingsBreakdown {
 }
 
 #[doc = r" Holdings report bound to one journal generation and gains policy schedule."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct HoldingsReceipt {
     #[doc = "Reporting currency of cost basis and market value."]
@@ -74,7 +119,11 @@ impl EngineRead<'_> {
     #[doc = r" # Errors"]
     #[doc = "Returns missing catalogue assets, invalid metadata, stale journals, invalid rate hours,"]
     #[doc = "read failures, exact valuation arithmetic errors or report bounds."]
-    pub fn holdings(&self, request: &HoldingsRequest) -> Result<HoldingsReceipt, LotsError> {
+    pub fn holdings(
+        &self,
+        request: &HoldingsRequest,
+        cancellation: &CancellationToken,
+    ) -> Result<HoldingsReceipt, LotsError> {
         let run = self.replay_policy_snapshots(
             &PolicySnapshotRequest {
                 fiat: &request.fiat,
@@ -84,7 +133,7 @@ impl EngineRead<'_> {
                 cutoffs: &[],
                 read_limits: request.read_limits,
             },
-            &crate::CancellationToken::default(),
+            cancellation,
         )?;
         let order = run.policy.first().order();
         let context = HoldingsContext {
@@ -108,7 +157,11 @@ impl EngineRead<'_> {
                     quantity,
                     as_of: request.as_of,
                     snapshot: context.snapshot.clone(),
-                    total: fiat_value(quantity, rate.price(), run.folded.scope.basis_precision())?,
+                    total: fiat_value(
+                        quantity,
+                        rate_price(rate)?,
+                        run.folded.scope.basis_precision(),
+                    )?,
                     evidence: rate_reference(&pair, rate)?,
                 })
             }

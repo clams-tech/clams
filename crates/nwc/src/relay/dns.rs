@@ -1,81 +1,72 @@
-#![doc = r" Strict relay hostname resolution with a bounded address count."]
-use clams_source::nwc::RelayEndpoint;
-use hickory_resolver::{
-    ResolveError, Resolver,
-    config::{
-        LookupIpStrategy, NameServerConfigGroup, ResolveHosts, ResolverConfig, ResolverOpts,
-        ServerOrderingStrategy,
-    },
-    name_server::TokioConnectionProvider,
+#![doc = r" Strict relay hostname resolution via `clams-dns` with a bounded address count."]
+use std::{
+    net::{IpAddr, SocketAddr},
+    time::Instant as StdInstant,
 };
-use std::net::{IpAddr, SocketAddr};
-use tokio::task::JoinError;
+
+use tokio::time::Instant;
 
 const MAX_RESOLVED_ADDRESSES: usize = 8;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum DnsError {
-    #[error("system DNS configuration task failed")]
-    Task(#[source] JoinError),
-    #[error("system DNS configuration is unavailable")]
-    SystemConfig(#[source] ResolveError),
-    #[error("system DNS configuration has no name server")]
-    NoNameServer,
+    #[error("onion relay requires an explicit SOCKS5h Tor proxy")]
+    OnionAddressBlocked,
+    #[error("DNS lookup deadline expired")]
+    Expired,
+    #[error("DNS lookup task failed")]
+    Task,
     #[error("DNS lookup failed")]
-    Lookup(#[source] ResolveError),
-    #[error("DNS lookup returned no address")]
-    NoAddress,
+    Lookup(#[source] clams_dns::Error),
 }
 
-pub(crate) async fn resolve(endpoint: &RelayEndpoint) -> Result<Vec<SocketAddr>, DnsError> {
-    if let Ok(ip) = endpoint.host().parse::<IpAddr>() {
-        return Ok(vec![SocketAddr::new(ip, endpoint.port())]);
-    }
-
-    let (system, _) = tokio::task::spawn_blocking(hickory_resolver::system_conf::read_system_conf)
-        .await
-        .map_err(DnsError::Task)?
-        .map_err(DnsError::SystemConfig)?;
-    let servers = system.name_servers().to_vec();
-    if servers.is_empty() {
-        return Err(DnsError::NoNameServer);
-    }
-    let config = ResolverConfig::from_parts(None, Vec::new(), NameServerConfigGroup::from(servers));
-    let options = strict_options();
-    let mut builder = Resolver::builder_with_config(config, TokioConnectionProvider::default());
-    *builder.options_mut() = options;
-    let resolver = builder.build();
-    let absolute = format!("{}.", endpoint.host().trim_end_matches('.'));
-    let lookup = resolver
-        .lookup_ip(absolute)
-        .await
-        .map_err(DnsError::Lookup)?;
-    let mut addresses = Vec::with_capacity(MAX_RESOLVED_ADDRESSES);
-    for ip in lookup.iter() {
-        let address = SocketAddr::new(ip, endpoint.port());
-        if !addresses.contains(&address) {
-            addresses.push(address);
-            if addresses.len() == MAX_RESOLVED_ADDRESSES {
-                break;
-            }
-        }
-    }
-    drop(lookup);
-    drop(resolver);
-    (!addresses.is_empty())
-        .then_some(addresses)
-        .ok_or(DnsError::NoAddress)
+pub(crate) fn is_onion_host(host: &str) -> bool {
+    let unbracketed = host
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(host);
+    clams_source::proxy::is_onion(unbracketed.trim_end_matches('.'))
 }
 
-pub(crate) fn strict_options() -> ResolverOpts {
-    let mut options = ResolverOpts::default();
-    options.attempts = 0;
-    options.cache_size = 0;
-    options.use_hosts_file = ResolveHosts::Never;
-    options.num_concurrent_reqs = 1;
-    options.try_tcp_on_error = false;
-    options.ip_strategy = LookupIpStrategy::Ipv4AndIpv6;
-    options.server_ordering_strategy = ServerOrderingStrategy::UserProvidedOrder;
-    options.preserve_intermediates = false;
-    options
+pub(crate) async fn resolve_host(
+    host: &str,
+    port: u16,
+    deadline: Instant,
+) -> Result<Vec<SocketAddr>, DnsError> {
+    if is_onion_host(host) {
+        return Err(DnsError::OnionAddressBlocked);
+    }
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(DnsError::Expired);
+    }
+    let std_deadline = StdInstant::now()
+        .checked_add(remaining)
+        .ok_or(DnsError::Expired)?;
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Ok(vec![SocketAddr::new(ip, port)]);
+    }
+    let owned_host = host.to_owned();
+    let mut addresses = tokio::task::spawn_blocking(move || {
+        clams_dns::resolve_all(&owned_host, port, std_deadline)
+    })
+    .await
+    .or(Err(DnsError::Task))?
+    .map_err(map_dns_error)?;
+    addresses.truncate(MAX_RESOLVED_ADDRESSES);
+    Ok(addresses)
+}
+
+const fn map_dns_error(error: clams_dns::Error) -> DnsError {
+    match error {
+        clams_dns::Error::OnionAddressBlocked => DnsError::OnionAddressBlocked,
+        clams_dns::Error::Expired => DnsError::Expired,
+        clams_dns::Error::InvalidInput
+        | clams_dns::Error::Busy
+        | clams_dns::Error::TooManyAddresses
+        | clams_dns::Error::Startup
+        | clams_dns::Error::Lookup
+        | clams_dns::Error::Unavailable
+        | _ => DnsError::Lookup(error),
+    }
 }

@@ -7,7 +7,7 @@ use bitcoin::Network;
 use clams_journal::transfer::{
     LightningTransferEndpoint, LightningTransferEndpointInput, ManagedTransferError,
 };
-use clams_ledger::{AssetId, ConnectionId, DateTime, Utc};
+use clams_ledger::{AssetId, ConnectionId, Timestamp};
 use clams_source::phoenix::{PhoenixReviewReason, PhoenixRow, PhoenixRowOutcome};
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +52,7 @@ pub enum PhoenixCompositionReview {
 
 #[doc = r" Invalid application binding or endpoint construction."]
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum PhoenixCompositionError {
     #[doc = r" Persistence must supply a positive retained source revision."]
     #[error("Phoenix source revision must be positive")]
@@ -100,10 +101,9 @@ pub fn compose_phoenix_row(
     if !hash_valid {
         return Ok(review(PhoenixCompositionReview::InvalidPaymentHash));
     }
-    let Some(settled_at) = DateTime::<Utc>::from_timestamp(
-        payment.timestamp.seconds(),
-        payment.timestamp.nanoseconds(),
-    ) else {
+    let Some(settled_at) =
+        Timestamp::from_timestamp(payment.timestamp.seconds(), payment.timestamp.nanoseconds())
+    else {
         return Ok(review(PhoenixCompositionReview::InvalidTimestamp));
     };
     let Some(source) = source::endpoint_source(payment, context, settled_at) else {

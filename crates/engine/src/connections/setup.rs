@@ -21,6 +21,7 @@ use super::configuring::{ConfigurePlan, Configuring};
 use crate::Engine;
 
 #[doc = "The settings one connection kind is configured from."]
+#[non_exhaustive]
 #[derive(Clone)]
 pub enum ConnectionSetup {
     #[doc = "Core Lightning node, network, endpoint and bounds."]

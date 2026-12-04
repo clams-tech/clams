@@ -1,28 +1,36 @@
 #![doc = "Expands a single-signature account key into the standard receive and change scan settings."]
 
 use bitcoin::Network;
-use clams_engine::{LocalEngine, connections::ConnectionSetup};
-use clams_storage_sqlite::api::catalogue::{
-    BitcoinXpubConnectionConfiguration, OnchainChain, WalletDiscoveryPolicy, WalletDiscoveryTarget,
-    XpubWalletDefinition, XpubWildcard,
+use clams_engine::api::catalogue::{
+    BitcoinXpubConnectionConfiguration, MAX_WALLET_DEFINITION_BYTES, OnchainChain,
+    WalletDiscoveryPolicy, WalletDiscoveryTarget, XpubWalletDefinition, XpubWildcard,
 };
+use clams_engine::{Engine, connections::ConnectionSetup};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
-use crate::{args::connection::add::XpubArgs, storage::CliResult};
+use crate::{args::connection::add::XpubArgs, connection::config_file, storage::CliResult};
 
-pub(super) fn setup(engine: &LocalEngine, args: XpubArgs) -> CliResult<ConnectionSetup> {
-    let key = args.xpub.ok_or("pass --xpub with --script-type")?;
-    let network = match args.network {
+pub(super) fn setup(engine: &Engine, args: XpubArgs) -> CliResult<ConnectionSetup> {
+    let path = args
+        .xpub_file
+        .ok_or("pass --xpub-file with --script-type")?;
+    let raw = config_file::read_text(&path, "Bitcoin xpub", MAX_WALLET_DEFINITION_BYTES)?;
+    let key = raw.trim();
+    if key.is_empty() || key.lines().count() != 1 {
+        return Err("Bitcoin xpub file must contain one extended public key on one line".into());
+    }
+    let key = key.to_owned();
+    let network = match args.network.map(Into::into) {
         Some(network) => network,
         None if key.starts_with("xpub") => Network::Bitcoin,
         None if key.starts_with("tpub") => return Err("a tpub can represent several networks; pass --network testnet, testnet4, signet or regtest".into()),
-        None => return Err("invalid --xpub; provide an account extended public key beginning with xpub or tpub".into()),
+        None => return Err("invalid xpub; provide an account extended public key beginning with xpub or tpub".into()),
     };
     let script_type = args
         .script_type
         .map(Into::into)
-        .ok_or("pass --script-type with --xpub")?;
+        .ok_or("pass --script-type with --xpub-file")?;
     let source_id = crate::connection::config_file::source_flag(
         engine,
         args.source.as_deref(),

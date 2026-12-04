@@ -1,7 +1,7 @@
 #![doc = "Managed transfer endpoint input, direction and fee types with their validation."]
 use crate::fingerprint_encoding::fingerprint_len_bytes;
 use bitcoin::hashes::{Hash, HashEngine, sha256};
-use clams_ledger::{Amount, AssetId, ConnectionId, DateTime, JournalId, LineId, Utc};
+use clams_ledger::{Amount, AssetId, ConnectionId, JournalId, LineId, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::ManagedTransferError;
@@ -260,11 +260,10 @@ pub(super) fn bounded_id(value: &str) -> Result<(), ManagedTransferError> {
     JournalId::new(value)?;
     Ok(())
 }
-pub(super) fn timestamp(value: &str) -> Result<DateTime<Utc>, ManagedTransferError> {
+pub(super) fn timestamp(value: &str) -> Result<Timestamp, ManagedTransferError> {
     if value.len() > 64 {
         return Err(ManagedTransferError::InvalidEndpoint);
     }
-    DateTime::parse_from_rfc3339(value)
-        .map(|time| time.with_timezone(&Utc))
+    Timestamp::parse_from_rfc3339(value)
         .map_err(|error| ManagedTransferError::unparsable("timestamp", &error))
 }

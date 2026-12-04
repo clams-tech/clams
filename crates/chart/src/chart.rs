@@ -165,6 +165,22 @@ impl ChartOfAccounts {
     }
 }
 
+#[cfg(feature = "serde")]
+impl serde::Serialize for ChartOfAccounts {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let accounts: Vec<&Account> = self.accounts().collect();
+        accounts.serialize(serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for ChartOfAccounts {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let accounts = Vec::<Account>::deserialize(deserializer)?;
+        Self::try_new(accounts).map_err(serde::de::Error::custom)
+    }
+}
+
 fn validate_direct_parent_links(accounts: &BTreeMap<AccountId, Account>) -> Result<(), ChartError> {
     for account in accounts.values() {
         let Some(parent_id) = account.parent_id() else {

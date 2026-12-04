@@ -3,16 +3,13 @@
 use super::{read_status, status_json};
 use crate::connection::configure::Configured;
 use crate::storage::CliResult;
-use clams_engine::LocalEngine;
+use clams_engine::Engine;
+use clams_engine::api::catalogue::{OnchainChain, SuppliedLiquidDescriptorConfiguration};
 use clams_engine::connections::ConnectionSetup;
 use clams_ledger::ConnectionId;
-use clams_storage_sqlite::api::catalogue::{OnchainChain, SuppliedLiquidDescriptorConfiguration};
 use std::path::Path;
 
-pub(in crate::connection) fn setup(
-    engine: &LocalEngine,
-    config: &Path,
-) -> CliResult<ConnectionSetup> {
+pub(in crate::connection) fn setup(engine: &Engine, config: &Path) -> CliResult<ConnectionSetup> {
     let supplied: SuppliedLiquidDescriptorConfiguration =
         crate::connection::config_file::read(config, "liquid-descriptor", "Liquid descriptor")?;
     let source_id = crate::connection::config_file::settings_source_id(
@@ -26,7 +23,7 @@ pub(in crate::connection) fn setup(
 }
 
 pub(in crate::connection) fn configured(
-    engine: &LocalEngine,
+    engine: &Engine,
     connection: ConnectionId,
 ) -> CliResult<Configured> {
     let status = read_status(engine, connection)?;

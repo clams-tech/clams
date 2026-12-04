@@ -13,8 +13,8 @@ pub(crate) fn mark(
 ) -> Result<(), StorageError> {
     transaction
         .execute_batch(
-            "CREATE TEMP TABLE IF NOT EXISTS dirty_units(unit_kind INTEGER NOT NULL, unit_key BLOB NOT NULL, PRIMARY KEY(unit_kind,unit_key)) WITHOUT ROWID; \
-             CREATE TEMP TABLE IF NOT EXISTS dirty_journals(journal_key INTEGER PRIMARY KEY); \
+            "CREATE TEMP TABLE IF NOT EXISTS dirty_units(unit_kind INTEGER NOT NULL, unit_key BLOB NOT NULL, PRIMARY KEY(unit_kind,unit_key)) STRICT, WITHOUT ROWID; \
+             CREATE TEMP TABLE IF NOT EXISTS dirty_journals(journal_key INTEGER PRIMARY KEY) STRICT; \
              DELETE FROM dirty_units; DELETE FROM dirty_journals;",
         )
         .map_err(|error| map_sql_error("preparing dirty units", error))?;
@@ -28,7 +28,7 @@ pub(crate) fn mark(
     }
     transaction
         .execute(
-            "INSERT INTO dirty_journals(journal_key) SELECT j.journal_key FROM dirty_units d CROSS JOIN journals j ON j.unit_kind = d.unit_kind AND substr(j.unit_key,-16) = substr(d.unit_key,-16) AND j.unit_key = d.unit_key",
+            "INSERT INTO dirty_journals(journal_key) SELECT j.journal_key FROM dirty_units d CROSS JOIN journals j ON j.unit_kind = d.unit_kind AND j.unit_key = d.unit_key",
             [],
         )
         .map_err(|error| map_sql_error("finding the journals of dirty units", error))?;

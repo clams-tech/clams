@@ -60,6 +60,7 @@ pub const MAX_WALLET_DEFINITIONS: usize = 1_024;
 pub const MAX_WALLET_BATCH_SIZE: u32 = 100;
 
 #[doc = r" Typed, credential-free settings owned by a connection capability."]
+#[non_exhaustive]
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub enum ConnectionSettings {

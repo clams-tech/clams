@@ -78,7 +78,10 @@ pub(super) fn parse_timestamp(value: &str) -> Result<Timestamp, RiverReviewReaso
     }
     let rfc3339 = DateTime::parse_from_rfc3339(value).map(|date| date.naive_utc());
     let naive = NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f");
-    let parsed = rfc3339.or(naive)?.and_utc();
+    let Ok(naive) = rfc3339.or(naive) else {
+        return Err(RiverReviewReason::InvalidTimestamp);
+    };
+    let parsed = naive.and_utc();
     Ok(Timestamp::new(
         parsed.timestamp(),
         parsed.timestamp_subsec_nanos(),

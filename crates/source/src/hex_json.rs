@@ -25,38 +25,6 @@ pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>
     decode_text(&String::deserialize(deserializer)?)
 }
 
-#[doc = r" JSON hexadecimal encoding for an optional byte string."]
-pub mod option {
-    use super::{decode_text, encode_text};
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    #[doc = r" Serializes present bytes as hexadecimal and absence as null."]
-    #[doc = r""]
-    #[doc = r" # Errors"]
-    #[doc = r" Returns the serializer's error."]
-    pub fn serialize<S: Serializer>(
-        bytes: &Option<Vec<u8>>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        match bytes {
-            Some(bytes) => encode_text(bytes, serializer),
-            None => serializer.serialize_none(),
-        }
-    }
-
-    #[doc = r" Deserializes null or a hexadecimal string."]
-    #[doc = r""]
-    #[doc = r" # Errors"]
-    #[doc = r" Returns an error when a present value is not an even-length hexadecimal string."]
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<Vec<u8>>, D::Error> {
-        Option::<String>::deserialize(deserializer)?
-            .map(|text| decode_text(&text))
-            .transpose()
-    }
-}
-
 fn encode_text<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_str(&Hex(bytes))
 }

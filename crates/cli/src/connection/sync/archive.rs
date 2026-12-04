@@ -28,7 +28,7 @@ pub(super) fn detail_json(detail: Option<&ConnectionSyncFamilyDetail>) -> Value 
         }
         Some(ConnectionSyncFamilyDetail::Phoenixd { status, .. }) => json!(status),
         Some(ConnectionSyncFamilyDetail::Nwc { status, .. }) => json!(status),
-        None => Value::Null,
+        Some(_) | None => Value::Null,
     }
 }
 
@@ -37,6 +37,7 @@ const fn kind_name(kind: ChainSyncKind) -> &'static str {
         ChainSyncKind::Scan => "scan",
         ChainSyncKind::Refresh => "refresh",
         ChainSyncKind::Reorg => "reorg",
+        _ => "unknown",
     }
 }
 

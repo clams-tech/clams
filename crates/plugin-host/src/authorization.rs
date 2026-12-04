@@ -29,9 +29,10 @@ impl PollState {
 }
 
 #[doc = r" A started authorization: the page the user approves it on, and the state to poll with."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthorizationStart {
-    #[doc = r" An https URL on one of the plugin's approved origins, at most"]
+    #[doc = r" An https URL on one of the plugin's approved origins or configured endpoint, at most"]
     #[doc = r" [`MAX_AUTHORIZATION_URL_BYTES`] bytes."]
     pub url: String,
     #[doc = r" What the next poll hands back to the plugin."]
@@ -39,6 +40,7 @@ pub struct AuthorizationStart {
 }
 
 #[doc = r" Where an authorization stands."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuthorizationStatus {
     #[doc = r" The user has not answered yet; poll again."]

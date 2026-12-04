@@ -128,7 +128,10 @@ impl CommandoClient {
         request_id: u64,
         deadline: Instant,
     ) -> Result<CommandoResponse, CommandoError> {
-        let onion = clams_source::proxy::is_onion(self.endpoint.host());
+        let onion = crate::is_onion_host(self.endpoint.host());
+        if onion && self.proxy.is_none() {
+            return Err(CommandoError::TorProxyRequired);
+        }
         let resolved_address = if self.socket.is_none() && !onion {
             Some(
                 clams_dns::resolve(self.endpoint.host(), self.endpoint.port(), deadline)
@@ -214,7 +217,8 @@ async fn connect(
     proxy: Option<&clams_source::proxy::TorProxy>,
 ) -> Result<LNSocket, CommandoError> {
     let secret = SecretKey::new(&mut rand::thread_rng());
-    if let Some(proxy) = proxy.filter(|_| clams_source::proxy::is_onion(endpoint.host())) {
+    if crate::is_onion_host(endpoint.host()) {
+        let proxy = proxy.ok_or(CommandoError::TorProxyRequired)?;
         let host = proxy.host();
         let host = if host.contains(':') {
             format!("[{host}]")
@@ -242,12 +246,14 @@ async fn connect(
 
 const fn map_dns_error(error: clams_dns::Error) -> CommandoError {
     match error {
+        clams_dns::Error::OnionAddressBlocked => CommandoError::TorProxyRequired,
         clams_dns::Error::Expired => CommandoError::Timeout,
         clams_dns::Error::InvalidInput
         | clams_dns::Error::Busy
         | clams_dns::Error::TooManyAddresses
         | clams_dns::Error::Startup
         | clams_dns::Error::Lookup
-        | clams_dns::Error::Unavailable => CommandoError::Transport,
+        | clams_dns::Error::Unavailable
+        | _ => CommandoError::Transport,
     }
 }

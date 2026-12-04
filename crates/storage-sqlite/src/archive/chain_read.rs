@@ -1,5 +1,9 @@
 #![doc = r" Reads of the chain archive: frontier, watched scripts, known rows and history."]
 
+mod frontier;
+
+pub use frontier::StoredFrontier;
+
 use std::collections::BTreeSet;
 
 use crate::api::StorageError;
@@ -7,25 +11,13 @@ use bitcoin::{Network, Txid, hashes::Hash as _};
 use clams_ledger::ConnectionId;
 use rusqlite::{OptionalExtension as _, Row, params};
 
-use super::chain_checkpoint::{
-    ChainTip, ConnectionTransaction, Coverage, FrontierMember, FrontierUpdate,
-    MAX_CHECKPOINT_ITEMS, StopReason, WatchedScript,
-};
+use super::chain_checkpoint::{ConnectionTransaction, MAX_CHECKPOINT_ITEMS, WatchedScript};
 use super::limits::check_bound;
 use crate::SqliteStorage;
 use crate::codec::{connection_blob, map_sql_error};
 
 #[doc = "Maximum rows returned by one page read."]
 pub const MAX_PAGE_ROWS: usize = 10_000;
-
-#[doc = "A connection's stored scan frontier."]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct StoredFrontier {
-    #[doc = "Per-member resume points, tip, coverage and stop reason."]
-    pub frontier: FrontierUpdate,
-    #[doc = "Time the scan last reached a complete answer, in Unix seconds."]
-    pub completed_at: Option<u64>,
-}
 
 #[doc = "Block coordinates joined to a visited transaction."]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,8 +41,14 @@ pub struct HistoryEntry {
     pub bytes: Vec<u8>,
 }
 
-fn corrupt(what: &str) -> StorageError {
-    StorageError::Corruption(format!("stored {what} is malformed"))
+pub(super) fn read_u32(
+    row: &Row<'_>,
+    index: usize,
+    what: &'static str,
+) -> Result<u32, StorageError> {
+    row.get(index)
+        .map_err(|error| map_sql_error("reading chain archive", error))
+        .and_then(|value: i64| u32::try_from(value).map_err(out_of_range(what)))
 }
 
 fn out_of_range(what: &'static str) -> impl FnOnce(std::num::TryFromIntError) -> StorageError {
@@ -62,12 +60,6 @@ fn read_txid(row: &Row<'_>, index: usize) -> Result<Txid, StorageError> {
         .get(index)
         .map_err(|error| map_sql_error("reading transaction id", error))?;
     Ok(Txid::from_byte_array(bytes))
-}
-
-fn read_u32(row: &Row<'_>, index: usize, what: &'static str) -> Result<u32, StorageError> {
-    row.get(index)
-        .map_err(|error| map_sql_error("reading chain archive", error))
-        .and_then(|value: i64| u32::try_from(value).map_err(out_of_range(what)))
 }
 
 pub(super) fn page_limit(limit: usize) -> Result<i64, StorageError> {
@@ -97,78 +89,6 @@ impl SqliteStorage {
         chain_bytes(&self.connection, &network.to_string(), txid)
     }
 
-    #[doc = "Loads a connection's scan frontier and member resume points, if any were stored."]
-    #[doc = ""]
-    #[doc = "# Errors"]
-    #[doc = "Fails on database errors or malformed stored codes."]
-    pub fn load_scan_frontier(
-        &self,
-        connection_id: ConnectionId,
-    ) -> Result<Option<StoredFrontier>, StorageError> {
-        let connection = connection_blob(connection_id);
-        let header = self
-            .connection
-            .query_row(
-                "SELECT tip_height, tip_hash, coverage, stop_reason, completed_at FROM scan_frontier WHERE connection_id = ?1",
-                params![connection],
-                |row| {
-                    Ok((
-                        row.get::<_, Option<u32>>(0)?,
-                        row.get::<_, Option<[u8; 32]>>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, Option<u64>>(4)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(|error| map_sql_error("reading scan frontier", error))?;
-        let Some((height, hash, coverage, stop_reason, completed_at)) = header else {
-            return Ok(None);
-        };
-        let tip = height
-            .zip(hash)
-            .map(|(height, hash)| ChainTip { height, hash });
-        let frontier = FrontierUpdate {
-            members: self.load_frontier_members(&connection)?,
-            tip,
-            coverage: Coverage::from_code(coverage).ok_or_else(|| corrupt("coverage"))?,
-            stop_reason: StopReason::from_code(stop_reason)
-                .ok_or_else(|| corrupt("stop reason"))?,
-        };
-        Ok(Some(StoredFrontier {
-            frontier,
-            completed_at,
-        }))
-    }
-
-    fn load_frontier_members(
-        &self,
-        connection: &[u8; 16],
-    ) -> Result<Vec<FrontierMember>, StorageError> {
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT member, next_index, unused_gap FROM scan_frontier_members WHERE connection_id = ?1 ORDER BY member",
-            )
-            .map_err(|error| map_sql_error("reading frontier members", error))?;
-        let mut rows = statement
-            .query(params![connection])
-            .map_err(|error| map_sql_error("reading frontier members", error))?;
-        let mut members = Vec::new();
-        while let Some(row) = rows
-            .next()
-            .map_err(|error| map_sql_error("reading frontier members", error))?
-        {
-            members.push(FrontierMember {
-                member: read_u32(row, 0, "frontier member")?,
-                next_index: read_u32(row, 1, "frontier index")?,
-                unused_gap: read_u32(row, 2, "frontier gap")?,
-            });
-        }
-        Ok(members)
-    }
-
     #[doc = "Reads up to `limit` watched scripts ordered by `(member, index)`, after `after` when given."]
     #[doc = ""]
     #[doc = "# Errors"]
@@ -180,6 +100,60 @@ impl SqliteStorage {
         limit: usize,
     ) -> Result<Vec<WatchedScript>, StorageError> {
         self.scripts_page("watched_scripts", connection_id, after, limit)
+    }
+
+    #[doc = "Looks up watched scripts matching `scripts` via the `(connection_id, script)` index."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects more scripts than [`MAX_CHECKPOINT_ITEMS`](crate::MAX_CHECKPOINT_ITEMS) or fails on database errors."]
+    pub fn watched_scripts_for_scripts(
+        &self,
+        connection_id: ConnectionId,
+        scripts: &[&[u8]],
+    ) -> Result<Vec<WatchedScript>, StorageError> {
+        self.scripts_by_script("watched_scripts", connection_id, scripts)
+    }
+
+    pub(super) fn scripts_by_script(
+        &self,
+        table: &'static str,
+        connection_id: ConnectionId,
+        scripts: &[&[u8]],
+    ) -> Result<Vec<WatchedScript>, StorageError> {
+        lookup_bound(scripts.len())?;
+        let mut statement = self
+            .connection
+            .prepare_cached(&format!(
+                "SELECT member, idx, script_hash, script, status FROM {table} \
+                 WHERE connection_id = ?1 AND script = ?2 ORDER BY member, idx"
+            ))
+            .map_err(|error| map_sql_error("looking up watched scripts", error))?;
+        let conn = connection_blob(connection_id);
+        let mut found = Vec::new();
+        for script in scripts {
+            let mut rows = statement
+                .query(params![conn, *script])
+                .map_err(|error| map_sql_error("looking up watched scripts", error))?;
+            while let Some(row) = rows
+                .next()
+                .map_err(|error| map_sql_error("looking up watched scripts", error))?
+            {
+                found.push(WatchedScript {
+                    member: read_u32(row, 0, "watched member")?,
+                    index: read_u32(row, 1, "watched index")?,
+                    script_hash: row
+                        .get(2)
+                        .map_err(|error| map_sql_error("looking up watched scripts", error))?,
+                    script: row
+                        .get(3)
+                        .map_err(|error| map_sql_error("looking up watched scripts", error))?,
+                    status: row
+                        .get(4)
+                        .map_err(|error| map_sql_error("looking up watched scripts", error))?,
+                });
+            }
+        }
+        Ok(found)
     }
 
     pub(super) fn scripts_page(

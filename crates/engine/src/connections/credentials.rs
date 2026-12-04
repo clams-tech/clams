@@ -20,6 +20,7 @@ use super::{ConnectionSetupError, runtime_material};
 #[doc = ""]
 #[doc = "An authentication file (rune, macaroon, LNC pairing or password) replaces the connection's"]
 #[doc = "whole saved set, so an omitted CA is cleared. A CA alone keeps the saved authentication."]
+#[non_exhaustive]
 #[derive(Clone, Default)]
 pub struct ConnectionCredentials {
     #[doc = "Core Lightning rune file."]
@@ -35,6 +36,53 @@ pub struct ConnectionCredentials {
 }
 
 impl ConnectionCredentials {
+    #[doc = "Creates an empty credential set."]
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            rune: None,
+            macaroon: None,
+            lnc_pairing: None,
+            password: None,
+            ca: None,
+        }
+    }
+
+    #[doc = "Supplies the Core Lightning rune file bytes."]
+    #[must_use]
+    pub fn with_rune(mut self, rune: impl Into<Option<Vec<u8>>>) -> Self {
+        self.rune = rune.into();
+        self
+    }
+
+    #[doc = "Supplies the LND macaroon file bytes."]
+    #[must_use]
+    pub fn with_macaroon(mut self, macaroon: impl Into<Option<Vec<u8>>>) -> Self {
+        self.macaroon = macaroon.into();
+        self
+    }
+
+    #[doc = "Supplies the LND LNC pairing JSON bytes."]
+    #[must_use]
+    pub fn with_lnc_pairing(mut self, lnc_pairing: impl Into<Option<Vec<u8>>>) -> Self {
+        self.lnc_pairing = lnc_pairing.into();
+        self
+    }
+
+    #[doc = "Supplies the Phoenixd password file bytes."]
+    #[must_use]
+    pub fn with_password(mut self, password: impl Into<Option<Vec<u8>>>) -> Self {
+        self.password = password.into();
+        self
+    }
+
+    #[doc = "Supplies the PEM certificate authority bytes."]
+    #[must_use]
+    pub fn with_ca(mut self, ca: impl Into<Option<Vec<u8>>>) -> Self {
+        self.ca = ca.into();
+        self
+    }
+
     #[doc = "The contents supplied for `file`, if any."]
     #[must_use]
     pub const fn file(&self, file: CredentialFile) -> Option<&Vec<u8>> {
@@ -160,7 +208,8 @@ pub(super) fn check(
         | ConnectionSettings::BitcoinXpub(_)
         | ConnectionSettings::BitcoinDescriptor(_)
         | ConnectionSettings::Plugin(_)
-        | ConnectionSettings::Custom(_) => {}
+        | ConnectionSettings::Custom(_)
+        | _ => {}
     }
     Ok(())
 }

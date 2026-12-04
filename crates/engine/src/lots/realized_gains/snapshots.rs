@@ -1,6 +1,6 @@
 #![doc = "Replays a gains policy schedule to capture point-in-time ledger snapshots for holdings and portfolio history."]
 
-use clams_ledger::{Amount, DateTime, Utc};
+use clams_ledger::{Amount, Timestamp};
 use clams_lots::{
     Basis, CostMethod, EvidenceRef, FoldEvent, GainsLedger, InventoryOrigin, LedgerSnapshot,
     LotTotals, PolicySchedule, SelectionPolicy,
@@ -17,11 +17,12 @@ use super::summary::event_time;
 use super::types::RealizedGainsError;
 use crate::lots::cutover_allocations::attach;
 use crate::lots::folded::{FoldRun, Folded, snapshot};
+use crate::lots::rate_cache::RateCache;
 use crate::lots::{LotsError, LotsRequest, check_cancelled};
 use crate::{CancellationToken, EngineRead};
 
 pub(in crate::lots) struct SnapshotCutoff {
-    pub(in crate::lots) as_of: DateTime<Utc>,
+    pub(in crate::lots) as_of: Timestamp,
     pub(in crate::lots) totals: LotTotals,
     pub(in crate::lots) coverage: ReportCoverage,
 }
@@ -38,8 +39,8 @@ pub(in crate::lots) struct PolicySnapshotRequest<'a> {
     pub(in crate::lots) fiat: &'a FiatCode,
     pub(in crate::lots) policy: &'a PolicySchedule,
     pub(in crate::lots) network: Option<String>,
-    pub(in crate::lots) as_of: DateTime<Utc>,
-    pub(in crate::lots) cutoffs: &'a [DateTime<Utc>],
+    pub(in crate::lots) as_of: Timestamp,
+    pub(in crate::lots) cutoffs: &'a [Timestamp],
     pub(in crate::lots) read_limits: JournalReadLimits,
 }
 
@@ -64,7 +65,7 @@ impl EngineRead<'_> {
             Some(request.as_of),
             request.read_limits,
         )?;
-        let mut run = FoldRun::start(self, &lots, cancellation, false)?;
+        let mut run = FoldRun::start(self, &lots, cancellation, None)?;
         let (schedule, unapplied) = attach(request.policy, &allocations, |custody| {
             run.holds_custody(custody)
         })?;
@@ -152,7 +153,7 @@ fn build_stream<'read, 'engine>(
         read,
         schedule: schedule.clone(),
         pair: CurrencyPair::btc_to(request.fiat.clone()),
-        cached_rate: None,
+        cached_rates: RateCache::new(),
         range: GainsRange::all(),
         record_disposals: false,
         projector,
@@ -175,7 +176,7 @@ fn replay_pages(
     stream: &mut Stream<'_, '_>,
     run: &mut FoldRun<'_, '_>,
     ledger: &mut GainsLedger,
-    remaining: &mut &[DateTime<Utc>],
+    remaining: &mut &[Timestamp],
     captured: &mut Vec<SnapshotCutoff>,
     cancellation: &CancellationToken,
 ) -> Result<(), LotsError> {
@@ -221,9 +222,9 @@ fn replay_pages(
 }
 
 fn capture_before(
-    remaining: &mut &[DateTime<Utc>],
+    remaining: &mut &[Timestamp],
     output: &mut Vec<SnapshotCutoff>,
-    at: DateTime<Utc>,
+    at: Timestamp,
     ledger: &GainsLedger,
     run: &FoldRun<'_, '_>,
     issues: &[ReportIssue],

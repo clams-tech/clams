@@ -137,6 +137,7 @@ impl BitcoinGroupOutcome {
 }
 
 #[doc = r" Invalid group inputs or aggregate resource limits."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum BitcoinGroupError {
     #[doc = r" Resource limits must be positive."]

@@ -5,6 +5,7 @@ use clams_reports::balance_history::{BalanceHistoryError, CalendarError};
 use clams_storage_sqlite::api::StorageError;
 
 #[doc = "Failure leaves durable state unchanged and returns no partial report."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum BalanceHistoryReadError {
     #[doc = "Cancellation requested between pages, journals or samples."]

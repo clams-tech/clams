@@ -78,7 +78,7 @@ pub(crate) enum OnchainKind {
     Esplora,
 }
 
-impl From<OnchainKind> for clams_storage_sqlite::api::catalogue::OnchainSourceKind {
+impl From<OnchainKind> for clams_engine::api::catalogue::OnchainSourceKind {
     fn from(kind: OnchainKind) -> Self {
         match kind {
             OnchainKind::Electrum => Self::Electrum,
@@ -103,19 +103,19 @@ pub(crate) enum Chain {
   clams onchain list --limit 50 --json
 
 Continue to the next page (requires jq):
-  cursor=$(clams onchain list --limit 1 --json | jq -c '.next // empty')
+  cursor=$(clams onchain list --limit 1 --json | jq -r '.next // empty')
   [ -z "$cursor" ] || clams onchain list --limit 1 --cursor "$cursor" --json
 
-Returns one page in UUID order. --limit accepts 1 through 1000 and defaults to 100. JSON uses schema clams.onchain-list.v1 with items and next; next=null means the last page. Pass the entire next object as one quoted JSON argument to --cursor. A cursor belongs to its root and data revision; after a data change, restart without --cursor.
+Returns one page in UUID order. --limit accepts 1 through 1000 and defaults to 100. JSON uses schema clams.onchain-list.v1 with items and next; next=null means the last page. Pass the opaque next token to --cursor. A cursor belongs to its root and data revision; after a data change, restart without --cursor.
 
 The table shows ID, chain, kind, revision and label. JSON items include chain, kind, label, timeout_seconds and revision. Use onchain get UUID_OR_LABEL for the saved URL and other settings. Requires an existing book; a missing book fails with exit 1 and is not created.
 
 Results go to stdout; errors go to stderr. Exit 0 means the page was read, exit 1 means validation or storage failed, and exit 2 means invalid command arguments."#)]
 pub(crate) struct ListArgs {
     #[doc = "Maximum sources per page, from 1 through 1000."]
-    #[arg(long, default_value_t = 100)]
+    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N")]
     pub limit: u32,
-    #[doc = "Entire next object from a previous JSON page, quoted as one argument. Omit for the first page."]
+    #[doc = "Opaque continuation token returned as next by a previous JSON page. Omit for the first page."]
     #[arg(long)]
     pub cursor: Option<String>,
 }

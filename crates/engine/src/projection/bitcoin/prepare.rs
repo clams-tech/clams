@@ -10,7 +10,7 @@ use clams_core::{
     transaction::{PreparedTransactionEvidence, TransactionDisposition, prepare_transaction},
 };
 use clams_journal::rules::AccountRules;
-use clams_ledger::{DateTime, TimeRange, Utc};
+use clams_ledger::TimeRange;
 use clams_source::Timestamp;
 mod active;
 mod claims;
@@ -238,8 +238,8 @@ fn outpoint(value: &ArchiveOutPoint) -> Result<bitcoin::OutPoint, String> {
         value.vout,
     ))
 }
-fn timestamp(value: Timestamp) -> Result<DateTime<Utc>, String> {
-    DateTime::from_timestamp(value.seconds(), value.nanoseconds())
+fn timestamp(value: Timestamp) -> Result<clams_ledger::Timestamp, String> {
+    clams_ledger::Timestamp::from_timestamp(value.seconds(), value.nanoseconds())
         .ok_or_else(|| "timestamp outside supported range".into())
 }
 fn display(error: impl std::fmt::Display) -> String {

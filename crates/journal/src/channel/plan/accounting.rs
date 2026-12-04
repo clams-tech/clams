@@ -159,7 +159,7 @@ pub(super) fn intent(
 }
 pub(super) fn plan(
     journal_value: String,
-    timestamp: clams_ledger::DateTime<clams_ledger::Utc>,
+    timestamp: clams_ledger::Timestamp,
     activity: crate::ChannelActivityKind,
     postings: Vec<ChannelPosting>,
 ) -> Result<JournalPlan, ChannelPlanError> {

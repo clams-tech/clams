@@ -1,8 +1,12 @@
 #![doc = "Scan shape of one descriptor member or address script list."]
 
-use clams_storage_sqlite::{Coverage, FrontierMember, FrontierUpdate, StopReason, StoredFrontier};
+use super::source::{DeriveError, ScriptEntry};
+use clams_storage_sqlite::{
+    ChainTip, Coverage, FrontierMember, FrontierUpdate, StopReason, StoredFrontier,
+};
 
 #[doc = "Scan shape of one descriptor member or of an address connection's fixed script list."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MemberSpec {
     #[doc = "Member ordinal stored in the scan frontier."]
@@ -13,6 +17,19 @@ pub struct MemberSpec {
     pub start: u32,
     #[doc = "Exclusive end of the derivation range."]
     pub end: u32,
+}
+
+impl MemberSpec {
+    #[doc = "Builds a scan specification for one member or fixed script range."]
+    #[must_use]
+    pub const fn new(member: u32, gap_limit: Option<u32>, start: u32, end: u32) -> Self {
+        Self {
+            member,
+            gap_limit,
+            start,
+            end,
+        }
+    }
 }
 
 #[doc = "Resume position of one member inside a scan."]
@@ -209,4 +226,25 @@ pub(crate) fn checkpoint_fits(
     let rows = u64::from(scripts_per_round).saturating_add(u64::from(scripts_per_checkpoint));
     let bound = u64::try_from(clams_storage_sqlite::MAX_CHECKPOINT_ITEMS)?;
     Ok(scripts_per_checkpoint != 0 && rows <= bound)
+}
+
+#[doc = "Derives the scripts for each planned `window` in order."]
+pub(crate) fn derive_windows(
+    windows: &[Window],
+    derive: &mut (impl FnMut(u32, u32, u32) -> Result<Vec<ScriptEntry>, DeriveError> + ?Sized),
+) -> Result<Vec<(Window, Vec<ScriptEntry>)>, DeriveError> {
+    windows
+        .iter()
+        .map(|window| Ok((*window, derive(window.member, window.start, window.end)?)))
+        .collect()
+}
+
+#[doc = "Frontier update that advances a complete scan's tip without changing member progress."]
+pub(crate) const fn tip_advance_frontier(tip: ChainTip, stored: &StoredFrontier) -> FrontierUpdate {
+    FrontierUpdate {
+        members: Vec::new(),
+        tip: Some(tip),
+        coverage: stored.frontier.coverage,
+        stop_reason: stored.frontier.stop_reason,
+    }
 }

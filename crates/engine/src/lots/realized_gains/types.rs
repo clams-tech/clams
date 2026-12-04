@@ -14,6 +14,7 @@ use clams_lots::{Basis, DisposalTreatment, PolicySchedule, RowTerms, Settlement}
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 
 #[doc = r" Folds the active journal generation and selects the reporting period."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct RealizedGainsRequest {
     #[doc = "Registered reporting currency for costs and proceeds."]
@@ -30,7 +31,42 @@ pub struct RealizedGainsRequest {
     pub limits: GainsLimits,
 }
 
+impl RealizedGainsRequest {
+    #[doc = r" Builds a realized-gains request using default per-page journal read limits."]
+    #[must_use]
+    pub fn new(
+        fiat: FiatCode,
+        policy: PolicySchedule,
+        range: GainsRange,
+        limits: GainsLimits,
+    ) -> Self {
+        Self {
+            fiat,
+            policy,
+            network: None,
+            read_limits: JournalReadLimits::default(),
+            range,
+            limits,
+        }
+    }
+
+    #[doc = r" Restricts the report to one exact source network."]
+    #[must_use]
+    pub fn with_network(mut self, network: Option<String>) -> Self {
+        self.network = network;
+        self
+    }
+
+    #[doc = r" Overrides the per-page journal read bounds."]
+    #[must_use]
+    pub fn with_read_limits(mut self, read_limits: JournalReadLimits) -> Self {
+        self.read_limits = read_limits;
+        self
+    }
+}
+
 #[doc = r" The evidence behind one disposal's proceeds: the journal itself or a stored exchange rate."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DisposalRate {
     #[doc = "Journal folding supplies proceeds from a recorded settlement or a manual price."]
@@ -76,6 +112,7 @@ pub(super) struct ValuedDisposal {
 }
 
 #[doc = r" Opening, period-acquired and closing Bitcoin inventory quantities and basis for a reporting period."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PeriodInventorySummary {
     #[doc = r" Bitcoin held at the start of the reporting period (zero for an unbounded start)."]
@@ -93,6 +130,7 @@ pub struct PeriodInventorySummary {
 }
 
 #[doc = r" Why a saved lot designation was not applied; it is kept and never an accounting issue."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DesignationUnused {
     #[doc = r" No disposal leg with the designation's lot identity and leg occurs in the reported networks."]
@@ -113,6 +151,7 @@ impl DesignationUnused {
 }
 
 #[doc = r" A saved lot designation the report did not apply, named by disposal lot and leg."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UnusedDesignation {
     #[doc = r" Generated disposal lot identity the designation names."]
@@ -124,6 +163,7 @@ pub struct UnusedDesignation {
 }
 
 #[doc = r" A validated realized-gains report bound to one journal generation and lot method."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct RealizedGainsReceipt {
     #[doc = r" Exact source network, or unscoped when no source network was retained."]
@@ -163,6 +203,7 @@ pub struct RealizedGainsReceipt {
 }
 
 #[doc = r" Realized-gains read, valuation or calculation failure."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum RealizedGainsError {
     #[doc = r" Folding the journal generation failed."]

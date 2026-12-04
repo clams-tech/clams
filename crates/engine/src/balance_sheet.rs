@@ -7,9 +7,8 @@ mod read;
 pub use read::PreparedBalanceSheetRead;
 
 use crate::{JournalReadError, ProjectionError};
-use clams_ledger::Revision;
 use clams_ledger::{
-    DateTime, Utc,
+    Revision, Timestamp,
     balances::{BalanceBasis, BalanceError, BalanceStreamSummary},
 };
 use clams_reports::{
@@ -24,10 +23,11 @@ use thiserror::Error;
 #[doc = r""]
 #[doc = r" The opening and already-materialized chart/metadata are caller-authorized"]
 #[doc = r" inputs. Source coverage comes exclusively from the selected publication."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy)]
 pub struct BalanceSheetRequest<'a> {
     #[doc = r" Include every whole journal at or before this UTC instant."]
-    pub as_of: DateTime<Utc>,
+    pub as_of: Timestamp,
     #[doc = r" Known inception, an explicit prior opening, or unknown starting quantities."]
     pub basis: BalanceBasis<'a>,
     #[doc = r" Hierarchy and optional connection alternatives."]
@@ -38,7 +38,47 @@ pub struct BalanceSheetRequest<'a> {
     pub read_limits: JournalReadLimits,
 }
 
+impl<'a> BalanceSheetRequest<'a> {
+    #[doc = "Creates a balance-sheet request with default posting selection and read limits."]
+    #[must_use]
+    pub fn new(
+        as_of: Timestamp,
+        basis: BalanceBasis<'a>,
+        account_options: AccountBalanceOptions,
+    ) -> Self {
+        Self {
+            as_of,
+            basis,
+            account_options,
+            postings: PostingSelection::default(),
+            read_limits: JournalReadLimits::default(),
+        }
+    }
+
+    #[doc = "Overrides the hierarchy and connection-breakdown options."]
+    #[must_use]
+    pub const fn with_account_options(mut self, account_options: AccountBalanceOptions) -> Self {
+        self.account_options = account_options;
+        self
+    }
+
+    #[doc = "Overrides the posting filter."]
+    #[must_use]
+    pub const fn with_postings(mut self, postings: PostingSelection) -> Self {
+        self.postings = postings;
+        self
+    }
+
+    #[doc = "Overrides the per-page journal read bounds."]
+    #[must_use]
+    pub const fn with_read_limits(mut self, read_limits: JournalReadLimits) -> Self {
+        self.read_limits = read_limits;
+        self
+    }
+}
+
 #[doc = r" One source network's independently accumulated balance sheet."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct NetworkBalanceSheet {
     #[doc = r" Source network, or unscoped when no retained source network exists."]
@@ -48,6 +88,7 @@ pub struct NetworkBalanceSheet {
 }
 
 #[doc = r" A completed report from one immutable generation and committed metadata view."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct BalanceSheetReceipt {
     #[doc = r" Exact report quantities and unchanged opening provenance."]
@@ -70,6 +111,7 @@ pub struct BalanceSheetReceipt {
 }
 
 #[doc = r" Failure leaves the root unchanged and returns no partial report."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum BalanceSheetReadError {
     #[doc = r" Cancellation requested between bounded units of work."]

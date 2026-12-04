@@ -10,11 +10,15 @@ use super::PolicyInForce;
 use crate::lots::RealizedGainsError;
 
 #[doc = r" Why a report could not be exported."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ReportExportError {
+    #[doc = r" The report export was cancelled before completion."]
+    #[error("report export cancelled")]
+    Cancelled,
     #[doc = r" The plugin does not accept reports computed with a gains policy's cost method."]
     #[error(
-        "plugin {plugin} accepts reports computed with the cost methods {accepted}, not {} of {policy}; pass --method with one of those or save one with settings set",
+        "plugin {plugin} accepts reports computed with the cost methods {accepted}, not {} of {policy}",
         method.as_str()
     )]
     Method {
@@ -29,7 +33,7 @@ pub enum ReportExportError {
     },
     #[doc = r" The plugin does not accept reports computed with a gains policy's selection scope."]
     #[error(
-        "plugin {plugin} accepts reports computed with the selection scopes {accepted}, not {} of {policy}; pass --scope with one of those or save one with settings set",
+        "plugin {plugin} accepts reports computed with the selection scopes {accepted}, not {} of {policy}",
         scope.as_str()
     )]
     Scope {
@@ -44,7 +48,7 @@ pub enum ReportExportError {
     },
     #[doc = r" A gains policy defers losses, and the plugin's manifest does not accept loss deferral."]
     #[error(
-        "plugin {plugin} does not accept reports computed with loss deferral, which {policy} uses; export under a gains policy without --loss-deferral, or use a report plugin whose manifest sets loss_deferral = true"
+        "plugin {plugin} does not accept reports computed with loss deferral, which {policy} uses"
     )]
     Deferral {
         #[doc = r" The plugin."]
@@ -53,9 +57,7 @@ pub enum ReportExportError {
         policy: PolicyInForce,
     },
     #[doc = r" The reporting currency is not accepted by the plugin's manifest."]
-    #[error(
-        "plugin {plugin} accepts reports in {accepted}, not {currency}; pass --fiat with one of those or change the book's reporting currency"
-    )]
+    #[error("plugin {plugin} accepts reports in {accepted}, not {currency}")]
     Currency {
         #[doc = r" The plugin."]
         plugin: PluginId,
@@ -71,7 +73,7 @@ pub enum ReportExportError {
     #[error(transparent)]
     TaxYear(#[from] TaxYearError),
     #[doc = r" The reporting currency is not a registered asset."]
-    #[error("fiat asset {0} is not registered; add it with asset add using native-fiat valuation")]
+    #[error("fiat asset {0} is not registered")]
     UnregisteredFiat(String),
     #[doc = r" A row's quantity is not a whole number of millisatoshis that fits 64 bits."]
     #[error("disposal {0} has a quantity that is not a whole number of millisatoshis")]

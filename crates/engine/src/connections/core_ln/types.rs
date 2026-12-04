@@ -10,6 +10,7 @@ use serde::Serialize;
 use std::fmt;
 
 #[doc = r" Exact credential-free replacement of one registered Core Lightning configuration."]
+#[non_exhaustive]
 #[derive(Clone)]
 pub struct ConfigureCoreLnConnectionRequest {
     #[doc = r" Registered Core Lightning sync connection."]
@@ -18,10 +19,25 @@ pub struct ConfigureCoreLnConnectionRequest {
     pub configuration: CoreLnConnectionConfiguration,
 }
 
+impl ConfigureCoreLnConnectionRequest {
+    #[doc = r" Builds a credential-free configuration replacement request."]
+    #[must_use]
+    pub const fn new(
+        connection_id: ConnectionId,
+        configuration: CoreLnConnectionConfiguration,
+    ) -> Self {
+        Self {
+            connection_id,
+            configuration,
+        }
+    }
+}
+
 #[doc = r" Explicit completion facts used only when the pending work is a local seal."]
 pub type CoreLnSyncCompletion = NodeSyncCompletion;
 
 #[doc = r" Safe outcome of at most one bounded Core Lightning request or local transition."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CoreLnSyncProgress {
@@ -36,6 +52,7 @@ pub enum CoreLnSyncProgress {
 }
 
 #[doc = r" Safe current state without node identity, endpoint, response contents or credentials."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct CoreLnSyncStatus {
     #[doc = r" Current connection generation."]

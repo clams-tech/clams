@@ -3,6 +3,7 @@
 use super::EventTag;
 
 #[doc = "A change to every membership of one tag, applied in one transaction."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EventTagEdit {
     #[doc = "Moves every membership of `from` to `to`; events already carrying `to` keep one membership."]
@@ -17,6 +18,7 @@ pub enum EventTagEdit {
 }
 
 #[doc = "Events a book-wide tag edit changed, or would change under a dry run."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct EventTagEditCounts {
     #[doc = "Events whose tag memberships changed; zero means nothing was written."]

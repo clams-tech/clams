@@ -48,6 +48,7 @@ impl WalletDiscoveryTarget {
 }
 
 #[doc = r" Termination policy for one normalized wallet member."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum WalletDiscoveryPolicy {
@@ -71,6 +72,7 @@ pub struct XpubOrigin {
 }
 
 #[doc = r" Explicit script form for a public extended-key definition."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum WalletScriptType {
@@ -98,6 +100,7 @@ impl WalletScriptType {
 }
 
 #[doc = r" Wildcard policy for a public extended-key definition."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum XpubWildcard {

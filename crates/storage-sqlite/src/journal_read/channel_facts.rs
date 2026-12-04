@@ -30,8 +30,8 @@ impl SqliteJournalRead<'_> {
         &self,
         node: ConnectionId,
         asset: clams_ledger::AssetId,
-        from: clams_ledger::DateTime<clams_ledger::Utc>,
-        to: clams_ledger::DateTime<clams_ledger::Utc>,
+        from: clams_ledger::Timestamp,
+        to: clams_ledger::Timestamp,
     ) -> Result<bool, StorageError> {
         let configuration = self.view.connection_configuration(node)?;
         let network = super::metadata::connections::connection_network(
@@ -145,7 +145,7 @@ impl SqliteJournalRead<'_> {
             record = crate::UNIT_KIND_LIGHTNING_RECORD,
             bitcoin = crate::UNIT_KIND_BITCOIN_TX
         );
-        let mut statement = self.view.connection.prepare(&sql).map_err(read)?;
+        let mut statement = self.view.connection.prepare_cached(&sql).map_err(read)?;
         let rows = statement
             .query_map(params_from_iter(params.iter()), |row| {
                 Ok((
@@ -190,8 +190,8 @@ fn selected(ids: &[JournalId], node: ConnectionId, node_prefix: &str) -> (String
         .collect::<Vec<_>>()
         .join(",");
     let sql = format!(
-        "WITH ids(journal_id,provider_id) AS (VALUES {values}), selected AS (SELECT j.journal_id,j.canonical_kind AS kind,j.unit_kind,j.unit_key,ids.provider_id FROM ids CROSS JOIN journals j ON j.journal_id=ids.journal_id), \
-        records AS (SELECT s.journal_id,s.kind,s.provider_id,m.movement_key FROM selected s CROSS JOIN movements m ON m.connection_id=:node AND m.movement_id=CAST(char(CASE s.kind WHEN 'lightning-invoice' THEN {invoice} ELSE {payment} END)||s.provider_id AS BLOB) WHERE s.provider_id IS NOT NULL AND s.kind IN ('lightning-invoice','lightning-payment','lightning-payment-part')), \
+        "WITH ids(journal_id,provider_id) AS (VALUES {values}), selected AS MATERIALIZED (SELECT j.journal_id,j.canonical_kind AS kind,j.unit_kind,j.unit_key,ids.provider_id FROM ids CROSS JOIN journals j ON j.journal_id=ids.journal_id), \
+        records AS MATERIALIZED (SELECT s.journal_id,s.kind,s.provider_id,m.movement_key FROM selected s CROSS JOIN movements m ON m.connection_id=:node AND m.movement_id=CAST((CASE s.kind WHEN 'lightning-invoice' THEN x'{invoice:02x}' ELSE x'{payment:02x}' END)||s.provider_id AS BLOB) WHERE s.provider_id IS NOT NULL AND s.kind IN ('lightning-invoice','lightning-payment','lightning-payment-part')), \
         native AS (SELECT DISTINCT r.journal_id,r.kind,c.provider_id,c.channel_id,c.credit_msat,c.debit_msat FROM records r \
         CROSS JOIN movement_link_keys origin ON origin.movement_key=r.movement_key AND origin.key_kind={hash_key} \
         CROSS JOIN movement_link_keys k ON k.key_kind=origin.key_kind AND k.key=origin.key \
@@ -234,8 +234,8 @@ fn read(error: rusqlite::Error) -> StorageError {
 fn channel_transactions(
     connection: &rusqlite::Connection,
     node: ConnectionId,
-    from: clams_ledger::DateTime<clams_ledger::Utc>,
-    to: clams_ledger::DateTime<clams_ledger::Utc>,
+    from: clams_ledger::Timestamp,
+    to: clams_ledger::Timestamp,
 ) -> Result<String, StorageError> {
     let sql = format!(
         "WITH channel_tx(txid) AS (SELECT funding_txid FROM ln_channels WHERE connection_id=?1 UNION SELECT closing_txid FROM ln_channels WHERE connection_id=?1 AND closing_txid IS NOT NULL) SELECT c.txid FROM channel_tx c WHERE EXISTS(SELECT 1 FROM movements m JOIN movement_link_keys k ON k.movement_key=m.movement_key WHERE m.connection_id=?1 AND (m.occurred_at,0)>=(?2,?3) AND (m.occurred_at,0)<(?4,?5) AND k.key_kind={} AND k.key=c.txid AND m.origin_kind!={})",

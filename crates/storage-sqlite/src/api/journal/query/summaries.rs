@@ -1,12 +1,12 @@
 #![doc = r" Journal count summaries and posting projections."]
 
 use super::{
-    AccountId, ConnectionId, DateTime, EventBtcFiatOverride, JournalId, JournalPageCursor, Posting,
-    Utc,
+    AccountId, ConnectionId, EventBtcFiatOverride, JournalId, JournalPageCursor, Posting, Timestamp,
 };
 
 #[doc = r" Exact grouped counts for a query."]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JournalCountSummary {
     #[doc = r" Distinct matching journals."]
     pub total: u64,
@@ -16,6 +16,24 @@ pub struct JournalCountSummary {
     pub by_connection: Vec<JournalConnectionCount>,
     #[doc = r" Exact counts ordered by connection identity and immutable kind."]
     pub by_connection_kind: Vec<JournalConnectionKindCount>,
+}
+
+impl JournalCountSummary {
+    #[doc = r" Builds a grouped journal count summary."]
+    #[must_use]
+    pub const fn new(
+        total: u64,
+        by_kind: Vec<JournalKindCount>,
+        by_connection: Vec<JournalConnectionCount>,
+        by_connection_kind: Vec<JournalConnectionKindCount>,
+    ) -> Self {
+        Self {
+            total,
+            by_kind,
+            by_connection,
+            by_connection_kind,
+        }
+    }
 }
 
 #[doc = r" Exact distinct journal count for one immutable kind."]
@@ -56,7 +74,7 @@ pub struct JournalPostingProjection {
     #[doc = r" Journal identity."]
     pub journal_id: JournalId,
     #[doc = r" Journal timestamp."]
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     #[doc = r" Immutable source kind."]
     pub kind: String,
     #[doc = r" One exact posting line."]

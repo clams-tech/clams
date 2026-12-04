@@ -1,5 +1,6 @@
 [package]
 name = "clams-cli"
+description = "Command-line interface for Clams"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,7 +20,7 @@ bitcoin.workspace = true
 chrono.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
-ctrlc = "=3.5.2"
+ctrlc = "3.5"
 clams-chart = { path = "../chart" }
 clams-core = { path = "../core" }
 clams-journal = { path = "../journal" }
@@ -29,7 +30,6 @@ clams-engine = { path = "../engine" }
 clams-ledger = { path = "../ledger" }
 clams-lots = { path = "../lots" }
 clams-source = { path = "../source" }
-clams-storage-sqlite = { path = "../storage-sqlite" }
 pdf-writer.workspace = true
 subsetter.workspace = true
 ttf-parser.workspace = true
@@ -38,6 +38,7 @@ serde_json.workspace = true
 serde_path_to_error.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", default-features = false, features = ["std", "termios"] }

@@ -48,18 +48,18 @@ pub(super) fn range(args: &RateRangeArgs) -> CliResult<Output> {
     });
     let (items, rows, next) = if args.daily {
         let page = read.daily_rate_range(&pair, from..to, after, limit)?;
-        let items = page.items.iter().map(|day| json!({"day": day.day.unix_seconds(), "price": day.price.to_string(), "samples": day.samples, "sources": day.sources.iter().map(|source| source.as_str()).collect::<Vec<_>>()})).collect::<Vec<_>>();
+        let items = page.items.iter().map(|day| json!({"day": day.day.unix_seconds(), "price": day.price.to_string(), "samples": day.samples, "sources": day.sources.iter().map(clams_rates::Source::as_str).collect::<Vec<_>>()})).collect::<Vec<_>>();
         let rows = page
             .items
             .iter()
             .map(|day| {
                 vec![
                     super::day_text(day.day),
-                    crate::display::decimal(day.price),
+                    crate::display::decimal_text(&day.price.to_string()),
                     day.samples.to_string(),
                     day.sources
                         .iter()
-                        .map(|source| source.as_str())
+                        .map(clams_rates::Source::as_str)
                         .collect::<Vec<_>>()
                         .join(", "),
                 ]
@@ -79,7 +79,7 @@ pub(super) fn range(args: &RateRangeArgs) -> CliResult<Output> {
             .map(|rate| {
                 vec![
                     super::hour_time(rate.at()),
-                    crate::display::decimal(rate.price()),
+                    crate::display::decimal_text(&rate.price().to_string()),
                     rate.granularity().as_str().to_owned(),
                     rate.source().as_str().to_owned(),
                 ]
@@ -107,8 +107,13 @@ fn range_output(
     if let Some(cursor) = next_cursor.as_deref() {
         crate::presentation::push_continuation(&mut message, cursor);
     }
+    let text = if crate::presentation::plain() {
+        message
+    } else {
+        format!("{pair}\n{message}")
+    };
     output(
-        format!("{pair}\n{message}"),
+        text,
         json!({"schema": "clams.rates-range.v1", "pair": pair.to_string(), "daily": args.daily, "items": items, "next": next_cursor}),
     )
 }

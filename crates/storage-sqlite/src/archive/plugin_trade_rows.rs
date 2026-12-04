@@ -6,9 +6,8 @@ use clams_journal::plugin::PluginOutcome;
 use clams_journal::trade::{
     ManagedTrade, ManagedTradeInput, TradeCharge, TradeChargeKind, TradeGranularity, TradeQuantity,
 };
-use clams_ledger::{Amount, AssetId, ConnectionId, DateTime, Uuid};
+use clams_ledger::{Amount, AssetId, ConnectionId, Decimal, Timestamp};
 use rusqlite::{Connection, Row, Transaction, params};
-use rust_decimal::Decimal;
 
 use super::{
     MAX_PLUGIN_PAGE_ROWS,
@@ -18,7 +17,8 @@ use super::{
 use crate::SqliteStorage;
 use crate::api::StorageError;
 use crate::codec::{
-    asset_blob, column, connection_blob, decode_datetime, decode_i128, i128_blob, map_sql_error,
+    asset_blob, column, connection_blob, decode_asset, decode_i128, decode_timestamp, i128_blob,
+    map_sql_error,
 };
 
 #[doc = r" Precision of a BTC amount in satoshis with millisatoshi digits, as plugin transfers store it."]
@@ -38,23 +38,39 @@ pub(super) fn validate_assets<'a>(
                     .into_iter()
                     .chain(facts.charges.iter().map(|charge| &charge.quantity))
                 {
-                    quantities.insert((quantity.asset_id.as_str(), quantity.precision));
+                    let asset_id: AssetId =
+                        quantity
+                            .asset_id
+                            .parse()
+                            .map_err(StorageError::invalid_because(
+                                "invalid plugin asset identity",
+                            ))?;
+                    quantities.insert((asset_blob(asset_id), quantity.precision));
                 }
             }
             PluginOutcome::Transfer(transfer) => {
-                quantities.insert((transfer.facts().asset_id.as_str(), MSAT_PRECISION));
+                let asset_id: AssetId =
+                    transfer
+                        .facts()
+                        .asset_id
+                        .parse()
+                        .map_err(StorageError::invalid_because(
+                            "invalid plugin transfer asset identity",
+                        ))?;
+                quantities.insert((asset_blob(asset_id), MSAT_PRECISION));
             }
             PluginOutcome::Activity(_) | PluginOutcome::ArchiveOnly => {}
         }
     }
     for (asset, precision) in quantities {
         let registered: bool = transaction
-            .prepare_cached("SELECT EXISTS(SELECT 1 FROM catalogue_assets WHERE id = ?1 AND deleted_at IS NULL AND precision = ?2)")
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM catalogue_assets WHERE id = ?1 AND deleted_revision IS NULL AND precision = ?2)")
             .and_then(|mut statement| statement.query_row(params![asset, precision], |row| row.get(0)))
             .map_err(|error| map_sql_error("checking a plugin trade asset", error))?;
         if !registered {
+            let asset_id = decode_asset(&asset)?;
             return Err(StorageError::InvalidInput(format!(
-                "plugin record requires live asset {asset} at precision {precision}; check the asset catalogue and sync again"
+                "plugin record requires live asset {asset_id} at precision {precision}; check the asset catalogue and sync again"
             )));
         }
     }
@@ -109,7 +125,7 @@ pub(super) fn replace(
     next_revision: i64,
 ) -> Result<usize, StorageError> {
     let facts = trade.facts();
-    let settled_at = DateTime::parse_from_rfc3339(&facts.settled_at).map_err(
+    let settled_at = Timestamp::parse_from_rfc3339(&facts.settled_at).map_err(
         StorageError::invalid_because("invalid plugin trade settlement time"),
     )?;
     let sold = QuantityColumns::try_from(&facts.sold)?;
@@ -183,8 +199,7 @@ fn read_error(error: rusqlite::Error) -> StorageError {
 
 fn quantity(row: &Row<'_>, start: usize) -> Result<TradeQuantity, StorageError> {
     let asset: Vec<u8> = row.get(start).map_err(read_error)?;
-    let asset_id = Uuid::from_slice(&asset)
-        .map_err(StorageError::corrupt_because("invalid plugin trade asset"))?;
+    let asset_id = decode_asset(&asset)?;
     let amount: Vec<u8> = row.get(column(start, 1)).map_err(read_error)?;
     let mantissa = decode_i128(&amount, "plugin trade amount")?;
     let precision: u8 = row.get(column(start, 2)).map_err(read_error)?;
@@ -242,7 +257,7 @@ fn decode(
     let source_id = String::from_utf8(provider_id).map_err(StorageError::corrupt_because(
         "plugin trade provider id is not UTF-8",
     ))?;
-    let settled_at = decode_datetime(
+    let settled_at = decode_timestamp(
         row.get(2).map_err(read_error)?,
         row.get(3).map_err(read_error)?,
         "plugin trade",

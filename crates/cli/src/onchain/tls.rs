@@ -2,15 +2,15 @@
 
 use std::path::Path;
 
-use clams_engine::{LocalEngine, connections::onchain_tls_ca};
-use clams_storage_sqlite::api::catalogue::{
+use clams_engine::api::catalogue::{
     MAX_ONCHAIN_TLS_BYTES, OnchainSourceDefinition, OnchainSourceSettings, OnchainTls,
 };
+use clams_engine::{Engine, connections::onchain_tls_ca};
 
 use crate::{connection::config_file, storage::CliResult};
 
 pub(super) fn configure(
-    engine: &LocalEngine,
+    engine: &Engine,
     definition: &mut OnchainSourceDefinition,
     trust: bool,
     ca_file: Option<&Path>,
@@ -35,14 +35,14 @@ pub(super) fn configure(
         OnchainSourceSettings::Electrum(settings) | OnchainSourceSettings::Esplora(settings) => {
             settings.tls = selected;
         }
-        OnchainSourceSettings::BitcoinRpc(_) => {}
+        OnchainSourceSettings::BitcoinRpc(_) | _ => {}
     }
     definition.validate()?;
     Ok(())
 }
 
 fn load(
-    engine: &LocalEngine,
+    engine: &Engine,
     settings: &OnchainSourceSettings,
     ca_file: Option<&Path>,
 ) -> CliResult<Option<OnchainTls>> {
@@ -51,9 +51,7 @@ fn load(
             let bytes = config_file::read_bytes(path, "--ca-file", MAX_ONCHAIN_TLS_BYTES)?;
             onchain_tls_ca(&bytes)?
         }
-        None => engine
-            .enroll_onchain_tls(settings)
-            .map_err(|error| -> Box<dyn std::error::Error> { error })?,
+        None => engine.enroll_onchain_tls(settings)?,
     };
     Ok(Some(tls))
 }

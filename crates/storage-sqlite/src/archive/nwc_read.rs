@@ -2,10 +2,10 @@
 
 use crate::api::StorageError;
 use clams_ledger::ConnectionId;
-use rusqlite::{OptionalExtension as _, Row, params};
+use rusqlite::{Row, params};
 
 use super::{
-    keyed_page::{KeyedRows, read_keyed_one, read_keyed_page},
+    keyed_page::{KeyedRows, KeyedTable},
     nwc_checkpoint::{
         MAX_NWC_CURSOR_IDS, NWC_BACKFILL_STREAM, NWC_STREAM, NwcBackfill, NwcCursor, NwcDirection,
         NwcState, NwcTransaction,
@@ -20,6 +20,12 @@ const TRANSACTION_SELECT: &str = "SELECT provider_id, direction, state, payment_
 
 #[doc = "Maximum transactions one NWC page read returns."]
 pub const MAX_NWC_PAGE_ROWS: usize = 10_000;
+
+const TRANSACTIONS: KeyedTable<NwcTransaction> = KeyedTable {
+    select: TRANSACTION_SELECT,
+    max_page: MAX_NWC_PAGE_ROWS,
+    decode: transaction,
+};
 
 fn corrupt(what: &str) -> StorageError {
     StorageError::Corruption(format!("stored NWC {what} is malformed"))
@@ -45,6 +51,9 @@ fn transaction(row: &Row<'_>) -> Result<NwcTransaction, StorageError> {
     let state: i64 = row.get(2).map_err(read_error)?;
     let amount: i64 = row.get(4).map_err(read_error)?;
     let created: i64 = row.get(6).map_err(read_error)?;
+    let raw_record: Vec<u8> = row.get(8).map_err(read_error)?;
+    let (_, record_bytes) = clams_source::RecordEncoding::decode_tagged(&raw_record)
+        .ok_or_else(|| corrupt("record encoding"))?;
     Ok(NwcTransaction {
         provider_id: row.get(0).map_err(read_error)?,
         direction: NwcDirection::from_code(direction).ok_or_else(|| corrupt("direction"))?,
@@ -54,7 +63,7 @@ fn transaction(row: &Row<'_>) -> Result<NwcTransaction, StorageError> {
         fees_paid_msat: optional_unsigned(row, 5)?,
         created_at: unsigned(created)?,
         settled_at: optional_unsigned(row, 7)?,
-        record: row.get(8).map_err(read_error)?,
+        record: record_bytes.to_vec(),
     })
 }
 
@@ -121,15 +130,7 @@ impl SqliteStorage {
         &self,
         connection_id: ConnectionId,
     ) -> Result<Option<NwcCursor>, StorageError> {
-        let bytes: Option<Vec<u8>> = self
-            .connection
-            .query_row(
-                "SELECT cursor FROM source_cursors WHERE connection_id = ?1 AND stream = ?2",
-                params![connection_blob(connection_id), NWC_STREAM],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(read_error)?;
+        let bytes = self.source_cursor(connection_id, NWC_STREAM)?;
         bytes.as_deref().map(decode_cursor).transpose()
     }
 
@@ -141,15 +142,7 @@ impl SqliteStorage {
         &self,
         connection_id: ConnectionId,
     ) -> Result<Option<NwcBackfill>, StorageError> {
-        let bytes: Option<Vec<u8>> = self
-            .connection
-            .query_row(
-                "SELECT cursor FROM source_cursors WHERE connection_id = ?1 AND stream = ?2",
-                params![connection_blob(connection_id), NWC_BACKFILL_STREAM],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(read_error)?;
+        let bytes = self.source_cursor(connection_id, NWC_BACKFILL_STREAM)?;
         bytes
             .map(|bytes| {
                 let array = <[u8; 24]>::try_from(bytes.as_slice()).map_err(
@@ -263,13 +256,7 @@ impl SqliteStorage {
         after: Option<&[u8]>,
         limit: usize,
     ) -> Result<Vec<NwcTransaction>, StorageError> {
-        read_keyed_page(
-            &self.connection,
-            (TRANSACTION_SELECT, rows),
-            (connection_id, after, limit),
-            MAX_NWC_PAGE_ROWS,
-            transaction,
-        )
+        TRANSACTIONS.page(&self.connection, connection_id, rows, after, limit)
     }
 
     #[doc = "Reads the one transaction with exactly this provider id, when stored."]
@@ -281,11 +268,18 @@ impl SqliteStorage {
         connection_id: ConnectionId,
         provider_id: &[u8],
     ) -> Result<Option<NwcTransaction>, StorageError> {
-        read_keyed_one(
-            &self.connection,
-            TRANSACTION_SELECT,
-            (connection_id, provider_id),
-            transaction,
-        )
+        TRANSACTIONS.one(&self.connection, connection_id, provider_id)
+    }
+
+    #[doc = "Reads all stored transactions matching `provider_ids` in a batched query, ordered by provider id."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects more ids than [`MAX_NWC_PAGE_ROWS`] or fails on database errors / malformed rows."]
+    pub fn nwc_transactions_by_ids(
+        &self,
+        connection_id: ConnectionId,
+        provider_ids: &[&[u8]],
+    ) -> Result<Vec<NwcTransaction>, StorageError> {
+        TRANSACTIONS.by_ids(&self.connection, connection_id, provider_ids)
     }
 }

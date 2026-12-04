@@ -52,7 +52,7 @@ pub(crate) fn preview_output(summary: &NodePreviewSummary<'_>) -> CliResult<Outp
     record_output(
         message,
         json!({
-            "schema": "clams.connection-import-preview.v1",
+            "schema": "clams.connection-import-nodes-preview.v1",
             "source": summary.source,
             "dataset": summary.dataset,
             "network": summary.network,
@@ -116,7 +116,7 @@ pub(crate) fn receipt_output(summary: &NodeReceiptSummary<'_>) -> CliResult<Outp
     record_output(
         message,
         json!({
-            "schema": "clams.connection-import.v1",
+            "schema": "clams.connection-import-nodes.v1",
             "source": summary.source,
             "dataset": summary.dataset,
             "network": summary.network,

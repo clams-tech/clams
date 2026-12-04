@@ -6,7 +6,8 @@ mod sync;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use clams_engine::rates::RateCoverage;
+use clams_engine::{CancellationToken, rates::RateCoverage};
+use clams_ledger::Timestamp;
 use clams_rates::{CurrencyPair, FiatCode, Rate, UtcHour};
 use serde_json::{Value, json};
 
@@ -15,11 +16,11 @@ use crate::{
     storage::{CliResult, Output},
 };
 
-pub(crate) fn run(command: RatesCommand) -> CliResult<Output> {
+pub(crate) fn run(command: RatesCommand, cancellation: &CancellationToken) -> CliResult<Output> {
     match command {
         RatesCommand::List(PairListArgs {}) => browse::pairs(),
         RatesCommand::Range(args) => browse::range(&args),
-        RatesCommand::Sync(args) => sync::run(&args),
+        RatesCommand::Sync(args) => sync::run(&args, cancellation),
         RatesCommand::Get(args) => get::run(&args),
     }
 }
@@ -48,17 +49,17 @@ pub(crate) fn hour_text(hour: Option<UtcHour>) -> String {
 
 #[doc = "An hour as `2026-09-01 10:00 UTC`, or its Unix seconds when it is outside the calendar."]
 fn hour_time(hour: UtcHour) -> String {
-    clams_ledger::DateTime::from_timestamp(hour.unix_seconds(), 0).map_or_else(
+    Timestamp::from_timestamp(hour.unix_seconds(), 0).map_or_else(
         || format!("Unix {}", hour.unix_seconds()),
-        |time| time.format("%Y-%m-%d %H:%M UTC").to_string(),
+        |time| time.format_utc("%Y-%m-%d %H:%M UTC"),
     )
 }
 
 #[doc = "A day as `2026-09-01`, or its Unix seconds when it is outside the calendar."]
 fn day_text(day: UtcHour) -> String {
-    clams_ledger::DateTime::from_timestamp(day.unix_seconds(), 0).map_or_else(
+    Timestamp::from_timestamp(day.unix_seconds(), 0).map_or_else(
         || format!("Unix {}", day.unix_seconds()),
-        |time| time.format("%Y-%m-%d").to_string(),
+        |time| time.format_utc("%Y-%m-%d"),
     )
 }
 

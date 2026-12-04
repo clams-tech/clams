@@ -28,7 +28,9 @@ const WATCH_ID_VERSION: u8 = 1;
 const CHAIN_SAMPLE_INDEXES: u32 = 2;
 
 #[doc = r" Whether a watch identity names a derivation chain or one output script."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum WatchKind {
     #[doc = r" An unhardened wildcard chain of output scripts."]
     Chain,
@@ -38,6 +40,7 @@ pub enum WatchKind {
 
 #[doc = r" Network-scoped SHA-256 identity of the scripts one wallet member watches."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct WatchIdentity {
     kind: WatchKind,
     digest: sha256::Hash,
@@ -115,7 +118,7 @@ impl WalletMember {
                     .map_err(|source| DefinitionError::Derivation {
                         member_id: self.id,
                         index,
-                        source,
+                        detail: source.to_string(),
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;

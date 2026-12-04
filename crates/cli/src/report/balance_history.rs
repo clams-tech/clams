@@ -5,17 +5,14 @@ mod json;
 
 use clams_engine::{
     CancellationToken,
+    api::journal::JournalReadLimits,
     balance_history::{BalanceHistoryReadError, BalanceHistoryReceipt, BalanceHistoryRequest},
 };
 
-use clams_reports::{
-    account_balances::PostingSelection,
-    balance_history::{
-        AccountSelection, BalanceHistoryCsvNetwork, BalanceHistoryOptions, CalendarError,
-        write_balance_history_csv,
-    },
+use clams_reports::balance_history::{
+    AccountSelection, BalanceHistoryCsvNetwork, BalanceHistoryOptions, CalendarError,
+    write_balance_history_csv,
 };
-use clams_storage_sqlite::api::journal::JournalReadLimits;
 
 use super::catalogue;
 use super::output_file::Destination;
@@ -34,11 +31,11 @@ pub(super) fn run(
     let read = engine.read()?;
     let (from, to) = super::history::resolve_range(&read, parsed_from, parsed_to)?;
     let mut request = request(args, from, to, timezone);
-    request.postings = super::postings::selection(&args.postings, &engine, &read)?;
-    request.options.selection = request
-        .postings
+    let postings = super::postings::selection(&args.postings, &engine, &read)?;
+    request.options.selection = postings
         .account
         .map_or(AccountSelection::All, AccountSelection::Subtree);
+    request = request.with_postings(postings);
     let prepared = read
         .prepare_balance_history(&request, cancellation)
         .map_err(read_error)?;
@@ -77,6 +74,10 @@ fn display_report(
 ) -> CliResult<String> {
     if json_output {
         json::render(receipt, request, assets)
+    } else if crate::presentation::plain() {
+        let rendered = json::render(receipt, request, assets)?;
+        let value: serde_json::Value = serde_json::from_str(&rendered)?;
+        Ok(crate::presentation::plain_record(&value))
     } else {
         super::document::text(
             document::TITLE,
@@ -87,22 +88,18 @@ fn display_report(
 
 fn request(
     args: &BalanceHistoryArgs,
-    from: clams_ledger::DateTime<clams_ledger::Utc>,
-    to: clams_ledger::DateTime<clams_ledger::Utc>,
+    from: clams_ledger::Timestamp,
+    to: clams_ledger::Timestamp,
     timezone: clams_ledger::Zone,
 ) -> BalanceHistoryRequest {
-    BalanceHistoryRequest {
+    BalanceHistoryRequest::new(
         from,
         to,
         timezone,
-        interval: args.interval.into(),
-        options: BalanceHistoryOptions {
-            selection: AccountSelection::All,
-            account_options: super::account_options(args.by),
-        },
-        postings: PostingSelection::default(),
-        read_limits: JournalReadLimits::default(),
-    }
+        args.interval.into(),
+        BalanceHistoryOptions::new(AccountSelection::All, super::account_options(args.by)),
+    )
+    .with_read_limits(JournalReadLimits::default())
 }
 
 fn read_error(error: BalanceHistoryReadError) -> Box<dyn std::error::Error> {

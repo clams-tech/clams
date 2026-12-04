@@ -9,17 +9,18 @@ use thiserror::Error;
 use crate::EngineRead;
 
 #[doc = "Why a UUID or exact account-label selector could not identify one live account."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum AccountLookupError {
     #[doc = "The supplied selector is not a valid account display label or UUID."]
     #[error("invalid account selector: {0}")]
     InvalidSelector(#[source] DisplayLabelError),
     #[doc = "No live account has the supplied identity or exact label."]
-    #[error("account {0} was not found; run chart account list to find its UUID or exact label")]
+    #[error("account {0} was not found")]
     NotFound(String),
     #[doc = "The selector identifies distinct accounts through UUID or label matching."]
     #[error(
-        "account selector {selector} is ambiguous: it matches accounts {first} and {second}; run chart account list and use another exact label or UUID"
+        "account selector {selector} is ambiguous: it matches accounts {first} and {second}; choose another exact label or UUID"
     )]
     Ambiguous {
         #[doc = "Selector which matched more than one account."]

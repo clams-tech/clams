@@ -70,6 +70,7 @@ pub(super) fn validate_settings(
                     "an LNC mailbox host:port",
                 )))
         }
+        _ => return Err(LndConnectionError::InvalidConfiguration),
     }
     .map_err(because(LndConnectionError::InvalidConfiguration))
 }

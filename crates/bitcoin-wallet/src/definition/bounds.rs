@@ -6,6 +6,7 @@ pub(super) const HARDENED_INDEX: u32 = 1 << 31;
 
 #[doc = r" Resource limits applied while accepting definitions and deriving scripts."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DefinitionLimits {
     pub(super) descriptor_bytes: usize,
     pub(super) members: usize,
@@ -66,6 +67,7 @@ impl Default for DefinitionLimits {
 
 #[doc = r" A validated, non-empty, half-open BIP32 derivation range."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DerivationRange {
     pub(super) start: u32,
     pub(super) end: u32,

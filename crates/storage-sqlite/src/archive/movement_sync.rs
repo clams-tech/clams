@@ -52,6 +52,12 @@ impl SqliteStorage {
                 }
                 transaction
                     .execute(
+                        "DELETE FROM movement_link_keys WHERE movement_key = ?1",
+                        params![stored.key],
+                    )
+                    .map_err(|error| map_sql_error("replacing movement link keys", error))?;
+                transaction
+                    .execute(
                         "DELETE FROM movements WHERE movement_key = ?1",
                         params![stored.key],
                     )

@@ -12,13 +12,23 @@ pub use outcome::{
 };
 
 #[doc = r" Caller choices for a root-wide build."]
-#[derive(Clone, Debug)]
+#[non_exhaustive]
+#[derive(Clone, Debug, Default)]
 pub struct ProcessJournalsRequest {
     #[doc = r" Rebuild every journal even when the root has not changed since the active generation."]
     pub full: bool,
 }
 
+impl ProcessJournalsRequest {
+    #[doc = r" Creates a journal processing request."]
+    #[must_use]
+    pub const fn new(full: bool) -> Self {
+        Self { full }
+    }
+}
+
 #[doc = r" One atomically published root-wide journal generation."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct ProcessJournalsReceipt {
     #[doc = r" Whether this call performed the final switch or validated an exact active retry."]
@@ -54,6 +64,7 @@ impl ProcessJournalsReceipt {
 }
 
 #[doc = r" Visibility effect of a successful root-wide processing call."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProcessPublicationStatus {

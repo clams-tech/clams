@@ -159,7 +159,7 @@ fn install(
     let today = DateTime::<Utc>::from(SystemTime::now()).date_naive();
     let file = files::DailyLog::open(directory.clone(), today)
         .map_err(|error| failure("could not open the log file in", &directory, &error))?;
-    let run = clams_ledger::Uuid::new_v4().simple().to_string();
+    let run = uuid::Uuid::new_v4().simple().to_string();
     let layer = layer::LogLayer::new(
         run.chars().take(RUN_ID_CHARS).collect(),
         level,

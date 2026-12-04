@@ -1,24 +1,26 @@
 #![doc = "Reads stored cutover allocations, grouped by policy change and custody in application order."]
 
-use clams_ledger::{DateTime, Utc};
+use clams_ledger::Timestamp;
 use rusqlite::{Connection, Row, params};
 
-use crate::codec::{decode_datetime, map_sql_error};
+use crate::codec::{decode_timestamp, map_sql_error};
+use crate::read::lot_designations::decode_amount;
 use crate::{
     SqliteReadView,
     api::{StorageError, cutover_allocations::CutoverAllocation, lot_designations::DesignatedLot},
 };
 
-const SELECT: &str = "SELECT effective_seconds,effective_nanos,custody_id,acquisition_lot_id,quantity_msats FROM cutover_allocations";
+const SELECT: &str = "SELECT effective_seconds,effective_nanos,custody_id,acquisition_lot_id,quantity_mantissa,quantity_precision FROM cutover_allocations";
 
 fn error(error: rusqlite::Error) -> StorageError {
     map_sql_error("reading cutover allocations", error)
 }
 
-fn decode(row: &Row<'_>) -> Result<(DateTime<Utc>, String, DesignatedLot), StorageError> {
-    let quantity: i64 = row.get(4).map_err(error)?;
+fn decode(row: &Row<'_>) -> Result<(Timestamp, String, DesignatedLot), StorageError> {
+    let mantissa: Vec<u8> = row.get(4).map_err(error)?;
+    let precision: i64 = row.get(5).map_err(error)?;
     Ok((
-        decode_datetime(
+        decode_timestamp(
             row.get(0).map_err(error)?,
             row.get(1).map_err(error)?,
             "cutover allocation",
@@ -26,8 +28,7 @@ fn decode(row: &Row<'_>) -> Result<(DateTime<Utc>, String, DesignatedLot), Stora
         row.get(2).map_err(error)?,
         DesignatedLot {
             acquisition_lot_id: row.get(3).map_err(error)?,
-            quantity_msats: u64::try_from(quantity)
-                .map_err(StorageError::corrupt_because("negative allocated quantity"))?,
+            quantity: decode_amount(&mantissa, precision, "cutover allocation quantity")?,
         },
     ))
 }
@@ -60,7 +61,7 @@ fn group(
 
 pub(crate) fn by_custody(
     connection: &Connection,
-    effective_from: DateTime<Utc>,
+    effective_from: Timestamp,
     custody_id: &str,
 ) -> Result<Option<CutoverAllocation>, StorageError> {
     Ok(group(

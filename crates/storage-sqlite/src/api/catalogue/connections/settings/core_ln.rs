@@ -8,6 +8,7 @@ use clams_ledger::OnchainSourceId;
 
 #[doc = r" Network protocol used for bounded Core Lightning sync."]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[non_exhaustive]
 #[serde(rename_all = "lowercase")]
 pub enum CoreLnTransport {
     #[doc = r" Read-only CLN REST JSON."]

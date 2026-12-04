@@ -28,8 +28,11 @@ pub(crate) fn create(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+#[doc = "Restricts `path` and any `-wal` / `-shm` sidecars to owner-only permissions."]
+#[doc = "# Errors"]
+#[doc = "Returns an I/O error if setting permissions on the database or an existing sidecar fails."]
 #[cfg(unix)]
-pub(crate) fn restrict_database(path: &Path) -> io::Result<()> {
+pub fn restrict_database(path: &Path) -> io::Result<()> {
     for suffix in ["", "-wal", "-shm"] {
         let mut name = path.as_os_str().to_owned();
         name.push(suffix);
@@ -42,8 +45,11 @@ pub(crate) fn restrict_database(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+#[doc = "Restricts `path` and any `-wal` / `-shm` sidecars to an owner-only DACL."]
+#[doc = "# Errors"]
+#[doc = "Returns an I/O error if querying or setting the DACL fails."]
 #[cfg(windows)]
-pub(crate) fn restrict_database(path: &Path) -> io::Result<()> {
+pub fn restrict_database(path: &Path) -> io::Result<()> {
     for suffix in ["", "-wal", "-shm"] {
         let mut name = path.as_os_str().to_owned();
         name.push(suffix);
@@ -57,8 +63,11 @@ pub(crate) fn restrict_database(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+#[doc = "Checks metadata for `path` on platforms without POSIX modes or Windows ACLs."]
+#[doc = "# Errors"]
+#[doc = "Returns an I/O error if inspecting `path` metadata fails."]
 #[cfg(not(any(unix, windows)))]
-pub(crate) fn restrict_database(path: &Path) -> io::Result<()> {
+pub fn restrict_database(path: &Path) -> io::Result<()> {
     std::fs::metadata(path).map(drop)
 }
 
@@ -140,11 +149,10 @@ fn restrict_path(path: &Path) -> io::Result<()> {
             "/inheritance:r",
             "/remove:g",
             "*S-1-5-32-545",
+            "*S-1-5-32-544",
             "*S-1-1-0",
             "*S-1-5-11",
             "/grant:r",
-            "*S-1-5-18:(F)",
-            "*S-1-5-32-544:(F)",
             &grant_user,
         ])
         .stdin(Stdio::null())

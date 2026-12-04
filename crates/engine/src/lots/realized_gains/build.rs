@@ -22,15 +22,16 @@ use super::valuation::{Valuation, journal_proceeds, value_disposal};
 use crate::lots::cutover_allocations::attach;
 use crate::lots::designations::DesignatedTimes;
 use crate::lots::folded::{FoldRun, snapshot};
-use crate::lots::{LotsError, LotsRequest};
-use crate::rates::{RateLookup, RatesError};
+use crate::lots::rate_cache::RateCache;
+use crate::lots::{LotsError, LotsRequest, check_cancelled};
+use crate::rates::RatesError;
 use crate::{CancellationToken, EngineRead};
 
 pub(super) struct Stream<'read, 'engine> {
     pub(super) read: &'read EngineRead<'engine>,
     pub(super) schedule: PolicySchedule,
     pub(super) pair: CurrencyPair,
-    pub(super) cached_rate: Option<(UtcHour, RateLookup)>,
+    pub(super) cached_rates: RateCache,
     pub(super) range: GainsRange,
     pub(super) record_disposals: bool,
     pub(super) projector: GainsProjector,
@@ -74,15 +75,11 @@ impl Stream<'_, '_> {
         }
         let hour = UtcHour::floor_unix_seconds(outcome.disposal.recognized_at().timestamp())
             .map_err(RatesError::from)?;
-        let lookup = if let Some((cached_hour, cached_lookup)) = self.cached_rate.as_ref()
-            && *cached_hour == hour
-        {
-            cached_lookup.clone()
-        } else {
-            let fetched = self.read.exchange_rate(&self.pair, hour)?;
-            self.cached_rate = Some((hour, fetched.clone()));
-            fetched
-        };
+        let read = self.read;
+        let pair = &self.pair;
+        let lookup = self
+            .cached_rates
+            .get_or_fetch(hour, |hour| read.exchange_rate(pair, hour))?;
         value_disposal(outcome, &self.pair, hour, lookup)
     }
 }
@@ -112,7 +109,9 @@ impl EngineRead<'_> {
     pub fn realized_gains(
         &self,
         request: &RealizedGainsRequest,
+        cancellation: &CancellationToken,
     ) -> Result<Vec<RealizedGainsReceipt>, RealizedGainsError> {
+        check_cancelled(cancellation).map_err(RealizedGainsError::from)?;
         let networks = self
             .report_networks(request.read_limits)
             .map_err(LotsError::from)?;
@@ -139,12 +138,14 @@ impl EngineRead<'_> {
         let mut receipts = selected
             .into_iter()
             .map(|network| {
+                check_cancelled(cancellation).map_err(RealizedGainsError::from)?;
                 self.realized_gains_network(
                     request,
                     network,
                     &designations,
                     &designated,
                     &allocations,
+                    cancellation,
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -177,6 +178,7 @@ impl EngineRead<'_> {
         designations: &[Designation],
         designated: &DesignatedTimes,
         allocations: &[CutoverAllocation],
+        cancellation: &CancellationToken,
     ) -> Result<RealizedGainsReceipt, RealizedGainsError> {
         let order = request.policy.first().order();
         let lots = LotsRequest::registered(
@@ -187,8 +189,7 @@ impl EngineRead<'_> {
             None,
             request.read_limits,
         )?;
-        let cancellation = CancellationToken::default();
-        let mut run = FoldRun::start(self, &lots, &cancellation, true)?;
+        let mut run = FoldRun::start(self, &lots, cancellation, Some(request.range))?;
         let (schedule, unapplied) = attach(&request.policy, allocations, |custody| {
             run.holds_custody(custody)
         })?;
@@ -210,7 +211,7 @@ impl EngineRead<'_> {
             read: self,
             schedule: schedule.clone(),
             pair: CurrencyPair::btc_to(request.fiat.clone()),
-            cached_rate: None,
+            cached_rates: RateCache::new(),
             range: request.range,
             record_disposals: true,
             projector,

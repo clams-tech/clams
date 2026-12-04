@@ -11,7 +11,7 @@ pub(crate) fn canonical_source_id(row: &PhoenixRow) -> Option<&str> {
         .as_deref()
         .or(row.evidence.id.as_deref())
         .filter(|value| {
-            clams_ledger::Uuid::parse_str(value).map(|id| id.to_string()) == Ok((*value).to_owned())
+            uuid::Uuid::parse_str(value).map(|id| id.to_string()) == Ok((*value).to_owned())
         })
 }
 

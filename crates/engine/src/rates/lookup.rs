@@ -7,6 +7,7 @@ use super::{RatesError, convert::rate_from_record, store::hour};
 use crate::EngineRead;
 
 #[doc = r" Rate coverage held locally for one pair."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RateCoverage {
     #[doc = r" The pair."]
@@ -17,7 +18,24 @@ pub struct RateCoverage {
     pub latest: Option<UtcHour>,
 }
 
+impl RateCoverage {
+    #[doc = r" Constructs a rate coverage summary for `pair`."]
+    #[must_use]
+    pub const fn new(
+        pair: CurrencyPair,
+        archive_through: Option<UtcHour>,
+        latest: Option<UtcHour>,
+    ) -> Self {
+        Self {
+            pair,
+            archive_through,
+            latest,
+        }
+    }
+}
+
 #[doc = r" The stored rate for an hour, classified. There is never a silent default."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RateLookup {
     #[doc = r" A rate whose granularity window covers the requested hour."]
@@ -48,7 +66,7 @@ pub(super) fn coverage_of(
 impl EngineRead<'_> {
     #[doc = r" Coverage held locally for `pair`, as seen by this committed view."]
     #[doc = r""]
-    #[doc = r" # Errors"]
+    #[doc = r"# Errors"]
     #[doc = r" Returns storage failures and stored timestamps outside the supported range."]
     pub fn rate_coverage(&self, pair: &CurrencyPair) -> Result<RateCoverage, RatesError> {
         coverage_of(&self.view().rate_coverage(&pair.to_string())?, pair)
@@ -57,7 +75,7 @@ impl EngineRead<'_> {
     #[doc = r" The stored exchange rate for `at`: the newest rate at or before that hour, classified"]
     #[doc = r" by its granularity window. A later rate is never used. Works offline."]
     #[doc = r""]
-    #[doc = r" # Errors"]
+    #[doc = r"# Errors"]
     #[doc = r" Returns storage failures and stored rows that violate the rate model."]
     pub fn exchange_rate(
         &self,
@@ -76,7 +94,7 @@ impl EngineRead<'_> {
                 rate: rate.clone(),
                 age_hours,
             },
-            Lookup::Missing => RateLookup::Missing,
+            Lookup::Missing | _ => RateLookup::Missing,
         })
     }
 }

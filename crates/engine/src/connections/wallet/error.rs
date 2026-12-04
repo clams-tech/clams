@@ -9,6 +9,7 @@ use clams_storage_sqlite::api::StorageError;
 use std::fmt;
 
 #[doc = r" Safe wallet failures never expose descriptors, keys, endpoints, or bodies."]
+#[non_exhaustive]
 #[derive(thiserror::Error)]
 pub enum WalletConnectionError {
     #[doc = r" The connection identity does not exist."]

@@ -60,6 +60,7 @@ fn access(manifest: &Manifest) -> String {
         PluginKind::Report => {
             format!("a report plugin for {interface}, which can contact no host, needing {license}")
         }
+        _ => format!("a plugin for {interface}, needing {license}"),
     }
 }
 
@@ -168,7 +169,7 @@ fn list(directory: &Path) -> CliResult<Output> {
         message,
         json!({
             "schema": "clams.plugin-list.v1",
-            "plugins": plugins.iter().map(|plugin| describe(plugin.manifest(), plugin.source(), plugin.publisher())).collect::<Vec<_>>(),
+            "items": plugins.iter().map(|plugin| describe(plugin.manifest(), plugin.source(), plugin.publisher())).collect::<Vec<_>>(),
         }),
     )
 }

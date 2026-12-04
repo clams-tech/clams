@@ -118,6 +118,7 @@ pub enum CoreLnLifecycle {
 }
 
 #[doc = r" Invalid facts or deterministic planning failure."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CoreLnLifecycleError {
     #[doc = r" A movement timestamp is not a positive representable time."]

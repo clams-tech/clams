@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use clams_ledger::{AccountId, Amount, ConnectionId, DateTime, Utc};
+use clams_ledger::{AccountId, ConnectionId, Timestamp};
 use clams_lots::{
     CustodyAllocation, CustodyId, EventId, PolicyError, PolicySchedule, SelectionScope,
 };
@@ -11,7 +11,7 @@ use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::api::cutover_allocations::CutoverAllocation;
 
 use super::LotsError;
-use crate::{Engine, EngineRead};
+use crate::{Engine, EngineRead, WriteMode};
 
 impl EngineRead<'_> {
     #[doc = "Every saved cutover allocation, ordered by policy change instant, custody and position."]
@@ -33,7 +33,7 @@ impl EngineRead<'_> {
         };
         let unknown = |detail: &str| {
             reject(format!(
-                "custody {custody} names no registered connection and owned account ({detail}); use CONNECTION_ID:ACCOUNT_ID from connection list and chart account list"
+                "custody {custody} names no registered connection and owned account ({detail})"
             ))
         };
         let connection = match connection.parse::<ConnectionId>() {
@@ -60,7 +60,7 @@ impl EngineRead<'_> {
             .is_some_and(|schedule| custody_changes(&schedule).any(|change| change == at));
         if !changes_scope {
             return reject(format!(
-                "no saved gains policy changes from pool scope to custody scope at {at}; save one with settings set --gains-method METHOD --scope custody --effective-from {at}",
+                "no saved gains policy changes from pool scope to custody scope at {at}",
                 at = at.to_rfc3339()
             ));
         }
@@ -79,10 +79,10 @@ impl Engine {
     pub fn set_cutover_allocation(
         &mut self,
         allocation: &CutoverAllocation,
-        dry_run: bool,
+        mode: WriteMode,
     ) -> Result<Option<CutoverAllocation>, StorageError> {
         self.read()?.check_allocation(allocation)?;
-        self.store.set_cutover_allocation(allocation, dry_run)
+        self.store.set_cutover_allocation(allocation, mode)
     }
 
     #[doc = "Removes one custody's allocation at one policy change and returns it, or absent when none was saved."]
@@ -90,12 +90,12 @@ impl Engine {
     #[doc = "Returns storage failures without durable changes."]
     pub fn delete_cutover_allocation(
         &mut self,
-        effective_from: DateTime<Utc>,
+        effective_from: Timestamp,
         custody_id: &str,
-        dry_run: bool,
+        mode: WriteMode,
     ) -> Result<Option<CutoverAllocation>, StorageError> {
         self.store
-            .delete_cutover_allocation(effective_from, custody_id, dry_run)
+            .delete_cutover_allocation(effective_from, custody_id, mode)
     }
 }
 
@@ -111,14 +111,14 @@ fn allocations(allocation: &CutoverAllocation) -> Result<Vec<CustodyAllocation>,
                 custody.clone(),
                 EventId::try_new(&lot.acquisition_lot_id)
                     .map_err(PolicyError::InvalidLotIdentity)?,
-                Amount::from_msats(lot.quantity_msats),
+                lot.quantity,
             )
         })
         .collect()
 }
 
 #[doc = "Instants at which `schedule` changes from pool scope to custody scope, where allocations apply."]
-fn custody_changes(schedule: &PolicySchedule) -> impl Iterator<Item = DateTime<Utc>> + '_ {
+fn custody_changes(schedule: &PolicySchedule) -> impl Iterator<Item = Timestamp> + '_ {
     schedule
         .policies()
         .zip(schedule.later())
@@ -132,7 +132,7 @@ fn custody_changes(schedule: &PolicySchedule) -> impl Iterator<Item = DateTime<U
 #[doc = "Saved allocations a schedule cannot apply: no saved policy changes from pool scope to custody"]
 #[doc = "scope at their instant, since the policy settings changed after they were saved."]
 #[derive(Default)]
-pub(super) struct Unapplied(Vec<(DateTime<Utc>, String)>);
+pub(super) struct Unapplied(Vec<(Timestamp, String)>);
 
 impl Unapplied {
     #[doc = "One review issue per unapplied allocation, keyed like the cutover issues of its instant."]
@@ -146,7 +146,7 @@ impl Unapplied {
                     &format!("gains-policy-cutover:{}", at.to_rfc3339()),
                     ReportIssueKind::NeedsReview,
                     &format!(
-                        "the allocation saved for custody {custody} applies at no saved change from pool scope to custody scope, so it was not applied; remove it with designation cutover remove or save the policy change again"
+                        "the allocation saved for custody {custody} applies at no saved change from pool scope to custody scope, so it was not applied"
                     ),
                 )
                 .map_err(LotsError::from)
@@ -164,8 +164,8 @@ pub(super) fn attach(
     saved: &[CutoverAllocation],
     includes: impl Fn(&str) -> bool,
 ) -> Result<(PolicySchedule, Unapplied), PolicyError> {
-    let changes: Vec<DateTime<Utc>> = custody_changes(schedule).collect();
-    let mut by_instant: BTreeMap<DateTime<Utc>, Vec<CustodyAllocation>> = BTreeMap::new();
+    let changes: Vec<Timestamp> = custody_changes(schedule).collect();
+    let mut by_instant: BTreeMap<Timestamp, Vec<CustodyAllocation>> = BTreeMap::new();
     let mut unapplied = Unapplied::default();
     for allocation in saved
         .iter()

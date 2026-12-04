@@ -3,15 +3,15 @@
 use clams_journal::transfer::{
     ManagedTransferEndpoint, ManagedTransferEndpointInput, TransferDirection, TransferFee,
 };
-use clams_ledger::{Amount, DateTime, Utc};
+use clams_ledger::{Amount, MAX_INSTRUMENT_KEY_BYTES, Timestamp};
 
-use super::Validation;
+use super::{Outcome, Validation};
 use crate::error::plugin_text;
 use crate::wit;
 
-#[doc = r" The catalogue code every transfer amount is in."]
+#[doc = r" The catalogue code currently supported for managed transfers."]
 const BTC: &str = "BTC";
-#[doc = r" The network plugin transfers settle on; a provider's BTC is mainnet BTC."]
+#[doc = r" The default network plugin transfers settle on when `network` is omitted."]
 const NETWORK: &str = "bitcoin";
 #[doc = r" Fractional digits of a satoshi amount at millisatoshi precision."]
 const MSAT_PRECISION: u8 = 3;
@@ -21,10 +21,22 @@ impl Validation<'_> {
         &self,
         provider_id: &str,
         transfer: wit::Transfer,
-    ) -> Result<ManagedTransferEndpoint, String> {
-        let settled_at = DateTime::<Utc>::from_timestamp_millis(transfer.settled_at_millis)
+    ) -> Result<Outcome, String> {
+        let settled_at = Timestamp::from_timestamp_millis(transfer.settled_at_millis)
             .ok_or_else(|| "settled-at-millis is outside the supported time range".to_owned())?;
-        let btc = self.asset(BTC)?;
+        let asset_meta = self.asset(&transfer.asset)?;
+        if transfer.asset != BTC {
+            return Err(format!(
+                "transfer asset {} is not supported; transfers are BTC only",
+                plugin_text(&transfer.asset, self.secrets)
+            ));
+        }
+        let managed_account = self.optional_identifier(
+            transfer.managed_account,
+            "transfer managed-account",
+            MAX_INSTRUMENT_KEY_BYTES,
+        )?;
+        let network = transfer.network.unwrap_or_else(|| NETWORK.to_owned());
         let principal_msat = self.msats("principal", &transfer.principal)?;
         let fees = transfer
             .fees
@@ -34,23 +46,37 @@ impl Validation<'_> {
         if transfer.txid.is_some() && transfer.payment_hash.is_some() {
             return Err("a transfer names at most one of txid and payment-hash".to_owned());
         }
-        ManagedTransferEndpoint::try_from(ManagedTransferEndpointInput {
+        let endpoint = ManagedTransferEndpoint::try_from(ManagedTransferEndpointInput {
             source_id: provider_id.to_owned(),
             wallet_id: self.connection.to_string(),
-            asset_id: btc.id.to_string(),
+            asset_id: asset_meta.id.to_string(),
             revision: 1,
-            network: NETWORK.to_owned(),
+            network,
             settled_at: settled_at.to_rfc3339(),
-            direction: match transfer.direction {
-                wit::TransferDirection::Deposit => TransferDirection::Deposit,
-                wit::TransferDirection::Withdrawal => TransferDirection::Withdrawal,
-            },
+            direction: super::activity::map_pair(
+                &transfer.direction,
+                [
+                    (wit::TransferDirection::Deposit, TransferDirection::Deposit),
+                    (
+                        wit::TransferDirection::Withdrawal,
+                        TransferDirection::Withdrawal,
+                    ),
+                ],
+                match transfer.direction {
+                    wit::TransferDirection::Deposit => TransferDirection::Deposit,
+                    wit::TransferDirection::Withdrawal => TransferDirection::Withdrawal,
+                },
+            ),
             principal_msat,
             fees,
             txid: self.hex("txid", transfer.txid)?,
             payment_hash: self.hex("payment-hash", transfer.payment_hash)?,
         })
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+        Ok(Outcome::Transfer {
+            transfer: endpoint,
+            managed_account,
+        })
     }
 
     fn fee(&self, fee: wit::Charge) -> Result<TransferFee, String> {

@@ -1,6 +1,9 @@
 #![doc = "One scanblocks pass over a height range and the scripts it looks for."]
 
-use clams_storage_sqlite::StopReason;
+use std::collections::{BTreeMap, BTreeSet};
+
+use clams_source::bitcoin_rpc::VerboseBlock;
+use clams_storage_sqlite::{MAX_CHECKPOINT_ITEMS, StopReason};
 use serde_json::Value;
 
 use super::{
@@ -13,7 +16,7 @@ use super::{
 #[doc = "What one pass over a height range looks for."]
 pub(super) struct Pass<'p> {
     pub(super) objects: &'p [Value],
-    pub(super) lookup: &'p Lookup,
+    pub(super) lookup: Option<&'p Lookup>,
     pub(super) filtered: bool,
 }
 
@@ -42,7 +45,37 @@ pub(super) fn spans(from: u32, to: u32, max_response_bytes: usize) -> Vec<(u32, 
     spans
 }
 
+type ScriptLookup = (Lookup, BTreeMap<(u32, u32), Vec<u8>>);
+
 impl Session<'_> {
+    fn store_lookup_for_blocks(
+        &self,
+        blocks: &[VerboseBlock],
+    ) -> Result<ScriptLookup, BitcoindSyncError> {
+        let scripts: BTreeSet<&[u8]> = blocks
+            .iter()
+            .flat_map(|block| block.transactions.iter())
+            .flat_map(|tx| tx.output_scripts.iter().chain(&tx.spent_scripts))
+            .map(Vec::as_slice)
+            .collect();
+        let all: Vec<&[u8]> = scripts.into_iter().collect();
+        let mut lookup = Lookup::new();
+        let mut unused = BTreeMap::new();
+        for chunk in all.chunks(MAX_CHECKPOINT_ITEMS) {
+            for row in self
+                .store
+                .watched_scripts_for_scripts(self.connection, chunk)?
+            {
+                let key = (row.member, row.index);
+                if row.status.is_none() {
+                    unused.insert(key, row.script.clone());
+                }
+                lookup.insert(row.script, key);
+            }
+        }
+        Ok((lookup, unused))
+    }
+
     #[doc = "Finds the blocks of `from..=to` that may touch the pass and keeps their matching transactions."]
     #[doc = ""]
     #[doc = "Returns early with the facts gathered so far when `stop` asks."]
@@ -65,8 +98,16 @@ impl Session<'_> {
             if let Some(reason) = stop() {
                 return Ok((gathered, Some(reason)));
             }
-            for block in self.rpc.blocks(chunk)? {
-                gathered.take_block(block, pass.lookup);
+            let blocks = self.rpc.blocks(chunk)?;
+            if let Some(lookup) = pass.lookup {
+                for block in blocks {
+                    gathered.take_block(block, lookup);
+                }
+            } else {
+                let (lookup, unused) = self.store_lookup_for_blocks(&blocks)?;
+                for block in blocks {
+                    gathered.take_block_with_unused(block, &lookup, Some(&unused));
+                }
             }
             self.stats.headers_fetched = self
                 .stats

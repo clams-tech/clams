@@ -3,12 +3,12 @@
 use clams_ledger::Revision;
 use rusqlite::{Row, Transaction, params};
 
-use super::{RecordTable, column, parsed, parsed_optional, unknown_token};
+use super::{RecordTable, column, optional_uuid_id, unknown_token, uuid_id};
 use crate::api::StorageError;
 use crate::api::catalogue::{
     AccountDefinition, AccountKind, AccountOrigin, AccountRecord, NormalBalance,
 };
-use crate::codec::map_sql_error;
+use crate::codec::{account_blob, map_sql_error};
 
 #[doc = r" The account columns and their decoder."]
 pub(crate) const ACCOUNTS: RecordTable<AccountRecord> = RecordTable {
@@ -72,14 +72,14 @@ fn origin(token: &str) -> Result<AccountOrigin, StorageError> {
 fn decode(row: &Row<'_>) -> Result<AccountRecord, StorageError> {
     Ok(AccountRecord {
         definition: AccountDefinition {
-            id: parsed(row, "id", "invalid account identity")?,
+            id: uuid_id(row, "id", "account")?,
             key: column(row, "semantic_key")?,
             label: column(row, "label")?,
             description: column(row, "description")?,
             kind: kind(&column::<String>(row, "kind")?)?,
             normal_balance: balance(&column::<String>(row, "normal_balance")?)?,
             origin: origin(&column::<String>(row, "origin")?)?,
-            parent_id: parsed_optional(row, "parent_id", "invalid parent account identity")?,
+            parent_id: optional_uuid_id(row, "parent_id", "parent account")?,
             order: column(row, "sort_order")?,
         },
         revision: Revision(column(row, "revision")?),
@@ -101,16 +101,16 @@ pub(crate) fn write_account(
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET \
          semantic_key=excluded.semantic_key,label=excluded.label,description=excluded.description,\
          kind=excluded.kind,normal_balance=excluded.normal_balance,origin=excluded.origin,\
-         parent_id=excluded.parent_id,sort_order=excluded.sort_order,revision=excluded.revision,deleted_at=NULL",
+         parent_id=excluded.parent_id,sort_order=excluded.sort_order,revision=excluded.revision,deleted_revision=NULL",
         params![
-            definition.id.to_string(),
+            account_blob(definition.id),
             definition.key,
             definition.label,
             definition.description,
             kind_token(definition.kind),
             balance_token(definition.normal_balance),
             origin_token(definition.origin),
-            definition.parent_id.map(|id| id.to_string()),
+            definition.parent_id.map(account_blob),
             definition.order,
             record.revision.0
         ],

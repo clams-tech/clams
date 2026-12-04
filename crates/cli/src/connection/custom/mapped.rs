@@ -62,13 +62,13 @@ pub(super) fn preview_value(
             context,
             mapping_json,
         } => {
-            let request = StandardCustomImportRequest {
+            let request = StandardCustomImportRequest::new(
                 imported_at_millis,
                 original,
-                context: context.clone(),
-                mapping_json: mapping_json.clone(),
-                corrections: corrections.to_vec(),
-            };
+                context.clone(),
+                mapping_json.clone(),
+            )
+            .with_corrections(corrections.to_vec());
             Ok(serde_json::to_value(
                 engine
                     .preview_standard_custom_statement(&request)
@@ -76,24 +76,21 @@ pub(super) fn preview_value(
             )?)
         }
         Target::River { context, mapping } => {
-            let request = StandardRiverImportRequest {
-                original,
-                context: context.clone(),
-                imported_at_millis,
-                corrections: corrections.to_vec(),
-            };
+            let request =
+                StandardRiverImportRequest::new(imported_at_millis, original, context.clone())
+                    .with_corrections(corrections.to_vec());
             Ok(serde_json::to_value(
                 engine.preview_mapped_river_statement(&request, mapping)?,
             )?)
         }
         Target::Phoenix { context, mapping } => {
-            let request = StandardPhoenixImportRequest {
-                original,
-                context: context.clone(),
-                producer: clams_engine::PhoenixStatementProducer::Phoenix,
+            let request = StandardPhoenixImportRequest::new(
+                clams_engine::PhoenixStatementProducer::Phoenix,
                 imported_at_millis,
-                corrections: corrections.to_vec(),
-            };
+                original,
+                context.clone(),
+            )
+            .with_corrections(corrections.to_vec());
             Ok(serde_json::to_value(
                 engine.preview_mapped_phoenix_statement(&request, mapping)?,
             )?)
@@ -108,12 +105,12 @@ pub(super) fn preview_value(
                     "Lightning node records use their native source IDs; omit --correction".into(),
                 );
             }
-            let request = clams_engine::LightningCsvImportRequest {
-                connection_id: *connection_id,
-                network: *network,
-                original: &original,
+            let request = clams_engine::LightningCsvImportRequest::new(
+                *connection_id,
+                *network,
+                &original,
                 mapping,
-            };
+            );
             Ok(serde_json::to_value(
                 engine.preview_lightning_csv(&request)?,
             )?)
@@ -124,15 +121,15 @@ pub(super) fn preview_value(
             mapping,
             hydrate,
         } => {
-            let request = clams_engine::OnchainCsvRequest {
-                connection_id: *connection_id,
-                network: *network,
-                bytes: &original,
-                now_millis: imported_at_millis,
+            let request = clams_engine::OnchainCsvRequest::new(
+                *connection_id,
+                *network,
+                &original,
                 mapping,
-                hydrate: *hydrate,
-                corrections,
-            };
+                imported_at_millis,
+            )
+            .with_hydrate(*hydrate)
+            .with_corrections(corrections);
             Ok(serde_json::to_value(engine.preview_onchain_csv(&request)?)?)
         }
         Target::Liquid {
@@ -141,15 +138,15 @@ pub(super) fn preview_value(
             mapping,
             hydrate,
         } => {
-            let request = clams_engine::LiquidCsvRequest {
-                connection_id: *connection_id,
-                network: genesis.parse()?,
+            let request = clams_engine::LiquidCsvRequest::new(
+                *connection_id,
+                genesis.parse()?,
+                &original,
                 mapping,
-                bytes: &original,
-                now_millis: imported_at_millis,
-                hydrate: *hydrate,
-                corrections,
-            };
+                imported_at_millis,
+            )
+            .with_hydrate(*hydrate)
+            .with_corrections(corrections);
             Ok(serde_json::to_value(engine.preview_liquid_csv(&request)?)?)
         }
     }
@@ -168,36 +165,33 @@ pub(super) fn import_statement(
             context,
             mapping_json,
         } => {
-            let request = StandardCustomImportRequest {
+            let request = StandardCustomImportRequest::new(
                 imported_at_millis,
                 original,
-                context: context.clone(),
-                mapping_json: mapping_json.clone(),
-                corrections: corrections.to_vec(),
-            };
+                context.clone(),
+                mapping_json.clone(),
+            )
+            .with_corrections(corrections.to_vec());
             let receipt = engine
                 .import_standard_custom_statement(&request)
                 .map_err(|error| super::import_error(error, mapping_json))?;
             Ok(("Custom", "custom-csv", receipt))
         }
         Target::River { context, mapping } => {
-            let request = StandardRiverImportRequest {
-                original,
-                context: context.clone(),
-                imported_at_millis,
-                corrections: corrections.to_vec(),
-            };
+            let request =
+                StandardRiverImportRequest::new(imported_at_millis, original, context.clone())
+                    .with_corrections(corrections.to_vec());
             let receipt = engine.import_mapped_river_statement(&request, mapping)?;
             Ok(("Custom", "mapped-river", receipt))
         }
         Target::Phoenix { context, mapping } => {
-            let request = StandardPhoenixImportRequest {
-                original,
-                context: context.clone(),
-                producer: clams_engine::PhoenixStatementProducer::Phoenix,
+            let request = StandardPhoenixImportRequest::new(
+                clams_engine::PhoenixStatementProducer::Phoenix,
                 imported_at_millis,
-                corrections: corrections.to_vec(),
-            };
+                original,
+                context.clone(),
+            )
+            .with_corrections(corrections.to_vec());
             let receipt = engine.import_mapped_phoenix_statement(&request, mapping)?;
             Ok(("Custom", "mapped-phoenix", receipt))
         }
@@ -207,15 +201,15 @@ pub(super) fn import_statement(
             mapping,
             hydrate,
         } => {
-            let request = clams_engine::OnchainCsvRequest {
-                connection_id: *connection_id,
-                network: *network,
-                bytes: &original,
-                now_millis: imported_at_millis,
+            let request = clams_engine::OnchainCsvRequest::new(
+                *connection_id,
+                *network,
+                &original,
                 mapping,
-                hydrate: *hydrate,
-                corrections,
-            };
+                imported_at_millis,
+            )
+            .with_hydrate(*hydrate)
+            .with_corrections(corrections);
             let receipt = engine.import_onchain_csv(&request)?;
             Ok(("Onchain", "mapped-onchain", receipt))
         }
@@ -225,15 +219,15 @@ pub(super) fn import_statement(
             mapping,
             hydrate,
         } => {
-            let request = clams_engine::LiquidCsvRequest {
-                connection_id: *connection_id,
-                network: genesis.parse()?,
+            let request = clams_engine::LiquidCsvRequest::new(
+                *connection_id,
+                genesis.parse()?,
+                &original,
                 mapping,
-                bytes: &original,
-                now_millis: imported_at_millis,
-                hydrate: *hydrate,
-                corrections,
-            };
+                imported_at_millis,
+            )
+            .with_hydrate(*hydrate)
+            .with_corrections(corrections);
             let receipt = engine.import_liquid_csv(&request)?;
             Ok(("Liquid", "mapped-liquid", receipt))
         }
@@ -244,24 +238,30 @@ pub(super) fn import_statement(
 }
 
 #[doc = "Presents a single-file preview as a row table, and under `--json` as the full preview with schema"]
-#[doc = "`clams.connection-import-preview.v1`."]
-pub(super) fn preview(mut value: serde_json::Value) -> CliResult<Output> {
+#[doc = "`clams.connection-import-statement-preview.v1` or `clams.connection-import-nodes-preview.v1`."]
+pub(super) fn preview(mut value: serde_json::Value, is_nodes: bool) -> CliResult<Output> {
     let rows = preview_rows(&value);
     let reviews = count_reviews(&rows);
-    let message = format!(
-        "{}\n\nPreview of {} rows, {reviews} needing review; nothing was imported. --json lists every mapped fact.",
-        crate::table::listing(
-            &["ROW", "RESULT", "DETAIL"],
-            &rows,
-            "The file has no data rows."
-        ),
-        rows.len()
+    let table = crate::table::listing(
+        &["ROW", "RESULT", "DETAIL"],
+        &rows,
+        "The file has no data rows.",
     );
+    let message = if crate::presentation::plain() {
+        table
+    } else {
+        format!(
+            "{table}\n\nPreview of {} rows, {reviews} needing review; nothing was imported. --json lists every mapped fact.",
+            rows.len()
+        )
+    };
+    let schema = if is_nodes {
+        "clams.connection-import-nodes-preview.v1"
+    } else {
+        "clams.connection-import-statement-preview.v1"
+    };
     if let Some(object) = value.as_object_mut() {
-        object.insert(
-            "schema".to_owned(),
-            serde_json::Value::from("clams.connection-import-preview.v1"),
-        );
+        object.insert("schema".to_owned(), serde_json::Value::from(schema));
     }
     record_output(message, value)
 }
@@ -293,12 +293,8 @@ pub(super) fn lightning(
     if !corrections.is_empty() {
         return Err("Lightning node records use their native source IDs; omit --correction".into());
     }
-    let request = clams_engine::LightningCsvImportRequest {
-        connection_id,
-        network,
-        original,
-        mapping,
-    };
+    let request =
+        clams_engine::LightningCsvImportRequest::new(connection_id, network, original, mapping);
     if engine.read()?.has_lightning_csv_records(connection_id)? {
         crate::presentation::confirm_removal(
             confirm.into(),
@@ -318,7 +314,7 @@ pub(super) fn lightning(
     record_output(
         message,
         serde_json::json!({
-            "schema": "clams.connection-import.v1",
+            "schema": "clams.connection-import-nodes.v1",
             "source": "mapped-lightning",
             "history_coverage": "complete",
             "imported": receipt.changed,

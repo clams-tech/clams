@@ -6,6 +6,7 @@ use super::methods::{LndBakeMacaroonCommand, LndReadMethod};
 #[doc = r" Why a well-formed macaroon cannot serve a Clams sync."]
 #[doc = r""]
 #[doc = r" Messages name only LND permissions, never credential bytes."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LndAuthorityError {
     #[doc = r" The macaroon is read-only but cannot call every required method."]

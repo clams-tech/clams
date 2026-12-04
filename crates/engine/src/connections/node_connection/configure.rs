@@ -56,16 +56,19 @@ impl Engine {
         {
             return Err(E::source_scope_ownership_conflict());
         }
+        let mut updated = ConnectionConfiguration::new(
+            connection_id,
+            current.configuration.label,
+            current.configuration.config_reference,
+        )
+        .with_settings((request.wrap)(request.configuration.clone()));
+        if let Some(source_override) = current.configuration.source_override {
+            updated = updated.with_source_override(source_override);
+        }
         Ok(ConfigurePlan {
             changes: CatalogueChangeSet {
                 changes: vec![CatalogueMutation::PutConnectionConfiguration {
-                    configuration: ConnectionConfiguration {
-                        connection_id,
-                        label: current.configuration.label,
-                        config_reference: current.configuration.config_reference,
-                        source_override: current.configuration.source_override,
-                        settings: Some((request.wrap)(request.configuration.clone())),
-                    },
+                    configuration: updated,
                 }],
             },
             material: None,

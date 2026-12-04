@@ -23,43 +23,49 @@ pub struct GrpcEndpoint {
 }
 
 impl GrpcEndpoint {
-    #[doc = " Validate an HTTPS gRPC origin with an explicit port."]
+    #[doc = " Validate an HTTPS gRPC origin, or HTTP for a `.onion` service, with an explicit port."]
     #[doc = ""]
     #[doc = " The host is retained in canonical form, so an IPv6 host such as"]
     #[doc = " `[0:0:0:0:0:0:0:1]` is stored as `https://[::1]:10009`."]
     #[doc = ""]
     #[doc = " # Errors"]
     #[doc = " Rejects credentials, paths, queries, fragments, missing hosts or"]
-    #[doc = " ports, and every scheme other than HTTPS."]
+    #[doc = " ports, and cleartext HTTP for non-onion hosts."]
     pub fn parse(value: &str) -> Result<Self, GrpcError> {
-        let explicit_port = explicit_https_port(value)?;
-        let address = canonical_https_address(value, explicit_port)?;
+        let (scheme, explicit_port) = explicit_scheme_and_port(value)?;
+        let address = canonical_address(value, scheme, explicit_port)?;
         Ok(Self { address })
     }
 
-    #[doc = " Canonical HTTPS address for the origin, with an explicit port."]
+    #[doc = " Canonical gRPC origin address with an explicit port."]
     #[must_use]
     pub fn address(&self) -> &str {
         &self.address
     }
 }
 
-fn explicit_https_port(value: &str) -> Result<u16, GrpcError> {
+fn explicit_scheme_and_port(value: &str) -> Result<(&'static str, u16), GrpcError> {
     let uri: tonic::codegen::http::Uri = value.parse().map_err(Failure::Uri)?;
     let explicit_port = uri
         .authority()
         .and_then(tonic::codegen::http::uri::Authority::port_u16)
         .filter(|port| *port != 0)
         .ok_or(GrpcError::InvalidEndpoint)?;
-    if uri.scheme_str() != Some("https") {
-        return Err(GrpcError::InvalidEndpoint);
-    }
-    Ok(explicit_port)
+    let scheme = match uri.scheme_str() {
+        Some("https") => "https",
+        Some("http") => "http",
+        _ => return Err(GrpcError::InvalidEndpoint),
+    };
+    Ok((scheme, explicit_port))
 }
 
-fn canonical_https_address(value: &str, explicit_port: u16) -> Result<String, GrpcError> {
+fn canonical_address(
+    value: &str,
+    scheme: &'static str,
+    explicit_port: u16,
+) -> Result<String, GrpcError> {
     let url = Url::parse(value).map_err(Failure::Url)?;
-    if url.scheme() != "https"
+    if url.scheme() != scheme
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
@@ -69,7 +75,10 @@ fn canonical_https_address(value: &str, explicit_port: u16) -> Result<String, Gr
         return Err(GrpcError::InvalidEndpoint);
     }
     let host = url.host().ok_or(GrpcError::InvalidEndpoint)?;
-    Ok(format!("https://{host}:{explicit_port}"))
+    if scheme == "http" && !url.host_str().is_some_and(crate::is_onion_host) {
+        return Err(GrpcError::InvalidEndpoint);
+    }
+    Ok(format!("{scheme}://{host}:{explicit_port}"))
 }
 
 impl fmt::Debug for GrpcEndpoint {
@@ -117,11 +126,15 @@ impl GrpcLimits {
 
 #[doc = " Closed failures that never retain endpoint, credential, request, or body"]
 #[doc = " content."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum GrpcError {
-    #[doc = " Invalid HTTPS gRPC origin."]
+    #[doc = " Invalid gRPC origin."]
     #[error("invalid LND gRPC endpoint")]
     InvalidEndpoint,
+    #[doc = " An onion gRPC endpoint was requested without an explicit `SOCKS5h` Tor proxy."]
+    #[error("LND gRPC onion endpoint requires an explicit SOCKS5h Tor proxy")]
+    TorProxyRequired,
     #[doc = " Invalid call deadline or response bound."]
     #[error("invalid LND gRPC request limits")]
     InvalidLimits,
@@ -198,6 +211,7 @@ pub struct LncGrpcResponse {
 }
 
 #[doc = " Peer authority expected for one LNC request."]
+#[non_exhaustive]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LncPeerExpectation {
     #[doc = " Permit an unpinned `GetInfo` bootstrap and learn its authenticated peer."]

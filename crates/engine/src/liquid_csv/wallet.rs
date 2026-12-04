@@ -83,7 +83,7 @@ impl Wallet {
                 "configure the native Liquid policy asset for this genesis before importing CSV",
             ),
         )?;
-        let id = clams_ledger::AssetId::try_from(clams_ledger::Uuid::new_v4())
+        let id = clams_ledger::AssetId::try_from_bytes(uuid::Uuid::new_v4().into_bytes())
             .map_err(LiquidCsvError::hydrate)?;
         Ok(Some(AssetDefinition::liquid_bitcoin(id, reference)?))
     }

@@ -11,13 +11,13 @@ use super::world::PluginKind;
 
 #[doc = r" The `[license]` table as written."]
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct RawLicense {
     server: String,
     scope: String,
 }
 
 #[doc = r" What one license covers."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LicenseScope {
     #[doc = r" One tax year; the host fetches and stores one license per year."]

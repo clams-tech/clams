@@ -9,7 +9,7 @@ const NIP42: &str =
 pub(super) const fn connect_reason(kind: RelayConnectFailureKind) -> &'static str {
     match kind {
         RelayConnectFailureKind::InvalidInput => {
-            "the NWC relay connection input is invalid; check the relays in the pairing string and configure the connection again with --pairing-file"
+            "the NWC relay connection input is invalid; check the relays in the pairing string and save an updated pairing secret"
         }
         RelayConnectFailureKind::Dns => {
             "NWC relay connection failed at DNS resolution; check the relay URL and the network"
@@ -18,16 +18,16 @@ pub(super) const fn connect_reason(kind: RelayConnectFailureKind) -> &'static st
             "NWC relay connection failed at the TCP connect; the relay is unreachable or refused the connection; check the relay URL, then retry later"
         }
         RelayConnectFailureKind::Tls => {
-            "NWC relay connection failed at TLS authentication; check the relay URL and the CA saved with connection update --ca-file"
+            "NWC relay connection failed at TLS authentication; check the relay URL and any saved additional root certificate"
         }
         RelayConnectFailureKind::WebSocket => {
-            "NWC relay connection failed at the WebSocket handshake or closed the stream; the relay may be refusing or rate-limiting this client; check the relay URL and the CA saved with connection update --ca-file, then retry later"
+            "NWC relay connection failed at the WebSocket handshake or closed the stream; the relay may be refusing or rate-limiting this client; check the relay URL and any saved additional root certificate, then retry later"
         }
         RelayConnectFailureKind::Deadline => {
             "NWC relay connection did not finish within the operation time limit; the relay or wallet service may be slow or rate-limiting; retry later"
         }
         RelayConnectFailureKind::Canceled => {
-            "NWC relay connection was cancelled; run connection sync again"
+            "NWC relay connection was cancelled; retry the connection sync"
         }
         RelayConnectFailureKind::AuthenticationUnsupported => NIP42,
         RelayConnectFailureKind::Protocol => {
@@ -42,8 +42,8 @@ pub(super) const fn connect_reason(kind: RelayConnectFailureKind) -> &'static st
         RelayConnectFailureKind::Authority => {
             "the NWC wallet service does not allow a read-only list_transactions request; create a read-only NWC connection that grants list_transactions"
         }
-        RelayConnectFailureKind::CompletedUnusable => {
-            "the NWC relay session was unusable after bootstrap; run connection sync again"
+        RelayConnectFailureKind::CompletedUnusable | _ => {
+            "the NWC relay session was unusable after bootstrap; retry the connection sync"
         }
     }
 }
@@ -51,13 +51,13 @@ pub(super) const fn connect_reason(kind: RelayConnectFailureKind) -> &'static st
 pub(super) const fn call_reason(kind: RelayCallFailureKind) -> &'static str {
     match kind {
         RelayCallFailureKind::SessionUnavailable => {
-            "the NWC relay session expired or was used up; run connection sync again"
+            "the NWC relay session expired or was used up; retry the connection sync"
         }
         RelayCallFailureKind::InvalidInput => {
-            "the NWC request input is invalid; configure the connection again with --pairing-file"
+            "the NWC request input is invalid; save an updated pairing secret"
         }
         RelayCallFailureKind::Preparation => {
-            "the NWC request could not be prepared; configure the connection again with --pairing-file"
+            "the NWC request could not be prepared; save an updated pairing secret"
         }
         RelayCallFailureKind::BeforePublication => {
             "the NWC relay connection failed before the request was sent; retry later"

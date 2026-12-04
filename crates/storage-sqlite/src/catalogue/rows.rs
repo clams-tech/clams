@@ -111,18 +111,24 @@ where
         .map_err(StorageError::corrupt_because(what))
 }
 
-#[doc = r" Parses an optional named text column into a validated value."]
-pub(crate) fn parsed_optional<T>(
+#[doc = r" Decodes one named 16-byte BLOB column into a typed UUID identity."]
+pub(crate) fn uuid_id<Tag: clams_ledger::UuidIdTag>(
     row: &Row<'_>,
     name: &str,
     what: &'static str,
-) -> Result<Option<T>, StorageError>
-where
-    T: FromStr,
-    T::Err: Display,
-{
-    column::<Option<String>>(row, name)?
-        .map(|text| text.parse().map_err(StorageError::corrupt_because(what)))
+) -> Result<clams_ledger::UuidId<Tag>, StorageError> {
+    let bytes: Vec<u8> = column(row, name)?;
+    crate::codec::decode_uuid_id(&bytes, what)
+}
+
+#[doc = r" Decodes an optional named 16-byte BLOB column into a typed UUID identity."]
+pub(crate) fn optional_uuid_id<Tag: clams_ledger::UuidIdTag>(
+    row: &Row<'_>,
+    name: &str,
+    what: &'static str,
+) -> Result<Option<clams_ledger::UuidId<Tag>>, StorageError> {
+    column::<Option<Vec<u8>>>(row, name)?
+        .map(|bytes| crate::codec::decode_uuid_id(&bytes, what))
         .transpose()
 }
 

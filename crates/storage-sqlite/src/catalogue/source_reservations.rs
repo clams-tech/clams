@@ -279,7 +279,7 @@ pub(crate) fn watched_matches(
 pub(crate) fn integrity_issues(db: &Connection) -> Result<Vec<String>, StorageError> {
     let orphaned: u64 = db
         .query_row(
-            "SELECT count(*) FROM source_identity_reservations r WHERE kind IN (?1,?2) AND NOT EXISTS(SELECT 1 FROM catalogue_connection_configurations c WHERE c.id=r.owner_connection_id AND c.deleted_at IS NULL)",
+            "SELECT count(*) FROM source_identity_reservations r WHERE kind IN (?1,?2) AND NOT EXISTS(SELECT 1 FROM catalogue_connection_configurations c WHERE c.id=r.owner_connection_id AND c.deleted_revision IS NULL)",
             params![Kind::Chain.as_str(), Kind::Script.as_str()],
             |row| row.get(0),
         )

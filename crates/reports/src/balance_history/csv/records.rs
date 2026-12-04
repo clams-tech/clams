@@ -2,8 +2,7 @@
 
 use std::io::Write;
 
-use chrono::{DateTime, SecondsFormat, Utc};
-use clams_ledger::balances::JournalCoverage;
+use clams_ledger::{Timestamp, balances::JournalCoverage};
 use serde::Serialize;
 
 use super::BalanceHistoryCsvError;
@@ -40,7 +39,7 @@ pub(super) fn write(
     record: Record<'_>,
 ) -> Result<(), BalanceHistoryCsvError> {
     csv.serialize(record)
-        .map_err(BalanceHistoryCsvError::Encode)
+        .map_err(|error| BalanceHistoryCsvError::Encode(error.to_string()))
 }
 
 pub(super) fn base<'a>(network: &'a str, sample: &'a BalanceHistorySample) -> Record<'a> {
@@ -60,14 +59,10 @@ pub(super) fn sample<'a>(network: &'a str, sample: &'a BalanceHistorySample) -> 
     }
 }
 
-pub(super) fn timestamp(value: DateTime<Utc>) -> String {
-    value.to_rfc3339_opts(SecondsFormat::AutoSi, true)
+pub(super) fn timestamp(value: Timestamp) -> String {
+    value.to_rfc3339_utc()
 }
 
 fn coverage(value: JournalCoverage) -> &'static str {
-    match value {
-        JournalCoverage::Complete => "complete",
-        JournalCoverage::Partial => "partial",
-        JournalCoverage::Unknown => "unknown",
-    }
+    value.as_str()
 }

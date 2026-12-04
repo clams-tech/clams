@@ -1,6 +1,6 @@
 #![doc = r" The push a peer made to this node when it opened a channel, planned from the node's own facts."]
 
-use clams_ledger::{AssetId, ConnectionId, DateTime, Utc};
+use clams_ledger::{AssetId, ConnectionId, Timestamp};
 
 use super::{
     ChannelId, ChannelPlanError, JournalPlan, PartySide, PushTreatment, plan, push_journal,
@@ -26,7 +26,7 @@ pub struct NodeWalletReceivedPush {
     #[doc = r" Exact pushed balance in millisatoshis."]
     pub amount_msats: u64,
     #[doc = r" When the push posts."]
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 }
 
 #[doc = r" Plans the `channel.push` journal that credits the received-push role and"]

@@ -9,24 +9,13 @@ use super::{
     error::EsploraSyncError,
     fold::{Harvest, History, status_of, watched},
     session::Session,
-    sync::{EsploraSyncSpec, finished},
 };
 use crate::connections::chain_sync::{
-    ChainSyncKind, ChainSyncOutcome, DeriveError, MemberProgress, ScriptEntry, Window, chain_tip,
-    checkpoint_due, plan_round, verdict,
+    ChainSyncKind, ChainSyncOutcome, DeriveError, MemberProgress, ScriptEntry, chain_tip,
+    checkpoint_due, derive_windows, plan_round, verdict,
 };
 
 type Derive<'a> = dyn FnMut(u32, u32, u32) -> Result<Vec<ScriptEntry>, DeriveError> + 'a;
-
-fn derive_windows(
-    windows: &[Window],
-    derive: &mut Derive<'_>,
-) -> Result<Vec<(Window, Vec<ScriptEntry>)>, EsploraSyncError> {
-    windows
-        .iter()
-        .map(|window| Ok((*window, derive(window.member, window.start, window.end)?)))
-        .collect()
-}
 
 #[doc = "Applies the gap limit to one window's histories, in index order."]
 #[doc = ""]
@@ -77,7 +66,7 @@ impl Session<'_> {
     #[doc = "Scans or resumes discovery from `members`, committing one checkpoint per `scripts_per_checkpoint` scripts."]
     pub(super) fn scan(
         &mut self,
-        spec: &EsploraSyncSpec<'_>,
+        spec: &super::sync::EsploraSyncSpec<'_>,
         derive: &mut Derive<'_>,
         stop: &mut impl FnMut() -> Option<StopReason>,
         tip: &ChainHeader,
@@ -138,7 +127,7 @@ impl Session<'_> {
                 completed_at,
             )?;
             if done {
-                return Ok(finished(
+                return Ok(ChainSyncOutcome::finished(
                     ChainSyncKind::Scan,
                     coverage,
                     stop_reason,

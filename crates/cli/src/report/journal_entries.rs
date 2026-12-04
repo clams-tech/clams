@@ -3,7 +3,7 @@
 use clams_engine::{
     CancellationToken, JournalEntriesCsvRequest, JournalEntriesReadError, JournalEntriesRequest,
 };
-use clams_ledger::{DateTime, Utc};
+use clams_ledger::Timestamp;
 use clams_reports::journal_entries::{ReportRange, ReportStreamLimits};
 use serde_json::json;
 
@@ -23,7 +23,11 @@ const DISPLAY_ROWS: u64 = 100_000;
 const DISPLAY_BYTES: usize = 16 * 1024 * 1024;
 const DISPLAY_MATERIALIZED_BYTES: u64 = 16 * 1024 * 1024;
 
-pub(super) fn run(args: &JournalEntriesArgs, json_output: bool) -> CliResult<String> {
+pub(super) fn run(
+    args: &JournalEntriesArgs,
+    json_output: bool,
+    cancellation: &CancellationToken,
+) -> CliResult<String> {
     let range = parse_range(args)?;
     let destination = super::output_file::destination(&args.output)?;
     let limits = if matches!(destination, Some(Destination::Csv(_))) {
@@ -31,44 +35,42 @@ pub(super) fn run(args: &JournalEntriesArgs, json_output: bool) -> CliResult<Str
     } else {
         ReportStreamLimits::try_new(DISPLAY_JOURNALS, DISPLAY_ROWS, MAX_POSTINGS_PER_JOURNAL)?
     };
-    let request = JournalEntriesRequest {
-        range,
-        limits,
-        max_materialized_bytes: DISPLAY_MATERIALIZED_BYTES,
-    };
+    let request = JournalEntriesRequest::new(range, limits, DISPLAY_MATERIALIZED_BYTES);
     let engine = crate::book::open()?;
     let read = engine.read()?;
     let selection = crate::journals::selection(&args.filters, &engine, &read)?;
-    let cancellation = CancellationToken::default();
     if let Some(Destination::Csv(output)) = destination {
         let target = crate::presentation::OutputTarget::prepare(output)?;
-        let request = JournalEntriesCsvRequest {
-            report: request,
-            destination: target.path().to_path_buf(),
-            operation_id: clams_ledger::Uuid::new_v4(),
-            max_csv_bytes: crate::limits::MAX_REPORT_FILE_BYTES,
-        };
+        let request = JournalEntriesCsvRequest::new(
+            request,
+            target.path().to_path_buf(),
+            uuid::Uuid::new_v4(),
+            crate::limits::MAX_REPORT_FILE_BYTES,
+        );
         let receipt =
-            read.write_journal_entries_csv_selected(&request, &selection, &cancellation)?;
+            read.write_journal_entries_csv_selected(&request, &selection, cancellation)?;
         let shown = target.commit()?;
+        let receipt_json = json!({
+            "schema": "clams.journal-entries-csv.v1",
+            "destination": shown,
+            "preserved_previous": receipt.csv.preserved_previous,
+            "generation": receipt.generation,
+            "root_revision": receipt.root_revision,
+            "published": receipt.published,
+            "status": receipt.csv.report_status.as_str(),
+            "input_coverage": coverage_name(receipt.coverage.input()),
+            "journal_count": receipt.csv.journal_count,
+            "row_count": receipt.csv.row_count,
+            "scanned_journals": receipt.scanned_journals,
+            "excluded_journals": receipt.excluded_journals,
+            "issue_count": receipt.csv.issue_count,
+            "issue_evidence_complete": receipt.csv.issue_evidence_complete,
+            "file_bytes": receipt.csv.file_bytes,
+        });
         return if json_output {
-            Ok(crate::presentation::format_json(&json!({
-                "schema": "clams.journal-entries-csv.v1",
-                "destination": shown,
-                "preserved_previous": receipt.csv.preserved_previous,
-                "generation": receipt.generation,
-                "root_revision": receipt.root_revision,
-                "published": receipt.published,
-                "status": receipt.csv.report_status.as_str(),
-                "input_coverage": coverage_name(receipt.coverage.input()),
-                "journal_count": receipt.csv.journal_count,
-                "row_count": receipt.csv.row_count,
-                "scanned_journals": receipt.scanned_journals,
-                "excluded_journals": receipt.excluded_journals,
-                "issue_count": receipt.csv.issue_count,
-                    "issue_evidence_complete": receipt.csv.issue_evidence_complete,
-                "file_bytes": receipt.csv.file_bytes,
-            }))?)
+            Ok(crate::presentation::format_json(&receipt_json)?)
+        } else if crate::presentation::plain() {
+            Ok(crate::presentation::plain_record(&receipt_json))
         } else {
             Ok(format!(
                 "Exported {} journals and {} posting rows ({}; coverage {}) to {}",
@@ -81,7 +83,7 @@ pub(super) fn run(args: &JournalEntriesArgs, json_output: bool) -> CliResult<Str
         };
     }
 
-    let receipt = match read.journal_entries_selected(&request, &selection, &cancellation) {
+    let receipt = match read.journal_entries_selected(&request, &selection, cancellation) {
         Ok(receipt) => receipt,
         Err(JournalEntriesReadError::Limit { .. }) => {
             return Err(display_limit_message().into());
@@ -119,6 +121,6 @@ fn parse_range(args: &JournalEntriesArgs) -> CliResult<ReportRange> {
     ReportRange::try_new(from, to).map_err(Into::into)
 }
 
-pub(crate) fn parse_bound(name: &str, value: Option<&str>) -> CliResult<Option<DateTime<Utc>>> {
+pub(crate) fn parse_bound(name: &str, value: Option<&str>) -> CliResult<Option<Timestamp>> {
     crate::time_input::parse_optional(name, value, None)
 }

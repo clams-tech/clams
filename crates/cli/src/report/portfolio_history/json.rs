@@ -69,7 +69,7 @@ fn market_rate(price: &PortfolioPrice) -> Value {
             evidence,
             age_hours,
         } => (Some(*per_btc), Some(evidence.as_str()), Some(*age_hours)),
-        PortfolioPrice::Missing => (None, None, None),
+        PortfolioPrice::Missing | _ => (None, None, None),
     };
     json!({"status": selection::price_name(price), "per_btc": per_btc.map(amount_json), "evidence": evidence, "age_hours": age_hours})
 }

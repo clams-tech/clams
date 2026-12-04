@@ -1,4 +1,4 @@
-#![doc = r" Host-side mirror of the `clams:report@1.0.0` input in `wit/report.wit`."]
+#![doc = r" Host-side mirror of the `clams:report` input in `wit/report.wit`."]
 
 use wasmtime::component::{ComponentType, Lower};
 
@@ -6,9 +6,12 @@ use super::datasets::{
     BalanceSheetData, HoldingsSnapshot, JournalEntryRow, LightningNodePnl, UnusedDesignation,
 };
 use super::{Amount, Leg, License, ReportStatus};
+use crate::manifest::PluginVersion;
 
-#[doc = r" The export interface a `clams:report@1.x` plugin provides."]
-pub(crate) const INTERFACE: &str = "clams:report/report@1.0.0";
+#[doc = r" The export interface a `clams:report/report-plugin` plugin provides for `version`."]
+pub(crate) fn interface(version: PluginVersion) -> String {
+    format!("clams:report/report@{version}")
+}
 
 #[doc = r" `report.settlement`."]
 #[derive(ComponentType, Lower, Clone, Copy)]
@@ -74,8 +77,10 @@ pub(crate) struct GainRow {
     #[component(name = "disposal-id")]
     pub(crate) disposal_id: String,
     pub(crate) acquisition: Option<Acquisition>,
-    #[component(name = "quantity-msat")]
-    pub(crate) quantity_msat: u64,
+    pub(crate) asset: String,
+    pub(crate) quantity: String,
+    #[component(name = "quantity-precision")]
+    pub(crate) quantity_precision: u8,
     #[component(name = "disposed-at")]
     pub(crate) disposed_at: i64,
     #[component(name = "disposed-date")]
@@ -139,16 +144,19 @@ pub(crate) struct NetworkGains {
     pub(crate) provisional_disposals: u64,
     #[component(name = "history-gaps")]
     pub(crate) history_gaps: u64,
-    #[component(name = "opening-quantity-msat")]
-    pub(crate) opening_quantity_msat: u64,
+    pub(crate) asset: String,
+    #[component(name = "quantity-precision")]
+    pub(crate) quantity_precision: u8,
+    #[component(name = "opening-quantity")]
+    pub(crate) opening_quantity: String,
     #[component(name = "opening-basis")]
     pub(crate) opening_basis: Amount,
-    #[component(name = "acquired-quantity-msat")]
-    pub(crate) acquired_quantity_msat: u64,
+    #[component(name = "acquired-quantity")]
+    pub(crate) acquired_quantity: String,
     #[component(name = "acquired-basis")]
     pub(crate) acquired_basis: Amount,
-    #[component(name = "closing-quantity-msat")]
-    pub(crate) closing_quantity_msat: u64,
+    #[component(name = "closing-quantity")]
+    pub(crate) closing_quantity: String,
     #[component(name = "closing-basis")]
     pub(crate) closing_basis: Amount,
     #[component(name = "unused-designations")]

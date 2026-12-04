@@ -8,6 +8,7 @@ use clams_source::custom::{CustomQuoteAsset, decode_custom_mapping};
 use clams_storage_sqlite::api::{ConnectionKind, ConnectionState, catalogue::AssetClass};
 
 #[doc = r" One fresh Custom import whose account rules come from the connection policy."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct StandardCustomImportRequest {
     #[doc = r" Caller-supplied audit time; source rows determine accounting time."]
@@ -20,6 +21,32 @@ pub struct StandardCustomImportRequest {
     pub mapping_json: String,
     #[doc = r" Exact previous event revisions whose replacement the caller accepts."]
     pub corrections: Vec<StatementEventCorrection>,
+}
+
+impl StandardCustomImportRequest {
+    #[doc = r" Creates a standard Custom statement import request with no corrections."]
+    #[must_use]
+    pub fn new(
+        imported_at_millis: i64,
+        original: Vec<u8>,
+        context: CustomStatementContext,
+        mapping_json: impl Into<String>,
+    ) -> Self {
+        Self {
+            imported_at_millis,
+            original,
+            context,
+            mapping_json: mapping_json.into(),
+            corrections: Vec::new(),
+        }
+    }
+
+    #[doc = r" Authorizes replacing previously imported events matching `corrections`."]
+    #[must_use]
+    pub fn with_corrections(mut self, corrections: Vec<StatementEventCorrection>) -> Self {
+        self.corrections = corrections;
+        self
+    }
 }
 
 impl Engine {

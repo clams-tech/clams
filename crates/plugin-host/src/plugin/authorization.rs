@@ -7,42 +7,76 @@ use crate::authorization::{
     AuthorizationStart, AuthorizationStatus, MAX_AUTHORIZATION_URL_BYTES, MAX_POLL_STATE_BYTES,
     PollState,
 };
+use crate::connection::UserEndpoint;
 use crate::error::{PluginError, plugin_text};
 use crate::input::Credential;
 use crate::license::License;
+use crate::manifest::PluginOption;
+use crate::sandbox::CallControl;
 use crate::wit;
 
-type BeginResult = (Result<wit::AuthorizationStart, String>,);
-type PollResult = (Result<wit::AuthorizationStatus, String>,);
-type UnitResult = (Result<(), String>,);
+type BeginResult = (Result<wit::AuthorizationStart, wit::PluginError>,);
+type PollResult = (Result<wit::AuthorizationStatus, wit::PluginError>,);
+type UnitResult = (Result<(), wit::PluginError>,);
 
 impl Plugin {
     #[doc = r" Starts authorizing or re-authorizing a connection, handing the plugin `license` with `now`"]
-    #[doc = r" (Unix seconds) and any `existing_credential` (for link update mode / re-consent). Both"]
-    #[doc = r" `license` and `existing_credential` are redacted from whatever the plugin reports."]
+    #[doc = r" (Unix seconds), any `existing_credential`, `endpoint`, and resolved `options`."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r" Returns [`PluginError::InvalidOutput`] when the page is not an https URL on an approved"]
-    #[doc = r" origin or the URL or poll state is too long, and otherwise [`PluginError`]."]
+    #[doc = r" Returns [`PluginError::InvalidOutput`] when the page is not on an approved origin or"]
+    #[doc = r" configured `endpoint` or the URL or poll state is too long, and otherwise [`PluginError`]."]
     pub fn begin_authorization(
-        &mut self,
+        &self,
         license: Option<&License>,
         existing_credential: Option<&Credential>,
+        endpoint: Option<&UserEndpoint>,
+        options: &[PluginOption],
         now: i64,
     ) -> Result<AuthorizationStart, PluginError> {
-        let (started,): BeginResult = self.run(|store, instance| {
-            let params = (
-                license.map(|license| wit::license(license, now)),
-                existing_credential.map(Credential::lower),
-            );
-            self.call(store, instance, &self.exports.begin_authorization, params)
-        })?;
+        self.begin_authorization_with(
+            license,
+            existing_credential,
+            endpoint,
+            options,
+            now,
+            &CallControl::default(),
+        )
+    }
+
+    #[doc = r" Like [`Self::begin_authorization`], respecting `control`'s cancellation token and deadline."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`PluginError`] as [`Self::begin_authorization`] does, including [`PluginError::Cancelled`]."]
+    pub fn begin_authorization_with(
+        &self,
+        license: Option<&License>,
+        existing_credential: Option<&Credential>,
+        endpoint: Option<&UserEndpoint>,
+        options: &[PluginOption],
+        now: i64,
+        control: &CallControl,
+    ) -> Result<AuthorizationStart, PluginError> {
+        let endpoint_fetcher = self.endpoint_fetcher(endpoint)?;
+        let endpoint_str = endpoint.map(|ep| ep.as_str().to_owned());
+        let lowered_options = wit::lower_options(options);
+        let (started,): BeginResult =
+            self.runner
+                .run_with_endpoint(endpoint_fetcher, control, |store, instance| {
+                    let params = (
+                        license.map(|license| wit::license(license, now)),
+                        existing_credential.map(Credential::lower),
+                        endpoint_str,
+                        lowered_options,
+                    );
+                    self.call(store, instance, &self.exports.begin_authorization, params)
+                })?;
         let mut secrets: Vec<&[u8]> = license.into_iter().flat_map(License::secrets).collect();
         if let Some(existing) = existing_credential {
             secrets.extend(existing.secrets());
         }
-        let started = started.map_err(|message| self.failed(&message, &secrets))?;
-        self.approved_page(&started.url, &secrets)?;
+        let started = started.map_err(|error| self.plugin_error(error, &secrets))?;
+        self.approved_page(&started.url, endpoint, &secrets)?;
         if started.poll_state.len() > MAX_POLL_STATE_BYTES {
             return Err(self.invalid(format!(
                 "the authorization poll state is longer than {MAX_POLL_STATE_BYTES} bytes"
@@ -60,15 +94,36 @@ impl Plugin {
     #[doc = r" # Errors"]
     #[doc = r" Returns [`PluginError`] as [`Self::sync_page`] does."]
     pub fn poll_authorization(
-        &mut self,
+        &self,
         poll_state: &PollState,
+        endpoint: Option<&UserEndpoint>,
+        options: &[PluginOption],
     ) -> Result<AuthorizationStatus, PluginError> {
-        let (status,): PollResult = self.run(|store, instance| {
-            let params = (poll_state.0.clone(),);
-            self.call(store, instance, &self.exports.poll_authorization, params)
-        })?;
+        self.poll_authorization_with(poll_state, endpoint, options, &CallControl::default())
+    }
+
+    #[doc = r" Like [`Self::poll_authorization`], respecting `control`'s cancellation token and deadline."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`PluginError`] as [`Self::poll_authorization`] does, including [`PluginError::Cancelled`]."]
+    pub fn poll_authorization_with(
+        &self,
+        poll_state: &PollState,
+        endpoint: Option<&UserEndpoint>,
+        options: &[PluginOption],
+        control: &CallControl,
+    ) -> Result<AuthorizationStatus, PluginError> {
+        let endpoint_fetcher = self.endpoint_fetcher(endpoint)?;
+        let endpoint_str = endpoint.map(|ep| ep.as_str().to_owned());
+        let lowered_options = wit::lower_options(options);
+        let (status,): PollResult =
+            self.runner
+                .run_with_endpoint(endpoint_fetcher, control, |store, instance| {
+                    let params = (poll_state.0.clone(), endpoint_str, lowered_options);
+                    self.call(store, instance, &self.exports.poll_authorization, params)
+                })?;
         Ok(
-            match status.map_err(|message| self.failed(&message, &[&poll_state.0]))? {
+            match status.map_err(|error| self.plugin_error(error, &[&poll_state.0]))? {
                 wit::AuthorizationStatus::Pending => AuthorizationStatus::Pending,
                 wit::AuthorizationStatus::Authorized(bytes) => {
                     AuthorizationStatus::Authorized(Credential::new(bytes))
@@ -83,39 +138,100 @@ impl Plugin {
     #[doc = r" Validates a user-supplied file credential before saving it; secrets are redacted from failures."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r" Returns [`PluginError::Failed`] when the plugin rejects the credential, and otherwise [`PluginError`]."]
+    #[doc = r" Returns [`PluginError::Failed`] or [`PluginError::Rejected`] when the plugin rejects the credential."]
     pub fn validate_credential(
-        &mut self,
+        &self,
         credential: &Credential,
         license: Option<&License>,
+        endpoint: Option<&UserEndpoint>,
+        options: &[PluginOption],
         now: i64,
     ) -> Result<(), PluginError> {
-        let (validated,): UnitResult = self.run(|store, instance| {
-            let params = (
-                credential.lower(),
-                license.map(|license| wit::license(license, now)),
-            );
-            self.call(store, instance, &self.exports.validate_credential, params)
-        })?;
+        self.validate_credential_with(
+            credential,
+            license,
+            endpoint,
+            options,
+            now,
+            &CallControl::default(),
+        )
+    }
+
+    #[doc = r" Like [`Self::validate_credential`], respecting `control`'s cancellation token and deadline."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`PluginError`] as [`Self::validate_credential`] does, including [`PluginError::Cancelled`]."]
+    pub fn validate_credential_with(
+        &self,
+        credential: &Credential,
+        license: Option<&License>,
+        endpoint: Option<&UserEndpoint>,
+        options: &[PluginOption],
+        now: i64,
+        control: &CallControl,
+    ) -> Result<(), PluginError> {
+        let endpoint_fetcher = self.endpoint_fetcher(endpoint)?;
+        let endpoint_str = endpoint.map(|ep| ep.as_str().to_owned());
+        let lowered_options = wit::lower_options(options);
+        let (validated,): UnitResult =
+            self.runner
+                .run_with_endpoint(endpoint_fetcher, control, |store, instance| {
+                    let params = (
+                        credential.lower(),
+                        license.map(|license| wit::license(license, now)),
+                        endpoint_str,
+                        lowered_options,
+                    );
+                    self.call(store, instance, &self.exports.validate_credential, params)
+                })?;
         let mut secrets: Vec<&[u8]> = credential.secrets().collect();
         secrets.extend(license.into_iter().flat_map(License::secrets));
-        validated.map_err(|message| self.failed(&message, &secrets))
+        validated.map_err(|error| self.plugin_error(error, &secrets))
     }
 
     #[doc = r" Revokes `credential` at the server that issued it."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns [`PluginError::Failed`] when the plugin reports the revocation failed, and otherwise [`PluginError`]."]
-    pub fn revoke(&mut self, credential: &Credential) -> Result<(), PluginError> {
-        let (revoked,): UnitResult = self.run(|store, instance| {
-            let params = (credential.lower(),);
-            self.call(store, instance, &self.exports.revoke, params)
-        })?;
-        let secrets: Vec<&[u8]> = credential.secrets().collect();
-        revoked.map_err(|message| self.failed(&message, &secrets))
+    pub fn revoke(
+        &self,
+        credential: &Credential,
+        endpoint: Option<&UserEndpoint>,
+        options: &[PluginOption],
+    ) -> Result<(), PluginError> {
+        self.revoke_with(credential, endpoint, options, &CallControl::default())
     }
 
-    fn approved_page(&self, url: &str, secrets: &[&[u8]]) -> Result<(), PluginError> {
+    #[doc = r" Like [`Self::revoke`], respecting `control`'s cancellation token and deadline."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`PluginError`] as [`Self::revoke`] does, including [`PluginError::Cancelled`]."]
+    pub fn revoke_with(
+        &self,
+        credential: &Credential,
+        endpoint: Option<&UserEndpoint>,
+        options: &[PluginOption],
+        control: &CallControl,
+    ) -> Result<(), PluginError> {
+        let endpoint_fetcher = self.endpoint_fetcher(endpoint)?;
+        let endpoint_str = endpoint.map(|ep| ep.as_str().to_owned());
+        let lowered_options = wit::lower_options(options);
+        let (revoked,): UnitResult =
+            self.runner
+                .run_with_endpoint(endpoint_fetcher, control, |store, instance| {
+                    let params = (credential.lower(), endpoint_str, lowered_options);
+                    self.call(store, instance, &self.exports.revoke, params)
+                })?;
+        let secrets: Vec<&[u8]> = credential.secrets().collect();
+        revoked.map_err(|error| self.plugin_error(error, &secrets))
+    }
+
+    fn approved_page(
+        &self,
+        url: &str,
+        endpoint: Option<&UserEndpoint>,
+        secrets: &[&[u8]],
+    ) -> Result<(), PluginError> {
         if url.len() > MAX_AUTHORIZATION_URL_BYTES {
             return Err(self.invalid(format!(
                 "the authorization page URL is longer than {MAX_AUTHORIZATION_URL_BYTES} bytes"
@@ -124,6 +240,12 @@ impl Plugin {
         let parsed = Url::parse(url).map_err(|error| {
             self.invalid(format!("the authorization page is not a URL: {error}"))
         })?;
+        if let Some(user_endpoint) = endpoint
+            && parsed.scheme() == user_endpoint.url().scheme()
+            && parsed.origin() == user_endpoint.url().origin()
+        {
+            return Ok(());
+        }
         if parsed.scheme() != "https" {
             return Err(self.invalid("the authorization page is not an https URL".to_owned()));
         }

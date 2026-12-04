@@ -18,7 +18,7 @@ CREATE TABLE chain_prevouts (
     network TEXT NOT NULL,
     txid BLOB NOT NULL CHECK (length(txid) = 32),
     vout INTEGER NOT NULL CHECK (vout >= 0),
-    value BLOB NOT NULL CHECK (length(value) = 8),
+    value INTEGER NOT NULL CHECK (value >= 0),
     wallet_opened INTEGER NOT NULL DEFAULT 0 CHECK (wallet_opened IN (0,1)),
     native_asset BLOB CHECK (native_asset IS NULL OR length(native_asset) = 32),
     script BLOB NOT NULL,
@@ -53,6 +53,7 @@ CREATE TABLE watched_scripts (
     status BLOB,
     PRIMARY KEY (connection_id, member, idx)
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX watched_scripts_script ON watched_scripts(connection_id, script);
 
 CREATE TABLE scan_frontier (
     connection_id BLOB PRIMARY KEY REFERENCES connections(id),
@@ -130,7 +131,7 @@ CREATE TABLE ln_htlcs (
     PRIMARY KEY (connection_id, kind, provider_id, position)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX ln_htlcs_by_channel ON ln_htlcs(connection_id, channel_id, revision);
-CREATE INDEX ln_htlcs_by_revision ON ln_htlcs(connection_id, revision);
+CREATE INDEX ln_htlcs_channel_flow ON ln_htlcs(connection_id, channel_id, kind, amount_msat);
 
 CREATE TABLE ln_forwards (
     connection_id BLOB NOT NULL REFERENCES connections(id),
@@ -151,6 +152,8 @@ CREATE TABLE ln_forwards (
 CREATE INDEX ln_forwards_by_revision ON ln_forwards(connection_id, revision);
 CREATE INDEX ln_forwards_by_in_channel ON ln_forwards(connection_id, in_channel, revision);
 CREATE INDEX ln_forwards_by_out_channel ON ln_forwards(connection_id, out_channel, revision);
+CREATE INDEX ln_forwards_in_flow ON ln_forwards(connection_id, in_channel, state, in_msat, fee_msat);
+CREATE INDEX ln_forwards_out_flow ON ln_forwards(connection_id, out_channel, state, out_msat, fee_msat);
 
 CREATE TABLE ln_channel_moves (
     connection_id BLOB NOT NULL REFERENCES connections(id),
@@ -180,6 +183,7 @@ CREATE TABLE ln_chain_moves (
     txid BLOB CHECK (txid IS NULL OR length(txid) = 32),
     vout INTEGER CHECK (vout IS NULL OR vout >= 0),
     height INTEGER CHECK (height IS NULL OR height >= 0),
+    block_hash BLOB CHECK (block_hash IS NULL OR length(block_hash) = 32),
     occurred_at INTEGER NOT NULL CHECK (occurred_at >= 0),
     provider_index INTEGER CHECK (provider_index IS NULL OR provider_index >= 0),
     record BLOB NOT NULL,
@@ -187,6 +191,7 @@ CREATE TABLE ln_chain_moves (
     PRIMARY KEY (connection_id, provider_id)
 ) STRICT;
 CREATE INDEX ln_chain_moves_by_revision ON ln_chain_moves(connection_id, revision);
+CREATE INDEX ln_chain_moves_by_kind_id ON ln_chain_moves(connection_id, kind, provider_id);
 
 CREATE TABLE ln_channels (
     connection_id BLOB NOT NULL REFERENCES connections(id),
@@ -201,6 +206,7 @@ CREATE TABLE ln_channels (
     closed_height INTEGER CHECK (closed_height IS NULL OR closed_height >= 0),
     closing_txid BLOB CHECK (closing_txid IS NULL OR length(closing_txid) = 32),
     channel_id BLOB CHECK (channel_id IS NULL OR length(channel_id) BETWEEN 1 AND 128),
+    remote_node TEXT,
     record BLOB NOT NULL,
     revision INTEGER NOT NULL CHECK (revision > 0),
     PRIMARY KEY (connection_id, provider_id)
@@ -233,12 +239,16 @@ CREATE TABLE phoenixd_payments (
     subtype TEXT NOT NULL CHECK (length(subtype) BETWEEN 1 AND 64),
     supported INTEGER NOT NULL CHECK (supported IN (0, 1)),
     payment_hash BLOB CHECK (payment_hash IS NULL OR length(payment_hash) = 32),
-    amount_sat INTEGER NOT NULL CHECK (amount_sat >= 0),
-    fees_sat INTEGER CHECK (fees_sat IS NULL OR fees_sat >= 0),
+    amount_msat INTEGER NOT NULL CHECK (amount_msat >= 0),
+    fees_msat INTEGER CHECK (fees_msat IS NULL OR fees_msat >= 0),
     created_at INTEGER NOT NULL CHECK (created_at >= 0),
     completed_at INTEGER CHECK (completed_at IS NULL OR completed_at >= 0),
+    created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
+    completed_at_ms INTEGER CHECK (completed_at_ms IS NULL OR completed_at_ms >= 0),
     record BLOB NOT NULL,
     revision INTEGER NOT NULL CHECK (revision > 0),
+    CHECK (created_at = created_at_ms / 1000),
+    CHECK ((completed_at IS NULL) = (completed_at_ms IS NULL) AND (completed_at IS NULL OR completed_at = completed_at_ms / 1000)),
     PRIMARY KEY (connection_id, provider_id)
 ) STRICT;
 CREATE INDEX phoenixd_payments_by_revision ON phoenixd_payments(connection_id, revision);
@@ -269,6 +279,7 @@ CREATE TABLE liquid_watched_scripts (
     status BLOB,
     PRIMARY KEY (connection_id, member, idx)
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX liquid_watched_scripts_script ON liquid_watched_scripts(connection_id, script);
 
 CREATE TABLE connection_policies (
     connection_id BLOB PRIMARY KEY REFERENCES connections(id),
@@ -286,6 +297,7 @@ CREATE TABLE movements (
     origin_id BLOB AS (COALESCE(origin_override, movement_id)) VIRTUAL,
     UNIQUE (connection_id, movement_id)
 ) STRICT;
+CREATE INDEX movements_by_occurred_at ON movements(connection_id, occurred_at);
 
 CREATE TABLE movement_link_keys (
     movement_key INTEGER NOT NULL REFERENCES movements(movement_key) ON DELETE CASCADE,
@@ -299,8 +311,8 @@ CREATE INDEX movement_link_keys_by_key
 
 CREATE TABLE instruments (
     instrument_key INTEGER PRIMARY KEY,
-    connection_id BLOB NOT NULL CHECK (length(connection_id) = 16),
-    kind INTEGER NOT NULL CHECK (kind BETWEEN 0 AND 5),
+    connection_id BLOB NOT NULL CHECK (length(connection_id) = 16) REFERENCES connections(id),
+    kind INTEGER NOT NULL CHECK (kind >= 0),
     provider_key BLOB NOT NULL CHECK (length(provider_key) <= 48),
     label TEXT,
     UNIQUE (connection_id, kind, provider_key)
@@ -324,7 +336,9 @@ CREATE TABLE plugin_records (
     transfer_settled_nanos INTEGER CHECK (transfer_settled_nanos BETWEEN 0 AND 999999999),
     transfer_direction INTEGER CHECK (transfer_direction IN (0, 1)),
     transfer_asset BLOB CHECK (length(transfer_asset) = 16),
-    transfer_principal_msat INTEGER CHECK (transfer_principal_msat > 0),
+    transfer_principal_mantissa BLOB CHECK (length(transfer_principal_mantissa) = 16),
+    transfer_principal_precision INTEGER CHECK (transfer_principal_precision BETWEEN 0 AND 28),
+    transfer_network TEXT CHECK (transfer_network IS NULL OR length(transfer_network) BETWEEN 1 AND 64),
     transfer_txid BLOB CHECK (length(transfer_txid) = 32),
     transfer_payment_hash BLOB CHECK (length(transfer_payment_hash) = 32),
     PRIMARY KEY (connection_id, provider_id),
@@ -338,7 +352,9 @@ CREATE TABLE plugin_records (
     CHECK ((transfer_settled_at IS NOT NULL) = (transfer_settled_nanos IS NOT NULL) AND
            (transfer_settled_at IS NOT NULL) = (transfer_direction IS NOT NULL) AND
            (transfer_settled_at IS NOT NULL) = (transfer_asset IS NOT NULL) AND
-           (transfer_settled_at IS NOT NULL) = (transfer_principal_msat IS NOT NULL) AND
+           (transfer_settled_at IS NOT NULL) = (transfer_principal_mantissa IS NOT NULL) AND
+           (transfer_settled_at IS NOT NULL) = (transfer_principal_precision IS NOT NULL) AND
+           (transfer_settled_at IS NOT NULL) = (transfer_network IS NOT NULL) AND
            (transfer_settled_at IS NOT NULL OR (transfer_txid IS NULL AND transfer_payment_hash IS NULL)) AND
            (transfer_txid IS NULL OR transfer_payment_hash IS NULL) AND
            (trade_settled_at IS NULL OR transfer_settled_at IS NULL))
@@ -346,6 +362,7 @@ CREATE TABLE plugin_records (
 CREATE INDEX plugin_records_trades ON plugin_records(connection_id, provider_id) WHERE trade_settled_at IS NOT NULL;
 CREATE INDEX plugin_records_transfers ON plugin_records(connection_id, provider_id) WHERE transfer_settled_at IS NOT NULL;
 CREATE INDEX plugin_records_by_revision ON plugin_records(connection_id, revision);
+CREATE INDEX plugin_records_mapping ON plugin_records(connection_id, mapping_version);
 
 CREATE TABLE plugin_trade_charges (
     connection_id BLOB NOT NULL,
@@ -376,12 +393,12 @@ CREATE TABLE managed_activity_legs (
     connection_id BLOB NOT NULL,
     provider_id BLOB NOT NULL,
     leg_id TEXT NOT NULL CHECK (length(leg_id) BETWEEN 1 AND 128),
-    target INTEGER NOT NULL CHECK (target BETWEEN 0 AND 6),
-    account_key TEXT CHECK ((target IN (0, 1)) = (account_key IS NOT NULL)),
-    category TEXT CHECK (category IS NULL OR target IN (2, 3, 4)),
-    link_key TEXT CHECK ((target = 5) = (link_key IS NOT NULL)),
-    source_kind TEXT CHECK (source_kind IS NULL OR target = 6),
-    increases_on INTEGER CHECK ((target = 6) = (increases_on IS NOT NULL) AND (increases_on IS NULL OR increases_on IN (0, 1))),
+    target INTEGER NOT NULL CHECK (target >= 0),
+    account_key TEXT,
+    category TEXT,
+    link_key TEXT,
+    source_kind TEXT,
+    increases_on INTEGER CHECK (increases_on IS NULL OR increases_on IN (0, 1)),
     effect INTEGER NOT NULL CHECK (effect IN (0, 1)),
     amount_mantissa BLOB NOT NULL CHECK (length(amount_mantissa) = 16),
     instrument_ref TEXT,

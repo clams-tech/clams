@@ -5,17 +5,19 @@ use super::{
 };
 
 #[doc = "Why a report needs a newly processed journal generation."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum JournalGenerationError {
     #[doc = "The book has never published journals."]
-    #[error("there is no active journal generation; run clams journals process to publish one")]
+    #[error("there is no active journal generation; process journals to publish one")]
     Missing,
     #[doc = "Changes since the last publication affect accounting."]
-    #[error("active journal generation is stale; run clams journals process to refresh it")]
+    #[error("active journal generation is stale; reprocess journals to refresh it")]
     Stale,
 }
 
 #[doc = r" Archive, artifact, storage, report, or durable CSV failure."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum ProjectionError {
     #[doc = "The book needs journal processing before it can serve reports."]

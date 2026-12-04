@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clams_ledger::{Amount, AssetId, ConnectionId, DateTime, EntrySide, JournalId, LineId, Utc};
+use clams_ledger::{Amount, AssetId, ConnectionId, EntrySide, JournalId, LineId, Timestamp};
 use elements::{AssetId as LiquidAssetId, BlockHash};
 
 use crate::movement::{self, Custody, Holding, MovementError, Quantity};

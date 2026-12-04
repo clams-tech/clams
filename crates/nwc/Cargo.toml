@@ -11,8 +11,8 @@ publish.workspace = true
 [features]
 default = []
 relay = [
+    "dep:clams-dns",
     "dep:futures-util",
-    "dep:hickory-resolver",
     "dep:tokio",
     "dep:tokio-rustls",
     "dep:tokio-socks",
@@ -23,17 +23,17 @@ relay = [
 ]
 
 [dependencies]
-futures-util = { version = "=0.3.34", optional = true, default-features = false, features = ["async-await", "sink", "std"] }
-hickory-resolver = { version = "=0.25.2", optional = true, default-features = false, features = ["tokio", "system-config"] }
-tokio = { version = "=1.53.1", optional = true, default-features = false, features = ["io-util", "net", "rt", "sync", "time"] }
-tokio-rustls = { version = "=0.26.5", optional = true, default-features = false, features = ["ring", "tls12"] }
-tokio-socks = { version = "=0.5.3", optional = true }
-tokio-tungstenite = { version = "=0.30.0", optional = true, default-features = false, features = ["handshake"] }
-tokio-util = { version = "=0.7.19", optional = true, default-features = false }
-webpki-roots = { version = "=1.0.10", optional = true }
+clams-dns = { path = "../dns", optional = true }
+futures-util = { version = "0.3", optional = true, default-features = false, features = ["async-await", "sink", "std"] }
+tokio = { version = "1", optional = true, default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["ring", "tls12"] }
+tokio-socks = { version = "0.5", optional = true }
+tokio-tungstenite = { version = "0.30", optional = true, default-features = false, features = ["handshake"] }
+tokio-util = { version = "0.7", optional = true, default-features = false }
+webpki-roots = { version = "1.0", optional = true }
 
 clams-source = { path = "../source" }
-nostr = { version = "=0.45.5", default-features = false, features = ["std", "nip44", "os-rng"] }
+nostr = { version = "0.45", default-features = false, features = ["std", "nip44", "os-rng"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

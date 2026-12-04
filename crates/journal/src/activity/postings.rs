@@ -1,7 +1,7 @@
 #![doc = "Account roles and posting intents that plans emit before account assignment."]
 use super::{
-    AccountRole, ActivityKind, Amount, AssetId, ConnectionId, DateTime, EntrySide, Instrument,
-    JournalId, LineId, Utc,
+    AccountRole, ActivityKind, Amount, AssetId, ConnectionId, EntrySide, Instrument, JournalId,
+    LineId, Timestamp,
 };
 
 impl AccountRole {
@@ -105,7 +105,7 @@ impl PostingIntent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JournalPlan {
     pub(super) id: JournalId,
-    pub(super) timestamp: DateTime<Utc>,
+    pub(super) timestamp: Timestamp,
     pub(super) activity: ActivityKind,
     pub(super) event_kind: crate::JournalKind,
     pub(super) postings: Vec<PostingIntent>,
@@ -113,7 +113,7 @@ pub struct JournalPlan {
 impl JournalPlan {
     pub(crate) fn new(
         id: JournalId,
-        timestamp: DateTime<Utc>,
+        timestamp: Timestamp,
         activity: ActivityKind,
         mut postings: Vec<PostingIntent>,
     ) -> Self {
@@ -148,7 +148,7 @@ impl JournalPlan {
 
     #[doc = r" Returns the explicit timestamp supplied by the transaction facts."]
     #[must_use]
-    pub const fn timestamp(&self) -> DateTime<Utc> {
+    pub const fn timestamp(&self) -> Timestamp {
         self.timestamp
     }
 

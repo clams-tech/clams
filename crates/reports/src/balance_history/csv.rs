@@ -18,12 +18,37 @@ pub struct BalanceHistoryCsvNetwork<'a> {
     pub samples: &'a [BalanceHistorySample],
 }
 
+const HEADERS: [&str; 21] = [
+    "record_type",
+    "network",
+    "cutoff_utc",
+    "status",
+    "coverage",
+    "account_key",
+    "account_label",
+    "asset_code",
+    "unit",
+    "view",
+    "connection_id",
+    "connection_label",
+    "instrument_kind",
+    "instrument_id",
+    "instrument_label",
+    "movement_debits",
+    "movement_credits",
+    "observed_side",
+    "observed_amount",
+    "closing_side",
+    "closing_amount",
+];
+
 #[doc = "CSV encoding or supplied output failure, preserving its original cause."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum BalanceHistoryCsvError {
     #[doc = "A CSV record could not be encoded or written."]
-    #[error("could not encode balance-history CSV")]
-    Encode(#[source] csv::Error),
+    #[error("could not encode balance-history CSV: {0}")]
+    Encode(String),
     #[doc = "The supplied output could not be flushed."]
     #[error("could not flush balance-history CSV")]
     Flush(#[source] io::Error),
@@ -48,8 +73,11 @@ pub fn write_balance_history_csv(
     output: &mut dyn Write,
 ) -> Result<(), BalanceHistoryCsvError> {
     let mut csv = csv::WriterBuilder::new()
+        .has_headers(false)
         .terminator(csv::Terminator::CRLF)
         .from_writer(output);
+    csv.write_record(HEADERS)
+        .map_err(|error| BalanceHistoryCsvError::Encode(error.to_string()))?;
     for network in networks {
         for sample in network.samples {
             records::write(&mut csv, records::sample(network.network, sample))?;

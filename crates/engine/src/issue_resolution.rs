@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 mod binding;
 
 #[doc = "One value-only choice for a retained issue; the issue supplies transaction and ownership or purpose targets."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IssueResolution {
@@ -138,7 +139,7 @@ impl Engine {
         &mut self,
         issue_id: &str,
         resolution: &IssueResolution,
-        dry_run: bool,
+        mode: crate::WriteMode,
     ) -> Result<(clams_ledger::Revision, bool), StorageError> {
         let read = self.read()?;
         let issue = read.journal_issue(issue_id)?.ok_or_else(|| {
@@ -151,14 +152,10 @@ impl Engine {
             let offered = if offered.is_empty() {
                 "none; update its source facts or configuration".to_owned()
             } else {
-                offered
-                    .iter()
-                    .map(|flag| format!("--{flag}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                offered.join(", ")
             };
             return Err(StorageError::InvalidInput(format!(
-                "--{} is not a remedy this issue offers; it offers {offered}",
+                "{} is not a remedy this issue offers; it offers {offered}",
                 resolution.flag()
             )));
         }
@@ -179,7 +176,7 @@ impl Engine {
             connection,
             txid,
             &resolution,
-            dry_run,
+            mode,
             crate::connections::bitcoin_policy::validate,
         )
     }

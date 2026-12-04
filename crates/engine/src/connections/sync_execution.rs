@@ -9,6 +9,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 #[doc = "Why an invocation stopped before every source finished."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncStop {
@@ -30,6 +31,7 @@ impl SyncStop {
 }
 
 #[doc = "An error while admitting a provider request for the selected source."]
+#[non_exhaustive]
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 pub enum SyncAdmissionError {
     #[doc = "Cancellation or the deadline stopped this admission."]
@@ -50,6 +52,7 @@ pub enum SyncAdmissionError {
 
 #[doc = "One invocation's absolute deadline, cancellation token, currently selected source and the"]
 #[doc = "installed plugins its plugin connections sync through, each compiled at most once per invocation."]
+#[non_exhaustive]
 pub struct SyncExecution<'a> {
     deadline: Instant,
     cancellation: &'a CancellationToken,

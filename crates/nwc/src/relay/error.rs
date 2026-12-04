@@ -19,11 +19,15 @@ impl RelayCallFailure {
 }
 
 #[doc = r" Safe closed reason an NWC relay connection could not become usable."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RelayConnectFailureKind {
     #[doc = r" Checked configuration or time input was invalid."]
     #[error("invalid NWC relay connection input")]
     InvalidInput,
+    #[doc = r" An onion relay was requested without an explicit `SOCKS5h` Tor proxy."]
+    #[error("NWC onion relay requires an explicit SOCKS5h Tor proxy")]
+    TorProxyRequired,
     #[doc = r" DNS resolution failed or returned no bounded address."]
     #[error("NWC relay DNS resolution failed")]
     Dns,
@@ -182,6 +186,7 @@ pub(crate) enum RelayProtocolFailure {
 }
 
 #[doc = r" Invalid relay configuration or operation bounds."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum RelayConfigError {
     #[doc = r" Relay set must contain one to four entries."]

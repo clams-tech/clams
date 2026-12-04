@@ -2,9 +2,9 @@
 
 use std::num::NonZeroU32;
 
-use clams_engine::{EngineRead, LocalEngine, issue_detail};
-use clams_storage_sqlite::api::review::ReviewCursor;
-use clams_storage_sqlite::api::{JournalIssue, JournalIssueFilter, PageLimit};
+use clams_engine::api::review::ReviewCursor;
+use clams_engine::api::{JournalIssue, JournalIssueFilter, PageLimit};
+use clams_engine::{Engine, EngineRead, issue_detail};
 use serde_json::json;
 
 use crate::{
@@ -28,7 +28,7 @@ pub(crate) fn run(args: &IssuesArgs) -> CliResult<Output> {
     }
 }
 
-fn list(engine: &LocalEngine, args: &IssueListArgs) -> CliResult<Output> {
+fn list(engine: &Engine, args: &IssueListArgs) -> CliResult<Output> {
     let read = engine.read()?;
     let active = read.fresh_generation()?;
     let cursor: Option<ReviewCursor<String>> =
@@ -63,18 +63,26 @@ fn list(engine: &LocalEngine, args: &IssueListArgs) -> CliResult<Output> {
             ]
         })
         .collect::<Vec<_>>();
-    let mut message = format!(
-        "Journal generation {} has {} issue(s) in this page",
-        active.generation.0,
-        rows.len(),
-    );
-    if !rendered.is_empty() {
-        message.push_str("\n\n");
-        message.push_str(&table::render(
+    let mut message = if crate::presentation::plain() {
+        table::render(
             &["Kind", "Connection", "Reason", "Event", "Issue"],
             &rendered,
-        ));
-    }
+        )
+    } else {
+        let mut text = format!(
+            "Journal generation {} has {} issue(s) in this page",
+            active.generation.0,
+            rows.len(),
+        );
+        if !rendered.is_empty() {
+            text.push_str("\n\n");
+            text.push_str(&table::render(
+                &["Kind", "Connection", "Reason", "Event", "Issue"],
+                &rendered,
+            ));
+        }
+        text
+    };
     let next = crate::presentation::encode_optional_cursor(page.next.as_ref())?;
     if let Some(cursor) = next.as_deref() {
         crate::presentation::push_continuation(&mut message, cursor);
@@ -84,13 +92,13 @@ fn list(engine: &LocalEngine, args: &IssueListArgs) -> CliResult<Output> {
         json!({
             "schema": LIST_SCHEMA,
             "generation": active.generation,
-            "issues": rows,
+            "items": rows,
             "next": next,
         }),
     )
 }
 
-fn get(engine: &LocalEngine, args: &IssueIdArgs) -> CliResult<Output> {
+fn get(engine: &Engine, args: &IssueIdArgs) -> CliResult<Output> {
     let read = engine.read()?;
     let active = read.fresh_generation()?;
     let issue = read

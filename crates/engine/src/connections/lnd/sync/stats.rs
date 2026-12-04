@@ -5,6 +5,7 @@ use clams_storage_sqlite::LndCheckpoint;
 use std::collections::BTreeSet;
 
 #[doc = "One LND stream that wrote records into the archive."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum LndStream {
     #[doc = "Invoices."]
@@ -34,6 +35,7 @@ impl LndStream {
 }
 
 #[doc = "What one LND sync committed into the archive."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LndSyncStats {
     #[doc = "Checkpoints committed by this sync."]

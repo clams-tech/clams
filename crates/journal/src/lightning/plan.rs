@@ -22,7 +22,6 @@ use postings::add_external_invoice_credits;
 use postings::add_invoice_debits;
 use postings::asset_role;
 use postings::attribution_role;
-use postings::htlc_prefix;
 use postings::intent;
 use postings::msats_sum;
 use postings::plan_forward;

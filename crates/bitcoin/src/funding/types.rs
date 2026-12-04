@@ -176,6 +176,7 @@ impl FundingInterpretation {
     }
 }
 #[doc = r" Work bounds. Callers also bound parsing before constructing inputs."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FundingLimits {
     #[doc = r" Maximum submitted observations, including duplicates."]
@@ -183,15 +184,23 @@ pub struct FundingLimits {
     #[doc = r" Maximum serialized transaction bytes."]
     pub max_transaction_bytes: usize,
 }
-impl Default for FundingLimits {
-    fn default() -> Self {
+impl FundingLimits {
+    #[doc = r" Creates explicit channel funding work bounds."]
+    #[must_use]
+    pub const fn new(max_observations: usize, max_transaction_bytes: usize) -> Self {
         Self {
-            max_observations: 4096,
-            max_transaction_bytes: crate::MAX_TRANSACTION_BYTES,
+            max_observations,
+            max_transaction_bytes,
         }
     }
 }
+impl Default for FundingLimits {
+    fn default() -> Self {
+        Self::new(4096, crate::MAX_TRANSACTION_BYTES)
+    }
+}
 #[doc = r" Invalid evidence cannot become validated opening economics."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FundingError {
     #[doc = r" Submitted input exceeds an explicit work limit."]

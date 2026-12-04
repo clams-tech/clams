@@ -76,6 +76,7 @@ impl CustomStatementPolicy {
 }
 
 #[doc = r" One bounded import of an exact CSV file, committed once under its content identity."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct CustomImportRequest {
     #[doc = r" Caller-supplied audit time."]
@@ -88,7 +89,32 @@ pub struct CustomImportRequest {
     pub corrections: Vec<StatementEventCorrection>,
 }
 
+impl CustomImportRequest {
+    #[doc = r" Creates a Custom statement import request with no corrections."]
+    #[must_use]
+    pub const fn new(
+        imported_at_millis: i64,
+        original: Vec<u8>,
+        policy: CustomStatementPolicy,
+    ) -> Self {
+        Self {
+            imported_at_millis,
+            original,
+            policy,
+            corrections: Vec::new(),
+        }
+    }
+
+    #[doc = r" Authorizes replacing previously imported events matching `corrections`."]
+    #[must_use]
+    pub fn with_corrections(mut self, corrections: Vec<StatementEventCorrection>) -> Self {
+        self.corrections = corrections;
+        self
+    }
+}
+
 #[doc = r" Custom archival or interpretation failure."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum CustomImportError {
     #[doc = r" Persistent state or compare-and-set failure."]

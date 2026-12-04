@@ -1,12 +1,11 @@
 #![doc = "Converts mapped source facts to invoice, payment, forward and channel archive rows."]
 
 use super::{LightningCsvImportError as Error, LightningCsvPreviewRow, LightningCsvReceipt};
-use bitcoin::hashes::Hash as _;
 use clams_source::csv_mapping::CsvRows;
 use clams_source::lightning_csv::{Channel, ChannelState, Record, Settlement, decode_row};
 use clams_source::movements::{MovementAccount, MovementKind, NativeMovementRecord};
 use clams_source::{
-    ChannelFact, DatasetKind, DecodedFact, EntityStatus, ExactAmount, ForwardFact, InvoiceFact,
+    DatasetKind, DecodedFact, EntityStatus, ExactAmount, ForwardFact, InvoiceFact,
     ObservedPaymentPartFact, PaymentFact, Timestamp,
 };
 use clams_storage_sqlite::{
@@ -28,6 +27,7 @@ pub(super) fn prepare(
         let (dataset, identity) = match &record {
             Record::Settlement(source) => settlement(&mut records, source)?,
             Record::Channel(source) => channel(&mut records, source)?,
+            _ => return Err(Error::Invalid("unsupported Lightning CSV record kind")),
         };
         if !identities.insert((dataset, identity)) {
             return Err(Error::Duplicate(row_number));
@@ -71,6 +71,7 @@ fn review_of(record: &Record) -> Option<&'static str> {
             | DecodedFact::Channel(_)
             | DecodedFact::Transaction(_) => None,
         },
+        _ => None,
     }
 }
 
@@ -261,6 +262,7 @@ fn channel(
     let (state, closing_txid) = match source.state {
         ChannelState::Open => (LndChannelState::Open, None),
         ChannelState::Closed(closing_txid) => (LndChannelState::Closed, closing_txid),
+        _ => return Err(Error::Invalid("unsupported CSV channel state")),
     };
     records.channels.push((
         state,
@@ -274,16 +276,10 @@ fn channel(
             closing_txid,
             push_sat: None,
             channel_id: Some(source.channel_id.as_str().as_bytes().to_vec()),
+            remote_node: source.remote_node.clone(),
             record: LndRecordBytes {
                 encoding: LndRecordEncoding::Json,
-                bytes: serde_json::to_vec(&DecodedFact::Channel(ChannelFact {
-                    channel_id: source.channel_id.as_str().to_owned(),
-                    funding_txid: Some(source.funding.txid.to_byte_array()),
-                    funding_output_index: Some(source.funding.vout),
-                    remote_node: None,
-                    capacity: None,
-                    active: Some(state == LndChannelState::Open),
-                }))?,
+                bytes: serde_json::to_vec(&DecodedFact::Channel(source.to_channel_fact()))?,
             },
         },
     ));

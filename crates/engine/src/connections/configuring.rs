@@ -46,10 +46,7 @@ impl<'a> Configuring<'a> {
             Self::New(prepared) => Ok(Some(ConnectionDescriptor {
                 connection: prepared.connection.clone(),
                 configuration: prepared.configuration.clone().map(|configuration| {
-                    ConnectionConfigurationRecord {
-                        configuration,
-                        revision: Revision(1),
-                    }
+                    ConnectionConfigurationRecord::new(configuration, Revision(1))
                 }),
             })),
         }

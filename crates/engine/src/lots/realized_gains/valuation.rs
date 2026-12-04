@@ -67,9 +67,10 @@ pub(super) fn value_disposal(
 ) -> Result<Valuation, RealizedGainsError> {
     let (value, evidence, rate) = match lookup {
         RateLookup::Found(rate) => {
+            let price = crate::lots::rate_price(&rate)?;
             let total = fiat_value(
                 outcome.disposal.quantity(),
-                rate.price(),
+                price,
                 outcome.scope.basis_precision(),
             )?;
             let evidence = super::super::rate_reference(pair, &rate)?

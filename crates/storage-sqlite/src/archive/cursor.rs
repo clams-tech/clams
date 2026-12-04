@@ -1,14 +1,23 @@
 #![doc = r" Validation, upsert and deletion of source stream cursors."]
 
+use serde::Serialize;
+
 use crate::api::StorageError;
 use clams_ledger::ConnectionId;
 use rusqlite::{Transaction, params};
 
 use super::chain_checkpoint::{MAX_CURSOR_BYTES, SourceCursor};
 use super::limits::check_bound;
-use crate::codec::{connection_blob, map_sql_error};
+use crate::codec::{connection_blob, hex_lower, map_sql_error};
 
 const MAX_STREAM_BYTES: usize = 64;
+pub(crate) const SOURCE_CURSOR_VERSION: u32 = 1;
+
+#[derive(Serialize)]
+struct PersistedSourceCursor {
+    version: u32,
+    cursor: String,
+}
 
 #[doc = "Checks one cursor against the stream-name and byte bounds."]
 pub(super) fn validate_cursor(cursor: &SourceCursor) -> Result<(), StorageError> {
@@ -34,6 +43,11 @@ pub(crate) fn upsert_cursor(
     cursor: &SourceCursor,
 ) -> Result<usize, StorageError> {
     validate_cursor(cursor)?;
+    let encoded = serde_json::to_vec(&PersistedSourceCursor {
+        version: SOURCE_CURSOR_VERSION,
+        cursor: hex_lower(&cursor.cursor),
+    })
+    .map_err(StorageError::invalid_because("encoding source cursor"))?;
     transaction
         .prepare_cached(
             "INSERT INTO source_cursors(connection_id, stream, cursor) VALUES(?1, ?2, ?3) \
@@ -43,7 +57,7 @@ pub(crate) fn upsert_cursor(
             statement.execute(params![
                 connection_blob(connection_id),
                 cursor.stream,
-                cursor.cursor
+                encoded
             ])
         })
         .map_err(|error| map_sql_error("storing source cursor", error))

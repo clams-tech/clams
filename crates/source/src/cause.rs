@@ -3,12 +3,28 @@ use serde_json::error::Category;
 use std::num::{IntErrorKind, ParseIntError, TryFromIntError};
 use std::str::Utf8Error;
 
-const fn json_category_label(category: Category) -> &'static str {
-    match category {
-        Category::Io => "io",
-        Category::Syntax => "syntax",
-        Category::Data => "data",
-        Category::Eof => "unexpected end of input",
+#[doc = r" Classification of a rejected JSON payload."]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum JsonErrorKind {
+    #[doc = r" An I/O error occurred while reading JSON."]
+    Io,
+    #[doc = r" The input was not valid JSON syntax."]
+    Syntax,
+    #[doc = r" The JSON value was valid syntax, but invalid for the expected data shape."]
+    Data,
+    #[doc = r" The JSON input ended unexpectedly."]
+    Eof,
+}
+
+impl JsonErrorKind {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Io => "io",
+            Self::Syntax => "syntax",
+            Self::Data => "data",
+            Self::Eof => "unexpected end of input",
+        }
     }
 }
 
@@ -17,6 +33,7 @@ const fn json_category_label(category: Category) -> &'static str {
 #[doc = r" A cause records the class of failure reported by the parsing or conversion"]
 #[doc = r" that rejected the value, never the rejected text, so decode errors keep their"]
 #[doc = r" contract of omitting payload and request contents."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Cause {
     #[doc = r" The value failed a domain rule; no lower-level parser reported it."]
@@ -35,8 +52,8 @@ pub enum Cause {
     #[error("integer out of range")]
     IntegerRange,
     #[doc = r" JSON was rejected by the parser."]
-    #[error("malformed JSON ({})", json_category_label(*.0))]
-    Json(Category),
+    #[error("malformed JSON ({})", .0.as_str())]
+    Json(JsonErrorKind),
     #[doc = r" Bitcoin consensus bytes were rejected."]
     #[error("malformed consensus encoding")]
     Consensus,
@@ -99,7 +116,13 @@ impl From<ParseIntError> for Cause {
 
 impl From<serde_json::Error> for Cause {
     fn from(error: serde_json::Error) -> Self {
-        Self::Json(error.classify())
+        let kind = match error.classify() {
+            Category::Io => JsonErrorKind::Io,
+            Category::Syntax => JsonErrorKind::Syntax,
+            Category::Data => JsonErrorKind::Data,
+            Category::Eof => JsonErrorKind::Eof,
+        };
+        Self::Json(kind)
     }
 }
 

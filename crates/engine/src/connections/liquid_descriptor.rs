@@ -90,18 +90,21 @@ impl Engine {
             liquid_viewing: Some(viewing),
             plugin_secret: None,
         };
+        let mut updated = ConnectionConfiguration::new(
+            connection_id,
+            current.configuration.label,
+            current.configuration.config_reference,
+        )
+        .with_settings(ConnectionSettings::LiquidDescriptor(Box::new(
+            configuration,
+        )));
+        if let Some(source_override) = current.configuration.source_override {
+            updated = updated.with_source_override(source_override);
+        }
         Ok(ConfigurePlan {
             changes: CatalogueChangeSet {
                 changes: vec![CatalogueMutation::PutConnectionConfiguration {
-                    configuration: ConnectionConfiguration {
-                        connection_id,
-                        label: current.configuration.label,
-                        config_reference: current.configuration.config_reference,
-                        source_override: current.configuration.source_override,
-                        settings: Some(ConnectionSettings::LiquidDescriptor(Box::new(
-                            configuration,
-                        ))),
-                    },
+                    configuration: updated,
                 }],
             },
             material: Some(material),

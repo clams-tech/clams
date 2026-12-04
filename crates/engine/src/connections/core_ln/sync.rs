@@ -16,9 +16,17 @@ use crate::connections::full_resync::FullResync;
 use clams_storage_sqlite::{ClnCheckpoint, ClnResume, ClnStream};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum SnapshotStage {
+    WalletOutputs,
+    Transactions,
+    ClosedChannels,
+    PeerChannels,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Stage {
     Info,
-    Snapshots,
+    Snapshots(SnapshotStage),
     Stream(ClnStream),
     Finish,
     Done,
@@ -29,7 +37,6 @@ pub(crate) struct Progress {
     pub(super) stage: Stage,
     pub(super) tip: Option<u32>,
     pub(super) page_limit: u16,
-    pub(super) snapshots: Option<ClnCheckpoint>,
     pub(super) wrote: bool,
     pub(super) stats: CoreLnSyncStats,
     pub(super) full: Option<FullResync>,
@@ -59,7 +66,6 @@ impl Progress {
             stage: Stage::Info,
             tip: None,
             page_limit: super::PAGE_SIZE,
-            snapshots: None,
             wrote: false,
             stats: CoreLnSyncStats::default(),
             full: None,
@@ -103,7 +109,7 @@ impl CoreLnSyncSession {
         match self.progress.stage {
             Stage::Done => Ok(Flow::Return(CoreLnSyncProgress::TraversedPartial)),
             Stage::Info => self.info(execution),
-            Stage::Snapshots => self.snapshots(engine, execution),
+            Stage::Snapshots(snapshot) => self.snapshot_step(engine, execution, snapshot),
             Stage::Stream(stream) => self.stream(engine, execution, stream),
             Stage::Finish => self.finish(engine, completion),
         }

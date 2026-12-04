@@ -7,7 +7,7 @@ use clams_ledger::Revision;
 use clams_lots::{PolicySchedule, SelectionPolicy};
 use clams_source::proxy::TorProxy;
 use clams_storage_sqlite::api::{
-    MetadataChangeSet, MetadataRecord, PageLimit, StorageError,
+    SETTING_VERSION, SettingRecord, StorageError,
     catalogue::{AssetDefinition, CatalogueChangeSet, CatalogueMutation},
     next_revision,
 };
@@ -16,14 +16,15 @@ use serde::{Deserialize, Serialize};
 const SETTINGS_RECORD: &str = "settings";
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(default, deny_unknown_fields)]
-struct StoredSettings {
+#[serde(default)]
+struct StoredSettingsV1 {
     method: Option<String>,
     gains: Vec<gains::StoredGains>,
     tor_proxy: Option<String>,
 }
 
 #[doc = "Saved per-book choices; omitted fields retain the existing FIFO default."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Settings {
     #[doc = "Explicit lot method, or absent to use FIFO."]
@@ -36,6 +37,37 @@ pub struct Settings {
 }
 
 impl Settings {
+    #[doc = "Creates empty settings with all choices unset."]
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            method: None,
+            gains: None,
+            tor_proxy: None,
+        }
+    }
+
+    #[doc = "Sets the explicit lot selection method."]
+    #[must_use]
+    pub const fn with_method(mut self, method: Option<SelectionPolicy>) -> Self {
+        self.method = method;
+        self
+    }
+
+    #[doc = "Sets the explicit realized-gains policy schedule."]
+    #[must_use]
+    pub fn with_gains(mut self, gains: Option<PolicySchedule>) -> Self {
+        self.gains = gains;
+        self
+    }
+
+    #[doc = "Sets the validated SOCKS5 Tor proxy."]
+    #[must_use]
+    pub fn with_tor_proxy(mut self, tor_proxy: Option<TorProxy>) -> Self {
+        self.tor_proxy = tor_proxy;
+        self
+    }
+
     #[doc = "The lot method these settings select: the explicit choice, or the FIFO default when none is saved."]
     #[must_use]
     pub fn effective_method(&self) -> SelectionPolicy {
@@ -52,21 +84,17 @@ impl Settings {
     }
 }
 
-fn load(read: &EngineRead<'_>) -> Result<(Settings, Option<MetadataRecord>), StorageError> {
-    let record = read
-        .metadata_batch(&[SETTINGS_RECORD.to_owned()], PageLimit::default())?
-        .pop()
-        .flatten();
-    let Some(record) = record else {
+fn load(read: &EngineRead<'_>) -> Result<(Settings, Option<SettingRecord>), StorageError> {
+    let Some(record) = read.setting(SETTINGS_RECORD)? else {
         return Ok((Settings::default(), None));
     };
-    if record.kind != SETTINGS_RECORD || record.version != 1 {
-        return Err(StorageError::InvalidInput(
-            "stored settings format is unsupported; use a matching Clams build".to_owned(),
-        ));
+    if record.version != SETTING_VERSION {
+        return Err(StorageError::UnsupportedFormat {
+            component: "settings",
+            version: record.version,
+        });
     }
-    let stored: StoredSettings = serde_json::from_slice(&record.value)
-        .map_err(StorageError::corrupt_because("invalid stored settings"))?;
+    let stored: StoredSettingsV1 = record.decode_json()?;
     let settings = Settings {
         method: stored
             .method
@@ -133,10 +161,10 @@ impl Engine {
                 changes.push(CatalogueMutation::SetReportingCurrency { id: currency.id });
             }
         }
-        let metadata = if previous == *settings {
-            None
+        let next_settings = if previous == *settings {
+            Vec::new()
         } else {
-            let stored = StoredSettings {
+            let stored = StoredSettingsV1 {
                 method: settings.method.map(|method| method.as_str().to_owned()),
                 gains: settings
                     .gains
@@ -145,24 +173,20 @@ impl Engine {
                     .unwrap_or_default(),
                 tor_proxy: settings.tor_proxy.as_ref().map(ToString::to_string),
             };
-            Some(MetadataChangeSet {
-                records: vec![MetadataRecord {
-                    id: SETTINGS_RECORD.to_owned(),
-                    kind: SETTINGS_RECORD.to_owned(),
-                    version: 1,
-                    value: serde_json::to_vec(&stored)
-                        .map_err(|error| StorageError::backend("encoding settings", error))?,
-                    tags: Vec::new(),
-                    revision: next_revision(record.map_or(Revision(0), |record| record.revision))?,
-                }],
-            })
+            let revision = next_revision(record.map_or(Revision(0), |record| record.revision))?;
+            vec![SettingRecord::from_json(
+                SETTINGS_RECORD,
+                SETTING_VERSION,
+                revision,
+                &stored,
+            )?]
         };
         drop(read);
         let catalogue = (!changes.is_empty()).then_some(CatalogueChangeSet { changes });
-        let writes = catalogue.is_some() || metadata.is_some();
+        let writes = catalogue.is_some() || !next_settings.is_empty();
         if writes {
             self.store
-                .apply_settings(catalogue.as_ref(), metadata.as_ref())?;
+                .apply_settings(catalogue.as_ref(), &next_settings)?;
         }
         Ok(writes)
     }

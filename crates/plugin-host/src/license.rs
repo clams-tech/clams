@@ -8,6 +8,7 @@ pub const MAX_LICENSE_MESSAGE_BYTES: usize = 1024;
 pub const MAX_LICENSE_SIGNATURE_BYTES: usize = 4096;
 
 #[doc = r" Why bytes are not a license the host can hand to a plugin."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LicenseError {
     #[doc = r" The claim text is empty, too long or not one line of printable ASCII."]

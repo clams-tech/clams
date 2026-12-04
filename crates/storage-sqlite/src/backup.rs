@@ -67,15 +67,20 @@ impl SqliteStorage {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
         )
         .map_err(|error| map_sql_error("opening private database backup", error))?;
-        copy.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;")
-            .map_err(|error| map_sql_error("preparing private database backup", error))?;
+        copy.execute_batch(
+            "PRAGMA foreign_keys = ON; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;",
+        )
+        .map_err(|error| map_sql_error("preparing private database backup", error))?;
         if !include_credentials {
             copy.execute_batch("DELETE FROM connection_material; VACUUM;")
                 .map_err(|error| {
                     map_sql_error("excluding credentials from database backup", error)
                 })?;
         }
-        close_copy(copy)
+        close_copy(copy)?;
+        crate::private_file::restrict_database(Path::new(destination)).map_err(|error| {
+            StorageError::backend("restricting database backup permissions", error)
+        })
     }
 }
 

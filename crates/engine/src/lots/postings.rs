@@ -37,13 +37,15 @@ pub(super) fn journal_input(
         return Ok(None);
     }
     let settlement = basis_settlement(journal, request)?;
-    let pair = CurrencyPair::btc_to(request.fiat.clone());
-    let price = if metadata.btc_fiat_override.is_some() {
-        matching_rate(metadata, &pair).map(|value| value.rate)
-    } else {
-        None
-    };
-    let (treatment, carryover) = tax_treatment(metadata, &pair)?;
+    let (price, treatment, carryover) =
+        if metadata.btc_fiat_override.is_some() || metadata.tax_treatment.is_some() {
+            let pair = CurrencyPair::btc_to(request.fiat.clone());
+            let price = matching_rate(metadata, &pair).map(|value| value.rate);
+            let (treatment, carryover) = tax_treatment(metadata, &pair)?;
+            (price, treatment, carryover)
+        } else {
+            (None, DisposalTreatment::Taxable, None)
+        };
     Ok(Some(JournalInput {
         id: journal.id().as_str().to_owned(),
         at: journal.timestamp(),
@@ -88,6 +90,7 @@ fn tax_treatment(
                 }),
             ))
         }
+        _ => Ok((DisposalTreatment::Taxable, None)),
     }
 }
 
@@ -237,13 +240,34 @@ fn checked_sub(left: Decimal, right: Decimal) -> Result<Decimal, AmountError> {
     left.checked_sub(right).ok_or(AmountError::Underflow)
 }
 
+fn trunc_scale(value: Decimal, scale: u32) -> Result<Decimal, AmountError> {
+    let Some(drop_digits) = value.scale().checked_sub(scale) else {
+        return Ok(value);
+    };
+    if drop_digits == 0 {
+        return Ok(value);
+    }
+    let divisor = 10_i128
+        .checked_pow(drop_digits)
+        .ok_or(AmountError::Overflow {
+            precision: BASIS_PRECISION,
+        })?;
+    let mantissa = value
+        .mantissa()
+        .checked_div(divisor)
+        .ok_or(AmountError::Overflow {
+            precision: BASIS_PRECISION,
+        })?;
+    Decimal::try_from_i128_with_scale(mantissa, scale)
+}
+
 fn trunc_amount(value: Decimal) -> Result<Amount, AmountError> {
-    let truncated = value.trunc_with_scale(u32::from(BASIS_PRECISION));
+    let truncated = trunc_scale(value, u32::from(BASIS_PRECISION))?;
     Amount::new(truncated, BASIS_PRECISION)
 }
 
 fn ceil_amount(value: Decimal) -> Result<Amount, AmountError> {
-    let truncated = value.trunc_with_scale(u32::from(BASIS_PRECISION));
+    let truncated = trunc_scale(value, u32::from(BASIS_PRECISION))?;
     let rounded = if truncated < value {
         checked_add(truncated, Decimal::new(1, u32::from(BASIS_PRECISION)))?
     } else {

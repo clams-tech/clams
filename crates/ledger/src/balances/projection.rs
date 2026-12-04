@@ -4,8 +4,7 @@ use super::{
     AccountAssetKey, BalanceKey, BalanceOrigin, BalanceStatus, JournalCoverage, MovementTotals,
     NetBalance,
 };
-use crate::{Amount, AssetId};
-use chrono::{DateTime, Utc};
+use crate::{Amount, AssetId, Timestamp};
 
 #[doc = r" One concrete key's movements and observed net amount."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,7 +114,7 @@ impl AssetTrialBalance {
 #[doc = r" Exact balance calculation output with caller-supplied provenance."]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BalanceProjection {
-    pub(super) as_of: DateTime<Utc>,
+    pub(super) as_of: Timestamp,
     pub(super) origin: BalanceOrigin,
     pub(super) coverage: JournalCoverage,
     pub(super) status: BalanceStatus,
@@ -127,7 +126,7 @@ pub struct BalanceProjection {
 impl BalanceProjection {
     #[doc = r" Returns the inclusive UTC query cutoff."]
     #[must_use]
-    pub const fn as_of(&self) -> DateTime<Utc> {
+    pub const fn as_of(&self) -> Timestamp {
         self.as_of
     }
 

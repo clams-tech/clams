@@ -20,6 +20,7 @@ pub const MAX_OPTION_TEXT_BYTES: usize = 1024;
 pub const MAX_OPTION_ITEMS: usize = 256;
 
 #[doc = r" What kind of value an option takes."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptionKind {
     #[doc = r" One string."]
@@ -55,6 +56,7 @@ impl OptionKind {
 }
 
 #[doc = r" A validated option value."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(untagged)]
 pub enum OptionValue {
@@ -82,6 +84,7 @@ impl OptionValue {
 }
 
 #[doc = r" One option and its value, as the plugin receives it."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginOption {
     #[doc = r" The declared name."]
@@ -90,7 +93,19 @@ pub struct PluginOption {
     pub value: OptionValue,
 }
 
+impl PluginOption {
+    #[doc = r" Constructs a resolved plugin option pairing `name` with `value`."]
+    #[must_use]
+    pub fn new(name: impl Into<String>, value: OptionValue) -> Self {
+        Self {
+            name: name.into(),
+            value,
+        }
+    }
+}
+
 #[doc = r" One option a manifest declares."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OptionDeclaration {
     name: String,
@@ -110,7 +125,6 @@ enum Presence {
 
 #[doc = r" One `[[options]]` table as written."]
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct RawOption {
     name: String,
     description: String,

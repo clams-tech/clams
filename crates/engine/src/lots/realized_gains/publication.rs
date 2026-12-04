@@ -2,20 +2,21 @@
 
 use std::{io, path::PathBuf};
 
-use clams_ledger::Amount;
-use clams_ledger::{Revision, Uuid};
+use clams_ledger::{Amount, Revision};
 use clams_reports::ReportStatus;
 use clams_reports::realized_gains::GainsTotals;
 use clams_storage_sqlite::api::PublishedGeneration;
+use uuid::Uuid;
 
 use super::{RealizedGainsError, RealizedGainsRequest};
 use crate::lots::LotsError;
 use crate::{
-    Engine, ProjectionError,
+    CancellationToken, Engine, ProjectionError,
     report_file::{self, ReportFilePublication, ReportFileRequest},
 };
 
 #[doc = "Selected realized gains and the explicit CSV destination and output bound."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct RealizedGainsCsvRequest {
     #[doc = "Currency, networks, method and half-open disposal period."]
@@ -28,7 +29,26 @@ pub struct RealizedGainsCsvRequest {
     pub max_csv_bytes: u64,
 }
 
+impl RealizedGainsCsvRequest {
+    #[doc = "Builds a realized-gains CSV export request."]
+    #[must_use]
+    pub const fn new(
+        report: RealizedGainsRequest,
+        destination: PathBuf,
+        operation_id: Uuid,
+        max_csv_bytes: u64,
+    ) -> Self {
+        Self {
+            report,
+            destination,
+            operation_id,
+            max_csv_bytes,
+        }
+    }
+}
+
 #[doc = "One exported network's completeness, row count and the totals the CSV rows omit."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct RealizedGainsCsvNetwork {
     #[doc = "Exact retained source network."]
@@ -50,6 +70,7 @@ pub struct RealizedGainsCsvNetwork {
 }
 
 #[doc = "Published CSV location, preservation receipt and per-network report status."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct RealizedGainsCsvReceipt {
     #[doc = "Published CSV path."]
@@ -77,11 +98,12 @@ impl Engine {
     pub fn write_realized_gains_csv(
         &mut self,
         request: &RealizedGainsCsvRequest,
+        cancellation: &CancellationToken,
     ) -> Result<RealizedGainsCsvReceipt, RealizedGainsError> {
         let reports = self
             .read()
             .map_err(LotsError::from)?
-            .realized_gains(&request.report)?;
+            .realized_gains(&request.report, cancellation)?;
         let first =
             reports
                 .first()

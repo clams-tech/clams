@@ -6,13 +6,13 @@ mod config;
 mod import;
 pub(super) use import::import;
 
-use clams_engine::{LocalEngine, connections::CoreLnSyncStatus};
+use clams_engine::{Engine, connections::CoreLnSyncStatus};
 use clams_ledger::ConnectionId;
 use serde_json::{Value, json};
 
 use crate::storage::CliResult;
 
-fn read_status(engine: &LocalEngine, connection: ConnectionId) -> CliResult<CoreLnSyncStatus> {
+fn read_status(engine: &Engine, connection: ConnectionId) -> CliResult<CoreLnSyncStatus> {
     engine
         .read()?
         .core_ln_sync_status(connection)?
@@ -21,12 +21,12 @@ fn read_status(engine: &LocalEngine, connection: ConnectionId) -> CliResult<Core
         })
 }
 
-fn status_json(status: &CoreLnSyncStatus) -> Value {
+pub(super) fn status_json(status: &CoreLnSyncStatus) -> Value {
     json!({
         "connection_generation": status.connection_generation,
         "configuration_revision": status.configuration_revision,
         "data_revision": status.data_revision,
-        "last_sync": status.last_sync,
+        "last_sync": status.last_sync.map(crate::display::source_rfc3339),
         "channel_movement_cursor": status.channel_movement_cursor,
         "chain_movement_cursor": status.chain_movement_cursor,
         "invoice_cursor": status.invoice_cursor,

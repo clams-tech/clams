@@ -1,8 +1,8 @@
 #![doc = "Resolves saved onchain sources by UUID or case-sensitive exact label."]
 
 use clams_engine::EngineRead;
+use clams_engine::api::catalogue::OnchainSourceRecord;
 use clams_ledger::OnchainSourceId;
-use clams_storage_sqlite::api::catalogue::OnchainSourceRecord;
 
 use crate::storage::CliResult;
 

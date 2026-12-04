@@ -123,12 +123,8 @@ impl PreparedBalanceSheetRead<'_, '_, '_> {
 
 fn window(request: &BalanceSheetRequest<'_>) -> Option<JournalWindow> {
     let time_from = match request.basis {
-        BalanceBasis::Opening(opening) => Some(
-            opening
-                .as_of()
-                .checked_add_signed(chrono::TimeDelta::nanoseconds(1))?,
-        ),
-        BalanceBasis::Inception | BalanceBasis::Unknown => None,
+        BalanceBasis::Opening(opening) => Some(opening.as_of().checked_add_nanos(1)?),
+        BalanceBasis::Inception | BalanceBasis::Unknown | _ => None,
     };
     Some(JournalWindow {
         time_from,

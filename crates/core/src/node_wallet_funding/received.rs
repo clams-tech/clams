@@ -1,7 +1,7 @@
 #![doc = "Preparation of a node-wallet received push."]
 use bitcoin::Network;
 use clams_journal::channel::{NodeWalletReceivedPush, plan_node_wallet_received_push};
-use clams_ledger::{AssetId, ConnectionId, DateTime, Utc};
+use clams_ledger::{AssetId, ConnectionId, Timestamp};
 use clams_source::{
     SourceProtocol,
     funding::{FundingOpener, NativeFundingRecord},
@@ -31,7 +31,7 @@ pub struct NodeWalletReceivedPushInput<'a> {
     pub native_record: &'a NativeFundingRecord,
     #[doc = r" When the push posts: the node's channel-open movement time or the"]
     #[doc = r" funding transaction's confirmation time."]
-    pub received_at: DateTime<Utc>,
+    pub received_at: Timestamp,
     #[doc = r" The node's channel-open credit in millisatoshis. A forgotten Core"]
     #[doc = r" Lightning channel's closed record omits its contributions, so the open"]
     #[doc = r" movement, which must credit the peer-funded zero local share, stands in."]

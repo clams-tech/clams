@@ -145,6 +145,7 @@ fn finish_totals(
 }
 
 #[doc = r" A failure to construct or order validated journal groups."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum JournalError {
     #[doc = r" The journal has no posting lines."]

@@ -52,7 +52,9 @@ pub use last_sync::LastSync;
 mod native_progress;
 pub use native_progress::NativeSyncProgress;
 pub(crate) mod onchain_source;
-pub use onchain_source::{DefaultOnchainSourceError, OnchainSourceCandidate, onchain_tls_ca};
+pub use onchain_source::{
+    DefaultOnchainSourceError, OnchainSourceCandidate, OnchainTlsError, onchain_tls_ca,
+};
 
 pub(crate) mod lightning_csv;
 pub(crate) mod lnd;
@@ -107,6 +109,7 @@ use clams_storage_sqlite::api::{
 use serde::Serialize;
 
 #[doc = r" Connection identity and display label for normal journal processing."]
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct RegisterConnectionRequest {
     #[doc = r" Never-reused connection identity."]
@@ -117,7 +120,24 @@ pub struct RegisterConnectionRequest {
     pub label: String,
 }
 
+impl RegisterConnectionRequest {
+    #[doc = r" Builds a registration request for a connection identity, kind, and display label."]
+    #[must_use]
+    pub fn new(
+        connection_id: ConnectionId,
+        kind: ConnectionKind,
+        label: impl Into<String>,
+    ) -> Self {
+        Self {
+            connection_id,
+            kind,
+            label: label.into(),
+        }
+    }
+}
+
 #[doc = r" Identity and optional display configuration from one committed read view."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConnectionDescriptor {
     #[doc = r" Stable kind, current configuration reference and lifecycle generation."]
@@ -251,13 +271,11 @@ impl Engine {
                 generation: Generation(1),
                 state: ConnectionState::Active,
             },
-            configuration: Some(ConnectionConfiguration {
-                connection_id: request.connection_id,
-                label: request.label.clone(),
-                config_reference: reference,
-                source_override: None,
-                settings: None,
-            }),
+            configuration: Some(ConnectionConfiguration::new(
+                request.connection_id,
+                request.label.clone(),
+                reference,
+            )),
         };
         Ok(prepared)
     }

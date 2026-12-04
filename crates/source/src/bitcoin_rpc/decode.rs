@@ -117,18 +117,18 @@ pub fn decode_response(
     if bytes.len() > max_payload_bytes {
         return Err(DecodeError::PayloadTooLarge);
     }
-    let object = crate::native_json::exact_object(bytes).map_err(DecodeError::InvalidJson)?;
+    let object = crate::native_json::object(bytes).map_err(DecodeError::InvalidJson)?;
     if object.get("error").is_some_and(|error| !error.is_null()) {
         return Err(DecodeError::RpcError);
     }
     let result = object
         .get("result")
         .ok_or(DecodeError::InvalidJson(Cause::Rejected))?;
-    let response = decode_result(request, result)?;
+    let response = decode_result(request, result, bytes)?;
     Ok(DecodedResponse { response })
 }
 
-fn decode_result(request: &Request, result: &Value) -> Result<Response, DecodeError> {
+fn decode_result(request: &Request, result: &Value, bytes: &[u8]) -> Result<Response, DecodeError> {
     Ok(match request {
         Request::GetBlockHash { .. } => Response::BlockHash(hash(result)?),
         Request::GetBlockHeader { .. } => Response::BlockHeader(expected_header(result)?),
@@ -147,7 +147,7 @@ fn decode_result(request: &Request, result: &Value) -> Result<Response, DecodeEr
         Request::GetBlockchainInfo => verbose::blockchain_info(result)?,
         Request::GetBlockFilterIndexInfo => Response::BlockFilterIndex(block_filter_index(result)?),
         Request::GetTransactionDetail { .. } => {
-            Response::TransactionDetail(verbose::transaction_detail(result)?)
+            Response::TransactionDetail(verbose::transaction_detail(result, bytes)?)
         }
     })
 }

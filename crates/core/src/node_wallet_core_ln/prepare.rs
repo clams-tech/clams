@@ -1,6 +1,6 @@
 #![doc = "Entry point preparing Core Lightning node-wallet lifecycle transactions."]
 use bitcoin::Txid;
-use clams_ledger::{DateTime, Utc};
+use clams_ledger::Timestamp;
 use clams_source::movements::{MovementAccount, NativeMovementRecord};
 
 use super::types::{CoreLnLifecycle, CoreLnLifecycleError, CoreLnLifecycleFacts, CoreLnReview};
@@ -107,11 +107,9 @@ pub(super) fn wallet_spends(
         })
 }
 
-pub(super) fn timestamp(
-    record: &NativeMovementRecord,
-) -> Result<DateTime<Utc>, CoreLnLifecycleError> {
+pub(super) fn timestamp(record: &NativeMovementRecord) -> Result<Timestamp, CoreLnLifecycleError> {
     let seconds = i64::try_from(record.timestamp())?;
-    DateTime::<Utc>::from_timestamp(seconds, 0)
+    Timestamp::from_timestamp(seconds, 0)
         .filter(|time| time.timestamp() > 0)
         .ok_or(CoreLnLifecycleError::Timestamp)
 }

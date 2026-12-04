@@ -5,8 +5,8 @@ use super::{
     BalanceHistorySummary,
 };
 use crate::account_balances::{AccountBalanceMetadata, build_account_balances_report};
-use chrono::{DateTime, Utc};
 use clams_chart::ChartOfAccounts;
+use clams_ledger::Timestamp;
 use clams_ledger::{
     AccountId, JournalGroup, JournalId,
     balances::{BalanceBasis, BalanceMovement, BalanceStream, JournalCoverage},
@@ -79,7 +79,7 @@ impl<'a> BalanceHistoryProjector<'a> {
     #[doc = "Returns the same ledger failures as `push`, or `StreamFailed` after a prior failure."]
     pub fn push_movements(
         &mut self,
-        at: DateTime<Utc>,
+        at: Timestamp,
         id: &JournalId,
         movements: &[BalanceMovement],
     ) -> Result<(), BalanceHistoryError> {
@@ -99,7 +99,7 @@ impl<'a> BalanceHistoryProjector<'a> {
     #[doc = r" samples must be discarded if this or any later operation fails."]
     pub fn sample(
         &mut self,
-        cutoff: DateTime<Utc>,
+        cutoff: Timestamp,
     ) -> Result<BalanceHistorySample, BalanceHistoryError> {
         self.require_active()?;
         let result = self.sample_inner(cutoff);
@@ -135,7 +135,7 @@ impl<'a> BalanceHistoryProjector<'a> {
 
     fn sample_inner(
         &mut self,
-        cutoff: DateTime<Utc>,
+        cutoff: Timestamp,
     ) -> Result<BalanceHistorySample, BalanceHistoryError> {
         let projection = self.stream.sample(cutoff)?;
         let report = build_account_balances_report(

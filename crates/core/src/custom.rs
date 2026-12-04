@@ -13,7 +13,7 @@ use clams_journal::{
         TransferDirection,
     },
 };
-use clams_ledger::{AssetId, ConnectionId, DateTime, JournalId, MAX_PRECISION, Utc};
+use clams_ledger::{AssetId, ConnectionId, JournalId, MAX_PRECISION, Timestamp};
 use clams_source::custom::{
     CustomEvent, CustomReviewReason, CustomRow, CustomRowOutcome, MAX_CUSTOM_SOURCE_ID_BYTES,
     MAX_CUSTOM_STREAM_ID_BYTES,
@@ -87,6 +87,7 @@ pub enum CustomCompositionReview {
 
 #[doc = r" Invalid application binding or planner construction."]
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum CustomCompositionError {
     #[doc = r" An invalid quote precision or a shared identity for BTC and quote roles."]
     #[error("Custom statement context is invalid")]
@@ -185,8 +186,8 @@ pub fn compose_custom_row(
     }
 }
 
-pub(super) const fn timestamp(value: clams_source::Timestamp) -> Option<DateTime<Utc>> {
-    DateTime::<Utc>::from_timestamp(value.seconds(), value.nanoseconds())
+pub(super) const fn timestamp(value: clams_source::Timestamp) -> Option<Timestamp> {
+    Timestamp::from_timestamp(value.seconds(), value.nanoseconds())
 }
 
 pub(super) const fn review(reason: CustomCompositionReview) -> CustomRowComposition {

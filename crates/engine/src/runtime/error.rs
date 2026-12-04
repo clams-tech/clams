@@ -1,8 +1,11 @@
 #![doc = "`EngineError`: root, adapter, storage and filesystem failures of engine operations."]
 
-use super::{Error, Path, PathBuf, ProjectionError, RootError, StorageError, io};
+use super::{
+    Error, LocalFactoryError, Path, PathBuf, ProjectionError, RootError, StorageError, io,
+};
 
 #[doc = r" Root orchestration, adapter, cancellation, or integrity failure."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum EngineError {
     #[doc = r" Root lifecycle or manifest failure."]
@@ -16,7 +19,10 @@ pub enum EngineError {
     Projection(#[from] ProjectionError),
     #[doc = r" Concrete adapter construction or opening failed."]
     #[error("storage adapter operation failed: {0}")]
-    Adapter(#[source] Box<dyn std::error::Error + Send + Sync>),
+    Adapter(#[from] LocalFactoryError),
+    #[doc = r" Operation was cancelled by the caller."]
+    #[error("engine operation cancelled")]
+    Cancelled,
     #[doc = r" A root manifest and its physical store disagree on durable identity."]
     #[error("root manifest and selected storage adapter identity do not match")]
     RootIdentityMismatch,
@@ -34,10 +40,6 @@ pub enum EngineError {
 }
 
 impl EngineError {
-    pub(crate) fn adapter(error: impl std::error::Error + Send + Sync + 'static) -> Self {
-        Self::Adapter(Box::new(error))
-    }
-
     pub(crate) fn io(action: &'static str, path: &Path, source: io::Error) -> Self {
         Self::Io {
             action,

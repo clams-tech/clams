@@ -4,37 +4,33 @@ use std::collections::BTreeMap;
 
 use clams_chart::AccountKind;
 use clams_ledger::balances::{BalanceBasis, BalanceStatus};
-use clams_ledger::{ConnectionId, DateTime, ReportStatus, Utc};
+use clams_ledger::{ConnectionId, ReportStatus, Timestamp};
 use clams_plugin_host::{
     ReportBalanceSheet, ReportBalanceSheetRow, ReportConnection, ReportConnectionHolding,
-    ReportHoldingLot, ReportHoldings, ReportJournalRow, ReportLightningPnl,
+    ReportHoldingLot, ReportHoldings, ReportJournalRow,
 };
 use clams_reports::AssetMetadata;
 use clams_reports::account_balances::{
     AccountBalanceMetadata, AccountBalanceOptions, ConnectionBreakdown,
 };
 use clams_reports::holdings::HoldingsLimits;
-use clams_reports::journal_entries::{ReportRange, ReportStreamLimits};
-use clams_reports::lightning_profitability::OperatingResult;
-use clams_reports::lightning_yield::{SignedYield, YieldOutcome};
+use clams_reports::journal_entries::{JournalEntryRow, ReportRange, ReportStreamLimits};
+use clams_storage_sqlite::api::PageLimit;
 use clams_storage_sqlite::api::journal::JournalReadLimits;
-use clams_storage_sqlite::api::{ConnectionKind, PageLimit};
 
-use super::{ReportExportError, ReportExportRequest, qty_msat};
+use super::{ReportExportError, ReportExportRequest};
 use crate::balance_sheet::BalanceSheetRequest;
 use crate::journal_entries::JournalEntriesRequest;
-use crate::lightning_pnl::LightningPnlRequest;
 use crate::lots::{HoldingsBreakdown, HoldingsRequest};
 use crate::{CancellationToken, EngineRead};
 
 const MAX_JOURNAL_MATERIALIZED_BYTES: u64 = 128 * 1024 * 1024;
 
-fn year_end_cutoff(end: DateTime<Utc>) -> DateTime<Utc> {
-    end.checked_sub_signed(chrono::TimeDelta::nanoseconds(1))
-        .unwrap_or(end)
+fn year_end_cutoff(end: Timestamp) -> Timestamp {
+    end.checked_add_nanos(-1).unwrap_or(end)
 }
 
-fn connection_labels(
+pub(super) fn connection_labels(
     read: &EngineRead<'_>,
 ) -> Result<BTreeMap<ConnectionId, String>, ReportExportError> {
     let mut ids = Vec::new();
@@ -68,21 +64,26 @@ fn connection_labels(
 pub(super) fn holdings(
     read: &EngineRead<'_>,
     request: &ReportExportRequest,
+    btc_code: &str,
+    cancellation: &CancellationToken,
 ) -> Result<Vec<ReportHoldings>, ReportExportError> {
     let as_of = year_end_cutoff(request.tax_year.end());
     let labels = connection_labels(read)?;
     let limits = HoldingsLimits::try_new(200_000, 10_000, 10_000, 10_000)
         .map_err(|error| ReportExportError::Metadata(error.to_string()))?;
     let receipt = read
-        .holdings(&HoldingsRequest {
-            fiat: request.fiat.clone(),
-            policy: request.policy.clone(),
-            network: request.network.clone(),
-            as_of,
-            read_limits: JournalReadLimits::default(),
-            limits,
-            breakdown: HoldingsBreakdown::Connection,
-        })
+        .holdings(
+            &HoldingsRequest {
+                fiat: request.fiat.clone(),
+                policy: request.policy.clone(),
+                network: request.network.clone(),
+                as_of,
+                read_limits: JournalReadLimits::default(),
+                limits,
+                breakdown: HoldingsBreakdown::Connection,
+            },
+            cancellation,
+        )
         .map_err(ReportExportError::Holdings)?;
     let report = &receipt.report;
     let totals = report.totals();
@@ -93,7 +94,7 @@ pub(super) fn holdings(
         let start = acquisition.holding_period_start();
         let id = acquisition.key().id().as_str().to_owned();
         lots.push(ReportHoldingLot {
-            quantity_msat: qty_msat(row.lot().remaining_quantity(), &id)?,
+            quantity: row.lot().remaining_quantity(),
             id,
             acquired_at,
             cost_basis: row.basis().clone(),
@@ -111,17 +112,18 @@ pub(super) fn holdings(
             .cloned()
             .unwrap_or_else(|| id.clone());
         connections.push(ReportConnectionHolding {
-            quantity_msat: qty_msat(custody.quantity, &id)?,
+            quantity: custody.quantity,
             connection: ReportConnection { id, label },
         });
     }
     Ok(vec![ReportHoldings {
         as_of,
         network: receipt.network.clone(),
+        asset: btc_code.to_owned(),
         status: report.context().coverage.status(),
-        total_quantity_msat: qty_msat(totals.quantity(), &receipt.network)?,
+        total_quantity: totals.quantity(),
         known_basis: totals.known_basis(),
-        unknown_basis_quantity_msat: qty_msat(totals.unknown_basis_quantity(), &receipt.network)?,
+        unknown_basis_quantity: totals.unknown_basis_quantity(),
         market_value: totals.total_value(),
         unrealized_gain: totals.known_gain(),
         lots,
@@ -136,14 +138,15 @@ const fn account_kind_str(kind: AccountKind) -> &'static str {
         AccountKind::Equity => "equity",
         AccountKind::Income => "income",
         AccountKind::Expense => "expense",
+        _ => "other",
     }
 }
 
 const fn balance_status(status: BalanceStatus) -> ReportStatus {
     match status {
         BalanceStatus::Complete => ReportStatus::Complete,
-        BalanceStatus::Incomplete => ReportStatus::Incomplete,
         BalanceStatus::Unknown => ReportStatus::Unknown,
+        BalanceStatus::Incomplete | _ => ReportStatus::Incomplete,
     }
 }
 
@@ -158,21 +161,19 @@ fn combine_status(current: ReportStatus, next: ReportStatus) -> ReportStatus {
 pub(super) fn balance_sheet(
     read: &EngineRead<'_>,
     request: &ReportExportRequest,
+    cancellation: &CancellationToken,
 ) -> Result<ReportBalanceSheet, ReportExportError> {
     let as_of = year_end_cutoff(request.tax_year.end());
-    let cancellation = CancellationToken::default();
     let prepared = read
         .prepare_balance_sheet(
             &BalanceSheetRequest {
                 as_of,
                 basis: BalanceBasis::Inception,
-                account_options: AccountBalanceOptions {
-                    connection_breakdown: ConnectionBreakdown::Omit,
-                },
+                account_options: AccountBalanceOptions::new(ConnectionBreakdown::Omit),
                 postings: clams_reports::account_balances::PostingSelection::default(),
                 read_limits: JournalReadLimits::default(),
             },
-            &cancellation,
+            cancellation,
         )
         .map_err(ReportExportError::BalanceSheet)?;
     let generation_metadata = prepared
@@ -188,7 +189,7 @@ pub(super) fn balance_sheet(
     let metadata = AccountBalanceMetadata::try_new(assets, Vec::new())
         .map_err(|error| ReportExportError::Metadata(error.to_string()))?;
     let receipt = prepared
-        .calculate(&chart, &metadata, &cancellation)
+        .calculate(&chart, &metadata, cancellation)
         .map_err(ReportExportError::BalanceSheet)?;
     let mut overall = None;
     let mut rows = Vec::new();
@@ -224,9 +225,31 @@ pub(super) fn balance_sheet(
     })
 }
 
+pub(super) fn journal_row_from_report(row: &JournalEntryRow) -> ReportJournalRow {
+    ReportJournalRow {
+        journal_id: row.journal_id().as_str().to_owned(),
+        event_id: row.event_id().map(str::to_owned),
+        occurred_at: row.timestamp(),
+        account_name: row.account_label().to_owned(),
+        asset: row.asset_code().to_owned(),
+        unit: row.unit().to_owned(),
+        side: row.side().as_str().to_owned(),
+        amount: row.amount().to_string(),
+        role: row.role().as_str().to_owned(),
+        connection: ReportConnection {
+            id: row.connection_id().to_string(),
+            label: row.connection_label().to_owned(),
+        },
+        network: row.network().map(str::to_owned),
+        note: row.note().map(str::to_owned),
+        tags: row.tags().to_vec(),
+    }
+}
+
 pub(super) fn journal_entries(
     read: &EngineRead<'_>,
     request: &ReportExportRequest,
+    cancellation: &CancellationToken,
 ) -> Result<Vec<ReportJournalRow>, ReportExportError> {
     let range = ReportRange::try_new(Some(request.tax_year.start()), Some(request.tax_year.end()))
         .map_err(|error| ReportExportError::Metadata(error.to_string()))?;
@@ -239,150 +262,13 @@ pub(super) fn journal_entries(
                 limits,
                 max_materialized_bytes: MAX_JOURNAL_MATERIALIZED_BYTES,
             },
-            &CancellationToken::default(),
+            cancellation,
         )
         .map_err(ReportExportError::JournalEntries)?;
     Ok(receipt
         .report
         .rows()
         .iter()
-        .map(|row| ReportJournalRow {
-            journal_id: row.journal_id().as_str().to_owned(),
-            event_id: row.event_id().map(str::to_owned),
-            occurred_at: row.timestamp(),
-            account_name: row.account_label().to_owned(),
-            asset: row.asset_code().to_owned(),
-            unit: row.unit().to_owned(),
-            side: row.side().as_str().to_owned(),
-            amount: row.amount().to_string(),
-            role: row.role().as_str().to_owned(),
-            connection: ReportConnection {
-                id: row.connection_id().to_string(),
-                label: row.connection_label().to_owned(),
-            },
-            network: row.network().map(str::to_owned),
-            note: row.note().map(str::to_owned),
-            tags: row.tags().to_vec(),
-        })
+        .map(journal_row_from_report)
         .collect())
-}
-
-fn net_msat(result: OperatingResult, context: &str) -> Result<i64, ReportExportError> {
-    let (negative, amount) = match result {
-        OperatingResult::Surplus(amount) => (false, amount),
-        OperatingResult::Deficit(amount) => (true, amount),
-    };
-    let mag = qty_msat(amount, context)?;
-    let signed = i64::try_from(mag).or(Err(ReportExportError::Quantity(context.to_owned())))?;
-    if negative {
-        signed
-            .checked_neg()
-            .ok_or_else(|| ReportExportError::Quantity(context.to_owned()))
-    } else {
-        Ok(signed)
-    }
-}
-
-fn format_ratio(ratio: clams_ledger::ExactRatio, negative: bool) -> Option<String> {
-    let scale = 1_000_000_u128;
-    let scaled = ratio
-        .numerator()
-        .checked_mul(scale)?
-        .checked_div(ratio.denominator())?;
-    let whole = scaled.checked_div(scale)?;
-    let frac = scaled.checked_rem(scale)?;
-    if negative && scaled > 0 {
-        Some(format!("-{whole}.{frac:06}"))
-    } else {
-        Some(format!("{whole}.{frac:06}"))
-    }
-}
-
-fn format_yield(outcome: YieldOutcome) -> Option<String> {
-    match outcome {
-        YieldOutcome::Available(SignedYield::Nonnegative(ratio)) => format_ratio(ratio, false),
-        YieldOutcome::Available(SignedYield::Negative(ratio)) => format_ratio(ratio, true),
-        YieldOutcome::Unavailable(_) => None,
-    }
-}
-
-fn average_capital_msat(
-    capital: &clams_reports::time_weighted::TimeWeightedReport,
-) -> Result<Option<u64>, ReportExportError> {
-    let average = capital
-        .observed_average()
-        .map_err(|error| ReportExportError::Metadata(error.to_string()))?;
-    let Some(ratio) = average else {
-        return Ok(None);
-    };
-    let Some(millisats) = ratio
-        .numerator()
-        .checked_mul(1_000)
-        .and_then(|scaled| scaled.checked_div(ratio.denominator()))
-    else {
-        return Ok(None);
-    };
-    u64::try_from(millisats)
-        .map(Some)
-        .or(Err(ReportExportError::Quantity(
-            "average_capital".to_owned(),
-        )))
-}
-
-pub(super) fn lightning_pnl(
-    read: &EngineRead<'_>,
-    request: &ReportExportRequest,
-) -> Result<Vec<ReportLightningPnl>, ReportExportError> {
-    let cancellation = CancellationToken::default();
-    let labels = connection_labels(read)?;
-    let mut nodes = Vec::new();
-    let mut cursor = None;
-    loop {
-        let page = read.connections(cursor.as_ref(), PageLimit::default())?;
-        for record in page.items {
-            if !matches!(
-                record.kind,
-                ConnectionKind::CoreLn
-                    | ConnectionKind::Lnd
-                    | ConnectionKind::Phoenixd
-                    | ConnectionKind::Nwc
-            ) {
-                continue;
-            }
-            let report = read
-                .lightning_pnl(
-                    LightningPnlRequest {
-                        connection: record.id,
-                        from: Some(request.tax_year.start()),
-                        to: Some(request.tax_year.end()),
-                        channels: false,
-                    },
-                    &cancellation,
-                )
-                .map_err(ReportExportError::LightningPnl)?;
-            let id = record.id.to_string();
-            let label = labels
-                .get(&record.id)
-                .cloned()
-                .unwrap_or_else(|| id.clone());
-            let totals = report.node.profit().totals();
-            nodes.push(ReportLightningPnl {
-                connection: ReportConnection {
-                    id: id.clone(),
-                    label,
-                },
-                status: report.node.status(),
-                routing_income_msat: qty_msat(totals.routing_income, &id)?,
-                liquidity_cost_msat: qty_msat(totals.liquidity_cost, &id)?,
-                lifecycle_mining_cost_msat: qty_msat(totals.lifecycle_mining_cost, &id)?,
-                net_profit_msat: net_msat(report.node.profit().known_subtotal(), &id)?,
-                average_capital_msat: average_capital_msat(report.node.capital())?,
-                annualized_yield: format_yield(report.node.outcome()),
-            });
-        }
-        let Some(next) = page.next else {
-            return Ok(nodes);
-        };
-        cursor = Some(next);
-    }
 }

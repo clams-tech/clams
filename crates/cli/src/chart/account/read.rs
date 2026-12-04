@@ -1,7 +1,7 @@
 #![doc = "Presents paginated account records and exact-selector account details."]
 
+use clams_engine::api::catalogue::{AccountCursor, AccountRecord};
 use clams_ledger::AccountId;
-use clams_storage_sqlite::api::catalogue::{AccountCursor, AccountRecord};
 use serde_json::json;
 
 use crate::{
@@ -40,7 +40,7 @@ pub(super) fn list(args: &ListAccountsArgs) -> CliResult<Output> {
     }
     output(
         message,
-        json!({"schema": "clams.chart-account-list.v1", "accounts": page.items, "next": next, "root_revision": read.root_info()?.data_revision}),
+        json!({"schema": "clams.chart-list.v1", "items": page.items, "next": next, "root_revision": read.root_info()?.data_revision}),
     )
 }
 
@@ -82,6 +82,6 @@ pub(super) fn get(args: &GetAccountArgs) -> CliResult<Output> {
             definition.order,
             record.revision.0,
         ),
-        json!({"schema": "clams.chart-account-get.v1", "account": record, "root_revision": read.root_info()?.data_revision}),
+        json!({"schema": "clams.chart-get.v1", "account": record, "root_revision": read.root_info()?.data_revision}),
     )
 }

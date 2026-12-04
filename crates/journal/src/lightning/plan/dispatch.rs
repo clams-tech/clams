@@ -4,11 +4,12 @@ use super::{
     AccountRole, AssetId, ConnectionId, EntrySide, Error, IdError, JournalPlan, LightningActivity,
     PostingIntent, ResolvedLightningActivity, SettledInvoice, SettledPayment,
     SettlementAttribution, add_external_invoice_credits, add_invoice_debits, asset_role,
-    attribution_role, htlc_prefix, intent, msats_sum, plan_forward,
+    attribution_role, intent, msats_sum, plan_forward,
 };
 use clams_ledger::Instrument;
 
 #[doc = r" A failure to construct a stable Lightning posting-line identifier."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum LightningPlanError {
     #[doc = r" A deterministic line identifier could not be represented by the ledger."]
@@ -184,11 +185,14 @@ impl PaymentPart<'_> {
 }
 fn payment_parts(payment: &SettledPayment) -> Vec<PaymentPart<'_>> {
     if !payment.htlc_parts().is_empty() {
+        let disambiguate = payment.htlc_parts().len() > 1;
         return payment
             .htlc_parts()
             .iter()
-            .map(|part| PaymentPart {
-                prefix: Some(htlc_prefix(part.lineage())),
+            .enumerate()
+            .map(|(index, part)| PaymentPart {
+                prefix: disambiguate
+                    .then(|| format!("part:{index}:{}", part.lineage().channel_id().as_str())),
                 instrument: lineage_instrument(payment.wallet(), Some(part.lineage())),
                 principal_msats: part.principal_msats(),
                 fee_msats: part.fee_msats(),
@@ -197,11 +201,13 @@ fn payment_parts(payment: &SettledPayment) -> Vec<PaymentPart<'_>> {
             .collect();
     }
     if !payment.attempt_amounts().is_empty() {
+        let disambiguate = payment.attempt_amounts().len() > 1;
         return payment
             .attempt_amounts()
             .iter()
-            .map(|attempt| PaymentPart {
-                prefix: Some(format!("attempt:{}", attempt.attempt_id())),
+            .enumerate()
+            .map(|(index, attempt)| PaymentPart {
+                prefix: disambiguate.then(|| format!("part:{index}")),
                 instrument: crate::instruments::channel_or_unattributed(
                     payment.wallet(),
                     attempt.first_hop(),
@@ -324,11 +330,17 @@ pub(super) fn plan_invoice(
             kind,
         )?;
     } else {
-        for part in invoice.htlc_parts() {
+        let disambiguate = invoice.htlc_parts().len() > 1;
+        for (index, part) in invoice.htlc_parts().iter().enumerate() {
+            let prefix = if disambiguate {
+                format!("part:{index}:{}:", part.lineage().channel_id().as_str())
+            } else {
+                String::new()
+            };
             add_invoice_debits(
                 &mut postings,
                 lineage_instrument(invoice.wallet(), Some(part.lineage())),
-                &format!("{}:", htlc_prefix(part.lineage())),
+                &prefix,
                 asset,
                 super::postings::InvoiceDebitMsats {
                     net: part.net_msats(),
@@ -356,10 +368,19 @@ pub(super) fn plan_invoice(
                     kind,
                 )?);
             } else {
-                for part in invoice.htlc_parts() {
+                let disambiguate = invoice.htlc_parts().len() > 1;
+                for (index, part) in invoice.htlc_parts().iter().enumerate() {
+                    let suffix = if disambiguate {
+                        format!(
+                            "part:{index}:{}:receipt-internal",
+                            part.lineage().channel_id().as_str()
+                        )
+                    } else {
+                        "receipt-internal".to_owned()
+                    };
                     postings.push(intent(
                         lineage_instrument(invoice.wallet(), Some(part.lineage())),
-                        &format!("{}:receipt-internal", htlc_prefix(part.lineage())),
+                        &suffix,
                         asset,
                         EntrySide::Credit,
                         part.gross_msats(),

@@ -5,6 +5,7 @@ use std::fmt;
 use super::{MAX_OPTION_DESCRIPTION_BYTES, MAX_OPTION_NAME_BYTES, MAX_OPTIONS, OptionKind};
 
 #[doc = r" Why a manifest's `options` were rejected."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum OptionDeclarationError {
     #[doc = r" The list is empty or longer than [`MAX_OPTIONS`]."]
@@ -42,10 +43,11 @@ pub enum OptionDeclarationError {
 }
 
 #[doc = r" Why the user's option choices were refused; every message lists the declared options."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum OptionError {
     #[doc = r" A choice is not `NAME=VALUE`."]
-    #[error("--option {given} must be NAME=VALUE; plugin {plugin} declares {declared}")]
+    #[error("option {given} must be NAME=VALUE; plugin {plugin} declares {declared}")]
     Syntax {
         #[doc = r" The plugin."]
         plugin: String,
@@ -65,7 +67,7 @@ pub enum OptionError {
         declared: Declared,
     },
     #[doc = r" A name given twice."]
-    #[error("--option {name} is given twice; plugin {plugin} declares {declared}")]
+    #[error("option {name} is given twice; plugin {plugin} declares {declared}")]
     Repeated {
         #[doc = r" The plugin."]
         plugin: String,
@@ -75,7 +77,7 @@ pub enum OptionError {
         declared: Declared,
     },
     #[doc = r" A required option was not given."]
-    #[error("plugin {plugin} requires --option {name}=VALUE; it declares {declared}")]
+    #[error("plugin {plugin} requires option {name}=VALUE; it declares {declared}")]
     Missing {
         #[doc = r" The plugin."]
         plugin: String,
@@ -86,7 +88,7 @@ pub enum OptionError {
     },
     #[doc = r" A value is not valid for its kind."]
     #[error(
-        "--option {name}={value} is not a valid {kind} value: {rule}; plugin {plugin} declares {declared}",
+        "option {name}={value} is not a valid {kind} value: {rule}; plugin {plugin} declares {declared}",
         kind = kind.as_str()
     )]
     Value {

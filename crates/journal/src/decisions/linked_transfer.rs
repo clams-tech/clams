@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use clams_ledger::{AccountId, Amount, AssetId, ConnectionId, DateTime, EntrySide, Utc};
+use clams_ledger::{AccountId, Amount, AssetId, ConnectionId, EntrySide, Timestamp};
 
 use super::{JournalLine, TransferTerms};
 
@@ -69,7 +69,7 @@ pub struct LinkedTransferCandidate {
     #[doc = "Journal and posting line identity of this counterleg."]
     pub line: JournalLine,
     #[doc = "Original accounting timestamp of the journal."]
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     #[doc = "Original posting side (`Debit` for departure counterleg, `Credit` for arrival counterleg)."]
     pub side: EntrySide,
     #[doc = "Exact asset identity."]

@@ -42,7 +42,7 @@ pub(super) fn import(args: &ImportArgs) -> CliResult<Output> {
     if args.confirm.dry_run {
         let preview =
             mapped::preview_value(&engine, &target, original, imported_at_millis, &corrections)?;
-        return mapped::preview(preview);
+        return mapped::preview(preview, matches!(target, Target::Lightning { .. }));
     }
     if let Target::Lightning {
         connection_id,

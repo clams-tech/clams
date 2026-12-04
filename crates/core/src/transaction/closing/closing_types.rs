@@ -18,6 +18,7 @@ pub struct PreparedClosingApplication<'a> {
 }
 
 #[doc = r" Typed rejection before the existing close preparer is called."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum PreparedClosingAdapterFailure {
     #[doc = r" No exact retained observation was selected."]

@@ -2,6 +2,7 @@
 use super::{Deserialize, EntityStatus, ExactAmount, Serialize, Timestamp};
 
 #[doc = r" Caller-owned limits for pure source decoding and fanout."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceLimits {
     #[doc = r" Maximum original record size."]
@@ -10,6 +11,18 @@ pub struct SourceLimits {
     pub max_fact_bytes: u64,
     #[doc = r" Maximum provenance, attribution, and relationship edges per observation."]
     pub max_edges: usize,
+}
+
+impl SourceLimits {
+    #[doc = r" Constructs caller-owned source decoding and fanout limits."]
+    #[must_use]
+    pub const fn new(max_payload_bytes: u64, max_fact_bytes: u64, max_edges: usize) -> Self {
+        Self {
+            max_payload_bytes,
+            max_fact_bytes,
+            max_edges,
+        }
+    }
 }
 
 #[doc = r" A decoded outgoing Lightning payment."]

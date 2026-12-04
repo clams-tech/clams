@@ -7,6 +7,7 @@ use elements::{BlockHash, Txid};
 use crate::StatementEventCorrection;
 
 #[doc = "An explicitly mapped CSV belonging to an active Liquid descriptor connection."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct LiquidCsvRequest<'a> {
     #[doc = "Configured wallet whose derived scripts establish ownership."]
@@ -25,7 +26,44 @@ pub struct LiquidCsvRequest<'a> {
     pub corrections: &'a [StatementEventCorrection],
 }
 
+impl<'a> LiquidCsvRequest<'a> {
+    #[doc = "Creates a mapped Liquid CSV request with no hydration source or corrections."]
+    #[must_use]
+    pub const fn new(
+        connection_id: ConnectionId,
+        network: BlockHash,
+        bytes: &'a [u8],
+        mapping: &'a CsvMapping,
+        now_millis: i64,
+    ) -> Self {
+        Self {
+            connection_id,
+            network,
+            bytes,
+            mapping,
+            now_millis,
+            hydrate: None,
+            corrections: &[],
+        }
+    }
+
+    #[doc = "Selects a registered Liquid source for missing transaction hydration."]
+    #[must_use]
+    pub const fn with_hydrate(mut self, hydrate: Option<OnchainSourceId>) -> Self {
+        self.hydrate = hydrate;
+        self
+    }
+
+    #[doc = "Authorizes replacing previously imported events matching `corrections`."]
+    #[must_use]
+    pub const fn with_corrections(mut self, corrections: &'a [StatementEventCorrection]) -> Self {
+        self.corrections = corrections;
+        self
+    }
+}
+
 #[doc = "The results of mapping the Liquid CSV without writes or provider requests."]
+#[non_exhaustive]
 #[derive(Debug, serde::Serialize)]
 pub struct LiquidCsvPreview {
     #[doc = "Index of the mapping layout selected by the file header."]
@@ -35,6 +73,7 @@ pub struct LiquidCsvPreview {
 }
 
 #[doc = "An offline view of the retained and missing native Liquid evidence."]
+#[non_exhaustive]
 #[derive(Debug, serde::Serialize)]
 pub struct LiquidCsvRowPreview {
     #[doc = "One-based CSV data row."]

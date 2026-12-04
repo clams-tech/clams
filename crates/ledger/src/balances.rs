@@ -4,9 +4,7 @@
 #![doc = r" whether account identifiers belong to a chart, infer missing history, value"]
 #![doc = r" assets, or read journals from storage."]
 
-use chrono::{DateTime, Utc};
-
-use crate::JournalGroup;
+use crate::{JournalGroup, Timestamp};
 
 #[doc = r" Calculates deterministic exact balances through an inclusive UTC cutoff."]
 #[doc = r""]
@@ -53,7 +51,7 @@ use crate::JournalGroup;
 #[doc = r" opening, mixed asset precision in relevant inputs, or exact overflow."]
 pub fn calculate_balances(
     groups: &[JournalGroup],
-    as_of: DateTime<Utc>,
+    as_of: Timestamp,
     basis: BalanceBasis<'_>,
     coverage: JournalCoverage,
 ) -> Result<BalanceProjection, BalanceError> {

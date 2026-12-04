@@ -2,8 +2,9 @@
 
 use std::path::Path;
 
+use clams_engine::api::ConnectionKind;
 use clams_engine::{
-    LocalEngine,
+    Engine,
     connections::{ConnectionDescriptor, ConnectionSetup},
 };
 use clams_ledger::ConnectionId;
@@ -19,7 +20,6 @@ use crate::{
     storage::{CliResult, Output, record_output},
     write_status::WriteStatus,
 };
-use clams_storage_sqlite::api::ConnectionKind;
 
 #[doc = r" The family-specific parts of a configured-connection output."]
 pub(super) struct Configured {
@@ -62,7 +62,7 @@ pub(super) fn render_update(
 #[doc = r" # Errors"]
 #[doc = r" Returns an error when the connection is absent or the root cannot be read."]
 pub(super) fn require_connection(
-    engine: &LocalEngine,
+    engine: &Engine,
     connection: ConnectionId,
 ) -> CliResult<ConnectionDescriptor> {
     engine
@@ -83,7 +83,7 @@ pub(super) struct ConfiguredStatus {
 #[doc = r" # Errors"]
 #[doc = r" Returns an error when the connection is absent, of another kind, or not configured."]
 pub(super) fn read_configured_status(
-    engine: &LocalEngine,
+    engine: &Engine,
     connection: ConnectionId,
     kind: ConnectionKind,
 ) -> CliResult<ConfiguredStatus> {
@@ -130,16 +130,17 @@ pub(super) fn check_flags(
             )
             .into());
         }
-        ConnectionKind::Plugin
-        | ConnectionKind::Custom
-        | ConnectionKind::CoreLn
+        ConnectionKind::CoreLn
         | ConnectionKind::Lnd
         | ConnectionKind::Nwc
-        | ConnectionKind::Phoenixd
-        | ConnectionKind::Address
         | ConnectionKind::XPub
         | ConnectionKind::Descriptor
-        | ConnectionKind::LiquidDescriptor => {}
+        | ConnectionKind::Address
+        | ConnectionKind::Custom
+        | ConnectionKind::LiquidDescriptor
+        | ConnectionKind::Phoenixd
+        | ConnectionKind::Plugin
+        | _ => {}
     }
     if pairing_file && kind != ConnectionKind::Nwc {
         return Err(super::not_accepted(
@@ -171,7 +172,7 @@ pub(super) fn input_file<'a>(
 #[doc = r" # Errors"]
 #[doc = r" Returns the family's read or validation error."]
 pub(super) fn setup(
-    engine: &LocalEngine,
+    engine: &Engine,
     kind: ConnectionKind,
     input: &Path,
 ) -> CliResult<ConnectionSetup> {
@@ -190,6 +191,7 @@ pub(super) fn setup(
         | ConnectionKind::Plugin => {
             Err(format!("{} connections have no settings", kind.as_str()).into())
         }
+        _ => Err(format!("{} connections have no settings", kind.as_str()).into()),
     }
 }
 
@@ -198,7 +200,7 @@ pub(super) fn setup(
 #[doc = r" # Errors"]
 #[doc = r" Returns an error when its status cannot be read."]
 pub(super) fn configured(
-    engine: &LocalEngine,
+    engine: &Engine,
     kind: ConnectionKind,
     connection: ConnectionId,
 ) -> CliResult<Configured> {
@@ -218,6 +220,7 @@ pub(super) fn configured(
         ConnectionKind::Phoenix | ConnectionKind::River => {
             Err(format!("{} connections have no settings", kind.as_str()).into())
         }
+        _ => Err(format!("{} connections have no settings", kind.as_str()).into()),
     }
 }
 
@@ -323,7 +326,7 @@ fn has_config_edits(args: &UpdateArgs) -> bool {
 }
 
 fn update_label_only(
-    engine: &mut LocalEngine,
+    engine: &mut Engine,
     connection: ConnectionId,
     args: &UpdateArgs,
 ) -> CliResult<Output> {

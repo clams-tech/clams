@@ -7,7 +7,10 @@ use std::path::Path;
 use clams_ledger::Generation;
 use clams_storage_sqlite::api::{EngineKind, ROOT_FORMAT_VERSION, RootInfo, StorageError};
 
-use crate::{Engine, EngineError, LocalEngineFactory, Root, local::DATABASE_FILE};
+use crate::progress::{OperationProgress, ProgressObserver, ProgressStage, notify};
+use crate::{
+    CancellationToken, Engine, EngineError, LocalEngineFactory, Root, local::DATABASE_FILE,
+};
 
 use super::{RestoreReceipt, RestoreRequest, publication::staging_directory};
 
@@ -20,17 +23,25 @@ impl Engine {
     #[doc = r" renamed into place only when complete. An existing destination is never"]
     #[doc = r" replaced. The database copy retains archived facts, annotations, cached rates and"]
     #[doc = r" published journals. Fresh journals can be reported immediately; restoration does not"]
-    #[doc = r" process journals. Missing or stale journals can be refreshed separately with"]
-    #[doc = r" `journals process` against the restored root."]
+    #[doc = r" process journals."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r""]
     #[doc = r" Fails if the destination exists, the backup is missing or not a supported"]
-    #[doc = r" store, or on a storage or filesystem failure."]
+    #[doc = r" store, on cancellation, or on a storage or filesystem failure."]
     pub fn restore(
         request: &RestoreRequest,
         factory: &LocalEngineFactory,
+        cancel: &CancellationToken,
+        mut progress: Option<&mut dyn ProgressObserver>,
     ) -> Result<RestoreReceipt, EngineError> {
+        if cancel.is_cancelled() {
+            return Err(EngineError::Cancelled);
+        }
+        notify(
+            &mut progress,
+            OperationProgress::new(ProgressStage::Preparing),
+        );
         let destination = if request.destination.is_absolute() {
             request.destination.clone()
         } else {
@@ -47,14 +58,19 @@ impl Engine {
                 source: io::Error::new(io::ErrorKind::AlreadyExists, "destination exists"),
             });
         }
-        let info = factory
-            .inspect_backup(&request.backup)
-            .map_err(EngineError::adapter)?;
+        let info = factory.inspect_backup(&request.backup)?;
         require_supported_root(&info)?;
+        if cancel.is_cancelled() {
+            return Err(EngineError::Cancelled);
+        }
         let staging = staging_directory(&destination, uuid::Uuid::new_v4()).map_err(|source| {
             EngineError::io("derive restore staging root", &destination, source)
         })?;
-        let built = build_root(&staging, &request.backup, &info, factory);
+        notify(
+            &mut progress,
+            OperationProgress::new(ProgressStage::Restoring),
+        );
+        let built = build_root(&staging, &request.backup, &info, factory, cancel);
         if built.is_err() {
             drop(fs::remove_dir_all(&staging));
         }
@@ -63,6 +79,10 @@ impl Engine {
         let root = fs::canonicalize(&destination).map_err(|source| {
             EngineError::io("canonicalize restored root", &destination, source)
         })?;
+        notify(
+            &mut progress,
+            OperationProgress::new(ProgressStage::Completed),
+        );
         Ok(RestoreReceipt {
             root,
             root_id: info.root_id,
@@ -90,14 +110,20 @@ fn build_root(
     backup: &Path,
     info: &RootInfo,
     factory: &LocalEngineFactory,
+    cancel: &CancellationToken,
 ) -> Result<(), EngineError> {
-    let root = Root::create_with_id(staging, info.root_id, &factory.seams().fs)?;
+    let root_uuid = uuid::Uuid::from_bytes(info.root_id.to_bytes());
+    let root = Root::create_with_id(staging, root_uuid, &factory.seams().fs)?;
     let database = root.backend_path().join(DATABASE_FILE);
     copy_database(backup, &database)?;
-    let store = factory
-        .open_sqlite(&root.backend_path())
-        .map_err(EngineError::adapter)?;
+    if cancel.is_cancelled() {
+        return Err(EngineError::Cancelled);
+    }
+    let store = factory.open_sqlite(&root.backend_path())?;
     drop(store);
+    clams_storage_sqlite::restrict_database(&database).map_err(|source| {
+        EngineError::io("restrict restored database permissions", &database, source)
+    })?;
     let file = OpenOptions::new()
         .write(true)
         .open(&database)
@@ -128,6 +154,9 @@ fn copy_database(backup: &Path, destination: &Path) -> Result<(), EngineError> {
     }
     let mut output = options.open(destination).map_err(|source| {
         EngineError::io("create private restored database", destination, source)
+    })?;
+    clams_storage_sqlite::restrict_database(destination).map_err(|source| {
+        EngineError::io("restrict private restored database", destination, source)
     })?;
     io::copy(&mut input, &mut output)
         .map(drop)

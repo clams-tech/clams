@@ -1,7 +1,7 @@
 #![doc = "Channel lifecycle facts: roles, funding, closing and fees."]
 use std::collections::BTreeMap;
 
-use clams_ledger::{ConnectionId, DateTime, Utc};
+use clams_ledger::ConnectionId;
 use thiserror::Error;
 
 use crate::bitcoin::{

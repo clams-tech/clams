@@ -3,8 +3,10 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use rust_decimal::{Decimal, Error as DecimalError, RoundingStrategy};
 use thiserror::Error;
+
+use crate::Decimal;
+use crate::decimal::map_decimal_error;
 
 #[doc = r" The greatest fractional precision supported by [`Amount`]."]
 #[doc = r" Maximum supported decimal precision for exact ledger amounts."]
@@ -25,13 +27,14 @@ pub const fn sats_to_msats(sats: u64) -> Option<u64> {
 #[doc = r" Construction, addition, and subtraction never round. Only"]
 #[doc = r" [`Self::parse_rounded`] rounds, and proportional allocation floors only when"]
 #[doc = r" explicitly requested by [`Self::split_proportional_floor`]."]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Amount {
     value: Decimal,
     precision: u8,
 }
 
 #[doc = r" An error encountered while constructing or calculating an [`Amount`]."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum AmountError {
     #[doc = r" The requested precision is greater than the decimal representation supports."]
@@ -151,8 +154,8 @@ impl Amount {
     pub fn parse(encoded: &str, precision: u8) -> Result<Self, AmountError> {
         validate_precision(precision)?;
         let exact = exact_decimal_text(encoded, precision)?;
-        let value =
-            Decimal::from_str_exact(exact).map_err(|error| decimal_error(&error, precision))?;
+        let value = Decimal::from_str_exact(exact)
+            .map_err(|error| amount_parse_error(&error, precision))?;
         Self::new(value, precision)
     }
 
@@ -167,10 +170,9 @@ impl Amount {
     pub fn parse_rounded(encoded: &str, precision: u8) -> Result<Self, AmountError> {
         validate_precision(precision)?;
         let exact = exact_decimal_text(encoded, MAX_PRECISION)?;
-        let value =
-            Decimal::from_str_exact(exact).map_err(|error| decimal_error(&error, precision))?;
-        let rounded = value
-            .round_dp_with_strategy(u32::from(precision), RoundingStrategy::MidpointAwayFromZero);
+        let value = Decimal::from_str_exact(exact)
+            .map_err(|error| amount_parse_error(&error, precision))?;
+        let rounded = value.round_dp_midpoint_away(u32::from(precision));
         Self::new(rounded, precision)
     }
 
@@ -205,6 +207,18 @@ impl Amount {
     pub fn zero(precision: u8) -> Result<Self, AmountError> {
         validate_precision(precision)?;
         from_fixed_mantissa(0, precision)
+    }
+
+    #[doc = r" Constructs an amount from a signed 128-bit mantissa and declared precision."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`AmountError`] for negative mantissa, precision above 28, or overflow."]
+    pub fn from_mantissa(mantissa: i128, precision: u8) -> Result<Self, AmountError> {
+        validate_precision(precision)?;
+        if mantissa < 0 {
+            return Err(AmountError::Negative);
+        }
+        from_fixed_mantissa(mantissa, precision)
     }
 
     #[doc = r" Returns the exact decimal value, including its declared scale."]
@@ -288,21 +302,23 @@ const fn validate_precision(precision: u8) -> Result<(), AmountError> {
     Ok(())
 }
 
-fn decimal_error(error: &DecimalError, precision: u8) -> AmountError {
-    match error {
-        DecimalError::ExceedsMaximumPossibleValue
-        | DecimalError::LessThanMinimumPossibleValue
-        | DecimalError::Underflow => AmountError::Overflow { precision },
-        DecimalError::ErrorString(_)
-        | DecimalError::ScaleExceedsMaximumPrecision(_)
-        | DecimalError::ConversionTo(_) => parse_error(&error.to_string()),
+fn amount_parse_error(error: &AmountError, precision: u8) -> AmountError {
+    if let AmountError::Overflow { .. } = error {
+        AmountError::Overflow { precision }
+    } else if let AmountError::Parse { message } = error {
+        parse_error(message)
+    } else {
+        error.clone()
     }
 }
 
 pub(crate) fn from_fixed_mantissa(mantissa: i128, precision: u8) -> Result<Amount, AmountError> {
-    let value = Decimal::try_from_i128_with_scale(mantissa, u32::from(precision))
-        .map_err(|error| decimal_error(&error, precision))?;
-    Ok(Amount { value, precision })
+    let value = rust_decimal::Decimal::try_from_i128_with_scale(mantissa, u32::from(precision))
+        .map_err(|error| map_decimal_error(&error, precision))?;
+    Ok(Amount {
+        value: Decimal::from_i128_with_scale(value.mantissa(), value.scale()),
+        precision,
+    })
 }
 
 const fn power_of_ten(exponent: u32) -> i128 {

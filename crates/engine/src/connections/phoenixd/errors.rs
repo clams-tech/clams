@@ -9,6 +9,7 @@ use std::fmt;
 use thiserror::Error;
 
 #[doc = r" Closed Phoenixd lifecycle failures with no endpoint, credential, or response content."]
+#[non_exhaustive]
 #[derive(Error)]
 pub enum PhoenixdConnectionError {
     #[doc = r" The selected connection does not exist."]

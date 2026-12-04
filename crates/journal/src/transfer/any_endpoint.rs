@@ -3,7 +3,7 @@ use super::{
     LightningTransferEndpoint, ManagedTransferEndpoint, ManagedTransferError, TransferDirection,
 };
 use crate::JournalPlan;
-use clams_ledger::{AssetId, ConnectionId, DateTime, LineId, Utc};
+use clams_ledger::{AssetId, ConnectionId, LineId, Timestamp};
 use serde::{Deserialize, Serialize};
 
 #[doc = r" Explicit custody domain of one independently planned transfer endpoint."]
@@ -115,7 +115,7 @@ impl TransferEndpoint {
     #[doc = r" Source settlement timestamp."]
     #[doc = r" # Errors"]
     #[doc = r" Returns an invalid endpoint error if retained source facts are invalid."]
-    pub fn settled_at(&self) -> Result<DateTime<Utc>, ManagedTransferError> {
+    pub fn settled_at(&self) -> Result<Timestamp, ManagedTransferError> {
         match self {
             Self::Managed(e) => super::endpoint::timestamp(&e.facts().settled_at),
             Self::Lightning(e) => Ok(e.settled_at()),

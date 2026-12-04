@@ -1,6 +1,7 @@
-#![doc = r" Rates server root and the request URLs built from it."]
-use reqwest::Url;
-use url::Host;
+#![doc = r" Rates server root and the request paths built from it."]
+use std::net::{IpAddr, SocketAddr};
+
+use clams_http::{ApiRoot, Cleartext};
 
 use crate::{pair::CurrencyPair, plan::RecentRequest};
 
@@ -9,34 +10,48 @@ pub const CLAMS_RATES_ROOT: &str = "https://exchange-rates.clams.tech/";
 const MAX_ROOT_BYTES: usize = 2048;
 
 #[doc = "Endpoint validation and URL construction failures."]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum EndpointError {
-    #[doc = "A root was not an HTTPS or literal-loopback HTTP URL without credentials, query, or fragment."]
+    #[doc = "A root was not an HTTPS, `.onion` HTTP, or literal-loopback HTTP URL without credentials, query, or fragment."]
     #[error("invalid rates endpoint")]
     Invalid,
     #[doc = "A root or path could not be parsed or joined as a URL."]
     #[error("rates endpoint is not a valid URL")]
-    Url(#[source] <Url as std::str::FromStr>::Err),
+    Url(String),
 }
 
 #[doc = "The exchange-rate server a client reads from."]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(Clone, Debug)]
 pub struct Endpoints {
-    root: Url,
+    root: ApiRoot,
+    literal_loopback_http: bool,
 }
 
 impl Endpoints {
     #[doc = "Validate a server root."]
     #[doc = ""]
-    #[doc = "It must be an HTTPS URL, or HTTP to a literal loopback address, with no credentials,"]
-    #[doc = "query, or fragment, and at most 2048 bytes. A missing trailing slash is added. The API"]
-    #[doc = "lives under `<root>/v1/`."]
+    #[doc = "It must be an HTTPS URL, HTTP to a literal loopback address, or HTTP to a `.onion`"]
+    #[doc = "hidden service, with no credentials, query, or fragment, and at most 2048 bytes. A"]
+    #[doc = "missing trailing slash is added. The API lives under `<root>/v1/`."]
     #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Returns [`EndpointError`] for a rejected root."]
     pub fn new(root: &str) -> Result<Self, EndpointError> {
+        if root.len() > MAX_ROOT_BYTES {
+            return Err(EndpointError::Invalid);
+        }
+        let parsed = ApiRoot::parse(root, Cleartext::LoopbackOrOnion).map_err(|error| {
+            if let clams_http::Error::Url(source) = error {
+                EndpointError::Url(source.to_string())
+            } else {
+                EndpointError::Invalid
+            }
+        })?;
         Ok(Self {
-            root: parse_root(root)?,
+            root: parsed,
+            literal_loopback_http: is_literal_loopback_http(root),
         })
     }
 
@@ -48,48 +63,42 @@ impl Endpoints {
         Self::new(CLAMS_RATES_ROOT)
     }
 
-    pub(crate) fn archive_url(&self, pair: &CurrencyPair) -> Result<Url, EndpointError> {
-        self.root
-            .join(&format!("v1/archive/{pair}.csv"))
-            .map_err(EndpointError::Url)
+    pub(crate) const fn api_root(&self) -> &ApiRoot {
+        &self.root
     }
 
-    pub(crate) fn recent_url(&self, request: &RecentRequest) -> Result<Url, EndpointError> {
-        let mut url = self
-            .root
-            .join(&format!("v1/recent/{}", request.pair()))
-            .map_err(EndpointError::Url)?;
-        url.query_pairs_mut()
-            .append_pair("from", &request.start().unix_seconds().to_string())
-            .append_pair("to", &request.end().unix_seconds().to_string());
-        Ok(url)
+    pub(crate) const fn is_literal_loopback_http(&self) -> bool {
+        self.literal_loopback_http
+    }
+
+    pub(crate) fn archive_path(pair: &CurrencyPair) -> String {
+        format!("v1/archive/{pair}.csv")
+    }
+
+    pub(crate) fn recent_path(request: &RecentRequest) -> String {
+        format!(
+            "v1/recent/{}?from={}&to={}",
+            request.pair(),
+            request.start().unix_seconds(),
+            request.end().unix_seconds()
+        )
     }
 }
 
-fn parse_root(value: &str) -> Result<Url, EndpointError> {
-    if value.len() > MAX_ROOT_BYTES {
-        return Err(EndpointError::Invalid);
+fn is_literal_loopback_http(root: &str) -> bool {
+    let Some(rest) = root.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or(rest);
+    if let Ok(socket) = authority.parse::<SocketAddr>() {
+        return socket.ip().is_loopback();
     }
-    let mut url = Url::parse(value).map_err(EndpointError::Url)?;
-    let secure_scheme = url.scheme() == "https" || (url.scheme() == "http" && is_loopback(&url));
-    let bare = url.username().is_empty()
-        && url.password().is_none()
-        && url.query().is_none()
-        && url.fragment().is_none();
-    if !secure_scheme || !bare {
-        return Err(EndpointError::Invalid);
-    }
-    if !url.path().ends_with('/') {
-        let path = format!("{}/", url.path());
-        url.set_path(&path);
-    }
-    Ok(url)
-}
-
-fn is_loopback(url: &Url) -> bool {
-    match url.host() {
-        Some(Host::Ipv4(address)) => address.is_loopback(),
-        Some(Host::Ipv6(address)) => address.is_loopback(),
-        Some(Host::Domain(_)) | None => false,
-    }
+    let bare = authority
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(authority);
+    let Ok(ip) = bare.parse::<IpAddr>() else {
+        return false;
+    };
+    ip.is_loopback()
 }

@@ -13,6 +13,7 @@ pub const MAX_RPC_COOKIE_BYTES: usize = 1024;
 const COOKIE_PREFIX_LIMIT: u64 = 1025;
 
 #[doc = r" Why a Bitcoin Core cookie was rejected. Sources never include cookie contents."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum CookieError {
     #[doc = r" The input was empty or longer than [`MAX_RPC_COOKIE_BYTES`]."]
@@ -77,8 +78,9 @@ impl RpcCookie {
             return Err(CookieError::Malformed);
         }
         let encoded = base64::engine::general_purpose::STANDARD.encode(cookie.as_bytes());
-        let authorization = HeaderValue::from_str(&format!("Basic {encoded}"))
+        let mut authorization = HeaderValue::from_str(&format!("Basic {encoded}"))
             .map_err(CookieError::InvalidHeader)?;
+        authorization.set_sensitive(true);
         Ok(Self { authorization })
     }
 

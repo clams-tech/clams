@@ -3,22 +3,19 @@
 use super::{config, read_status, status_json, transport_name};
 use crate::connection::configure::{Configured, require_connection};
 use crate::storage::CliResult;
-use clams_engine::LocalEngine;
+use clams_engine::Engine;
+use clams_engine::api::catalogue::ConnectionSettings;
 use clams_engine::connections::ConnectionSetup;
 use clams_ledger::ConnectionId;
-use clams_storage_sqlite::api::catalogue::ConnectionSettings;
 use serde_json::json;
 use std::path::Path;
 
-pub(in crate::connection) fn setup(
-    engine: &LocalEngine,
-    config: &Path,
-) -> CliResult<ConnectionSetup> {
+pub(in crate::connection) fn setup(engine: &Engine, config: &Path) -> CliResult<ConnectionSetup> {
     Ok(ConnectionSetup::Lnd(config::read(engine, config)?))
 }
 
 pub(in crate::connection) fn configured(
-    engine: &LocalEngine,
+    engine: &Engine,
     connection: ConnectionId,
 ) -> CliResult<Configured> {
     let settings = require_connection(engine, connection)?

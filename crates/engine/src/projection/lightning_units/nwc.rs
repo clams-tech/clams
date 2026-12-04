@@ -11,7 +11,7 @@ use crate::projection::{
 use bitcoin::hex::DisplayHex as _;
 use clams_ledger::ConnectionId;
 use clams_source::{EntityKind, NwcPaymentFact, decode_nwc_stored_record};
-use clams_storage_sqlite::{KeyedRows, NWC_TRANSACTION_ORIGIN, NwcTransaction};
+use clams_storage_sqlite::{KeyedRows, MAX_NWC_PAGE_ROWS, NWC_TRANSACTION_ORIGIN, NwcTransaction};
 use std::collections::BTreeSet;
 
 const PAGE: usize = 1_000;
@@ -125,27 +125,28 @@ pub(super) fn project_record(
         .map_or(Ok(()), |row| raise_unkeyed(sink, connection, policy, &row))
 }
 
-#[doc = r" What one archived transaction yields in its payment-hash group: its settlement record, when it"]
-#[doc = r" names a payment hash."]
-pub(super) fn seen(
+#[doc = r" What archived transactions yield in their payment-hash groups: their settlement records,"]
+#[doc = r" ordered 1:1 with `provider_ids`."]
+pub(super) fn seen_many(
     engine: &Engine,
     connection: ConnectionId,
     policy: &[NwcReceiptPolicyEntry],
-    provider_id: &[u8],
-) -> Result<Seen, ProjectionError> {
-    let Some(row) = engine
-        .store
-        .nwc_transaction(connection, provider_id)
-        .map_err(ProjectionError::SourceStorage)?
-    else {
-        return Ok(Seen::none());
-    };
-    let fact =
-        decode_nwc_stored_record(&row.record).map_err(|error| storage_error(error.to_string()))?;
-    Ok(Seen {
-        settled: record(connection, &row, fact, policy),
-        ..Seen::none()
-    })
+    provider_ids: &[Vec<u8>],
+) -> Result<Vec<Seen>, ProjectionError> {
+    super::seen_by_ids(
+        provider_ids,
+        MAX_NWC_PAGE_ROWS,
+        |chunk| engine.store.nwc_transactions_by_ids(connection, chunk),
+        |row| &row.provider_id,
+        |row| {
+            let fact = decode_nwc_stored_record(&row.record)
+                .map_err(|error| storage_error(error.to_string()))?;
+            Ok(Seen {
+                settled: record(connection, row, fact, policy),
+                ..Seen::none()
+            })
+        },
+    )
 }
 
 fn event_id(connection: ConnectionId, provider_id: &str) -> String {

@@ -13,7 +13,7 @@ pub use error::PolicyError;
 pub use schedule::{CustodyAllocation, Cutover, CutoverMode, PolicySchedule};
 pub use term::{Boundary, MAX_THRESHOLD_LENGTH, PeriodUnit, Threshold};
 
-use clams_ledger::{DateTime, Datelike, Utc, Zone};
+use clams_ledger::{Timestamp, Zone};
 
 use crate::SelectionPolicy;
 
@@ -36,7 +36,9 @@ impl From<SelectionPolicy> for GainsPolicy {
 }
 
 #[doc = r" How long-term holdings are taxed under [`CostMethod::TaxOptimized`]."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum LongTermTax {
     #[doc = r" Long-term gains are taxed at a reduced rate and long-term losses are deductible"]
     #[doc = r" (e.g., US / Australia): ST loss, LT loss, ST break-even, LT break-even, LT gain, ST gain."]
@@ -61,7 +63,9 @@ impl std::str::FromStr for LongTermTax {
 }
 
 #[doc = r" How Bitcoin-denominated network or routing fees are treated as disposals."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FeePolicy {
     #[doc = r" Each BTC fee leg is a separate taxable disposal whose value reduces attached principal"]
     #[doc = r" proceeds (default for non-portfolio methods)."]
@@ -86,7 +90,9 @@ impl std::str::FromStr for FeePolicy {
 }
 
 #[doc = r" How the cost of the quantity left after any matching rules is decided."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CostMethod {
     #[doc = r" Consume open lots in the order of one selection policy."]
     Select(SelectionPolicy),
@@ -118,7 +124,9 @@ pub enum CostMethod {
 }
 
 #[doc = r" The calendar period of a periodic average, in the policy's time zone."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AveragePeriod {
     #[doc = r" Calendar months."]
     Month,
@@ -127,7 +135,9 @@ pub enum AveragePeriod {
 }
 
 #[doc = r" Which open lots a disposal may consume."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SelectionScope {
     #[doc = r" Every open lot of the owner pool, wherever it is held."]
     Pool,
@@ -136,7 +146,9 @@ pub enum SelectionScope {
 }
 
 #[doc = r" One matching rule, applied before the cost method to every disposal in turn."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MatchingRule {
     #[doc = r" Acquisitions on the disposal's calendar day."]
     SameDay,
@@ -168,6 +180,7 @@ impl MatchingRule {
 
 #[doc = r" One validated combination of cost method, scope, matching rules, loss deferral, fee policy and time zone."]
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GainsPolicy {
     method: CostMethod,
     scope: SelectionScope,
@@ -316,18 +329,14 @@ impl GainsPolicy {
 
     #[doc = r" Calendar day number of `at` in the policy's time zone, counted from 1970-01-01."]
     #[must_use]
-    pub fn day(&self, at: DateTime<Utc>) -> i64 {
-        i64::from(
-            at.with_timezone(&self.time_zone)
-                .date_naive()
-                .to_epoch_days(),
-        )
+    pub fn day(&self, at: Timestamp) -> i64 {
+        i64::from(self.time_zone.local_date(at).to_epoch_days())
     }
 
     #[doc = r" Calendar period number of `at` for a periodic average, in the policy's time zone."]
     #[must_use]
-    pub fn period(&self, at: DateTime<Utc>, period: AveragePeriod) -> i64 {
-        let local = at.with_timezone(&self.time_zone);
+    pub fn period(&self, at: Timestamp, period: AveragePeriod) -> i64 {
+        let local = self.time_zone.local_date(at);
         let year = i64::from(local.year());
         match period {
             AveragePeriod::Year => year,

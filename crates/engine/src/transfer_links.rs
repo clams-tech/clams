@@ -1,10 +1,9 @@
 #![doc = "Reads and edits user transfer correspondences through the storage owner's atomic transactions."]
 
-use crate::{CancellationToken, Engine, EngineRead, JournalReadError};
+use crate::{CancellationToken, Engine, EngineRead, JournalReadError, WriteMode};
 use clams_journal::decisions::TransferLinkStatus;
-use clams_ledger::Uuid;
 use clams_storage_sqlite::api::{
-    Page, PageLimit, StorageError,
+    Page, PageLimit, StorageError, TransferLinkId,
     transfer_links::{
         ResolvedTransferLink, TransferLink, TransferLinkCursor, TransferLinkFilter,
         TransferLinkOutcome,
@@ -62,14 +61,14 @@ impl Engine {
     pub fn link_transfer(
         &mut self,
         request: &TransferLink,
-        dry_run: bool,
+        mode: WriteMode,
     ) -> Result<(TransferLinkOutcome, TransferLinkStatus), JournalReadError> {
         Self::select_active_generation_from_read(
             self.read()?.view(),
             &CancellationToken::default(),
         )?;
         self.store
-            .insert_transfer_link(request, dry_run)
+            .insert_transfer_link(request, mode)
             .map_err(Into::into)
     }
 
@@ -78,10 +77,10 @@ impl Engine {
     #[doc = "Returns revision overflow or storage failures without durable changes."]
     pub fn delete_transfer_link(
         &mut self,
-        id: Uuid,
-        dry_run: bool,
+        id: TransferLinkId,
+        mode: WriteMode,
     ) -> Result<TransferLinkOutcome, StorageError> {
-        self.store.delete_transfer_link(id, dry_run)
+        self.store.delete_transfer_link(id, mode)
     }
 }
 

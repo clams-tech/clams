@@ -82,6 +82,7 @@ pub struct Charge {
 pub const MAX_CHARGES: usize = 256;
 
 #[doc = r" Invalid normalized movement evidence."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum MovementError {
     #[doc = r" A movement must carry positive value."]

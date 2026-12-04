@@ -1,15 +1,14 @@
 #![doc = "Sets and clears event metadata fields atomically and formats applied or previewed outcomes."]
 
+use clams_engine::api::event_metadata::{
+    EventBtcFiatOverride, EventNote, EventTag, EventTaxTreatment,
+};
 use clams_engine::{
-    EngineRead, EventAnnotationBatchRequest, EventAnnotationEdit, EventAnnotationOutcome,
-    LocalEngine,
+    Engine, EngineRead, EventAnnotationBatchRequest, EventAnnotationEdit, EventAnnotationOutcome,
 };
 use clams_ledger::{Decimal, JournalId, LineId};
 use clams_rates::{CurrencyPair, FiatCode, parse_price};
 use clams_source::EventId;
-use clams_storage_sqlite::api::event_metadata::{
-    EventBtcFiatOverride, EventNote, EventTag, EventTaxTreatment,
-};
 use serde_json::{Map, Value, json};
 
 use super::present::{metadata_json, summary_text};
@@ -69,16 +68,13 @@ pub(super) fn clear(args: &ClearArgs) -> CliResult<Output> {
 }
 
 pub(super) fn apply_edits(
-    engine: &mut LocalEngine,
+    engine: &mut Engine,
     event_id: &EventId,
     edits: Vec<EventAnnotationEdit>,
     mode: WriteMode,
     schema: &str,
 ) -> CliResult<Output> {
-    let request = EventAnnotationBatchRequest {
-        event_id: event_id.clone(),
-        edits,
-    };
+    let request = EventAnnotationBatchRequest::new(event_id.clone(), edits);
     let (status, metadata) = match mode {
         WriteMode::Preview => {
             let plan = engine.read()?.plan_event_annotations(&request)?;
@@ -92,6 +88,7 @@ pub(super) fn apply_edits(
         WriteMode::Apply => match engine.edit_event_annotations(&request)? {
             EventAnnotationOutcome::Applied { metadata, .. } => (WriteStatus::Applied, metadata),
             EventAnnotationOutcome::Unchanged { metadata } => (WriteStatus::Unchanged, metadata),
+            _ => return Err("unsupported event annotation outcome".into()),
         },
     };
     let mut value = Map::from_iter([("schema".to_owned(), json!(schema))]);
@@ -126,7 +123,7 @@ fn build_set_edits(
         edits.push(EventAnnotationEdit::SetExcluded(true));
     }
     if let Some(rate_text) = &args.rate {
-        let rate = parse_price(rate_text)?;
+        let rate = Decimal::from_str_exact(&parse_price(rate_text)?.to_string())?;
         let fiat = resolve_fiat(read, explicit_fiat)?;
         edits.push(EventAnnotationEdit::SetBtcFiatRate(EventBtcFiatOverride {
             pair: CurrencyPair::btc_to(fiat).to_string(),
@@ -159,7 +156,7 @@ fn build_clear_edits(args: &ClearArgs) -> CliResult<(Vec<EventAnnotationEdit>, S
     if !args.tags.is_empty() {
         labels.push("tag(s)");
     }
-    if args.annotations.excluded {
+    if args.annotations.exclude {
         edits.push(EventAnnotationEdit::SetExcluded(false));
         labels.push("exclusion");
     }

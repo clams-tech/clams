@@ -10,6 +10,7 @@ use crate::plugins::PluginStoreError;
 use crate::plugins::installed::installed;
 
 #[doc = r" A license fetched and stored."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FetchedLicense {
     #[doc = r" The license server it came from."]

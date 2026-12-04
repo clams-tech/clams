@@ -1,11 +1,9 @@
 #![doc = r" Journals: entry sides, posting roles and postings."]
 
-use chrono::{DateTime, Utc};
-
-use crate::{AccountId, Amount, AssetId, ConnectionId, Instrument, JournalId, LineId};
+use crate::{AccountId, Amount, AssetId, ConnectionId, Instrument, JournalId, LineId, Timestamp};
 
 #[doc = r" The accounting side of a posting."]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum EntrySide {
     #[doc = r" Increases a debit-balance account or decreases a credit-balance account."]
     Debit,
@@ -25,7 +23,7 @@ impl EntrySide {
 }
 
 #[doc = r" The fee-recognition role of a posting line within a journal."]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum PostingRole {
     #[doc = r" A line without a dedicated fee-recognition role."]
     #[doc = r""]
@@ -175,7 +173,7 @@ impl AssetTotals {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JournalGroup {
     id: JournalId,
-    timestamp: DateTime<Utc>,
+    timestamp: Timestamp,
     postings: Vec<Posting>,
     totals: Vec<AssetTotals>,
 }
@@ -198,7 +196,7 @@ impl JournalGroup {
     #[doc = r" debit and credit totals differ."]
     pub fn try_new(
         id: JournalId,
-        timestamp: DateTime<Utc>,
+        timestamp: Timestamp,
         mut postings: Vec<Posting>,
     ) -> Result<Self, JournalError> {
         if postings.is_empty() {
@@ -225,7 +223,7 @@ impl JournalGroup {
 
     #[doc = r" Returns the explicit journal timestamp."]
     #[must_use]
-    pub const fn timestamp(&self) -> DateTime<Utc> {
+    pub const fn timestamp(&self) -> Timestamp {
         self.timestamp
     }
 

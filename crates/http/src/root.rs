@@ -7,6 +7,7 @@ use url::Host;
 use crate::Error;
 
 #[doc = r" Whether an API root may use cleartext HTTP."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cleartext {
     #[doc = r" HTTPS only."]
@@ -60,6 +61,12 @@ impl ApiRoot {
     #[doc = r" Rejects a path that does not form a valid URL."]
     pub fn join(&self, path: &str) -> Result<Url, Error> {
         self.0.join(path).map_err(Error::Url)
+    }
+
+    pub(crate) fn matches_url(&self, url: &Url) -> bool {
+        url.scheme() == self.0.scheme()
+            && url.host_str() == self.0.host_str()
+            && url.port_or_known_default() == self.0.port_or_known_default()
     }
 
     pub(crate) fn target(&self) -> Result<Target<'_>, Error> {
@@ -149,6 +156,8 @@ impl Limits {
 
 
 pub(crate) fn is_onion(host: &str) -> bool {
-    host.rsplit_once('.')
+    let normalized = host.trim_end_matches('.');
+    normalized
+        .rsplit_once('.')
         .is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case("onion"))
 }

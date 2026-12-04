@@ -1,10 +1,10 @@
 #![doc = r" Event metadata records, account adjustments and BTC fiat overrides."]
 
 use super::{
-    AccountId, DateTime, Decimal, Deserialize, EventId, EventNote, JournalId, LineId,
-    MAX_DURABLE_COUNTER, Revision, Serialize, StorageError, Utc, account_id_serde, canonical_pair,
-    datetime_serde, decimal_serde, invalid, journal_id_serde, line_id_serde,
-    optional_decimal_serde, validate_tags,
+    AccountId, Decimal, Deserialize, EventId, EventNote, JournalId, LineId, MAX_DURABLE_COUNTER,
+    Revision, Serialize, StorageError, Timestamp, account_id_serde, canonical_pair, decimal_serde,
+    invalid, journal_id_serde, line_id_serde, optional_decimal_serde, timestamp_serde,
+    validate_tags,
 };
 
 #[doc = r" Maximum UTF-8 bytes retained for one event note."]
@@ -29,8 +29,8 @@ pub struct EventAccountAdjustment {
     #[serde(with = "account_id_serde")]
     pub account_id: AccountId,
     #[doc = r" Time at which the adjustment was recorded."]
-    #[serde(with = "datetime_serde")]
-    pub changed_at: DateTime<Utc>,
+    #[serde(with = "timestamp_serde")]
+    pub changed_at: Timestamp,
 }
 
 #[doc = r" An exact manual fiat rate quoted per one BTC."]
@@ -44,6 +44,7 @@ pub struct EventBtcFiatOverride {
 }
 
 #[doc = r" Who bears transaction fees on an event classified as third-party custody."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CustodialFeePayer {
@@ -79,6 +80,7 @@ pub struct EventCustody {
 }
 
 #[doc = r" Optional user-declared tax treatment for one source event."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventTaxTreatment {
@@ -97,8 +99,8 @@ pub enum EventTaxTreatment {
         #[doc = r" Canonical uppercase pair in `BTC-<FIAT>` form."]
         pair: String,
         #[doc = r" Inherited original acquisition timestamp for holding-period classification."]
-        #[serde(with = "datetime_serde")]
-        acquired_at: DateTime<Utc>,
+        #[serde(with = "timestamp_serde")]
+        acquired_at: Timestamp,
         #[doc = r" Optional FMV loss-basis floor strictly no greater than `basis`."]
         #[serde(default, with = "optional_decimal_serde")]
         loss_basis: Option<Decimal>,

@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-liquid = ["clams-journal/liquid"]
+liquid = ["clams-journal/liquid", "clams-source/liquid"]
 
 [dependencies]
 bitcoin.workspace = true

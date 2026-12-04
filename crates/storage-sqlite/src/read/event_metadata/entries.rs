@@ -257,7 +257,7 @@ const fn field_predicate(field: EventMetadataField) -> &'static str {
             "EXISTS(SELECT 1 FROM event_metadata_tags t WHERE t.event_id = m.event_id)"
         }
         EventMetadataField::Excluded => "m.excluded = 1",
-        EventMetadataField::Rate => "m.btc_fiat_pair IS NOT NULL",
+        EventMetadataField::Rate => "m.rate_pair IS NOT NULL",
         EventMetadataField::Treatment => "m.tax_treatment IS NOT NULL",
         EventMetadataField::Custody => "m.custody_asset_account IS NOT NULL",
         EventMetadataField::Account => {

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::EventMetadata;
 
 #[doc = "Whether a stored event metadata record currently matches a retained source event."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventMetadataStatus {
@@ -27,6 +28,7 @@ impl EventMetadataStatus {
 }
 
 #[doc = "One kind of user-authored metadata carried on an event."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventMetadataField {
@@ -98,6 +100,7 @@ pub struct EventMetadataCounts {
 }
 
 #[doc = "Result of pruning orphaned event metadata records."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PruneOrphansOutcome {
     #[doc = "Root revision after commit, or the current revision on dry run or no-op."]

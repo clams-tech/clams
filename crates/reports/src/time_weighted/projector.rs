@@ -1,12 +1,12 @@
 #![doc = "Integrates timestamp-aggregated native capital without retaining the report stream."]
 use super::{BalanceError, BalanceEvent, BalancePeriod, TimeWeightedReport};
 use crate::ReportCoverage;
-use clams_ledger::{Amount, DateTime, EntrySide, Utc};
+use clams_ledger::{Amount, EntrySide, Timestamp};
 #[doc = "Streaming exact capital exposure with an explicit optional opening quantity."]
 #[derive(Debug, Clone)]
 pub struct TimeWeightedProjector {
     report: TimeWeightedReport,
-    instant: DateTime<Utc>,
+    instant: Timestamp,
     balance: Option<i128>,
     pending: i128,
     negative_tolerance: u128,
@@ -60,7 +60,7 @@ impl TimeWeightedProjector {
         }
         Ok(())
     }
-    fn advance(&mut self, next: DateTime<Utc>) -> Result<(), BalanceError> {
+    fn advance(&mut self, next: Timestamp) -> Result<(), BalanceError> {
         if let Some(balance) = self.balance {
             let adjusted = balance
                 .checked_add(self.pending)
@@ -101,15 +101,9 @@ impl TimeWeightedProjector {
         Ok(self.report)
     }
 }
-fn nanos(start: DateTime<Utc>, end: DateTime<Utc>) -> Result<u128, BalanceError> {
-    let timestamp = |value: DateTime<Utc>| {
-        i128::from(value.timestamp())
-            .checked_mul(1_000_000_000)
-            .and_then(|seconds| seconds.checked_add(i128::from(value.timestamp_subsec_nanos())))
-    };
-    let elapsed = timestamp(end)
-        .zip(timestamp(start))
-        .and_then(|(end, start)| end.checked_sub(start))
+fn nanos(start: Timestamp, end: Timestamp) -> Result<u128, BalanceError> {
+    let elapsed = end
+        .signed_nanoseconds_since(start)
         .ok_or(BalanceError::Overflow)?;
     if elapsed < 0 {
         return Err(BalanceError::Period);

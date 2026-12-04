@@ -4,11 +4,11 @@ use super::super::Args;
 
 #[derive(Args)]
 pub(crate) struct JournalFilters {
-    #[doc = "Inclusive RFC 3339 lower timestamp bound, with timezone."]
-    #[arg(long, value_name = "RFC3339")]
+    #[doc = "Inclusive RFC 3339 or YYYY-MM-DD lower timestamp bound."]
+    #[arg(long, value_name = "TIMESTAMP")]
     pub from: Option<String>,
-    #[doc = "Exclusive RFC 3339 upper timestamp bound, with timezone."]
-    #[arg(long, value_name = "RFC3339")]
+    #[doc = "Exclusive RFC 3339 or YYYY-MM-DD upper timestamp bound."]
+    #[arg(long, value_name = "TIMESTAMP")]
     pub to: Option<String>,
     #[doc = "Require a posting from this connection UUID or case-sensitive exact label."]
     #[arg(long, value_name = "UUID_OR_LABEL")]
@@ -41,7 +41,7 @@ pub(crate) struct JournalListArgs {
     #[arg(long, conflicts_with_all = ["limit", "cursor"])]
     pub count: bool,
     #[doc = "Maximum whole journals in this page, from 1 through 1000."]
-    #[arg(long, default_value_t = 100)]
+    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N")]
     pub limit: u32,
     #[doc = "Opaque continuation cursor from the preceding page; retain the same filters."]
     #[arg(long)]

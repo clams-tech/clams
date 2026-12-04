@@ -11,11 +11,11 @@ use wasmtime::{Engine, Store, UpdateDeadline};
 use crate::error::{PluginError, plugin_text};
 use crate::fetch::{Fetchers, OriginFetcher};
 use crate::limits::{HostLimits, MAX_COMPONENT_BYTES};
-use crate::sandbox::{CallControl, CallState, shared_engine};
+use crate::sandbox::{ActiveCallGuard, CallControl, CallState, shared_engine};
 
 #[doc = r" The imports a world allows and the sentence that states the rule in a refusal."]
-pub(crate) struct ImportRule {
-    pub(crate) allowed: &'static [&'static str],
+pub(crate) struct ImportRule<'a> {
+    pub(crate) allowed: Option<&'a str>,
     pub(crate) statement: &'static str,
 }
 
@@ -35,7 +35,7 @@ impl Runner {
         plugin: &PluginId,
         wasm: &[u8],
         limits: HostLimits,
-        rule: &ImportRule,
+        rule: &ImportRule<'_>,
         link: impl FnOnce(&Engine) -> wasmtime::Result<Linker<CallState>>,
         fetchers: Fetchers,
     ) -> Result<(Self, Component), PluginError> {
@@ -55,7 +55,7 @@ impl Runner {
             .component_type()
             .imports(&engine)
             .map(|import| import.0.to_owned())
-            .filter(|name| !rule.allowed.contains(&name.as_str()))
+            .filter(|name| rule.allowed != Some(name.as_str()))
             .collect();
         if !imports.is_empty() {
             return Err(PluginError::ForbiddenImports {
@@ -87,22 +87,31 @@ impl Runner {
         &self.limits
     }
 
-    #[doc = r" Admits `endpoint` in every later call, in place of any earlier endpoint."]
-    pub(crate) fn set_endpoint(&mut self, endpoint: Option<OriginFetcher>) {
-        self.fetchers = self.fetchers.with_endpoint(endpoint);
-    }
-
     #[doc = r" The plugin the runner runs."]
     pub(crate) const fn plugin(&self) -> &PluginId {
         &self.plugin
     }
 
-    fn store(&self, control: &CallControl) -> Store<CallState> {
+    fn store(
+        &self,
+        endpoint: Option<OriginFetcher>,
+        control: &CallControl,
+    ) -> Result<Store<CallState>, PluginError> {
+        let epoch_guard =
+            ActiveCallGuard::enter(&self.engine).map_err(|message| PluginError::Load {
+                plugin: self.plugin.clone(),
+                message,
+            })?;
+        let fetchers = match endpoint {
+            Some(fetcher) => self.fetchers.with_endpoint(Some(fetcher)),
+            None => self.fetchers.clone(),
+        };
         let state = CallState::new(
-            self.fetchers.clone(),
+            fetchers,
             self.limits.wall_time(),
             self.limits.memory_bytes(),
             control,
+            epoch_guard,
         );
         let mut store = Store::new(&self.engine, state);
         store.limiter(|state| state);
@@ -118,15 +127,31 @@ impl Runner {
             }
             Ok(UpdateDeadline::Continue(1))
         });
-        store
+        Ok(store)
     }
 
-    #[doc = r" Runs `calls` against a fresh instance in a fresh store, under the shared epoch deadline."]
-    pub(crate) fn run<T>(
+    #[doc = r" Instantiates a fresh store and instance for a multi-call streaming session."]
+    pub(crate) fn instantiate_with(
         &self,
-        calls: impl FnOnce(&mut Store<CallState>, &Instance) -> Result<T, PluginError>,
-    ) -> Result<T, PluginError> {
-        self.run_with(&CallControl::default(), calls)
+        control: &CallControl,
+    ) -> Result<(Store<CallState>, Instance), PluginError> {
+        let mut store = self.store(None, control)?;
+        if store.data().is_cancelled() {
+            return Err(PluginError::Cancelled {
+                plugin: self.plugin.clone(),
+            });
+        }
+        if Instant::now() >= store.data().deadline() {
+            return Err(PluginError::WallTime {
+                plugin: self.plugin.clone(),
+                limit: self.limits.wall_time(),
+            });
+        }
+        let instance = self
+            .instance
+            .instantiate(&mut store)
+            .map_err(|error| self.stopped(&store, &error))?;
+        Ok((store, instance))
     }
 
     #[doc = r" Runs `calls` against a fresh instance in a fresh store, respecting `control`."]
@@ -135,7 +160,17 @@ impl Runner {
         control: &CallControl,
         calls: impl FnOnce(&mut Store<CallState>, &Instance) -> Result<T, PluginError>,
     ) -> Result<T, PluginError> {
-        let mut store = self.store(control);
+        self.run_with_endpoint(None, control, calls)
+    }
+
+    #[doc = r" Runs `calls` against a fresh instance in a fresh store, admitting `endpoint` for this call only."]
+    pub(crate) fn run_with_endpoint<T>(
+        &self,
+        endpoint: Option<OriginFetcher>,
+        control: &CallControl,
+        calls: impl FnOnce(&mut Store<CallState>, &Instance) -> Result<T, PluginError>,
+    ) -> Result<T, PluginError> {
+        let mut store = self.store(endpoint, control)?;
         if store.data().is_cancelled() {
             return Err(PluginError::Cancelled {
                 plugin: self.plugin.clone(),

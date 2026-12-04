@@ -39,10 +39,13 @@ pub(super) enum ClientAccess {
 }
 
 impl ClientAccess {
-    pub(super) fn into_client(self) -> Result<super::LndSyncClient, LndConnectionError> {
+    pub(super) fn into_client(
+        self,
+        proxy: Option<&clams_source::proxy::TorProxy>,
+    ) -> Result<super::LndSyncClient, LndConnectionError> {
         match self {
-            Self::Direct(access) => access.into_client(),
-            Self::Lnc(access) => access.into_client(),
+            Self::Direct(access) => access.into_client(proxy),
+            Self::Lnc(access) => access.into_client(proxy),
         }
     }
 }

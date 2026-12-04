@@ -13,6 +13,7 @@ use crate::plugins::PluginStoreError;
 
 #[doc = r" What the user gives a plugin connection: the endpoint its connector syncs from, the PEM CA"]
 #[doc = r" that endpoint's server needs, and `NAME=VALUE` choices of the connector's declared options."]
+#[non_exhaustive]
 #[derive(Clone, Default)]
 pub struct PluginSetup {
     #[doc = r" The endpoint, required exactly when the manifest sets `user_endpoint = true`."]
@@ -23,6 +24,39 @@ pub struct PluginSetup {
     pub ca: Option<Vec<u8>>,
 }
 
+impl PluginSetup {
+    #[doc = r" Creates an empty plugin setup with no endpoint, no options, and no CA certificate."]
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            endpoint: None,
+            options: Vec::new(),
+            ca: None,
+        }
+    }
+
+    #[doc = r" Sets the user-supplied endpoint URL."]
+    #[must_use]
+    pub fn with_endpoint(mut self, endpoint: impl Into<Option<String>>) -> Self {
+        self.endpoint = endpoint.into();
+        self
+    }
+
+    #[doc = r" Sets the `NAME=VALUE` connector option choices."]
+    #[must_use]
+    pub fn with_options(mut self, options: Vec<String>) -> Self {
+        self.options = options;
+        self
+    }
+
+    #[doc = r" Sets the PEM certificate authority bytes for the endpoint's TLS server."]
+    #[must_use]
+    pub fn with_ca(mut self, ca: impl Into<Option<Vec<u8>>>) -> Self {
+        self.ca = ca.into();
+        self
+    }
+}
+
 impl std::fmt::Debug for PluginSetup {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("PluginSetup(<redacted>)")
@@ -30,6 +64,7 @@ impl std::fmt::Debug for PluginSetup {
 }
 
 #[doc = r" Why a plugin connection's settings were refused; nothing is written."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum PluginSetupError {
     #[doc = r" The connection's plugin is not installed, is not a connector, or cannot be loaded."]
@@ -40,12 +75,12 @@ pub enum PluginSetupError {
     Settings(#[from] ConnectorSettingsError),
     #[doc = r" A CA was given for a connection without an endpoint."]
     #[error(
-        "--ca-file trusts the server --endpoint names, and this connection has no endpoint; remove --ca-file"
+        "a CA certificate requires an endpoint; remove the CA certificate when the connection has no endpoint"
     )]
     CaWithoutEndpoint,
     #[doc = r" The CA is not a PEM certificate bundle within its bound."]
     #[error(
-        "--ca-file must be a PEM certificate bundle of at most {maximum} bytes; check the file: {source}"
+        "the CA certificate must be a PEM certificate bundle of at most {maximum} bytes; check the file: {source}"
     )]
     InvalidCa {
         #[doc = r" The bound, in bytes."]
@@ -99,17 +134,17 @@ pub(super) fn endpoint_trust(
         .map_err(|source| PluginSetupError::InvalidCa { maximum, source })
 }
 
-#[doc = r" Checks `settings` and `ca` against `plugin`'s manifest, admits the endpoint into `plugin`"]
-#[doc = r" for the calls that follow, and returns what its sync pages receive."]
+#[doc = r" Checks `settings` and `ca` against `plugin`'s manifest and returns the validated connector"]
+#[doc = r" input and optional endpoint for each plugin call."]
 #[doc = r""]
 #[doc = r" # Errors"]
 #[doc = r" Returns [`PluginSetupError`] when the manifest refuses the stored settings, for example after"]
-#[doc = r" a plugin update, or the CA cannot be read; the plugin's admitted origins stay as they were."]
+#[doc = r" a plugin update, or the CA cannot be read."]
 pub(crate) fn admit(
-    plugin: &mut Plugin,
+    plugin: &Plugin,
     settings: &PluginConnectionConfiguration,
     ca: Option<&[u8]>,
-) -> Result<ConnectorInput, PluginSetupError> {
+) -> Result<(ConnectorInput, Option<UserEndpoint>), PluginSetupError> {
     let given: Vec<String> = settings
         .options
         .iter()
@@ -129,15 +164,15 @@ pub(crate) fn admit(
             })
         })
         .transpose()?;
-    plugin
-        .set_user_endpoint(endpoint.as_ref())
-        .map_err(PluginStoreError::from)?;
-    Ok(input)
+    Ok((input, endpoint))
 }
 
 impl PluginConnection {
-    #[doc = r" Admits this connection's endpoint into `plugin`, as [`admit`] does."]
-    pub(crate) fn admit(&self, plugin: &mut Plugin) -> Result<ConnectorInput, PluginSetupError> {
+    #[doc = r" Resolves this connection's connector input and validated endpoint against `plugin`."]
+    pub(crate) fn admit(
+        &self,
+        plugin: &Plugin,
+    ) -> Result<(ConnectorInput, Option<UserEndpoint>), PluginSetupError> {
         admit(plugin, &self.settings, self.ca.as_deref())
     }
 }

@@ -43,11 +43,8 @@ pub struct StoredLndRecord {
 }
 
 pub(crate) fn decode_record(column: &[u8]) -> Result<LndRecordBytes, StorageError> {
-    let (tag, bytes) = column
-        .split_first()
-        .ok_or_else(|| StorageError::Corruption("stored LND record is empty".to_owned()))?;
-    let encoding = LndRecordEncoding::from_tag(*tag).ok_or_else(|| {
-        StorageError::Corruption("stored LND record encoding is unknown".to_owned())
+    let (encoding, bytes) = LndRecordEncoding::decode_tagged(column).ok_or_else(|| {
+        StorageError::Corruption("stored LND record is empty or has unknown encoding".to_owned())
     })?;
     Ok(LndRecordBytes {
         encoding,
@@ -148,12 +145,20 @@ impl SqliteStorage {
         }
         check_bound("archive page rows", MAX_PAGE_ROWS, limit)?;
         let (table, column, state) = record_table(kind);
+        let unlinked_prefix =
+            unlinked_origin
+                .map(|origin| {
+                    u8::try_from(origin).map(|byte| vec![byte]).map_err(
+                        StorageError::invalid_because("movement origin code is out of byte range"),
+                    )
+                })
+                .transpose()?;
         let mut statement = self
             .connection
             .prepare_cached(&format!(
                 "SELECT provider_id, record FROM {table} WHERE connection_id = ?1 AND provider_id > ?2 \
                  AND (?3 IS NULL OR {column} = ?3) AND (?5 IS NULL OR NOT EXISTS (SELECT 1 FROM movements m JOIN movement_link_keys k ON k.movement_key = m.movement_key \
-                 WHERE m.connection_id = ?1 AND k.key_kind = {} AND m.movement_id = CAST(char(?5) || provider_id AS BLOB))) \
+                 WHERE m.connection_id = ?1 AND k.key_kind = {} AND m.movement_id = CAST(?5 || provider_id AS BLOB))) \
                  ORDER BY provider_id LIMIT ?4",
                 super::movements::MovementLinkKind::PaymentHash.code()
             ))
@@ -167,7 +172,7 @@ impl SqliteStorage {
                 after.unwrap_or_default(),
                 state,
                 limit,
-                unlinked_origin
+                unlinked_prefix
             ])
             .map_err(|error| map_sql_error("reading LND records", error))?;
         let mut records = Vec::new();
@@ -228,6 +233,75 @@ impl SqliteStorage {
                 })
             })
             .transpose()
+    }
+
+    #[doc = "Reads stored records of `kind` whose provider id is in `provider_ids` in batched `IN` queries."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Fails on database errors or a malformed stored record."]
+    pub fn lnd_records_by_ids(
+        &self,
+        connection_id: ConnectionId,
+        kind: LndRecordKind,
+        provider_ids: &[&[u8]],
+    ) -> Result<Vec<StoredLndRecord>, StorageError> {
+        const CHUNK: usize = 500;
+        if provider_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (table, column, state) = record_table(kind);
+        let state = if matches!(
+            kind,
+            LndRecordKind::ChainMoves | LndRecordKind::WalletOutputs
+        ) {
+            state
+        } else {
+            None
+        };
+        let connection = connection_blob(connection_id);
+        let mut records = Vec::with_capacity(provider_ids.len());
+        for chunk in provider_ids.chunks(CHUNK) {
+            let placeholders = (0..chunk.len())
+                .map(|index| format!("?{}", index.saturating_add(3)))
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT provider_id, record FROM {table} WHERE connection_id = ?1 \
+                 AND (?2 IS NULL OR {column} = ?2) AND provider_id IN ({placeholders})"
+            );
+            let mut statement = self
+                .connection
+                .prepare_cached(&sql)
+                .map_err(|error| map_sql_error("reading LND records by id", error))?;
+            let mut values = Vec::with_capacity(chunk.len().saturating_add(2));
+            values.push(rusqlite::types::Value::Blob(connection.to_vec()));
+            values.push(state.map_or(
+                rusqlite::types::Value::Null,
+                rusqlite::types::Value::Integer,
+            ));
+            for id in chunk {
+                values.push(rusqlite::types::Value::Blob((*id).to_vec()));
+            }
+            let mut rows = statement
+                .query(rusqlite::params_from_iter(values.iter()))
+                .map_err(|error| map_sql_error("reading LND records by id", error))?;
+            while let Some(row) = rows
+                .next()
+                .map_err(|error| map_sql_error("reading LND records by id", error))?
+            {
+                let provider_id: Vec<u8> = row
+                    .get(0)
+                    .map_err(|error| map_sql_error("reading LND records by id", error))?;
+                let column: Vec<u8> = row
+                    .get(1)
+                    .map_err(|error| map_sql_error("reading LND records by id", error))?;
+                records.push(StoredLndRecord {
+                    provider_id,
+                    record: decode_record(&column)?,
+                });
+            }
+        }
+        Ok(records)
     }
 
     #[doc = "Returns whether `connection_id` stores any archived Lightning or node chain records."]

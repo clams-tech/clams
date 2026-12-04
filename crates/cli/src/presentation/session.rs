@@ -120,7 +120,7 @@ pub(crate) fn install(cli: &Cli, mut matches: &clap::ArgMatches) -> SessionGuard
         tone: Tone {
             quiet: cli.output.quiet,
             color,
-            verbose: cli.log.verbose || env_nonempty("DEBUG"),
+            verbose: cli.log.verbose || env_nonempty("CLAMS_DEBUG"),
         },
         lines: positive_env("LINES").unwrap_or(24),
         columns: positive_env("COLUMNS").or_else(super::terminal::stdout_columns),

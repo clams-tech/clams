@@ -6,7 +6,7 @@ use super::{
 use clams_journal::trade::{
     ManagedTrade, ManagedTradeInput, TradeCharge, TradeChargeKind, TradeGranularity, TradeQuantity,
 };
-use clams_ledger::{Amount, AssetId, DateTime, Utc};
+use clams_ledger::{Amount, AssetId, Timestamp};
 use clams_source::river::{RiverMoney, RiverRow, RiverTrade, RiverTradeSide};
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +30,7 @@ pub(super) fn compose(
         Err(reason) => return Ok(review(reason)),
     };
     let Some(timestamp) =
-        DateTime::<Utc>::from_timestamp(trade.timestamp.seconds(), trade.timestamp.nanoseconds())
+        Timestamp::from_timestamp(trade.timestamp.seconds(), trade.timestamp.nanoseconds())
     else {
         return Ok(review(Review::InvalidTimestamp));
     };

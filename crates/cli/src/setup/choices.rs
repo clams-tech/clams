@@ -1,12 +1,17 @@
 #![doc = "Resolves setup fiat and Bitcoin source choices without changing the book."]
 
-use clams_engine::EngineRead;
-use clams_ledger::{AssetId, OnchainSourceId, Uuid};
-use clams_rates::{FiatCode, SUPPORTED_FIAT_CODES};
-use clams_storage_sqlite::api::MAX_PAGE_ROWS;
-use clams_storage_sqlite::api::catalogue::{
-    AssetDefinition, AssetReference, OnchainChain, OnchainSourceDefinition, OnchainSourceKind,
+use clams_engine::{
+    EngineRead,
+    api::{
+        MAX_PAGE_ROWS,
+        catalogue::{
+            AssetDefinition, AssetReference, OnchainChain, OnchainSourceDefinition,
+            OnchainSourceKind,
+        },
+    },
 };
+use clams_ledger::{AssetId, OnchainSourceId};
+use clams_rates::{FiatCode, SUPPORTED_FIAT_CODES};
 
 use crate::{args::setup::SetupArgs, onchain, storage::CliResult};
 
@@ -57,7 +62,10 @@ pub(crate) fn asset(
     {
         return Err(format!("fiat {code} is already registered as asset {} with code {}; correct its code with asset update before setup", owner.definition.id, owner.definition.code).into());
     }
-    let definition = AssetDefinition::reporting_fiat(AssetId::try_from(Uuid::new_v4())?, code)?;
+    let definition = AssetDefinition::reporting_fiat(
+        AssetId::try_from(uuid::Uuid::new_v4().into_bytes())?,
+        code,
+    )?;
     Ok((definition, true))
 }
 
@@ -154,7 +162,7 @@ fn requested_source(args: &SetupArgs, interactive: bool) -> CliResult<OnchainSou
         None
     };
     onchain::definition(
-        OnchainSourceId::try_from(Uuid::new_v4())?,
+        OnchainSourceId::try_from(uuid::Uuid::new_v4().into_bytes())?,
         OnchainChain::Bitcoin,
         kind,
         &label,
@@ -169,5 +177,6 @@ const fn default_onchain_label(kind: OnchainSourceKind) -> &'static str {
         OnchainSourceKind::Electrum => "Bitcoin Electrum",
         OnchainSourceKind::BitcoinRpc => "Bitcoin Core RPC",
         OnchainSourceKind::Esplora => "Bitcoin Esplora",
+        _ => "Onchain source",
     }
 }

@@ -6,7 +6,7 @@ pub use evidence::TransactionEvidence;
 mod plan;
 mod reconcile;
 
-pub use ::bitcoin::{BlockHash, Network, OutPoint, Txid};
+pub use ::bitcoin::{BlockHash, Network, OutPoint, TxOut, Txid};
 pub use facts::{
     CoinbaseDisposition, CollaborativeAllocation, Confirmation, FactsError, InputFact,
     InputPurpose, InternalValueAllocation, LocalValueAllocation, OutputEvidence, OutputFact,

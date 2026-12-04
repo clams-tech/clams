@@ -83,11 +83,19 @@ impl WalletDefinition {
             .enumerate()
             .map(|(position, encoded)| {
                 check_encoded_len(encoded, limits)?;
-                let unchecked = Address::<NetworkUnchecked>::from_str(encoded)
-                    .map_err(|source| DefinitionError::InvalidAddress { position, source })?;
-                let address = unchecked
-                    .require_network(network)
-                    .map_err(|source| DefinitionError::InvalidAddress { position, source })?;
+                let unchecked =
+                    Address::<NetworkUnchecked>::from_str(encoded).map_err(|source| {
+                        DefinitionError::InvalidAddress {
+                            position,
+                            detail: source.to_string(),
+                        }
+                    })?;
+                let address = unchecked.require_network(network).map_err(|source| {
+                    DefinitionError::InvalidAddress {
+                        position,
+                        detail: source.to_string(),
+                    }
+                })?;
                 WalletMember::from_address(network, address)
             })
             .collect::<Result<Vec<_>, DefinitionError>>()?;
@@ -180,7 +188,10 @@ pub(super) fn parse_public_descriptor(
 ) -> Result<Descriptor<DescriptorPublicKey>, DefinitionError> {
     check_encoded_len(encoded, limits)?;
     let (descriptor, secrets) = Descriptor::<DescriptorPublicKey>::parse_descriptor(secp, encoded)
-        .map_err(|source| DefinitionError::InvalidDescriptor { position, source })?;
+        .map_err(|source| DefinitionError::InvalidDescriptor {
+            position,
+            detail: source.to_string(),
+        })?;
     if !secrets.is_empty() {
         return Err(DefinitionError::SecretKey { position });
     }

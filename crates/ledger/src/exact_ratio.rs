@@ -21,6 +21,7 @@ pub struct ExactRatio {
 }
 
 #[doc = r" Failure to construct, calculate, or explicitly round an exact ratio."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum RatioError {
     #[doc = r" A fraction denominator or a divisor ratio was zero."]

@@ -1,6 +1,6 @@
 #![doc = "The first and last journal instants of one connection's postings."]
 
-use clams_ledger::{ConnectionId, DateTime, Utc};
+use clams_ledger::{ConnectionId, Timestamp};
 use rusqlite::{OptionalExtension as _, types::Value};
 
 use super::SqliteJournalRead;
@@ -12,9 +12,9 @@ use crate::journal_members::{MemberColumn, MemberWalk, member_driver};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActivitySpan {
     #[doc = "Timestamp of the earliest journal."]
-    pub first: DateTime<Utc>,
+    pub first: Timestamp,
     #[doc = "Timestamp of the latest journal."]
-    pub last: DateTime<Utc>,
+    pub last: Timestamp,
 }
 
 impl SqliteJournalRead<'_> {
@@ -30,7 +30,7 @@ impl SqliteJournalRead<'_> {
             .map(|(first, last)| ActivitySpan { first, last }))
     }
 
-    fn book_edge(&self, direction: &str) -> Result<Option<DateTime<Utc>>, StorageError> {
+    fn book_edge(&self, direction: &str) -> Result<Option<Timestamp>, StorageError> {
         let operation = "reading the book's journal time range";
         let edge = self
             .view
@@ -49,7 +49,7 @@ impl SqliteJournalRead<'_> {
             let nanos = u32::try_from(nanos).map_err(StorageError::corrupt_because(
                 "journal timestamp nanoseconds are invalid",
             ))?;
-            DateTime::from_timestamp(seconds, nanos)
+            Timestamp::from_timestamp(seconds, nanos)
                 .ok_or_else(|| StorageError::Corruption("journal timestamp is invalid".to_owned()))
         })
         .transpose()
@@ -74,7 +74,7 @@ impl SqliteJournalRead<'_> {
         &self,
         connection: ConnectionId,
         direction: &str,
-    ) -> Result<Option<DateTime<Utc>>, StorageError> {
+    ) -> Result<Option<Timestamp>, StorageError> {
         let operation = "reading a connection's journal time range";
         let mut values = Vec::<Value>::new();
         let driver = member_driver(
@@ -100,7 +100,7 @@ impl SqliteJournalRead<'_> {
             let nanos = u32::try_from(nanos).map_err(StorageError::corrupt_because(
                 "journal timestamp nanoseconds are invalid",
             ))?;
-            DateTime::from_timestamp(seconds, nanos)
+            Timestamp::from_timestamp(seconds, nanos)
                 .ok_or_else(|| StorageError::Corruption("journal timestamp is invalid".to_owned()))
         })
         .transpose()

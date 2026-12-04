@@ -1,14 +1,14 @@
 #![doc = "Builds typed settings for offline Lightning registration from a node endpoint and identity."]
 
 use bitcoin::{Network, secp256k1::PublicKey};
-use clams_engine::{LocalEngine, connections::ConnectionSetup};
-use clams_storage_sqlite::api::{
+use clams_engine::api::{
     ConnectionKind,
     catalogue::{
         CoreLnConnectionConfiguration, CoreLnTransport, LndConnectionConfiguration, LndTransport,
         PhoenixdConnectionConfiguration,
     },
 };
+use clams_engine::{Engine, connections::ConnectionSetup};
 
 use super::{Input, Named, file};
 use crate::{
@@ -36,7 +36,7 @@ impl PendingNode {
     #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Rejects an unknown or ambiguous source, or an omitted one when no source or several sources serve Bitcoin."]
-    pub(super) fn setup(self, engine: &LocalEngine) -> CliResult<ConnectionSetup> {
+    pub(super) fn setup(self, engine: &Engine) -> CliResult<ConnectionSetup> {
         let onchain_source_id = crate::connection::config_file::node_source_flag(
             engine,
             self.onchain_source_id.as_deref(),
@@ -76,7 +76,8 @@ pub(super) fn missing_auth(
         | ConnectionSetup::XPub(_)
         | ConnectionSetup::Descriptor(_)
         | ConnectionSetup::LiquidDescriptor(_)
-        | ConnectionSetup::Custom(_) => return None,
+        | ConnectionSetup::Custom(_)
+        | _ => return None,
     };
     supplied(files, auth).is_none().then_some(flag_name(auth))
 }
@@ -102,7 +103,7 @@ pub(super) fn registration(
         .map_err(crate::failure::context(
             "invalid --node-id; copy the node identity public key from getinfo",
         ))?;
-    let network = args.network.unwrap_or(Network::Bitcoin);
+    let network = args.network.map_or(Network::Bitcoin, Into::into);
     let (kind, lnd_transport, onchain_source_id) = match service {
         Service::CoreLn(source) => (ConnectionKind::CoreLn, None, source),
         Service::Lnd(api, source) => {

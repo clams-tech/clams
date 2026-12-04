@@ -45,11 +45,11 @@ pub(crate) struct GetPolicyArgs {
   clams connection policy set "My wallet" --policy-file policy.json
   clams journals process
 
-Example policy.json, using an active income account UUID from chart account list:
+Example policy.json, using an active income account UUID from chart list:
   {"unknown_counterparties":{"receipts":"<income-account-uuid>"}}
 
 Sections:
-  unknown_counterparties (all kinds): receipts selects an active income account and sends an active expense account for an unknown counterparty, including channel pushes. An omitted side keeps uncategorized income or expense. Create custom accounts with chart account add.
+  unknown_counterparties (all kinds): receipts selects an active income account and sends an active expense account for an unknown counterparty, including channel pushes. An omitted side keeps uncategorized income or expense. Create custom accounts with chart add.
   lightning_profitability (Core Lightning, LND, NWC, Phoenixd): fees maps Lightning or channel activity names to operating, ordinary_payment or out_of_scope. capital selects owned_operating_capital or outside_operating_capital. Omitted choices remain unknown in report lightning-pnl.
   nwc_receipts (NWC): exact gross, net and recipient-fee treatment for an incoming transaction.
   bitcoin (Address, xpub, descriptor): wallet ownership, purposes, spend_sets, channel_coverage_complete, funding and closing facts. allocations maps each transaction id to wallets (connection UUID to received_sats, paid_sats, fee_sats and burn_sats), outside (the same four fields), optional internal transfers (from, to, amount_sats) and optional prevouts (txid:vout to satoshis for unavailable external inputs). Ownership still comes from the ownership assertions; an allocation does not fill missing owned input amounts.

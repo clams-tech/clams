@@ -7,7 +7,8 @@
 mod record;
 
 pub use record::{
-    ExchangeRateRecord, MAX_RATE_BATCH_ROWS, MAX_RATE_PRICE_SCALE, RateBatchKindRecord,
-    RateBatchRecord, RateCoverageRecord, RateGranularityRecord, RatePersistReceipt,
-    RateSourceRecord, validate_rate_pair,
+    ExchangeRateRecord, MAX_RATE_BATCH_ROWS, MAX_RATE_ETAG_BYTES, MAX_RATE_PRICE_SCALE,
+    MAX_RATE_SOURCE_BYTES, RateBatchKindRecord, RateBatchRecord, RateCoverageRecord,
+    RateGranularityRecord, RatePersistReceipt, RateSourceRecord, validate_rate_etag,
+    validate_rate_pair,
 };

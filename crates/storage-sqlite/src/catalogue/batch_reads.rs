@@ -54,7 +54,7 @@ fn decode_batch_configuration(
 pub(super) fn batch_records<T>(
     db: &Connection,
     table: &RecordTable<T>,
-    ids: &[String],
+    ids: &[[u8; 16]],
     limit: PageLimit,
 ) -> Result<Vec<Option<T>>, StorageError> {
     validate_batch(ids.len(), limit)?;
@@ -62,10 +62,10 @@ pub(super) fn batch_records<T>(
         return Ok(Vec::new());
     }
     let (requested, values) =
-        requested_rows(ids.len(), ids.iter().map(|id| Value::Text(id.clone())))?;
+        requested_rows(ids.len(), ids.iter().map(|id| Value::Blob(id.to_vec())))?;
     let sql = format!(
         "WITH requested(request_ordinal,request_id) AS (VALUES {requested}) SELECT requested.request_ordinal, records.* FROM requested LEFT JOIN ({}) records ON records.id=requested.request_id",
-        table.select("deleted_at IS NULL")
+        table.select("deleted_revision IS NULL")
     );
     let mut statement = db
         .prepare(&sql)
@@ -84,7 +84,7 @@ pub(super) fn batch_records<T>(
             .get("request_ordinal")
             .map_err(|e| map_sql_error("reading catalogue batch ordinal", e))?;
         let present = row
-            .get::<_, Option<String>>("id")
+            .get::<_, Option<Vec<u8>>>("id")
             .map_err(|e| map_sql_error("reading catalogue batch identity", e))?
             .is_some();
         let record = if present {
@@ -128,7 +128,7 @@ pub(super) fn batch_json_connections(
             .map(|id| Value::Blob(connection_blob(*id).to_vec())),
     )?;
     let sql = format!(
-        "WITH requested(ordinal,id) AS (VALUES {requested}) SELECT requested.ordinal, records.record_json, connections.kind FROM requested LEFT JOIN catalogue_connection_configurations records ON records.id=requested.id AND records.deleted_at IS NULL LEFT JOIN connections ON connections.id=requested.id"
+        "WITH requested(ordinal,id) AS (VALUES {requested}) SELECT requested.ordinal, records.record_json, connections.kind FROM requested LEFT JOIN catalogue_connection_configurations records ON records.id=requested.id AND records.deleted_revision IS NULL LEFT JOIN connections ON connections.id=requested.id"
     );
     let mut statement = db
         .prepare(&sql)

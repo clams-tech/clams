@@ -4,8 +4,8 @@ use clams_ledger::ConnectionId;
 use clams_storage_sqlite::SqliteReadView;
 use clams_storage_sqlite::api::journal::JournalReadLimits;
 use clams_storage_sqlite::api::{
-    ConnectionCursor, ConnectionRecord, MetadataRecord, Page, PageLimit, PublishedGeneration,
-    RootInfo, StorageError,
+    ConnectionCursor, ConnectionRecord, Page, PageLimit, PublishedGeneration, RootInfo,
+    SettingRecord, StorageError,
 };
 
 use crate::{
@@ -88,16 +88,20 @@ impl<'engine> EngineRead<'engine> {
         self.view.connections(cursor, limit)
     }
 
-    #[doc = r" Reads metadata records in request order, including explicit misses."]
+    #[doc = r" Reads one stored setting by exact key from this committed view."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r" Returns batch row/byte limits, stored-metadata decoding, or backend errors."]
-    pub fn metadata_batch(
-        &self,
-        ids: &[String],
-        limit: PageLimit,
-    ) -> Result<Vec<Option<MetadataRecord>>, StorageError> {
-        self.view.metadata_batch(ids, limit)
+    #[doc = r" Rejects an empty key or returns decoding and backend errors."]
+    pub fn setting(&self, key: &str) -> Result<Option<SettingRecord>, StorageError> {
+        self.view.setting(key)
+    }
+
+    #[doc = r" Lists all stored settings ordered by key from this committed view."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns decoding or backend errors."]
+    pub fn setting_records(&self) -> Result<Vec<SettingRecord>, StorageError> {
+        self.view.settings()
     }
 
     #[doc = r" Returns the active immutable journal generation."]

@@ -65,7 +65,7 @@ impl PhoenixdDirection {
     }
 }
 
-#[doc = "One Phoenixd payment as the daemon last reported it, with whole-satoshi amounts."]
+#[doc = "One Phoenixd payment as the daemon last reported it, with lossless millisatoshi amounts and both second and millisecond timestamps."]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PhoenixdPayment {
     #[doc = "Native identity: the incoming payment hash or the outgoing payment UUID bytes."]
@@ -78,14 +78,14 @@ pub struct PhoenixdPayment {
     pub supported: bool,
     #[doc = "Payment hash, absent for payments that never used a Lightning invoice."]
     pub payment_hash: Option<[u8; 32]>,
-    #[doc = "Native whole-satoshi amount: received for incoming, sent including fees for outgoing."]
-    pub amount_sat: u64,
-    #[doc = "Fees truncated to whole satoshis."]
-    pub fees_sat: Option<u64>,
+    #[doc = "Native millisatoshi amount: received for incoming, sent including fees for outgoing."]
+    pub amount_msat: u64,
+    #[doc = "Exact fees in millisatoshis when reported."]
+    pub fees_msat: Option<u64>,
     #[doc = "Creation time in Unix milliseconds."]
-    pub created_at: u64,
+    pub created_at_ms: u64,
     #[doc = "Completion time in Unix milliseconds."]
-    pub completed_at: Option<u64>,
+    pub completed_at_ms: Option<u64>,
     #[doc = "The payment's own native JSON object."]
     pub record: Vec<u8>,
 }
@@ -96,14 +96,14 @@ pub struct PhoenixdCursor {
     #[doc = "List the cursor belongs to."]
     pub direction: PhoenixdDirection,
     #[doc = "Unix milliseconds the next request starts from."]
-    pub completed_at: u64,
+    pub completed_at_ms: u64,
 }
 
 impl PhoenixdCursor {
     pub(super) fn encode(self) -> SourceCursor {
         SourceCursor {
             stream: self.direction.stream().to_owned(),
-            cursor: self.completed_at.to_be_bytes().to_vec(),
+            cursor: self.completed_at_ms.to_be_bytes().to_vec(),
         }
     }
 }
@@ -218,22 +218,28 @@ fn write_payment(
 ) -> Result<usize, StorageError> {
     let optional =
         |value: Option<u64>, resource| value.map(|v| to_sql_u64(v, resource)).transpose();
-    let amount = to_sql_u64(payment.amount_sat, "Phoenixd amount")?;
-    let fees = optional(payment.fees_sat, "Phoenixd fees")?;
-    let created = to_sql_u64(payment.created_at, "Phoenixd creation time")?;
-    let completed = optional(payment.completed_at, "Phoenixd completion time")?;
+    let amount = to_sql_u64(payment.amount_msat, "Phoenixd amount")?;
+    let fees = optional(payment.fees_msat, "Phoenixd fees")?;
+    let created_ms = to_sql_u64(payment.created_at_ms, "Phoenixd creation time")?;
+    let completed_ms = optional(payment.completed_at_ms, "Phoenixd completion time")?;
+    let created_sec = to_sql_u64(payment.created_at_ms / 1000, "Phoenixd creation seconds")?;
+    let completed_sec = optional(
+        payment.completed_at_ms.map(|ms| ms / 1000),
+        "Phoenixd completion seconds",
+    )?;
     transaction
         .prepare_cached(
             "INSERT INTO phoenixd_payments(connection_id, provider_id, direction, subtype, supported, payment_hash, \
-             amount_sat, fees_sat, created_at, completed_at, record, revision) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, (SELECT data_revision + 1 FROM root_state WHERE singleton = 1)) \
+             amount_msat, fees_msat, created_at, completed_at, created_at_ms, completed_at_ms, record, revision) \
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, (SELECT data_revision + 1 FROM root_state WHERE singleton = 1)) \
              ON CONFLICT(connection_id, provider_id) DO UPDATE SET direction = excluded.direction, \
-             subtype = excluded.subtype, supported = excluded.supported, payment_hash = excluded.payment_hash, amount_sat = excluded.amount_sat, \
-             fees_sat = excluded.fees_sat, created_at = excluded.created_at, \
-             completed_at = excluded.completed_at, record = excluded.record, revision = excluded.revision \
+             subtype = excluded.subtype, supported = excluded.supported, payment_hash = excluded.payment_hash, amount_msat = excluded.amount_msat, \
+             fees_msat = excluded.fees_msat, created_at = excluded.created_at, completed_at = excluded.completed_at, \
+             created_at_ms = excluded.created_at_ms, completed_at_ms = excluded.completed_at_ms, record = excluded.record, revision = excluded.revision \
              WHERE direction IS NOT excluded.direction OR subtype IS NOT excluded.subtype OR supported IS NOT excluded.supported \
-             OR payment_hash IS NOT excluded.payment_hash OR amount_sat IS NOT excluded.amount_sat OR fees_sat IS NOT excluded.fees_sat \
-             OR created_at IS NOT excluded.created_at OR completed_at IS NOT excluded.completed_at OR record IS NOT excluded.record \
-             OR phoenixd_payments.revision <= ?12",
+             OR payment_hash IS NOT excluded.payment_hash OR amount_msat IS NOT excluded.amount_msat OR fees_msat IS NOT excluded.fees_msat \
+             OR created_at_ms IS NOT excluded.created_at_ms OR completed_at_ms IS NOT excluded.completed_at_ms OR record IS NOT excluded.record \
+             OR phoenixd_payments.revision <= ?14",
         )
         .and_then(|mut statement| {
             statement.execute(params![
@@ -245,9 +251,11 @@ fn write_payment(
                 payment.payment_hash,
                 amount,
                 fees,
-                created,
-                completed,
-                payment.record,
+                created_sec,
+                completed_sec,
+                created_ms,
+                completed_ms,
+                clams_source::RecordEncoding::Json.encode_tagged(&payment.record),
                 restamp
             ])
         })
@@ -265,10 +273,10 @@ fn write_progress(
         }
         PhoenixdProgress::Complete(newest) => {
             let stored = match newest {
-                Some(completed_at) => {
+                Some(completed_at_ms) => {
                     let cursor = PhoenixdCursor {
                         direction,
-                        completed_at,
+                        completed_at_ms,
                     };
                     upsert_cursor(transaction, connection_id, &cursor.encode())?
                 }
@@ -285,12 +293,12 @@ fn write_progress(
                 (PhoenixdDirection::Outgoing, outgoing),
             ] {
                 let cursor = match newest {
-                    Some(completed_at) => upsert_cursor(
+                    Some(completed_at_ms) => upsert_cursor(
                         transaction,
                         connection_id,
                         &PhoenixdCursor {
                             direction,
-                            completed_at,
+                            completed_at_ms,
                         }
                         .encode(),
                     )?,

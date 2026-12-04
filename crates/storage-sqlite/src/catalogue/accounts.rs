@@ -15,7 +15,7 @@ pub(crate) fn all_accounts(
     let records = ACCOUNTS
         .read_all(
             db,
-            "deleted_at IS NULL ORDER BY id LIMIT ?1",
+            "deleted_revision IS NULL ORDER BY id LIMIT ?1",
             params![MAX_CATALOGUE_ACCOUNTS + 1],
         )?
         .into_iter()

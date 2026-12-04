@@ -340,7 +340,7 @@ pub(super) fn mapping_json(bytes: &[u8]) -> Result<serde_json::Value, CustomMapp
     if bytes.len() > MAX_CUSTOM_MAPPING_BYTES {
         return Err(CustomMappingError::Limit("bytes", Cause::Rejected));
     }
-    native_json::exact_value(bytes).map_err(|error| json_fault(&error))
+    native_json::unique_value(bytes).map_err(|error| json_fault(&error))
 }
 
 pub(super) fn json_fault(error: &serde_json::Error) -> CustomMappingError {

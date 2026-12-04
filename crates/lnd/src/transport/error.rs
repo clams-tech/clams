@@ -3,11 +3,18 @@ use clams_http::Kind;
 
 
 #[doc = r" Closed failures that never retain endpoint, credential, request, or body content."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
-    #[doc = r" Invalid HTTPS API root."]
+    #[doc = r" Invalid API root."]
     #[error("invalid LND REST endpoint")]
     InvalidEndpoint,
+    #[doc = r" An onion endpoint was requested without an explicit `SOCKS5h` Tor proxy."]
+    #[error("LND REST onion endpoint requires an explicit SOCKS5h Tor proxy")]
+    TorProxyRequired,
+    #[doc = r" A resolved IP address is disallowed by the endpoint IP policy."]
+    #[error("LND REST resolved endpoint address is disallowed by policy")]
+    DisallowedAddress,
     #[doc = r" Invalid resource bounds."]
     #[error("invalid LND REST request limits")]
     InvalidLimits,
@@ -32,6 +39,9 @@ pub enum Error {
     #[doc = r" Request or body transfer failed."]
     #[error("LND REST transport failed")]
     Transport,
+    #[doc = r" The caller cancelled the request."]
+    #[error("LND REST request cancelled")]
+    Cancelled,
     #[doc = r" Configured request deadline elapsed."]
     #[error("LND REST request timed out")]
     Timeout,
@@ -44,6 +54,8 @@ impl From<clams_http::Error> for Error {
     fn from(error: clams_http::Error) -> Self {
         match error.kind() {
             Kind::InvalidEndpoint => Self::InvalidEndpoint,
+            Kind::TorProxyRequired => Self::TorProxyRequired,
+            Kind::DisallowedAddress => Self::DisallowedAddress,
             Kind::InvalidLimits => Self::InvalidLimits,
             Kind::InvalidCertificateAuthority => Self::InvalidCertificateAuthority,
             Kind::ClientSetup => Self::ClientSetup,
@@ -51,9 +63,10 @@ impl From<clams_http::Error> for Error {
             Kind::Busy => Self::Busy,
             Kind::RequestEncoding => Self::RequestEncoding,
             Kind::InvalidCredential => Self::InvalidMacaroon,
-            Kind::Transport => Self::Transport,
+            Kind::Cancelled => Self::Cancelled,
             Kind::Timeout => Self::Timeout,
             Kind::ResponseTooLarge => Self::ResponseTooLarge,
+            Kind::Transport | _ => Self::Transport,
         }
     }
 }

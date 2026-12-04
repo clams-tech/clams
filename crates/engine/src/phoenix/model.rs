@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 #[doc = r" This selects retained provenance and the required connection kind. It is"]
 #[doc = r" not inferred from the CSV because Phoenix and Phoenixd exports share a"]
 #[doc = r" compatible shape without carrying a producer marker."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum PhoenixStatementProducer {
@@ -35,6 +36,7 @@ pub struct PhoenixStatementPolicy {
 }
 
 #[doc = r" One bounded import of an exact export file, committed once under its content identity."]
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct PhoenixImportRequest {
     #[doc = r" Caller-supplied import time."]
@@ -47,7 +49,32 @@ pub struct PhoenixImportRequest {
     pub corrections: Vec<StatementEventCorrection>,
 }
 
+impl PhoenixImportRequest {
+    #[doc = r" Creates a Phoenix statement import request with no corrections."]
+    #[must_use]
+    pub const fn new(
+        imported_at_millis: i64,
+        original: Vec<u8>,
+        policy: PhoenixStatementPolicy,
+    ) -> Self {
+        Self {
+            imported_at_millis,
+            original,
+            policy,
+            corrections: Vec::new(),
+        }
+    }
+
+    #[doc = r" Authorizes replacing previously imported events matching `corrections`."]
+    #[must_use]
+    pub fn with_corrections(mut self, corrections: Vec<StatementEventCorrection>) -> Self {
+        self.corrections = corrections;
+        self
+    }
+}
+
 #[doc = r" Phoenix archival or interpretation failure."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum PhoenixImportError {
     #[doc = r" Persistent state or compare-and-set failure."]

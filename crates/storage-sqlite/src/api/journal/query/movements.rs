@@ -1,14 +1,14 @@
 #![doc = r" Summed posting movements of the journals in an inclusive time window."]
 
-use clams_ledger::{AccountId, Amount, AssetId, DateTime, EntrySide, Instrument, Utc};
+use clams_ledger::{AccountId, Amount, AssetId, EntrySide, Instrument, Timestamp};
 
 #[doc = r" An inclusive time window over journal timestamps."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JournalWindow {
     #[doc = r" Inclusive lower bound; `None` starts at the first journal."]
-    pub time_from: Option<DateTime<Utc>>,
+    pub time_from: Option<Timestamp>,
     #[doc = r" Inclusive upper bound."]
-    pub time_to: DateTime<Utc>,
+    pub time_to: Timestamp,
 }
 
 #[doc = r" How many journals a window holds and how many of them live metadata excludes."]

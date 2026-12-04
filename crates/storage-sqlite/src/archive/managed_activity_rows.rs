@@ -4,13 +4,14 @@ use clams_journal::transfer::managed_balance::{
     BalanceEffect, ManagedAccountKind, ManagedBalanceActivity, ManagedBalanceActivityInput,
     ManagedBalanceLeg, ManagedLegTarget,
 };
-use clams_ledger::{Amount, AssetId, ConnectionId, EntrySide, Uuid};
+use clams_ledger::{Amount, ConnectionId, Decimal, EntrySide};
 use rusqlite::{Connection, Row, Transaction, params};
-use rust_decimal::Decimal;
 
 use super::keyed_page::{KeyedRows, read_keyed_one, read_keyed_page};
 use crate::api::StorageError;
-use crate::codec::{asset_blob, connection_blob, decode_datetime, decode_i128, map_sql_error};
+use crate::codec::{
+    asset_blob, connection_blob, decode_asset, decode_i128, decode_timestamp, map_sql_error,
+};
 
 const ACTIVITY_SELECT: &str =
     "SELECT provider_id, occurred_at, asset_id, precision, description FROM managed_activities";
@@ -245,10 +246,8 @@ fn activity(
     while let Some(row) = rows.next().map_err(read_error)? {
         legs.push(leg(row, id, precision)?);
     }
-    let asset = Uuid::from_slice(&head.asset)
-        .map_err(|error| corrupt(id, error))
-        .and_then(|uuid| AssetId::try_from(uuid).map_err(|error| corrupt(id, error)))?;
-    let occurred_at = decode_datetime(head.occurred_at, 0, "managed activity")?;
+    let asset = decode_asset(&head.asset)?;
+    let occurred_at = decode_timestamp(head.occurred_at, 0, "managed activity")?;
     let facts = ManagedBalanceActivityInput {
         connection: connection_id,
         source_event_id: head.provider_id.clone(),

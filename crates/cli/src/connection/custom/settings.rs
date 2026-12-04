@@ -1,15 +1,16 @@
 #![doc = r" Saves and describes the statement mapping of a Custom connection."]
 
+use clams_engine::api::{
+    ConnectionKind,
+    catalogue::{ConnectionSettings, CustomConnectionConfiguration},
+};
 use clams_engine::{
-    LocalEngine,
+    Engine,
     connections::{ConnectionCredentials, ConnectionSetup, ConnectionSetupError},
 };
 use clams_ledger::ConnectionId;
 use clams_source::csv_mapping::{StatementMapping, decode_statement_mapping};
-use clams_storage_sqlite::api::{
-    ConnectionKind,
-    catalogue::{ConnectionSettings, CustomConnectionConfiguration},
-};
+
 use serde_json::{Value, json};
 
 use super::template;
@@ -75,7 +76,7 @@ pub(super) fn saved(
 #[doc = r" # Errors"]
 #[doc = r" Returns an error when its status or saved mapping cannot be read."]
 pub(in crate::connection) fn configured(
-    engine: &LocalEngine,
+    engine: &Engine,
     connection: ConnectionId,
 ) -> CliResult<Configured> {
     let status = configure::read_configured_status(engine, connection, ConnectionKind::Custom)?;
@@ -99,7 +100,7 @@ pub(in crate::connection) fn configured(
 #[doc = r" Rejects flags Custom connections do not accept and a rejected mapping; nothing is"]
 #[doc = r" written on error."]
 pub(in crate::connection) fn update(
-    mut engine: LocalEngine,
+    mut engine: Engine,
     connection: ConnectionId,
     label: &str,
     args: &UpdateArgs,

@@ -9,7 +9,7 @@ use thiserror::Error;
 
 use crate::api::StorageError;
 use crate::api::event_metadata::{CustodialFeePayer, EventCustody};
-use crate::codec::{decode_account, decode_datetime, map_sql_error};
+use crate::codec::{decode_account, decode_timestamp, map_sql_error};
 
 #[doc = "One resolved third-party custody posting override for a live journal."]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -375,7 +375,7 @@ fn load_journal_group(
     }
     let id = JournalId::new(&item.journal_id)
         .map_err(StorageError::corrupt_because("invalid stored journal ID"))?;
-    let timestamp = decode_datetime(item.seconds, item.nanos, "custodial journal timestamp")?;
+    let timestamp = decode_timestamp(item.seconds, item.nanos, "custodial journal timestamp")?;
     JournalGroup::try_new(id, timestamp, postings)
         .map_err(|error| StorageError::Corruption(format!("invalid stored journal: {error}")))
 }

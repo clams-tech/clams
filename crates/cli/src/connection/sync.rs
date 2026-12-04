@@ -14,7 +14,7 @@ mod source_label;
 pub(super) use facade::FamilySyncResult;
 
 use clams_engine::CancellationToken;
-use clams_storage_sqlite::api::{ConnectionKind, catalogue::ConnectionSettings};
+use clams_engine::api::{ConnectionKind, catalogue::ConnectionSettings};
 
 use crate::{
     args::connection::sync::SyncArgs,
@@ -47,6 +47,7 @@ pub(super) fn run(args: &SyncArgs, cancellation: &CancellationToken) -> CliResul
             Err(flags::import_only(kind))
         }
         ConnectionKind::Plugin => plugin::render(&result),
+        _ => Err(flags::import_only(kind)),
     };
     let rendered = rendered.map_err(|failure| {
         let failure = source_label::name_source(
@@ -87,7 +88,8 @@ fn configure_flag(
         | ConnectionSettings::BitcoinXpub(_)
         | ConnectionSettings::BitcoinDescriptor(_)
         | ConnectionSettings::Plugin(_)
-        | ConnectionSettings::Custom(_) => None,
+        | ConnectionSettings::Custom(_)
+        | _ => None,
     }
 }
 

@@ -42,6 +42,6 @@ pub(super) fn price_name(price: &PortfolioPrice) -> &'static str {
     match price {
         PortfolioPrice::Found { .. } => "found",
         PortfolioPrice::Stale { .. } => "stale",
-        PortfolioPrice::Missing => "missing",
+        PortfolioPrice::Missing | _ => "missing",
     }
 }

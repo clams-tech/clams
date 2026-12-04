@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use clams_ledger::{Amount, DateTime, Utc};
+use clams_ledger::{Amount, Timestamp};
 
 use crate::ledger::LedgerError;
 use crate::ledger::entry::Entry;
@@ -10,13 +10,13 @@ use crate::ledger::holdings::Holder;
 use crate::{CustodyId, LotError, OpenLot, TransferId};
 
 #[doc = r" Quantities by the time they were first held; spends and moves take the earliest first."]
-type Units = BTreeMap<DateTime<Utc>, Amount>;
+type Units = BTreeMap<Timestamp, Amount>;
 
 #[doc = r" A custody or transfer to fill at a cutover, with what it holds."]
 #[derive(Debug)]
 pub(super) struct Target {
     pub(super) holder: Holder,
-    pub(super) earliest: DateTime<Utc>,
+    pub(super) earliest: Timestamp,
     pub(super) quantity: Amount,
 }
 
@@ -154,7 +154,7 @@ impl Holders {
     }
 }
 
-fn add(units: &mut Units, at: DateTime<Utc>, quantity: Amount) -> Result<(), LedgerError> {
+fn add(units: &mut Units, at: Timestamp, quantity: Amount) -> Result<(), LedgerError> {
     let held = units.entry(at).or_insert(Amount::from_msats(0));
     *held = held.checked_add(quantity)?;
     Ok(())

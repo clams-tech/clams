@@ -5,6 +5,7 @@ use super::{
 };
 
 #[doc = r" Invalid or contradictory lifecycle facts."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LifecycleFactsError {
     #[doc = r" Node-wallet facts cannot be combined with a generic chain confirmation."]

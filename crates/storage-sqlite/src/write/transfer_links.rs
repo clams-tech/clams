@@ -1,7 +1,6 @@
 #![doc = "Writes and resolves each transfer decision in one immediate transaction, rolling back dry runs."]
 
 use clams_journal::decisions::TransferLinkStatus;
-use clams_ledger::Uuid;
 use rusqlite::params;
 
 use super::{begin_write, finish_journal_metadata_write};
@@ -10,7 +9,7 @@ use crate::read::transfer_links;
 use crate::{
     SqliteStorage,
     api::{
-        StorageError,
+        StorageError, TransferLinkId, WriteMode,
         transfer_links::{TransferLink, TransferLinkOutcome},
     },
 };
@@ -18,14 +17,15 @@ use crate::{
 impl SqliteStorage {
     #[doc = "Inserts a correspondence after resolving its source lines under the write lock."]
     #[doc = "Exact endpoint repeats keep the stored identity and time, even while inactive."]
-    #[doc = "A dry run executes the same transaction and rolls it back."]
+    #[doc = "[`WriteMode::DryRun`] executes the same transaction and rolls it back."]
     #[doc = "# Errors"]
     #[doc = "Rejects ineligible endpoints, reused endpoints or identities, revision overflow and SQLite failures without durable changes."]
     pub fn insert_transfer_link(
         &mut self,
         request: &TransferLink,
-        dry_run: bool,
+        mode: WriteMode,
     ) -> Result<(TransferLinkOutcome, TransferLinkStatus), StorageError> {
+        let dry_run = matches!(mode, WriteMode::DryRun);
         let transaction = begin_write(&mut self.connection, "inserting transfer link")?;
         if let Some(existing) = transfer_links::by_endpoint(&transaction, &request.from)? {
             if existing.from == request.from && existing.to == request.to {
@@ -60,14 +60,15 @@ impl SqliteStorage {
         Ok((TransferLinkOutcome::Changed(link), status))
     }
 
-    #[doc = "Deletes a retained correspondence without requiring its source endpoints; dry runs roll back."]
+    #[doc = "Deletes a retained correspondence without requiring its source endpoints; [`WriteMode::DryRun`] rolls back."]
     #[doc = "# Errors"]
     #[doc = "Returns revision overflow or SQLite failures without durable changes."]
     pub fn delete_transfer_link(
         &mut self,
-        id: Uuid,
-        dry_run: bool,
+        id: TransferLinkId,
+        mode: WriteMode,
     ) -> Result<TransferLinkOutcome, StorageError> {
+        let dry_run = matches!(mode, WriteMode::DryRun);
         let transaction = begin_write(&mut self.connection, "deleting transfer link")?;
         let Some(link) = transfer_links::by_id(&transaction, id)? else {
             return Ok(TransferLinkOutcome::Unchanged(None));
@@ -75,7 +76,7 @@ impl SqliteStorage {
         transaction
             .execute(
                 "DELETE FROM transfer_links WHERE id=?1",
-                params![id.as_bytes()],
+                params![crate::codec::transfer_link_blob(id).as_slice()],
             )
             .map_err(|error| map_sql_error("deleting transfer link", error))?;
         finish_journal_metadata_write(transaction, dry_run, "finishing transfer deletion")?;

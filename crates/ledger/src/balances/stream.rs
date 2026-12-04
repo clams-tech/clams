@@ -2,10 +2,10 @@
 
 use super::accumulator::Accumulator;
 use super::{BalanceBasis, BalanceError, BalanceKey, BalanceProjection, JournalCoverage};
-use crate::{Amount, EntrySide, JournalGroup, JournalId};
-use chrono::{DateTime, Utc};
+use crate::{Amount, EntrySide, JournalGroup, JournalId, Timestamp};
 
 #[doc = r" Resource counts certified by a successfully finished stream."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BalanceStreamSummary {
     #[doc = r" Number of supplied journals, including excluded journals."]
@@ -16,6 +16,24 @@ pub struct BalanceStreamSummary {
     pub emitted_rows: usize,
     #[doc = r" Distinct union of opening and observed concrete keys."]
     pub balance_keys: usize,
+}
+
+impl BalanceStreamSummary {
+    #[doc = r" Creates a balance stream summary from explicit counts."]
+    #[must_use]
+    pub const fn new(
+        journals: usize,
+        samples: usize,
+        emitted_rows: usize,
+        balance_keys: usize,
+    ) -> Self {
+        Self {
+            journals,
+            samples,
+            emitted_rows,
+            balance_keys,
+        }
+    }
 }
 
 #[doc = r" The exact sum of one side's postings to one balance key."]
@@ -51,8 +69,8 @@ pub struct BalanceStream {
     accumulator: Accumulator,
     coverage: JournalCoverage,
     summary: BalanceStreamSummary,
-    last: Option<(DateTime<Utc>, JournalId)>,
-    sealed: Option<DateTime<Utc>>,
+    last: Option<(Timestamp, JournalId)>,
+    sealed: Option<Timestamp>,
     poisoned: bool,
 }
 
@@ -99,7 +117,7 @@ impl BalanceStream {
     #[doc = "Returns ordering, opening, precision or exact arithmetic failures."]
     pub fn push_journal_movements(
         &mut self,
-        at: DateTime<Utc>,
+        at: Timestamp,
         id: &JournalId,
         movements: &[BalanceMovement],
     ) -> Result<(), BalanceError> {
@@ -113,7 +131,7 @@ impl BalanceStream {
         Ok(())
     }
 
-    fn begin_journal(&mut self, at: DateTime<Utc>, id: &JournalId) -> Result<usize, BalanceError> {
+    fn begin_journal(&mut self, at: Timestamp, id: &JournalId) -> Result<usize, BalanceError> {
         self.ready()?;
         self.poisoned = true;
         if self
@@ -134,7 +152,7 @@ impl BalanceStream {
         Ok(journals)
     }
 
-    fn end_journal(&mut self, at: DateTime<Utc>, id: &JournalId, journals: usize) {
+    fn end_journal(&mut self, at: Timestamp, id: &JournalId, journals: usize) {
         self.summary.journals = journals;
         self.summary.balance_keys = self.accumulator.key_count();
         self.last = Some((at, id.clone()));
@@ -177,7 +195,7 @@ impl BalanceStream {
     #[doc = r" # Errors"]
     #[doc = r" Rejects cutoffs before the opening or latest journal, nonincreasing"]
     #[doc = r" samples, arithmetic overflow or poison."]
-    pub fn sample(&mut self, as_of: DateTime<Utc>) -> Result<BalanceProjection, BalanceError> {
+    pub fn sample(&mut self, as_of: Timestamp) -> Result<BalanceProjection, BalanceError> {
         self.ready()?;
         self.poisoned = true;
         if self.sealed.is_some_and(|cutoff| as_of <= cutoff) {

@@ -13,6 +13,7 @@ pub(crate) const CHECKPOINT_CHUNK: usize = 1_000;
 pub(crate) const MAX_IMPORT_BYTES: usize = clams_journal::statement::MAX_STATEMENT_ORIGINAL_BYTES;
 
 #[doc = "Read-only preview of an offline LND or Core Lightning JSON import."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct NodeJsonImportPreview {
     #[doc = "Bitcoin network the import targets."]

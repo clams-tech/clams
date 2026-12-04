@@ -137,6 +137,7 @@ impl Engine {
                 | clams_storage_sqlite::api::catalogue::LndTransport::Lnc => {
                     clams_storage_sqlite::LndRecordEncoding::Protobuf
                 }
+                _ => return Err(LndConnectionError::InvalidConfiguration),
             };
             if self
                 .store
@@ -240,7 +241,7 @@ pub(crate) fn lnd_sync_session_from_read(
     ca_pem: Option<&[u8]>,
 ) -> Result<LndSyncSession, LndConnectionError> {
     let prepared = prepare_lnd_sync_session_from_read(read, owned_connection, macaroon, ca_pem)?;
-    prepared.into_session()
+    prepared.into_session(None)
 }
 
 #[doc = r" Holds one validated LND source and its local, unconsumed client access."]
@@ -250,8 +251,11 @@ pub(crate) struct PreparedLndSyncSession {
 }
 
 impl PreparedLndSyncSession {
-    pub(crate) fn into_session(self) -> Result<LndSyncSession, LndConnectionError> {
-        let client = self.access.into_client()?;
+    pub(crate) fn into_session(
+        self,
+        proxy: Option<&clams_source::proxy::TorProxy>,
+    ) -> Result<LndSyncSession, LndConnectionError> {
+        let client = self.access.into_client(proxy)?;
         Ok(LndSyncSession {
             progress: Box::new(sync::Progress::new()),
             state: self.state,
@@ -289,7 +293,7 @@ pub(crate) fn lnd_lnc_sync_session_from_read(
 ) -> Result<LndSyncSession, LndConnectionError> {
     let prepared =
         prepare_lnd_lnc_sync_session_from_read(read, owned_connection, credentials, ca_pem)?;
-    prepared.into_session()
+    prepared.into_session(None)
 }
 
 #[doc = r" Validates one source and prepares its local LNC access without consuming it."]

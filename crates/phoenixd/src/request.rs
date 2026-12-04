@@ -63,6 +63,7 @@ impl fmt::Debug for PaymentPage {
 }
 
 #[doc = r" Closed Phoenixd GET-only request set."]
+#[non_exhaustive]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Request {
     #[doc = r" One bounded received incoming-payment page."]

@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 
+use clams_engine::api::{ConnectionKind, catalogue::LndTransport};
 use clams_engine::connections::{ConnectionCredentials, CredentialFile};
-use clams_storage_sqlite::api::ConnectionKind;
 
 use crate::{args::connection::credentials::CredentialArgs, storage::CliResult};
 
@@ -14,6 +14,7 @@ pub(super) const fn flag_name(file: CredentialFile) -> &'static str {
         CredentialFile::LncPairing => "--lnc-pairing-file",
         CredentialFile::Password => "--password-file",
         CredentialFile::Ca => "--ca-file",
+        _ => "--credential-file",
     }
 }
 
@@ -24,16 +25,14 @@ pub(super) const fn supplied(args: &CredentialArgs, file: CredentialFile) -> Opt
         CredentialFile::LncPairing => args.lnc_pairing.as_ref(),
         CredentialFile::Password => args.password.as_ref(),
         CredentialFile::Ca => args.ca.as_ref(),
+        _ => None,
     }
 }
 
-pub(super) const fn lnd_auth(
-    transport: clams_storage_sqlite::api::catalogue::LndTransport,
-) -> CredentialFile {
-    use clams_storage_sqlite::api::catalogue::LndTransport;
+pub(super) const fn lnd_auth(transport: LndTransport) -> CredentialFile {
     match transport {
         LndTransport::Lnc => CredentialFile::LncPairing,
-        LndTransport::Grpc | LndTransport::Rest => CredentialFile::Macaroon,
+        LndTransport::Grpc | LndTransport::Rest | _ => CredentialFile::Macaroon,
     }
 }
 
@@ -70,11 +69,10 @@ pub(super) fn read(
             })
             .transpose()
     };
-    Ok(ConnectionCredentials {
-        rune: read(CredentialFile::Rune)?,
-        macaroon: read(CredentialFile::Macaroon)?,
-        lnc_pairing: read(CredentialFile::LncPairing)?,
-        password: read(CredentialFile::Password)?,
-        ca: read(CredentialFile::Ca)?,
-    })
+    Ok(ConnectionCredentials::new()
+        .with_rune(read(CredentialFile::Rune)?)
+        .with_macaroon(read(CredentialFile::Macaroon)?)
+        .with_lnc_pairing(read(CredentialFile::LncPairing)?)
+        .with_password(read(CredentialFile::Password)?)
+        .with_ca(read(CredentialFile::Ca)?))
 }

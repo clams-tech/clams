@@ -1,10 +1,10 @@
-#![doc = r" Stored journals: units, derived identity texts, issue counts, dirty sets, row decoding and keyed lookup."]
+#![doc = r" Stored journals: units, issue counts, dirty sets, row decoding and keyed lookup."]
 
 mod carried;
-pub(crate) mod derived;
 pub(crate) mod dirty_set;
 mod postings;
 mod reader;
+pub(crate) mod rollups;
 mod source_counts;
 mod unit;
 
@@ -66,4 +66,4 @@ pub fn is_unit_issue_key(id: &str) -> bool {
     numeric(fields.next()) && numeric(fields.next()) && fields.next().is_some()
 }
 
-pub(crate) use reader::{decode_posting, get_many_envelopes};
+pub(crate) use reader::{decode_posting, get_many_envelopes, load_postings_by_keys};

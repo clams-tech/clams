@@ -3,7 +3,9 @@
 use super::StandardAccount;
 
 #[doc = r" A standard account classified as an asset."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AssetAccount {
     #[doc = r" The asset root."]
     Root,
@@ -49,7 +51,9 @@ impl AssetAccount {
 }
 
 #[doc = r" A standard account classified as a liability."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum LiabilityAccount {
     #[doc = r" The liability root."]
     Root,
@@ -80,7 +84,9 @@ impl LiabilityAccount {
 }
 
 #[doc = r" A standard account classified as equity."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum EquityAccount {
     #[doc = r" The equity root."]
     Root,
@@ -102,7 +108,9 @@ impl EquityAccount {
 }
 
 #[doc = r" A standard account classified as income."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum IncomeAccount {
     #[doc = r" The income root."]
     Root,
@@ -135,7 +143,9 @@ impl IncomeAccount {
 }
 
 #[doc = r" A standard account classified as an expense."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ExpenseAccount {
     #[doc = r" The expense root."]
     Root,

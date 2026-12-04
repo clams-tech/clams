@@ -51,6 +51,7 @@ pub struct GrpcClient {
     trust: GrpcTrust,
     macaroon: GrpcMacaroon,
     limits: GrpcLimits,
+    proxy: Option<clams_source::proxy::TorProxy>,
     authority: Arc<()>,
     channel: Mutex<Option<Channel>>,
 }
@@ -117,6 +118,14 @@ impl GrpcClient {
         access.inner.into_client()
     }
 
+    #[doc = " Routes onion requests through an explicit `SOCKS5h` proxy; clearnet requests connect directly."]
+    #[must_use]
+    pub fn with_proxy(mut self, proxy: Option<&clams_source::proxy::TorProxy>) -> Self {
+        self.proxy = proxy.cloned();
+        self.replace_channel(None);
+        self
+    }
+
     #[doc = " Resolve and bind one closed read-only request to this client and its"]
     #[doc = " single absolute deadline."]
     #[doc = ""]
@@ -166,17 +175,14 @@ impl GrpcClient {
         if Instant::now() >= deadline {
             return Err(GrpcError::Timeout);
         }
+        let target = parse_target(&self.address)?;
         let addresses = if self.kept_channel().is_some() {
+            if target.onion && self.proxy.is_none() {
+                return Err(GrpcError::TorProxyRequired);
+            }
             Vec::new()
         } else {
-            let uri: tonic::codegen::http::Uri = self.address.parse().map_err(Failure::Uri)?;
-            let authority = uri.authority().ok_or(GrpcError::InvalidEndpoint)?;
-            let host = authority.host();
-            let port = authority
-                .port_u16()
-                .filter(|port| *port != 0)
-                .ok_or(GrpcError::InvalidEndpoint)?;
-            clams_dns::resolve_all(host, port, deadline).map_err(map_dns_error)?
+            self.resolve_target_addresses(&target, deadline)?
         };
         if Instant::now() >= deadline {
             return Err(GrpcError::Timeout);
@@ -187,6 +193,22 @@ impl GrpcClient {
             deadline,
             addresses,
         })
+    }
+
+    fn resolve_target_addresses(
+        &self,
+        target: &Target,
+        deadline: Instant,
+    ) -> Result<Vec<SocketAddr>, GrpcError> {
+        if target.onion {
+            let proxy = self.proxy.as_ref().ok_or(GrpcError::TorProxyRequired)?;
+            return clams_dns::resolve_all(&proxy.host(), proxy.port(), deadline)
+                .map_err(map_dns_error);
+        }
+        if !target.tls {
+            return Err(GrpcError::InvalidEndpoint);
+        }
+        clams_dns::resolve_all(&target.host, target.port, deadline).map_err(map_dns_error)
     }
 
     #[doc = " Fetch one prepared closed request over direct gRPC without retry."]
@@ -251,23 +273,42 @@ impl GrpcClient {
         prepared: &PreparedGrpcRequest,
         remaining: std::time::Duration,
     ) -> Result<Channel, GrpcError> {
-        let uri: tonic::codegen::http::Uri = self.address.parse().map_err(Failure::Uri)?;
-        let authority = uri.authority().ok_or(GrpcError::InvalidEndpoint)?;
-        let host = authority.host();
+        let target = parse_target(&self.address)?;
         let addresses = if prepared.addresses.is_empty() {
-            let port = authority
-                .port_u16()
-                .filter(|port| *port != 0)
-                .ok_or(GrpcError::InvalidEndpoint)?;
-            clams_dns::resolve_all(host, port, prepared.deadline).map_err(map_dns_error)?
+            self.resolve_target_addresses(&target, prepared.deadline)?
         } else {
             prepared.addresses.clone()
         };
-        let verifier = match &self.trust {
-            GrpcTrust::WebPki => None,
-            GrpcTrust::Pinned(verifier) => Some(Arc::clone(verifier)),
+        let tls_mode = match &self.trust {
+            GrpcTrust::WebPki => super::connector::TlsMode::WebPki,
+            GrpcTrust::Pinned(verifier) => super::connector::TlsMode::Pinned(Arc::clone(verifier)),
         };
-        Ok(super::connector::connect(&self.address, host, addresses, remaining, verifier).await?)
+        if target.onion {
+            if self.proxy.is_none() {
+                return Err(GrpcError::TorProxyRequired);
+            }
+            let tls = if target.tls {
+                tls_mode
+            } else {
+                super::connector::TlsMode::Plaintext
+            };
+            return Ok(super::connector::connect_via_socks5(
+                &self.address,
+                &target.host,
+                target.port,
+                addresses,
+                remaining,
+                tls,
+            )
+            .await?);
+        }
+        if !target.tls {
+            return Err(GrpcError::InvalidEndpoint);
+        }
+        Ok(
+            super::connector::connect(&self.address, &target.host, addresses, remaining, tls_mode)
+                .await?,
+        )
     }
 
     #[doc = " A clone of the kept channel; a poisoned slot keeps nothing."]
@@ -290,15 +331,46 @@ impl GrpcClient {
     }
 }
 
+struct Target {
+    host: String,
+    port: u16,
+    tls: bool,
+    onion: bool,
+}
+
+fn parse_target(address: &str) -> Result<Target, GrpcError> {
+    let uri: tonic::codegen::http::Uri = address.parse().map_err(Failure::Uri)?;
+    let tls = match uri.scheme_str() {
+        Some("https") => true,
+        Some("http") => false,
+        _ => return Err(GrpcError::InvalidEndpoint),
+    };
+    let authority = uri.authority().ok_or(GrpcError::InvalidEndpoint)?;
+    let host = authority.host().to_owned();
+    let port = authority
+        .port_u16()
+        .filter(|port| *port != 0)
+        .ok_or(GrpcError::InvalidEndpoint)?;
+    let onion = crate::is_onion_host(&host);
+    Ok(Target {
+        host,
+        port,
+        tls,
+        onion,
+    })
+}
+
 const fn map_dns_error(error: clams_dns::Error) -> GrpcError {
     match error {
+        clams_dns::Error::OnionAddressBlocked => GrpcError::TorProxyRequired,
         clams_dns::Error::Expired => GrpcError::Timeout,
         clams_dns::Error::InvalidInput
         | clams_dns::Error::Busy
         | clams_dns::Error::TooManyAddresses
         | clams_dns::Error::Startup
         | clams_dns::Error::Lookup
-        | clams_dns::Error::Unavailable => GrpcError::ChannelSetup,
+        | clams_dns::Error::Unavailable
+        | _ => GrpcError::ChannelSetup,
     }
 }
 

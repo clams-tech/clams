@@ -1,6 +1,6 @@
 #![doc = "Reads one explicit policy choice and presents the atomic issue-resolution result."]
 
-use clams_engine::{IssueResolution as PolicyChoice, LocalEngine};
+use clams_engine::{Engine, IssueResolution as PolicyChoice, WriteMode};
 use serde_json::json;
 use std::path::Path;
 
@@ -11,9 +11,14 @@ use crate::{
     write_status::WriteStatus,
 };
 
-pub(super) fn run(engine: &mut LocalEngine, args: &ResolveIssueArgs) -> CliResult<Output> {
+pub(super) fn run(engine: &mut Engine, args: &ResolveIssueArgs) -> CliResult<Output> {
     let resolution = choice(args)?;
-    let (revision, changed) = engine.resolve_issue(&args.issue, &resolution, args.dry_run)?;
+    let mode = if args.dry_run {
+        WriteMode::DryRun
+    } else {
+        WriteMode::Apply
+    };
+    let (revision, changed) = engine.resolve_issue(&args.issue, &resolution, mode)?;
     let status = if args.dry_run {
         WriteStatus::DryRun {
             would_change: changed,

@@ -7,13 +7,20 @@ pub use clams_source::liquid_policy::LiquidPolicy;
 use clams_source::nwc_receipt_policy::NwcReceiptPolicyEntry;
 use serde::{Deserialize, Serialize};
 
+const CONNECTION_POLICY_VERSION: u32 = 1;
+
+#[derive(Deserialize, Serialize)]
+struct PersistedConnectionPolicy {
+    version: u32,
+    policy: ConnectionPolicy,
+}
+
 #[doc = "Everything the user decided about how one connection is accounted for."]
 #[doc = ""]
 #[doc = "Each section applies to one connection kind: `nwc_receipts` to NWC, `bitcoin` to"]
 #[doc = "Address, xpub and descriptor wallets, `liquid` to Liquid descriptors. The record is"]
 #[doc = "stored whole under one revision; changing any part replaces the record."]
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct ConnectionPolicy {
     #[doc = "Explicit fee attribution and beneficial operating-capital choice for this connection."]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -38,7 +45,6 @@ pub struct ConnectionPolicy {
 #[doc = "A side left out keeps the standard account: uncategorized income for receipts, uncategorized"]
 #[doc = "expense for sends. Receipts must be an income account and sends an expense account."]
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct UnknownCounterpartyAccounts {
     #[doc = "Income account for receipts from an unknown counterparty, including channel pushes from a peer."]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -58,22 +64,34 @@ pub struct StoredConnectionPolicy {
 }
 
 impl ConnectionPolicy {
-    #[doc = "Encodes the record as the bytes stored in `connection_policies.record`."]
+    #[doc = "Encodes the record as the versioned JSON bytes stored in `connection_policies.record`."]
     #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Fails when the record cannot be serialized."]
     pub fn encode(&self) -> Result<Vec<u8>, StorageError> {
-        serde_json::to_vec(self)
+        let wrapped = PersistedConnectionPolicy {
+            version: CONNECTION_POLICY_VERSION,
+            policy: self.clone(),
+        };
+        serde_json::to_vec(&wrapped)
             .map_err(|error| StorageError::backend("encoding connection policy", error))
     }
 
     #[doc = "Decodes bytes written by [`ConnectionPolicy::encode`]."]
     #[doc = ""]
     #[doc = "# Errors"]
-    #[doc = "Reports corruption when the bytes are not a policy record of this format."]
+    #[doc = "Reports unsupported format or corruption when the bytes are not a valid policy record."]
     pub fn decode(bytes: &[u8]) -> Result<Self, StorageError> {
-        serde_json::from_slice(bytes).map_err(StorageError::corrupt_because(
-            "stored connection policy is not a policy record of this format; set the policy again",
-        ))
+        let wrapped: PersistedConnectionPolicy =
+            crate::tolerant_json::from_slice(bytes).map_err(StorageError::corrupt_because(
+                "stored connection policy is not a valid policy record; set the policy again",
+            ))?;
+        if wrapped.version != CONNECTION_POLICY_VERSION {
+            return Err(StorageError::UnsupportedFormat {
+                component: "connection policy",
+                version: wrapped.version,
+            });
+        }
+        Ok(wrapped.policy)
     }
 }

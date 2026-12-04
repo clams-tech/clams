@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use clams_source::electrum::ScriptHash;
 use clams_storage_sqlite::{
-    ChainCheckpoint, ChainHeader, FrontierUpdate, MAX_PAGE_ROWS, ScanCompletion, StopReason,
-    StoredFrontier, WatchedScript,
+    ChainCheckpoint, ChainHeader, FrontierUpdate, ScanCompletion, StopReason, StoredFrontier,
+    WatchedScript,
 };
 
 use super::{
@@ -15,8 +15,8 @@ use super::{
     sync::ElectrumSyncSpec,
 };
 use crate::connections::chain_sync::{
-    ChainSyncKind, ChainSyncOutcome, MemberProgress, ScriptEntry, chain_tip, checkpoint_due,
-    fork_start, reopen, vanished,
+    ChainSyncKind, ChainSyncOutcome, MemberProgress, ScriptEntry, WatchedPages, chain_tip,
+    checkpoint_due, fork_start, reopen, vanished,
 };
 
 const RESCAN_CHUNK: usize = clams_electrum::MAX_BATCH_REQUESTS;
@@ -67,18 +67,17 @@ impl Session<'_> {
             scripts: 0,
             used: Vec::new(),
         };
-        let mut after = None;
-        loop {
-            let page = self
-                .store
-                .watched_scripts_page(self.connection, after, MAX_PAGE_ROWS)?;
-            let Some(last) = page.last() else {
-                break;
-            };
-            after = Some((last.member, last.index));
+        let mut pages = WatchedPages::new(self.connection);
+        while let Some(page) = pages.next_page(self.store)? {
             for chunk in page.chunks(RESCAN_CHUNK) {
                 if let Some(reason) = stop() {
-                    return Ok(self.early(stored, tip, reason));
+                    return Ok(ChainSyncOutcome::refresh_early(
+                        ChainSyncKind::Reorg,
+                        stored,
+                        chain_tip(tip),
+                        self.stats,
+                        reason,
+                    ));
                 }
                 self.rescan_chunk(chunk, &mut rescan)?;
                 if checkpoint_due(

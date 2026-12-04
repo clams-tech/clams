@@ -14,6 +14,7 @@ pub const MAX_DOCUMENT_ROWS: usize = 200_000;
 pub const MAX_DOCUMENT_BYTES: usize = 32 * 1024 * 1024;
 
 #[doc = r" Why a document was rejected."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DocumentError {
     #[doc = r" A text is empty where text is required, too long or holds a control character."]
@@ -62,6 +63,7 @@ pub struct Table {
 }
 
 #[doc = r" One block of a section, laid out in order."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Block {
     #[doc = r" A subheading."]

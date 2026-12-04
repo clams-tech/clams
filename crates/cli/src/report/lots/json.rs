@@ -1,7 +1,7 @@
 #![doc = "Shared JSON presentation of lot scope, origin, coverage, keys and exact amounts."]
 
 use clams_ledger::Amount;
-use clams_lots::{EventKey, InventoryOrigin, PoolScope};
+use clams_lots::{Basis, EventKey, InventoryOrigin, PoolScope, realized_gains::SignedAmount};
 use clams_reports::InputCoverage;
 use serde_json::{Value, json};
 
@@ -47,7 +47,7 @@ pub(in crate::report) const fn input_coverage_name(coverage: InputCoverage) -> &
     match coverage {
         InputCoverage::Complete => "complete",
         InputCoverage::Partial => "partial",
-        InputCoverage::Unknown => "unknown",
+        InputCoverage::Unknown | _ => "unknown",
     }
 }
 
@@ -59,4 +59,29 @@ pub(in crate::report) fn key_json(key: &EventKey) -> Value {
 #[doc = "Presents an exact amount together with its declared precision."]
 pub(in crate::report) fn amount_json(amount: Amount) -> Value {
     json!({"value": amount.to_string(), "precision": amount.precision()})
+}
+
+#[doc = "Presents a known or unknown basis or valuation amount without fabricating zero."]
+pub(in crate::report) fn basis_json(basis: &Basis) -> Value {
+    match basis {
+        Basis::Known(amount) => json!({"kind": "known", "amount": amount_json(*amount)}),
+        Basis::Unknown { reference } => {
+            json!({"kind": "unknown", "evidence": reference.as_str()})
+        }
+    }
+}
+
+#[doc = "Presents a signed financial magnitude with an explicit variant kind and exact amount."]
+pub(in crate::report) fn signed_json(kind: &'static str, amount: Amount) -> Value {
+    json!({"kind": kind, "amount": amount_json(amount)})
+}
+
+#[doc = "Presents a signed amount together with its declared precision."]
+pub(in crate::report) fn signed_amount_json(amount: SignedAmount) -> Value {
+    match amount {
+        SignedAmount::NonNegative(value) => amount_json(value),
+        SignedAmount::Negative(value) => {
+            json!({"value": format!("-{value}"), "precision": value.precision()})
+        }
+    }
 }

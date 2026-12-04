@@ -1,11 +1,11 @@
 #![doc = r" Balance arithmetic errors."]
 
 use super::BalanceKey;
-use crate::{Amount, AmountError, AssetId, JournalId};
-use chrono::{DateTime, Utc};
+use crate::{Amount, AmountError, AssetId, JournalId, Timestamp};
 use thiserror::Error;
 
 #[doc = r" The arithmetic being performed when a balance calculation failed."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BalanceArithmetic {
     #[doc = r" Summing opening debit balances."]
@@ -42,6 +42,7 @@ impl std::fmt::Display for BalanceArithmetic {
 }
 
 #[doc = r" A failure to validate an opening snapshot or calculate balances."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum BalanceError {
     #[doc = "A balance stream or projection row count exceeds the platform range."]
@@ -103,9 +104,9 @@ pub enum BalanceError {
     #[error("balance cutoff {as_of} predates opening snapshot {opening_as_of}")]
     QueryBeforeOpening {
         #[doc = r" Requested inclusive cutoff."]
-        as_of: DateTime<Utc>,
+        as_of: Timestamp,
         #[doc = r" Snapshot timestamp."]
-        opening_as_of: DateTime<Utc>,
+        opening_as_of: Timestamp,
     },
     #[doc = r" Exact balance arithmetic failed."]
     #[error("could not calculate {operation} for asset {asset_id}: {source}")]

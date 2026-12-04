@@ -14,9 +14,11 @@ use thiserror::Error;
 
 use crate::{CancellationToken, EngineRead, ProjectionError};
 
+pub use clams_storage_sqlite::ActivitySpan;
 pub use clams_storage_sqlite::api::journal::JournalEventPage as EngineJournalPage;
 
 #[doc = r" Selection or concrete storage failure while reading an active journal generation."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum JournalReadError {
     #[doc = r" The active generation was absent, stale, or had invalid publication evidence."]
@@ -78,9 +80,7 @@ impl<'read> EngineJournalRead<'read> {
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns storage or decoding errors."]
-    pub fn activity_span(
-        &self,
-    ) -> Result<Option<clams_storage_sqlite::ActivitySpan>, JournalReadError> {
+    pub fn activity_span(&self) -> Result<Option<ActivitySpan>, JournalReadError> {
         self.reader.activity_span().map_err(Into::into)
     }
 
@@ -197,7 +197,7 @@ impl<'read> EngineJournalRead<'read> {
                 clams_reports::ConnectionMetadata::try_new_with_deleted(
                     value.id,
                     &value.label,
-                    value.deleted,
+                    value.lifecycle == crate::RecordLifecycle::Deleted,
                 )
                 .and_then(|connection| connection.with_network(value.network.as_deref()))
             })
@@ -264,7 +264,7 @@ impl<'read> EngineJournalRead<'read> {
 
     pub(crate) fn window_buckets(
         &self,
-        cutoffs: &[clams_ledger::DateTime<clams_ledger::Utc>],
+        cutoffs: &[clams_ledger::Timestamp],
     ) -> Result<Vec<Vec<JournalMovement>>, JournalReadError> {
         self.reader.window_buckets(cutoffs).map_err(Into::into)
     }

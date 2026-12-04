@@ -1,12 +1,13 @@
 #![doc = r" Statement archive existence checks and deletion guards."]
 
 use super::{Connection, StorageError, sql};
+use crate::codec::connection_blob;
 use clams_ledger::ConnectionId;
 fn has_archive(connection: &Connection, wallet: ConnectionId) -> Result<bool, StorageError> {
     connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM statement_files WHERE wallet_id=?1)",
-            [wallet.to_string()],
+            [connection_blob(wallet)],
             |r| r.get(0),
         )
         .map_err(sql)
@@ -30,8 +31,8 @@ impl crate::SqliteStorage {
     ) -> Result<Option<i64>, StorageError> {
         self.connection
             .query_row(
-                "SELECT max(imported_at) FROM statement_files WHERE wallet_id=?1",
-                [wallet.to_string()],
+                "SELECT max(imported_at_ms) FROM statement_files WHERE wallet_id=?1",
+                [connection_blob(wallet)],
                 |r| r.get(0),
             )
             .map_err(sql)
@@ -56,7 +57,7 @@ pub(super) fn guard_archive(connection: &Connection, wallet: &str) -> Result<(),
     let deleting: bool = connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM connections WHERE id=?1 AND state=2)",
-            [wallet.into_uuid().as_bytes()],
+            [wallet.as_bytes().as_slice()],
             |r| r.get(0),
         )
         .map_err(sql)?;

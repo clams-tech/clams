@@ -1,14 +1,13 @@
 #![doc = r" Public Liquid descriptor parsing and bounded derivation."]
 use std::fmt;
 
-use elements::Script;
 use elements_miniscript::descriptor::{
     DescriptorPublicKey, DescriptorType, SinglePubKey, Wildcard,
 };
 use elements_miniscript::{Descriptor, ForEachKey as _, elements as miniscript_elements};
 
 use crate::descriptor::MAX_UNHARDENED_INDEX;
-use crate::{DerivationRange, DescriptorError, MAX_DESCRIPTOR_BYTES};
+use crate::{DerivationRange, DescriptorError, MAX_DESCRIPTOR_BYTES, ScriptPubkey};
 
 static VERIFY_SECP: std::sync::LazyLock<
     elements_miniscript::bitcoin::secp256k1::Secp256k1<
@@ -96,8 +95,23 @@ impl PublicDescriptor {
         Ok(Self { native })
     }
 
-    pub(crate) fn derive_script(&self, index: u32) -> Result<Script, DescriptorError> {
+    pub(crate) fn derive_script(&self, index: u32) -> Result<ScriptPubkey, DescriptorError> {
         derive_script(&self.native, index)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for PublicDescriptor {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.canonical_descriptor())
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for PublicDescriptor {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text: String = serde::Deserialize::deserialize(deserializer)?;
+        Self::parse(&text).map_err(serde::de::Error::custom)
     }
 }
 
@@ -112,9 +126,10 @@ impl fmt::Debug for PublicDescriptor {
 #[doc = r" This carries no blinding public key and cannot open a confidential output."]
 #[doc = r" Its accessors deliberately expose sensitive public wallet information."]
 #[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DerivedPublicScript {
     index: u32,
-    script_pubkey: Script,
+    script_pubkey: ScriptPubkey,
 }
 
 impl DerivedPublicScript {
@@ -124,13 +139,13 @@ impl DerivedPublicScript {
         self.index
     }
 
-    #[doc = r" Workspace-native Elements script pubkey."]
+    #[doc = r" Encoded Elements script pubkey."]
     #[must_use]
-    pub const fn script_pubkey(&self) -> &Script {
+    pub const fn script_pubkey(&self) -> &ScriptPubkey {
         &self.script_pubkey
     }
 
-    pub(crate) fn into_parts(self) -> (u32, Script) {
+    pub(crate) fn into_parts(self) -> (u32, ScriptPubkey) {
         (self.index, self.script_pubkey)
     }
 }
@@ -158,7 +173,10 @@ fn validate_profile(descriptor: &NativeDescriptor) -> Result<(), DescriptorError
     Ok(())
 }
 
-fn derive_script(descriptor: &NativeDescriptor, index: u32) -> Result<Script, DescriptorError> {
+fn derive_script(
+    descriptor: &NativeDescriptor,
+    index: u32,
+) -> Result<ScriptPubkey, DescriptorError> {
     if index >= MAX_UNHARDENED_INDEX || (!descriptor.has_wildcard() && index != 0) {
         return Err(DescriptorError::IndexOutsideScope);
     }
@@ -175,7 +193,7 @@ fn derive_script(descriptor: &NativeDescriptor, index: u32) -> Result<Script, De
         &miniscript_elements::AddressParams::ELEMENTS,
     )
     .script_pubkey();
-    Ok(Script::from(script.as_bytes().to_vec()))
+    Ok(ScriptPubkey::new(script.as_bytes().to_vec()))
 }
 
 fn compressed_single_key(
@@ -218,14 +236,14 @@ fn derive_public_key(
                 Wildcard::None => xpub.derivation_path.clone(),
                 Wildcard::Unhardened => xpub.derivation_path.clone().into_child(
                     elements_miniscript::bitcoin::bip32::ChildNumber::from_normal_idx(index)
-                        .map_err(DescriptorError::ChildIndex)?,
+                        .or(Err(DescriptorError::ChildIndex))?,
                 ),
                 Wildcard::Hardened => return Err(DescriptorError::HardenedDerivation),
             };
             let derived = xpub
                 .xkey
                 .derive_pub(&VERIFY_SECP, &path)
-                .map_err(DescriptorError::PublicDerivation)?;
+                .or(Err(DescriptorError::PublicDerivation))?;
             Ok(elements_miniscript::bitcoin::PublicKey::new(
                 derived.public_key,
             ))

@@ -7,9 +7,8 @@ use clams_ledger::Amount;
 
 use crate::pool::Pool;
 use crate::{
-    Acquisition, Basis, CustodyBalance, EventId, EventKey, EvidenceRef, InventoryLimits,
-    InventoryOrigin, LotError, LotTotals, OpenLot, OpeningInventory, PoolId, PoolScope,
-    SelectionPolicy,
+    Acquisition, Basis, CustodyBalance, EventId, EventKey, EvidenceRef, InventoryOrigin, LotError,
+    LotTotals, OpenLot, OpeningInventory, PoolId, PoolScope, SelectionPolicy,
 };
 
 mod custody;
@@ -29,7 +28,6 @@ mod transit;
 pub struct Inventory {
     scope: PoolScope,
     origin: InventoryOrigin,
-    limits: InventoryLimits,
     track_lots: bool,
     cursor: Option<EventKey>,
     pool: Pool,
@@ -43,17 +41,11 @@ pub struct Inventory {
 impl Inventory {
     #[doc = r" Starts from an explicit caller assertion of zero preceding inventory."]
     #[must_use]
-    pub fn new(
-        scope: PoolScope,
-        policy: SelectionPolicy,
-        reference: EvidenceRef,
-        limits: InventoryLimits,
-    ) -> Self {
-        let pool = Pool::new(policy, scope.zero_basis(), limits.max_selections());
+    pub fn new(scope: PoolScope, policy: SelectionPolicy, reference: EvidenceRef) -> Self {
+        let pool = Pool::new(policy, scope.zero_basis(), None);
         Self {
             scope,
             origin: InventoryOrigin::Inception { reference },
-            limits,
             track_lots: true,
             cursor: None,
             pool,
@@ -72,9 +64,8 @@ impl Inventory {
         scope: PoolScope,
         policy: SelectionPolicy,
         reference: EvidenceRef,
-        limits: InventoryLimits,
     ) -> Self {
-        let mut inventory = Self::new(scope, policy, reference, limits);
+        let mut inventory = Self::new(scope, policy, reference);
         inventory.track_lots = false;
         inventory
     }

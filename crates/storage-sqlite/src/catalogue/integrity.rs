@@ -28,7 +28,7 @@ fn invalid_connection_bindings(db: &Connection) -> Result<u64, StorageError> {
     let mut invalid = 0_u64;
     let mut statement = db
         .prepare(
-            "SELECT id,record_json,deleted_at IS NOT NULL FROM catalogue_connection_configurations",
+            "SELECT id,record_json,deleted_revision IS NOT NULL FROM catalogue_connection_configurations",
         )
         .map_err(|error| map_sql_error("checking connection configuration records", error))?;
     let mut rows = statement

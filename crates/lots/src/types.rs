@@ -12,7 +12,7 @@ pub use references::{
     CustodyId, CustodyKind, EventId, EventKey, EventKind, EvidenceKind, EvidenceRef,
     MAX_REFERENCE_BYTES, PoolId, PoolKind, Reference, TransferId, TransferKind,
 };
-pub use scope::{Basis, InventoryLimits, PoolScope, SelectionPolicy};
+pub use scope::{Basis, PoolScope, SelectionPolicy};
 pub use state::{
     CustodyBalance, DisposalOutcome, InventoryOrigin, LotSelection, LotTotals, OpenLot,
     OpeningInventory,

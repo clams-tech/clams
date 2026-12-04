@@ -7,6 +7,7 @@ use super::{
 use clams_ledger::OnchainSourceId;
 
 #[doc = r" Closed wire transport selected for one current-format LND connection."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LndTransport {

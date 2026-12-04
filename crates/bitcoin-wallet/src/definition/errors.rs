@@ -3,8 +3,29 @@
 use super::MemberId;
 use thiserror::Error;
 
+#[doc = r" Coarse Bitcoin network class (main network vs any test network)."]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum NetworkKind {
+    #[doc = r" Bitcoin mainnet."]
+    Main,
+    #[doc = r" Testnet, testnet4, signet, or regtest."]
+    Test,
+}
+
+impl From<bitcoin::NetworkKind> for NetworkKind {
+    fn from(kind: bitcoin::NetworkKind) -> Self {
+        match kind {
+            bitcoin::NetworkKind::Main => Self::Main,
+            bitcoin::NetworkKind::Test => Self::Test,
+        }
+    }
+}
+
 #[doc = r" Failure to validate or derive a wallet definition."]
-#[derive(Debug, Error)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum DefinitionError {
     #[doc = r" A resource limit was configured as zero."]
     #[error("definition limits must all be non-zero")]
@@ -29,13 +50,12 @@ pub enum DefinitionError {
         max: usize,
     },
     #[doc = r" A descriptor could not be parsed or validated by Miniscript."]
-    #[error("descriptor at position {position} is invalid: {source}")]
+    #[error("descriptor at position {position} is invalid: {detail}")]
     InvalidDescriptor {
         #[doc = r" Zero-based input position."]
         position: usize,
-        #[doc = r" Miniscript parse failure."]
-        #[source]
-        source: miniscript::Error,
+        #[doc = r" Sanitized parse failure detail."]
+        detail: String,
     },
     #[doc = r" A descriptor included private key material."]
     #[error("descriptor at position {position} contains secret key material")]
@@ -44,13 +64,12 @@ pub enum DefinitionError {
         position: usize,
     },
     #[doc = r" A descriptor's BIP389 paths could not be expanded."]
-    #[error("descriptor at position {position} has invalid multipath structure: {source}")]
+    #[error("descriptor at position {position} has invalid multipath structure: {detail}")]
     DescriptorExpansion {
         #[doc = r" Zero-based input position."]
         position: usize,
-        #[doc = r" Miniscript structural expansion failure."]
-        #[source]
-        source: miniscript::Error,
+        #[doc = r" Structural expansion failure detail."]
+        detail: String,
     },
     #[doc = r" A descriptor contains an xpub for a different network kind."]
     #[error(
@@ -62,9 +81,9 @@ pub enum DefinitionError {
         #[doc = r" Zero-based input position."]
         position: usize,
         #[doc = r" Expected main or test network kind."]
-        expected: bitcoin::NetworkKind,
+        expected: NetworkKind,
         #[doc = r" Encoded xpub network kind."]
-        actual: bitcoin::NetworkKind,
+        actual: NetworkKind,
     },
     #[doc = r" A public descriptor tries to derive through a hardened child."]
     #[error("public descriptor at position {position} contains hardened derivation")]
@@ -94,20 +113,18 @@ pub enum DefinitionError {
     #[error("wallet identity field length exceeds its 64-bit framing")]
     IdentityFieldTooLong,
     #[doc = r" A descriptor generated from an xpub specification was invalid."]
-    #[error("could not construct descriptor from xpub specification: {source}")]
+    #[error("could not construct descriptor from xpub specification: {detail}")]
     DescriptorConstruction {
-        #[doc = r" Miniscript descriptor construction failure."]
-        #[source]
-        source: miniscript::Error,
+        #[doc = r" Descriptor construction failure detail."]
+        detail: String,
     },
     #[doc = r" A fixed address was malformed or invalid for the explicit network."]
-    #[error("address at position {position} is invalid: {source}")]
+    #[error("address at position {position} is invalid: {detail}")]
     InvalidAddress {
         #[doc = r" Zero-based input position."]
         position: usize,
-        #[doc = r" Bitcoin address parse or network validation failure."]
-        #[source]
-        source: bitcoin::address::ParseError,
+        #[doc = r" Address parse or network validation detail."]
+        detail: String,
     },
     #[doc = r" The requested half-open range was empty or reversed."]
     #[error("derivation range [{start}, {end}) must be non-empty")]
@@ -140,35 +157,33 @@ pub enum DefinitionError {
         end: u32,
     },
     #[doc = r" Public key derivation failed for one descriptor index."]
-    #[error("could not derive member {member_id} at index {index}: {source}")]
+    #[error("could not derive member {member_id} at index {index}: {detail}")]
     Derivation {
         #[doc = r" Stable member identity."]
         member_id: MemberId,
         #[doc = r" Failed derivation index."]
         index: u32,
-        #[doc = r" Miniscript public derivation failure."]
-        #[source]
-        source: miniscript::descriptor::ConversionError,
+        #[doc = r" Public derivation failure detail."]
+        detail: String,
     },
     #[doc = r" Deriving a member's fixed extended-key prefix failed."]
-    #[error("could not derive the key prefix of member {member_id} for index {index}: {source}")]
+    #[error("could not derive the key prefix of member {member_id} for index {index}: {detail}")]
     PrefixDerivation {
         #[doc = r" Stable member identity."]
         member_id: MemberId,
         #[doc = r" First index of the batch whose prefix failed."]
         index: u32,
-        #[doc = r" BIP32 derivation failure."]
-        #[source]
-        source: bitcoin::bip32::Error,
+        #[doc = r" BIP32 derivation failure detail."]
+        detail: String,
     },
     #[doc = r" Two distinct canonical members produced the same SHA-256 identity."]
     #[error("distinct wallet members produced the same member identity")]
     MemberIdCollision,
 }
 
-const fn network_kind_label(kind: bitcoin::NetworkKind) -> &'static str {
+const fn network_kind_label(kind: NetworkKind) -> &'static str {
     match kind {
-        bitcoin::NetworkKind::Main => "main network",
-        bitcoin::NetworkKind::Test => "test network",
+        NetworkKind::Main => "main network",
+        NetworkKind::Test => "test network",
     }
 }

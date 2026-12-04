@@ -233,12 +233,15 @@ fn store_file(
     revision: Revision,
 ) -> Result<(), StorageError> {
     let archive = &request.archive;
+    let wallet_id: ConnectionId = archive.wallet_id.parse().map_err(|error| {
+        StorageError::InvalidInput(format!("invalid statement wallet id: {error}"))
+    })?;
     connection
         .execute(
-            "INSERT INTO statement_files(id,wallet_id,source,policy_binding,imported_at,revision,file) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            "INSERT INTO statement_files(id,wallet_id,source,policy_binding,imported_at_ms,revision,file) VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![
                 archive.id,
-                archive.wallet_id,
+                crate::codec::connection_blob(wallet_id),
                 archive.source,
                 archive.policy_binding,
                 archive.imported_at_millis,
@@ -253,13 +256,9 @@ fn store_file(
         )
         .map_err(sql)?;
     for row in &request.rows {
+        let tagged = clams_source::RecordEncoding::OpaqueBytes.encode_tagged(&row.record);
         insert
-            .execute(params![
-                archive.id,
-                row.row_number,
-                row.ambiguous,
-                row.record
-            ])
+            .execute(params![archive.id, row.row_number, row.ambiguous, tagged])
             .map_err(sql)?;
     }
     Ok(())
@@ -314,7 +313,7 @@ fn guard_network(
     }
     let binding: Option<String> = connection.query_row(
         "SELECT policy_binding FROM statement_files WHERE wallet_id=?1 ORDER BY revision,id LIMIT 1",
-        [wallet.to_string()], |row| row.get(0),
+        [crate::codec::connection_blob(wallet)], |row| row.get(0),
     ).optional().map_err(sql)?;
     let Some(binding) = binding else {
         return Ok(());

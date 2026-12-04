@@ -8,17 +8,46 @@ mod members;
 mod nwc;
 mod phoenixd;
 
-use super::archive_materialization::Authorities;
+use super::archive_materialization::{Authorities, Seen};
 use super::{ArchivedLightningProjection, CancellationToken, ProjectionError, PushJournal};
 use clams_journal::artifact::{DirtyUnits, UnitIssue};
 use clams_ledger::ConnectionId;
+use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::{
-    MovementLinkKind, PaymentHashKeys, UNIT_KIND_LIGHTNING_HASH, UNIT_KIND_LIGHTNING_RECORD,
+    MovementLinkKind, PaymentHashKeyFormat, PaymentHashKeys, UNIT_KIND_LIGHTNING_HASH,
+    UNIT_KIND_LIGHTNING_RECORD,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 pub(super) use issues::{Issues, Unit};
 pub(super) use members::{Family, Members};
+
+pub(super) fn seen_by_ids<R>(
+    provider_ids: &[Vec<u8>],
+    batch_limit: usize,
+    mut fetch_batch: impl FnMut(&[&[u8]]) -> Result<Vec<R>, StorageError>,
+    row_id: impl Fn(&R) -> &[u8],
+    mut map_row: impl FnMut(&R) -> Result<Seen, ProjectionError>,
+) -> Result<Vec<Seen>, ProjectionError> {
+    if provider_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut rows_by_id = HashMap::with_capacity(provider_ids.len());
+    let refs: Vec<&[u8]> = provider_ids.iter().map(Vec::as_slice).collect();
+    for chunk in refs.chunks(batch_limit.max(1)) {
+        for row in fetch_batch(chunk).map_err(ProjectionError::SourceStorage)? {
+            rows_by_id.insert(row_id(&row).to_vec(), row);
+        }
+    }
+    let mut out = Vec::with_capacity(provider_ids.len());
+    for id in provider_ids {
+        match rows_by_id.get(id) {
+            Some(row) => out.push(map_row(row)?),
+            None => out.push(Seen::none()),
+        }
+    }
+    Ok(out)
+}
 
 #[doc = r" Where the journals and issues of one planning run go."]
 pub(super) struct Sink<'a> {
@@ -172,17 +201,14 @@ pub(super) fn plan(
     })
 }
 
-#[doc = r" The key under which a payment hash links the records that settle under it."]
-pub(super) fn payment_hash_key(hash: &[u8; 32]) -> Vec<u8> {
-    super::lightning::payment_hash_correlation_key(*hash).into_bytes()
-}
-
 #[doc = r" Writer arguments for payment-hash link keys over `overrides`."]
 pub(crate) fn hash_keys(
     overrides: &[clams_storage_sqlite::RecordKeyOverride],
 ) -> PaymentHashKeys<'_> {
     PaymentHashKeys {
-        from_hash: payment_hash_key,
+        format: PaymentHashKeyFormat::PrefixedLowerHex(
+            clams_journal::lightning::SettlementCorrelation::PAYMENT_HASH_PREFIX,
+        ),
         overrides,
     }
 }

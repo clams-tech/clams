@@ -3,12 +3,12 @@
 use clams_ledger::{Decimal, Revision};
 use rusqlite::{Connection, Row, Transaction, params};
 
-use super::{RecordTable, column, parsed, unknown_token};
+use super::{RecordTable, column, parsed, unknown_token, uuid_id};
 use crate::api::StorageError;
 use crate::api::catalogue::{
     AssetClass, AssetDefinition, AssetIssuer, AssetRecord, AssetReference, ValuationPolicy,
 };
-use crate::codec::map_sql_error;
+use crate::codec::{asset_blob, map_sql_error};
 
 mod references;
 
@@ -36,18 +36,18 @@ fn class(token: &str) -> Result<AssetClass, StorageError> {
 }
 
 #[doc = r" The valuation token and its optional asset and exact decimal operands."]
-fn valuation_columns(policy: &ValuationPolicy) -> (&'static str, Option<String>, Option<String>) {
+fn valuation_columns(policy: &ValuationPolicy) -> (&'static str, Option<[u8; 16]>, Option<String>) {
     match policy {
         ValuationPolicy::NativeFiat => ("native_fiat", None, None),
         ValuationPolicy::FixedQuote { asset, value } => (
             "fixed_quote",
-            Some(asset.to_string()),
+            Some(asset_blob(*asset)),
             Some(value.to_string()),
         ),
         ValuationPolicy::RateLookup => ("rate_lookup", None, None),
         ValuationPolicy::RateAlias { base, ratio } => (
             "rate_alias",
-            Some(base.to_string()),
+            Some(asset_blob(*base)),
             Some(ratio.to_string()),
         ),
         ValuationPolicy::Unsupported => ("unsupported", None, None),
@@ -55,7 +55,7 @@ fn valuation_columns(policy: &ValuationPolicy) -> (&'static str, Option<String>,
 }
 
 fn operands(row: &Row<'_>) -> Result<(clams_ledger::AssetId, Decimal), StorageError> {
-    let asset = parsed(row, "valuation_asset", "invalid valuation asset identity")?;
+    let asset = uuid_id(row, "valuation_asset", "valuation asset")?;
     let value: String = column(row, "valuation_value")?;
     let value = Decimal::from_str_exact(&value)
         .map_err(StorageError::corrupt_because("invalid valuation decimal"))?;
@@ -95,7 +95,7 @@ fn issuer(row: &Row<'_>) -> Result<Option<AssetIssuer>, StorageError> {
 fn decode(row: &Row<'_>) -> Result<AssetRecord, StorageError> {
     Ok(AssetRecord {
         definition: AssetDefinition {
-            id: parsed(row, "id", "invalid asset identity")?,
+            id: uuid_id(row, "id", "asset")?,
             code: column(row, "code")?,
             label: column(row, "label")?,
             unit: parsed(row, "unit", "invalid asset unit")?,
@@ -127,9 +127,9 @@ pub(crate) fn write_asset(tx: &Transaction<'_>, record: &AssetRecord) -> Result<
          code=excluded.code,label=excluded.label,unit=excluded.unit,precision=excluded.precision,\
          display_precision=excluded.display_precision,class=excluded.class,valuation=excluded.valuation,\
          valuation_asset=excluded.valuation_asset,valuation_value=excluded.valuation_value,\
-         issuer_code=excluded.issuer_code,issuer_name=excluded.issuer_name,revision=excluded.revision,deleted_at=NULL",
+         issuer_code=excluded.issuer_code,issuer_name=excluded.issuer_name,revision=excluded.revision,deleted_revision=NULL",
         params![
-            definition.id.to_string(),
+            asset_blob(definition.id),
             definition.code,
             definition.label,
             definition.unit.as_str(),
@@ -159,7 +159,7 @@ pub(crate) fn asset_by_reference(
     let (kind, network, identity) = reference_columns(reference);
     ASSETS.read_one(
         db,
-        "deleted_at IS NULL AND id=(SELECT asset_id FROM catalogue_asset_references WHERE kind=?1 AND network IS ?2 AND identity=?3)",
+        "deleted_revision IS NULL AND id=(SELECT asset_id FROM catalogue_asset_references WHERE kind=?1 AND network IS ?2 AND identity=?3)",
         params![kind, network, identity],
     )
 }

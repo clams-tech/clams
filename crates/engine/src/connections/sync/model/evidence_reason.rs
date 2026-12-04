@@ -3,6 +3,7 @@
 use std::fmt;
 
 #[doc = "Closed, secret-free reason retained or returned sync evidence was refused.\n"]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SyncEvidenceReason {
     #[doc = "A response to the named request exceeded the response byte limit.\n"]
@@ -40,7 +41,7 @@ impl fmt::Display for SyncEvidenceReason {
                 "a returned record was rejected; sync again and report this error if it persists",
             ),
             Self::NotStarted => {
-                formatter.write_str("the sync session has no current run; run connection sync again")
+                formatter.write_str("the sync session has no current run; retry the connection sync")
             }
             Self::TransportAuthority => formatter
                 .write_str("the authenticated LNC peer did not match the paired node; pair the node again"),

@@ -5,8 +5,10 @@ mod public;
 mod unblind;
 
 pub use descriptor::{
-    DerivationRange, DerivedScript, DescriptorError, DescriptorRejection, MAX_DERIVATIONS,
-    MAX_DESCRIPTOR_BYTES, Slip77Descriptor,
+    BlindingPublicKey, DerivationRange, DerivedScript, DescriptorError, DescriptorRejection,
+    MAX_DERIVATIONS, MAX_DESCRIPTOR_BYTES, ScriptPubkey, Slip77Descriptor,
 };
 pub use public::{DerivedPublicScript, PublicDescriptor};
-pub use unblind::{MAX_RANGEPROOF_BYTES, MAX_SURJECTION_PROOF_BYTES, UnblindError};
+pub use unblind::{
+    MAX_RANGEPROOF_BYTES, MAX_SURJECTION_PROOF_BYTES, UnblindError, UnblindedOutput,
+};

@@ -94,7 +94,7 @@ pub(super) const fn outcome(full_pass: Option<FullPassOutcome>) -> Option<&'stat
         Some(FullPassOutcome::Incomplete) => Some(
             "full pass incomplete; nothing was removed and the stored cursor is unchanged, so run connection sync --full again",
         ),
-        None => None,
+        Some(_) | None => None,
     }
 }
 

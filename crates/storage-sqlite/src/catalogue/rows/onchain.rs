@@ -3,13 +3,13 @@
 use clams_ledger::Revision;
 use rusqlite::{Row, Transaction, params};
 
-use super::{RecordTable, column, parsed, unknown_token};
+use super::{RecordTable, column, unknown_token, uuid_id};
 use crate::api::StorageError;
 use crate::api::catalogue::{
     BitcoinRpcSourceSettings, OnchainChain, OnchainServerSettings, OnchainSourceDefinition,
     OnchainSourceKind, OnchainSourceRecord, OnchainSourceSettings, OnchainTls,
 };
-use crate::codec::map_sql_error;
+use crate::codec::{map_sql_error, onchain_source_blob};
 
 #[doc = r" The on-chain source columns and their decoder."]
 pub(crate) const ONCHAIN_SOURCES: RecordTable<OnchainSourceRecord> = RecordTable {
@@ -77,7 +77,7 @@ fn chain(row: &Row<'_>) -> Result<OnchainChain, StorageError> {
 fn decode(row: &Row<'_>) -> Result<OnchainSourceRecord, StorageError> {
     let record = OnchainSourceRecord {
         definition: OnchainSourceDefinition {
-            id: parsed(row, "id", "invalid onchain source identity")?,
+            id: uuid_id(row, "id", "onchain source")?,
             label: column(row, "label")?,
             chain: chain(row)?,
             settings: settings(row)?,
@@ -116,7 +116,7 @@ pub(crate) fn write_onchain_source(
          timeout_seconds=excluded.timeout_seconds,cookie_path=excluded.cookie_path,revision=excluded.revision,\
          tls_mode=excluded.tls_mode,tls_certificate=excluded.tls_certificate",
         params![
-            record.definition.id.to_string(),
+            onchain_source_blob(record.definition.id),
             record.definition.label,
             record.definition.chain.as_str(),
             kind.as_str(),

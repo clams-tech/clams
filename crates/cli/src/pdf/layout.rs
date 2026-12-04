@@ -147,6 +147,7 @@ impl<'faces> Layout<'faces> {
             Block::Paragraph(text) => self.text(text, Style::Regular, BODY_SIZE),
             Block::Fields(fields) => table::fields(self, fields),
             Block::Table(grid) => table::table(self, grid),
+            _ => Ok(()),
         }
     }
 

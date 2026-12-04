@@ -7,7 +7,7 @@ use clams_engine::plugins::{
     InstalledPlugin, StoredLicenseInfo, installed_plugin, installed_plugins, list_stored_licenses,
 };
 use clams_journal::plugin::PluginId;
-use clams_ledger::{DateTime, Utc};
+use clams_ledger::Timestamp;
 use serde_json::{Value, json};
 
 use crate::args::plugin::LicenseStatusArgs;
@@ -21,8 +21,7 @@ pub(crate) fn now_unix_seconds() -> i64 {
 }
 
 fn format_timestamp(seconds: i64) -> String {
-    DateTime::<Utc>::from_timestamp(seconds, 0)
-        .map_or_else(|| seconds.to_string(), |at| at.to_rfc3339())
+    Timestamp::from_timestamp(seconds, 0).map_or_else(|| seconds.to_string(), Timestamp::to_rfc3339)
 }
 
 pub(crate) fn license_entry_json(info: &StoredLicenseInfo) -> Value {

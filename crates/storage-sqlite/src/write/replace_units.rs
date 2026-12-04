@@ -6,7 +6,6 @@ use clams_journal::artifact::{ArtifactError, DirtyUnits, UnitIssue};
 use rusqlite::params;
 
 use crate::codec::map_sql_error;
-use crate::journal::derived;
 use crate::journal::{
     UNIT_KIND_STATEMENT_EVENT, issue_unit_is_dirty, unit_of_journal, write_postings,
 };
@@ -90,8 +89,7 @@ fn delete_dirty_issues(
 
 pub(super) fn insert_journal(
     transaction: &rusqlite::Connection,
-    lines: &mut std::collections::HashMap<String, i64>,
-    instruments: &mut std::collections::HashMap<clams_ledger::Instrument, i64>,
+    cache: &mut super::place_journals::JournalWriteCache,
     envelope: &JournalEnvelope,
     encoded_bytes: u64,
     unit: &Unit,
@@ -101,19 +99,14 @@ pub(super) fn insert_journal(
     let journal_id = journal.id().as_str();
     let entity = envelope.origin().canonical_entity_id();
     let canonical_kind = envelope.origin().canonical_kind();
-    let entity_override = (derived::entity_of(canonical_kind, journal_id).as_deref()
-        != Some(entity))
-    .then_some(entity);
-    let unit_override = (derived::unit_key_of(journal_id) != Some(unit.key.as_slice()))
-        .then_some(unit.key.as_slice());
     transaction
         .prepare_cached(
-            "INSERT INTO journals(journal_id,canonical_entity_override,canonical_kind,timestamp_seconds,timestamp_nanos,kind,encoded_bytes,row_count,unit_kind,unit_key_override,link_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+            "INSERT INTO journals(journal_id,canonical_entity_id,canonical_kind,timestamp_seconds,timestamp_nanos,kind,encoded_bytes,row_count,unit_kind,unit_key,link_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         )
         .and_then(|mut statement| {
             statement.execute(params![
                 journal_id,
-                entity_override,
+                entity,
                 canonical_kind,
                 journal.timestamp().timestamp(),
                 i64::from(journal.timestamp().timestamp_subsec_nanos()),
@@ -121,14 +114,21 @@ pub(super) fn insert_journal(
                 i64::try_from(encoded_bytes).unwrap_or(i64::MAX),
                 i64::try_from(journal.postings().len()).unwrap_or(i64::MAX),
                 unit.kind,
-                unit_override,
+                unit.key.as_slice(),
                 link_key,
             ])
         })
         .map_err(|error| map_sql_error("writing journal header", error))?;
     let journal_key = transaction.last_insert_rowid();
-    write_postings(transaction, lines, instruments, envelope, journal_key)
-        .map_err(|error| artifact(&error))
+    write_postings(
+        transaction,
+        &mut cache.lines,
+        &mut cache.instruments,
+        cache.daily_rollups.as_mut(),
+        envelope,
+        journal_key,
+    )
+    .map_err(|error| artifact(&error))
 }
 
 pub(super) struct Unit {

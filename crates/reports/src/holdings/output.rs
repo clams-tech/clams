@@ -9,6 +9,7 @@ use clams_lots::{
 };
 
 #[doc = r" Exact unrealized difference; calculated zero is always `Gain(0)`."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoldingGain {
     #[doc = r" Nonnegative value minus remaining basis."]

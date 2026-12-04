@@ -1,9 +1,9 @@
 #![doc = "Resolves a live journal's source event and submits one posting-line account remap."]
 
-use clams_engine::{EventAnnotationEdit, LocalEngine};
+use clams_engine::api::journal::JournalReadLimits;
+use clams_engine::{Engine, EventAnnotationEdit};
 use clams_ledger::{JournalId, LineId};
 use clams_source::EventId;
-use clams_storage_sqlite::api::journal::JournalReadLimits;
 
 use super::edit::{apply_edits, write_mode};
 use crate::args::metadata::account::AccountCommand;
@@ -41,7 +41,7 @@ pub(super) fn run(command: AccountCommand) -> CliResult<Output> {
             journal_id,
             line_id,
             account_id: engine.read()?.account_by_selector(&selector)?.definition.id,
-            changed_at: std::time::SystemTime::now().into(),
+            changed_at: crate::display::now_timestamp(),
         },
         None => EventAnnotationEdit::ClearAccount {
             journal_id,
@@ -57,7 +57,7 @@ pub(super) fn run(command: AccountCommand) -> CliResult<Output> {
     )
 }
 
-fn selected(id: &JournalId) -> CliResult<(LocalEngine, EventId)> {
+fn selected(id: &JournalId) -> CliResult<(Engine, EventId)> {
     let engine = crate::book::open()?;
     let event_id = engine
         .read()?

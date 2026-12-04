@@ -19,6 +19,7 @@ use crate::account_balances::AccountBalanceOptions;
 use clams_ledger::AccountId;
 
 #[doc = r" Account rows to present; inclusive subtree quantities retain their meaning."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountSelection {
     #[doc = r" Present all chart accounts, including empty accounts of every kind."]
@@ -28,10 +29,22 @@ pub enum AccountSelection {
 }
 
 #[doc = r" Explicit presentation choices."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BalanceHistoryOptions {
     #[doc = r" Account selection validated against the immutable chart at construction."]
     pub selection: AccountSelection,
     #[doc = r" Connection alternatives requested for each sample."]
     pub account_options: AccountBalanceOptions,
+}
+
+impl BalanceHistoryOptions {
+    #[doc = r" Creates explicit balance-history presentation options."]
+    #[must_use]
+    pub const fn new(selection: AccountSelection, account_options: AccountBalanceOptions) -> Self {
+        Self {
+            selection,
+            account_options,
+        }
+    }
 }

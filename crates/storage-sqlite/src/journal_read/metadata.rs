@@ -10,8 +10,8 @@ use super::{
     AccountId, AccountRecord, AssetId, AssetRecord, ConnectionConfigurationRecord, ConnectionId,
     JournalAccountMetadata, JournalAssetMetadata, JournalConnectionMetadata, JournalReportMetadata,
     SqliteJournalRead, StorageError, decode_account_id, decode_asset_id, decode_connection_id,
-    enforce_metadata_id_bound, load_connection_catalogue_records, load_text_catalogue_records,
-    map_sql_error,
+    enforce_metadata_id_bound, load_account_catalogue_records, load_asset_catalogue_records,
+    load_connection_catalogue_records, map_sql_error,
 };
 
 struct IdScan {
@@ -57,15 +57,7 @@ impl SqliteJournalRead<'_> {
             non_account_count,
             maximum,
         )?;
-        let asset_records = load_text_catalogue_records(
-            &self.view.connection,
-            &crate::catalogue::rows::ASSETS,
-            &asset_ids
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>(),
-            "asset",
-        )?;
+        let asset_records = load_asset_catalogue_records(&self.view.connection, &asset_ids)?;
         let connection_records =
             load_connection_catalogue_records(&self.view.connection, &connection_ids)?;
 
@@ -239,13 +231,7 @@ impl SqliteJournalRead<'_> {
         let mut scheduled = direct.iter().copied().collect::<BTreeSet<_>>();
         let mut pending = direct.to_vec();
         while !pending.is_empty() {
-            let requested = pending.iter().map(ToString::to_string).collect::<Vec<_>>();
-            let loaded = load_text_catalogue_records(
-                &self.view.connection,
-                &crate::catalogue::rows::ACCOUNTS,
-                &requested,
-                "account",
-            )?;
+            let loaded = load_account_catalogue_records(&self.view.connection, &pending)?;
             let mut next = BTreeSet::new();
             for (id, record) in pending.into_iter().zip(loaded) {
                 if let Some(parent) = record.definition.parent_id
@@ -311,7 +297,7 @@ fn distinct_ids(column: &str) -> String {
 
 #[doc = r" The accounts the postings name plus the accounts live overrides name, as one compound select"]
 #[doc = r" over the recursive `ids` of [`distinct_ids`]."]
-const ACCOUNT_UNION: &str = "SELECT id FROM ids WHERE id IS NOT NULL UNION SELECT DISTINCT a.account_id FROM effective_adjustments a JOIN journals j ON j.journal_id=a.journal_id AND j.canonical_entity_id=a.event_id";
+const ACCOUNT_UNION: &str = "SELECT id FROM ids WHERE id IS NOT NULL UNION SELECT DISTINCT a.account_id FROM effective_adjustments a CROSS JOIN journals j ON j.journal_id=a.journal_id AND j.canonical_entity_id=a.event_id";
 
 const fn metadata_rows_limit(maximum: u64, actual: u64) -> StorageError {
     StorageError::LimitExceeded {

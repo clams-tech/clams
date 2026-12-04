@@ -2,10 +2,10 @@
 
 mod present;
 
-use clams_engine::{EngineRead, LocalEngine};
+use clams_engine::api::event_metadata::EventTag;
+use clams_engine::api::journal::{JournalPageQuery, JournalReadLimits};
+use clams_engine::{Engine, EngineRead};
 use clams_ledger::JournalId;
-use clams_storage_sqlite::api::event_metadata::EventTag;
-use clams_storage_sqlite::api::journal::{JournalPageQuery, JournalReadLimits};
 use serde_json::json;
 
 use crate::{
@@ -80,11 +80,16 @@ pub(super) fn count(args: &JournalFilters) -> CliResult<Output> {
             ])
         })
         .collect::<CliResult<Vec<_>>>()?;
-    let mut message = format!("{} matching journal(s)", counts.total);
-    if !rows.is_empty() {
-        message.push_str("\n\n");
-        message.push_str(&table::render(&["Connection", "Kind", "Count"], &rows));
-    }
+    let message = if crate::presentation::plain() {
+        table::render(&["Connection", "Kind", "Count"], &rows)
+    } else {
+        let mut text = format!("{} matching journal(s)", counts.total);
+        if !rows.is_empty() {
+            text.push_str("\n\n");
+            text.push_str(&table::render(&["Connection", "Kind", "Count"], &rows));
+        }
+        text
+    };
     output(
         message,
         json!({
@@ -99,7 +104,7 @@ pub(super) fn count(args: &JournalFilters) -> CliResult<Output> {
 #[doc = "and report journal-entries apply."]
 pub(crate) fn selection(
     args: &JournalFilters,
-    engine: &LocalEngine,
+    engine: &Engine,
     read: &EngineRead<'_>,
 ) -> CliResult<JournalPageQuery> {
     let mut tags = args

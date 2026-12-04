@@ -1,6 +1,6 @@
 #![doc = r" Holdings report inputs, valuation and limits."]
 
-use clams_ledger::{Amount, AmountError, DateTime, Utc};
+use clams_ledger::{Amount, AmountError, Timestamp};
 use clams_lots::{EvidenceRef, LotError, PoolScope};
 use thiserror::Error;
 
@@ -10,7 +10,7 @@ use crate::ReportCoverage;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HoldingsContext {
     #[doc = r" Inclusive cutoff; all relevant events at this timestamp must be applied."]
-    pub as_of: DateTime<Utc>,
+    pub as_of: Timestamp,
     #[doc = r" Caller-retained identity of this exact immutable inventory state."]
     pub snapshot: EvidenceRef,
     #[doc = r" Supporting history from inception or opening through inclusive cutoff."]
@@ -26,7 +26,7 @@ pub struct HoldingsValuation {
     #[doc = r" Entire remaining owner-pool quantity, including principal in transit."]
     pub quantity: Amount,
     #[doc = r" Exact inclusive report cutoff."]
-    pub as_of: DateTime<Utc>,
+    pub as_of: Timestamp,
     #[doc = r" Identity of the inventory to which this valuation applies."]
     pub snapshot: EvidenceRef,
     #[doc = r" Total value in the scope's exact basis asset and precision."]
@@ -36,6 +36,7 @@ pub struct HoldingsValuation {
 }
 
 #[doc = r" Inclusive output bounds checked before retaining input collections."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HoldingsLimits {
     pub(super) lots: usize,
@@ -66,6 +67,7 @@ impl HoldingsLimits {
 }
 
 #[doc = r" Invalid report binding, cutoff, bounds or exact arithmetic."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum HoldingsError {
     #[doc = r" Valuation asset identities or precision differ from the pool."]

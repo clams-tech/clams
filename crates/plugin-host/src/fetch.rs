@@ -4,12 +4,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use clams_http::{ApiRoot, BodyEncoding, Cleartext, Fetcher, Reply, Tls};
+use clams_ledger::CancellationToken;
 use reqwest::Method;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use url::Url;
 
 use crate::connection::UserEndpoint;
-use crate::limits::HostLimits;
+use crate::limits::{HostLimits, MAX_REQUEST_BODY_BYTES};
 use crate::manifest::Origin;
 use crate::wit::{Request, Response};
 
@@ -105,14 +106,25 @@ pub(crate) fn endpoint_fetcher(
         origin: url.origin(),
         require_https: url.scheme() == "https",
         fetcher: Fetcher::new(root, limits.http(), endpoint.tls().clone())
-            .with_body_encoding(BodyEncoding::Decoded),
+            .with_body_encoding(BodyEncoding::Decoded)
+            .allow_private_loopback(),
     })
+}
+
+fn validate_body_size(body: &[u8]) -> Result<(), String> {
+    if body.len() > MAX_REQUEST_BODY_BYTES {
+        return Err(format!(
+            "request body exceeds {MAX_REQUEST_BODY_BYTES} bytes"
+        ));
+    }
+    Ok(())
 }
 
 #[doc = r" Sends `request` when its URL is on an approved origin, before `call_deadline`."]
 pub(crate) fn fetch(
     fetchers: &Fetchers,
     call_deadline: Instant,
+    cancellation: &CancellationToken,
     request: Request,
 ) -> Result<Result<Response, String>, Refused> {
     let url = match Url::parse(&request.url) {
@@ -122,13 +134,23 @@ pub(crate) fn fetch(
     let Some(target) = fetchers.admitting(&url) else {
         return Err(Refused(refused_origin(&url)));
     };
-    Ok(send(&target.fetcher, call_deadline, url, request))
+    if let Err(message) = validate_body_size(&request.body) {
+        return Ok(Err(message));
+    }
+    Ok(send(
+        &target.fetcher,
+        call_deadline,
+        cancellation,
+        url,
+        request,
+    ))
 }
 
-#[doc = r" Validates every URL in `requests` up front, then sends up to [`MAX_BATCH_REQUESTS`] requests concurrently."]
+#[doc = r" Validates every URL and body size in `requests` up front, then sends up to [`MAX_BATCH_REQUESTS`] requests concurrently."]
 pub(crate) fn fetch_batch(
     fetchers: &Fetchers,
     call_deadline: Instant,
+    cancellation: &CancellationToken,
     requests: Vec<Request>,
 ) -> Result<Vec<Result<Response, String>>, Refused> {
     let mut prepared = Vec::with_capacity(requests.len());
@@ -139,7 +161,11 @@ pub(crate) fn fetch_batch(
                 let Some(target) = fetchers.admitting(&url) else {
                     return Err(Refused(refused_origin(&url)));
                 };
-                prepared.push(Ok((&target.fetcher, url, request)));
+                if let Err(message) = validate_body_size(&request.body) {
+                    prepared.push(Err(message));
+                } else {
+                    prepared.push(Ok((&target.fetcher, url, request)));
+                }
             }
         }
     }
@@ -147,7 +173,9 @@ pub(crate) fn fetch_batch(
         let mut handles = Vec::with_capacity(prepared.len());
         for entry in prepared {
             handles.push(scope.spawn(move || match entry {
-                Ok((fetcher, url, request)) => send(fetcher, call_deadline, url, request),
+                Ok((fetcher, url, request)) => {
+                    send(fetcher, call_deadline, cancellation, url, request)
+                }
                 Err(message) => Err(message),
             }));
         }
@@ -179,6 +207,7 @@ fn refused_origin(url: &Url) -> String {
 fn send(
     fetcher: &Fetcher,
     call_deadline: Instant,
+    cancellation: &CancellationToken,
     url: Url,
     request: Request,
 ) -> Result<Response, String> {
@@ -188,8 +217,9 @@ fn send(
     let deadline = fetcher
         .deadline(Some(call_deadline))
         .map_err(|error| error.to_string())?;
+    let is_cancelled = || cancellation.is_cancelled();
     let reply = fetcher
-        .execute(deadline, |client| {
+        .execute_cancellable(deadline, &is_cancelled, |client| {
             client
                 .request(method, url)
                 .headers(headers)

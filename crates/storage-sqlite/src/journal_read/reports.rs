@@ -10,7 +10,9 @@ use clams_ledger::JournalId;
 use rusqlite::types::Value;
 
 use super::SqliteJournalRead;
-use super::candidate_decode::{read_candidates, sort_and_deduplicate_report_candidates};
+use super::candidate_decode::{
+    CANDIDATE_COLUMNS, read_candidates, sort_and_deduplicate_report_candidates,
+};
 use super::errors::limit;
 use super::query_identity::{
     add_account_clause, add_asset_membership_clause, add_time_window_clauses, report_query_digest,
@@ -65,38 +67,34 @@ impl SqliteJournalRead<'_> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let accepted = self.accept_report_prefix(&candidates)?;
+        let accepted_candidates = candidates.get(..accepted).ok_or_else(|| {
+            StorageError::Corruption("journal report accepted range is invalid".to_owned())
+        })?;
         let accepted_ids = ids.get(..accepted).ok_or_else(|| {
             StorageError::Corruption("journal report accepted range is invalid".to_owned())
         })?;
-        let details = self.details(accepted_ids)?;
-        let metadata = self.metadata_many(&details)?;
-        let journals = self.groups(accepted_ids)?;
+        let event_ids = accepted_candidates
+            .iter()
+            .map(|candidate| candidate.event_id.clone())
+            .collect::<Vec<_>>();
+        let metadata = crate::event_metadata::batch_records(&self.view.connection, &event_ids)?;
+        let journals = self.candidate_groups(accepted_candidates.iter(), accepted_ids)?;
         let mut linked = self.linked_accounts(accepted_ids)?;
         let mut custody = self.custody_accounts(accepted_ids)?;
         let mut items = Vec::with_capacity(accepted);
-        for (((candidate, journal), metadata), detail) in candidates
-            .iter()
-            .take(accepted)
-            .zip(journals)
-            .zip(metadata)
-            .zip(details)
+        for ((candidate, (journal, origin)), metadata) in
+            accepted_candidates.iter().zip(journals).zip(metadata)
         {
-            let journal = journal.ok_or_else(|| {
-                StorageError::Corruption("selected report journal disappeared".to_owned())
-            })?;
             let metadata = metadata.unwrap_or_else(|| {
                 crate::api::event_metadata::EventMetadata::empty(candidate.event_id.clone())
             });
-            let detail = detail.ok_or_else(|| {
-                StorageError::Corruption("selected report journal origin disappeared".to_owned())
-            })?;
             items.push(JournalEvent {
                 linked_accounts: linked.remove(journal.id()).unwrap_or_default(),
                 custody_accounts: custody.remove(journal.id()).unwrap_or_default(),
                 journal,
                 kind: candidate.kind.clone(),
                 metadata,
-                origin: detail.origin,
+                origin,
             });
         }
         let more = has_extra || accepted < candidates.len();
@@ -179,11 +177,14 @@ fn report_sql(query: &JournalReportQuery, maximum: u64) -> (String, Vec<Value>) 
     }
     values.push(Value::Integer(i64::try_from(maximum).unwrap_or(i64::MAX)));
     let limit_parameter = values.len();
-    let sql = format!("SELECT j.journal_id,j.timestamp_seconds,j.timestamp_nanos,j.kind,j.row_count,j.canonical_entity_id
+    let sql = format!(
+        "SELECT {CANDIDATE_COLUMNS}
          FROM {driver}
          WHERE {}
          ORDER BY {REPORT_KEY_COLUMNS}
-         LIMIT ?{limit_parameter}", clauses.join(" AND "));
+         LIMIT ?{limit_parameter}",
+        clauses.join(" AND ")
+    );
     (sql, values)
 }
 

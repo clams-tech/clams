@@ -141,6 +141,7 @@ impl fmt::Debug for AdditionalRootPem {
 }
 
 #[doc = r" TLS trust policy retaining normal `WebPKI` hostname and validity checks."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RelayTrust {
     #[doc = r" Mozilla `WebPKI` roots supplied by `webpki-roots`."]

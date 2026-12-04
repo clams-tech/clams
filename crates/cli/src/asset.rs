@@ -3,10 +3,10 @@
 mod definition;
 mod valuation;
 
+use clams_engine::api::catalogue::{AssetCursor, AssetRecord};
+use clams_engine::api::next_revision;
 use clams_engine::{CatalogueCommit, EngineRead};
 use clams_ledger::{AssetId, Revision};
-use clams_storage_sqlite::api::catalogue::{AssetCursor, AssetRecord};
-use clams_storage_sqlite::api::next_revision;
 use serde_json::json;
 
 use crate::args::asset::{
@@ -175,7 +175,7 @@ fn list(args: &ListAssetsArgs) -> CliResult<Output> {
     }
     output(
         message,
-        json!({"schema": "clams.asset-list.v1", "assets": page.items, "next": next, "root_revision": read.root_info()?.data_revision}),
+        json!({"schema": "clams.asset-list.v1", "items": page.items, "next": next, "root_revision": read.root_info()?.data_revision}),
     )
 }
 

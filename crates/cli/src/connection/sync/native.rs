@@ -180,7 +180,7 @@ fn progress_presentation(
                 family.name
             ),
         )),
-        Some(NativeSyncProgress::TraversedPartial | NativeSyncProgress::Cancelled) | None => {
+        Some(NativeSyncProgress::TraversedPartial | NativeSyncProgress::Cancelled | _) | None => {
             Err(Box::new(ConnectionSyncError::Internal))
         }
     }

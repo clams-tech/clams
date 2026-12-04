@@ -136,12 +136,12 @@ fn write_staged(
             .report
             .range
             .start()
-            .map(|timestamp| timestamp.to_rfc3339()),
+            .map(clams_ledger::Timestamp::to_rfc3339),
         to: request
             .report
             .range
             .end()
-            .map(|timestamp| timestamp.to_rfc3339()),
+            .map(clams_ledger::Timestamp::to_rfc3339),
     };
     let mut csv = JournalEntriesCsvWriter::try_new_with_output_limit(
         &mut file,

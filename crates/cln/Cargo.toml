@@ -1,6 +1,6 @@
 [package]
 name = "clams-cln"
-description = "Bounded read-only Core Lightning REST fetch"
+description = "Bounded read-only Core Lightning REST and Commando fetch"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,9 +14,9 @@ clams-dns = { path = "../dns" }
 clams-http = { path = "../http" }
 clams-source = { path = "../source" }
 lnsocket = { git = "https://github.com/jb55/lnsocket-rs", rev = "9a0504e770412485d9bac075618a022b49596376" }
-lightning = { version = "=0.2.6", default-features = false, features = ["std"] }
+lightning = { version = "0.2.6", default-features = false, features = ["std"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["blocking", "rustls-tls"] }
-runeauth = "=0.1.4"
+runeauth = "0.1.4"
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { version = "1", features = ["rt", "net", "time"] }

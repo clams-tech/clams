@@ -22,6 +22,7 @@ use crate::connections::node_connection::offline_import::{
 pub type CoreLnJsonImportPreview = NodeJsonImportPreview;
 
 #[doc = "One offline Core Lightning JSON export file and its target connection and dataset."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct CoreLnJsonImportRequest<'a> {
     #[doc = "Active Core Lightning connection that owns the exported records."]
@@ -34,7 +35,32 @@ pub struct CoreLnJsonImportRequest<'a> {
     pub bytes: &'a [u8],
 }
 
+impl<'a> CoreLnJsonImportRequest<'a> {
+    #[doc = "Builds an offline Core Lightning JSON import request."]
+    #[must_use]
+    pub const fn new(
+        connection_id: ConnectionId,
+        dataset: ClnImportDataset,
+        bytes: &'a [u8],
+    ) -> Self {
+        Self {
+            connection_id,
+            dataset,
+            network: None,
+            bytes,
+        }
+    }
+
+    #[doc = "Sets the fallback Bitcoin network for an unconfigured Core Lightning connection."]
+    #[must_use]
+    pub const fn with_network(mut self, network: Option<Network>) -> Self {
+        self.network = network;
+        self
+    }
+}
+
 #[doc = "Outcome of an applied offline Core Lightning JSON import."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct CoreLnJsonImportReceipt {
     #[doc = "Bitcoin network bound to the connection."]
@@ -50,6 +76,7 @@ pub struct CoreLnJsonImportReceipt {
 }
 
 #[doc = "Why an offline Core Lightning JSON import was rejected."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum CoreLnJsonImportError {
     #[doc = "Connection state or network constraint was violated."]

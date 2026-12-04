@@ -1,11 +1,10 @@
 #![doc = r" Calendar boundary snapshots in an explicit caller-selected timezone."]
 
-use chrono::{
-    DateTime, Datelike, Days, LocalResult, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc,
-};
+use clams_ledger::{LocalDate, MidnightResolution, Timestamp, Zone};
 use thiserror::Error;
 
 #[doc = r" Calendar boundaries in a caller-selected reporting timezone."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CalendarInterval {
     #[doc = r" Every local midnight."]
@@ -31,10 +30,11 @@ impl CalendarInterval {
 #[doc = r" A bounded, strictly increasing set of explicit UTC balance cutoffs."]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SampleSchedule {
-    cutoffs: Vec<DateTime<Utc>>,
+    cutoffs: Vec<Timestamp>,
 }
 
 #[doc = r" Calendar selection failures never silently resolve an uncertain timezone offset."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CalendarError {
     #[error("calendar sample count overflowed")]
@@ -55,23 +55,23 @@ pub enum CalendarError {
     #[error("UTC endpoint cannot be represented in the reporting timezone")]
     #[doc = r" An endpoint and its timezone offset exceed the local date range."]
     LocalDateTimeOverflow,
-    #[error("local midnight {local} cannot be represented in UTC")]
+    #[error("local midnight {local}T00:00:00 cannot be represented in UTC")]
     #[doc = r" A boundary and its offset exceed the UTC date range."]
     UtcOverflow {
-        #[doc = r" Unresolvable local calendar midnight."]
-        local: NaiveDateTime,
+        #[doc = r" Unresolvable local calendar date."]
+        local: LocalDate,
     },
-    #[error("local midnight {local} does not exist in the reporting timezone")]
+    #[error("local midnight {local}T00:00:00 does not exist in the reporting timezone")]
     #[doc = r" An interior calendar midnight falls within a timezone gap."]
     NonexistentMidnight {
-        #[doc = r" Unresolvable local calendar midnight."]
-        local: NaiveDateTime,
+        #[doc = r" Unresolvable local calendar date."]
+        local: LocalDate,
     },
-    #[error("local midnight {local} is ambiguous in the reporting timezone")]
+    #[error("local midnight {local}T00:00:00 is ambiguous in the reporting timezone")]
     #[doc = r" An interior calendar midnight maps to two UTC instants."]
     AmbiguousMidnight {
-        #[doc = r" Unresolvable local calendar midnight."]
-        local: NaiveDateTime,
+        #[doc = r" Unresolvable local calendar date."]
+        local: LocalDate,
     },
     #[error("reporting timezone produced non-increasing calendar boundaries")]
     #[doc = r" A timezone mapping did not preserve strict UTC boundary order."]
@@ -87,10 +87,10 @@ impl SampleSchedule {
     #[doc = r" # Errors"]
     #[doc = r" Returns an error for reversed ranges, insufficient sample capacity,"]
     #[doc = r" unrepresentable dates, or nonexistent/ambiguous interior midnights."]
-    pub fn try_new<Tz: TimeZone>(
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
-        timezone: &Tz,
+    pub fn try_new(
+        start: Timestamp,
+        end: Timestamp,
+        timezone: &Zone,
         interval: CalendarInterval,
         max_samples: usize,
     ) -> Result<Self, CalendarError> {
@@ -105,39 +105,39 @@ impl SampleSchedule {
         if max_samples < 2 {
             return Err(CalendarError::SampleLimitExceeded { limit: max_samples });
         }
-        let local_start = local_endpoint(start, timezone)?;
-        let local_end = local_endpoint(end, timezone)?;
-        let mut date = local_start.date();
+        let local_start = timezone
+            .checked_local_date(start)
+            .ok_or(CalendarError::LocalDateTimeOverflow)?;
+        let local_end = timezone
+            .checked_local_date(end)
+            .ok_or(CalendarError::LocalDateTimeOverflow)?;
+        let mut date = local_start.0;
         loop {
-            if date > local_end.date() {
+            if date > local_end.0 {
                 break;
             }
-            if is_boundary(date, interval) {
-                let local = date
-                    .and_hms_opt(0, 0, 0)
-                    .ok_or(CalendarError::DateOverflow)?;
-                if let Some(cutoff) = resolve(local, local_start, local_end, start, end, timezone)?
-                {
-                    if cutoffs.last().is_some_and(|previous| *previous >= cutoff) {
-                        return Err(CalendarError::NonIncreasingBoundary);
-                    }
-
-                    if cutoffs
-                        .len()
-                        .checked_add(1)
-                        .ok_or(CalendarError::CountOverflow)?
-                        >= max_samples
-                    {
-                        return Err(CalendarError::SampleLimitExceeded { limit: max_samples });
-                    }
-                    push(&mut cutoffs, cutoff, max_samples)?;
+            if is_boundary(date, interval)
+                && let Some(cutoff) = resolve(date, local_start, local_end, start, end, *timezone)?
+            {
+                if cutoffs.last().is_some_and(|previous| *previous >= cutoff) {
+                    return Err(CalendarError::NonIncreasingBoundary);
                 }
+
+                if cutoffs
+                    .len()
+                    .checked_add(1)
+                    .ok_or(CalendarError::CountOverflow)?
+                    >= max_samples
+                {
+                    return Err(CalendarError::SampleLimitExceeded { limit: max_samples });
+                }
+                push(&mut cutoffs, cutoff, max_samples)?;
             }
-            if date == local_end.date() {
+            if date == local_end.0 {
                 break;
             }
             date = date
-                .checked_add_days(Days::new(1))
+                .checked_add_days(1)
                 .ok_or(CalendarError::DateOverflow)?;
         }
         push(&mut cutoffs, end, max_samples)?;
@@ -146,85 +146,80 @@ impl SampleSchedule {
 
     #[doc = r" Requested endpoints and interior UTC cutoffs, in strictly increasing order."]
     #[must_use]
-    pub fn cutoffs(&self) -> &[DateTime<Utc>] {
+    pub fn cutoffs(&self) -> &[Timestamp] {
         &self.cutoffs
     }
 
     #[doc = r" Transfers the validated cutoffs to a ledger history request."]
     #[must_use]
-    pub fn into_cutoffs(self) -> Vec<DateTime<Utc>> {
+    pub fn into_cutoffs(self) -> Vec<Timestamp> {
         self.cutoffs
     }
 }
 
-fn local_endpoint<Tz: TimeZone>(
-    instant: DateTime<Utc>,
-    timezone: &Tz,
-) -> Result<NaiveDateTime, CalendarError> {
-    instant
-        .naive_utc()
-        .checked_add_offset(
-            timezone
-                .offset_from_utc_datetime(&instant.naive_utc())
-                .fix(),
-        )
-        .ok_or(CalendarError::LocalDateTimeOverflow)
-}
-
-fn is_boundary(date: NaiveDate, interval: CalendarInterval) -> bool {
+fn is_boundary(date: LocalDate, interval: CalendarInterval) -> bool {
     match interval {
         CalendarInterval::Day => true,
-        CalendarInterval::Week => date.weekday() == chrono::Weekday::Mon,
+        CalendarInterval::Week => date.is_monday(),
         CalendarInterval::Month => date.day() == 1,
     }
 }
 
-fn resolve<Tz: TimeZone>(
-    local: NaiveDateTime,
-    local_start: NaiveDateTime,
-    local_end: NaiveDateTime,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
-    timezone: &Tz,
-) -> Result<Option<DateTime<Utc>>, CalendarError> {
-    let to_utc = |offset: Tz::Offset| {
-        local
-            .checked_sub_offset(offset.fix())
-            .map(|utc| utc.and_utc())
-            .ok_or(CalendarError::UtcOverflow { local })
-    };
+fn is_within_local(
+    local: LocalDate,
+    local_start: (LocalDate, bool),
+    local_end: (LocalDate, bool),
+) -> bool {
+    (local > local_start.0) && (local < local_end.0 || (local == local_end.0 && !local_end.1))
+}
+
+fn is_outside_local(
+    local: LocalDate,
+    local_start: (LocalDate, bool),
+    local_end: (LocalDate, bool),
+) -> bool {
+    local < local_start.0 || (local == local_start.0 && !local_start.1) || local > local_end.0
+}
+
+fn resolve(
+    local: LocalDate,
+    local_start: (LocalDate, bool),
+    local_end: (LocalDate, bool),
+    start: Timestamp,
+    end: Timestamp,
+    timezone: Zone,
+) -> Result<Option<Timestamp>, CalendarError> {
     let interior = |utc| utc > start && utc < end;
-    match timezone.offset_from_local_datetime(&local) {
-        LocalResult::Single(offset) => match to_utc(offset) {
-            Ok(utc) => Ok(Some(utc).filter(|utc| interior(*utc))),
-            Err(error) => {
-                if local < local_start || local > local_end {
-                    Ok(None)
-                } else {
-                    Err(error)
-                }
-            }
-        },
-        LocalResult::Ambiguous(first, second) => {
-            if interior(to_utc(first)?) || interior(to_utc(second)?) {
+    match timezone.resolve_midnight(local) {
+        Some(MidnightResolution::Unique(utc)) => Ok(Some(utc).filter(|utc| interior(*utc))),
+        Some(MidnightResolution::Ambiguous(first, second)) => {
+            if interior(first) || interior(second) {
                 Err(CalendarError::AmbiguousMidnight { local })
             } else {
                 Ok(None)
             }
         }
-        LocalResult::None => {
-            if local > local_start && local < local_end {
+        Some(MidnightResolution::Nonexistent) => {
+            if is_within_local(local, local_start, local_end) {
                 Err(CalendarError::NonexistentMidnight { local })
             } else {
                 Ok(None)
+            }
+        }
+        Some(_) => Err(CalendarError::UtcOverflow { local }),
+        None => {
+            if is_outside_local(local, local_start, local_end) {
+                Ok(None)
+            } else {
+                Err(CalendarError::UtcOverflow { local })
             }
         }
     }
 }
 
 fn push(
-    cutoffs: &mut Vec<DateTime<Utc>>,
-    cutoff: DateTime<Utc>,
+    cutoffs: &mut Vec<Timestamp>,
+    cutoff: Timestamp,
     limit: usize,
 ) -> Result<(), CalendarError> {
     if cutoffs.len() >= limit {

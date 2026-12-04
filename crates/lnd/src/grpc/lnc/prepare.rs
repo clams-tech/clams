@@ -95,13 +95,18 @@ fn resolve_endpoint(endpoint: &str, deadline: Instant) -> Result<SocketAddr, Grp
         .and_then(|host| host.strip_suffix(']'))
         .unwrap_or(host);
     let port = uri.port_u16().ok_or(GrpcError::InvalidEndpoint)?;
+    if crate::is_onion_host(host) {
+        return Err(GrpcError::TorProxyRequired);
+    }
     clams_dns::resolve(host, port, deadline).map_err(|error| match error {
+        clams_dns::Error::OnionAddressBlocked => GrpcError::TorProxyRequired,
         clams_dns::Error::Expired => GrpcError::Timeout,
         clams_dns::Error::InvalidInput
         | clams_dns::Error::Busy
         | clams_dns::Error::TooManyAddresses
         | clams_dns::Error::Startup
         | clams_dns::Error::Lookup
-        | clams_dns::Error::Unavailable => GrpcError::ChannelSetup,
+        | clams_dns::Error::Unavailable
+        | _ => GrpcError::ChannelSetup,
     })
 }

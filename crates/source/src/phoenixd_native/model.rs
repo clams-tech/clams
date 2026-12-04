@@ -1,8 +1,6 @@
 #![doc = "phoenixd native response and hash types."]
 use std::fmt;
 
-use clams_ledger::Uuid;
-
 use super::Profile;
 
 #[doc = r" Decoded observations bound to the exact caller-retained response body."]
@@ -28,12 +26,13 @@ pub enum Response<'a> {
 pub struct NativeHash32(#[doc = r" Exact decoded native hash bytes."] pub [u8; 32]);
 
 #[doc = r" Source-native payment identity, never inferred from amounts or ordering."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PaymentIdentity {
     #[doc = r" Incoming identity from exact `paymentHash` bytes."]
     Incoming(NativeHash32),
-    #[doc = r" Outgoing identity from exact `paymentId` UUID."]
-    Outgoing(Uuid),
+    #[doc = r" Outgoing identity from exact `paymentId` UUID big-endian bytes."]
+    Outgoing([u8; 16]),
 }
 
 #[doc = r" Half-open range of one record inside the retained response body."]
@@ -92,6 +91,33 @@ pub struct PaymentRow {
     pub completed_at: Option<u64>,
 }
 
+impl PaymentRow {
+    #[doc = r" Lossless creation timestamp preserved at millisecond precision, when representable."]
+    #[must_use]
+    pub fn created_at_timestamp(&self) -> Option<crate::Timestamp> {
+        unix_ms_to_timestamp(self.created_at)
+    }
+
+    #[doc = r" Lossless completion timestamp preserved at millisecond precision, when present."]
+    #[must_use]
+    pub fn completed_at_timestamp(&self) -> Option<crate::Timestamp> {
+        self.completed_at.and_then(unix_ms_to_timestamp)
+    }
+}
+
+fn unix_ms_to_timestamp(ms: u64) -> Option<crate::Timestamp> {
+    let Ok(secs) = i64::try_from(ms / 1_000) else {
+        return None;
+    };
+    let Ok(nanos) = u32::try_from((ms % 1_000).checked_mul(1_000_000)?) else {
+        return None;
+    };
+    let Ok(timestamp) = crate::Timestamp::new(secs, nanos) else {
+        return None;
+    };
+    Some(timestamp)
+}
+
 #[doc = r" One exact native payment row with its typed fields when it is structurally valid."]
 #[derive(Clone, PartialEq, Eq)]
 pub struct ReviewRecord<'a> {
@@ -140,6 +166,7 @@ impl fmt::Debug for ReviewRecord<'_> {
 }
 
 #[doc = r" Closed review classifications; original bytes retain unsupported detail."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaymentReviewReason {
     #[doc = r" Valid v0.9.1 shape, but principal was truncated to whole satoshis."]
@@ -169,11 +196,5 @@ impl fmt::Debug for Response<'_> {
             Self::OutgoingPage(_) => "OutgoingPage",
         };
         formatter.debug_struct(name).finish_non_exhaustive()
-    }
-}
-
-impl From<uuid::Error> for PaymentReviewReason {
-    fn from(_: uuid::Error) -> Self {
-        Self::InvalidIdentity
     }
 }

@@ -121,9 +121,9 @@ fn count_driver(
                WHERE a.account_id=?{account_parameter} \
              UNION \
              SELECT j2.journal_key FROM effective_adjustments x \
-               JOIN journals j2 ON j2.journal_id=x.journal_id AND j2.canonical_entity_id=x.event_id \
-               JOIN posting_lines l2 ON l2.line_id=x.line_id \
-               JOIN postings p2 \
+               CROSS JOIN journals j2 ON j2.journal_id=x.journal_id AND j2.canonical_entity_id=x.event_id \
+               CROSS JOIN posting_lines l2 ON l2.line_id=x.line_id \
+               CROSS JOIN postings p2 \
                  ON p2.journal_key=j2.journal_key AND p2.line_key=l2.line_key \
                WHERE x.account_id=?{account_parameter}) d \
              JOIN journals j ON j.journal_key=d.journal_key"

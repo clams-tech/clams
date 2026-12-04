@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use clams_ledger::{ConnectionId, Instrument, InstrumentKind, Uuid};
+use clams_ledger::{Instrument, InstrumentKind};
 
 use super::{SqliteJournalRead, map_sql_error};
 use crate::api::StorageError;
@@ -65,12 +65,7 @@ impl SqliteJournalRead<'_> {
 
 fn decode(connection: &[u8], kind: i64, provider_key: &[u8]) -> Result<Instrument, StorageError> {
     let corrupt = |what: String| StorageError::Corruption(format!("stored instrument {what}"));
-    let connection = Uuid::from_slice(connection)
-        .map_err(|error| corrupt(format!("connection is invalid: {error}")))
-        .and_then(|uuid| {
-            ConnectionId::try_from(uuid)
-                .map_err(|error| corrupt(format!("connection is invalid: {error}")))
-        })?;
+    let connection = crate::codec::decode_connection(connection)?;
     let kind = u8::try_from(kind).map_err(|error| corrupt(format!("kind is invalid: {error}")))?;
     let kind = InstrumentKind::from_code(kind)
         .ok_or_else(|| corrupt(format!("kind {kind} is unknown")))?;

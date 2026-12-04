@@ -15,6 +15,7 @@ pub const MAX_LOT_METHODS: usize = 16;
 pub const MAX_CURRENCIES: usize = 16;
 
 #[doc = r" One Clams accounting dataset a report plugin can declare in `inputs`."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReportDataset {
     #[doc = r" Realized capital gains rows and inventory summaries."]
@@ -65,7 +66,6 @@ impl ReportDataset {
 
 #[doc = r" The `[holding_period]` table as written."]
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct RawHoldingPeriod {
     base: String,
     terms: Vec<RawTerm>,
@@ -73,7 +73,6 @@ pub(super) struct RawHoldingPeriod {
 
 #[doc = r" One `[[holding_period.terms]]` entry as written."]
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RawTerm {
     label: String,
     held: String,

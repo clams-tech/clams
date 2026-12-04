@@ -53,12 +53,20 @@ impl SqliteStorage {
         let transaction = begin_write(&mut self.connection, "creating connection")?;
         insert(&transaction, prepared, plugin)?;
         if let Some(material) = material {
-            crate::connection_material::save_registered(&transaction, &self.path, material)?;
+            crate::connection_material::save_registered(&transaction, material)?;
         }
         let revision = bump_revision(&transaction)?;
         transaction
             .commit()
             .map_err(|error| map_sql_error("committing connection creation", error))?;
+        if material.is_some() {
+            crate::private_file::restrict_database(&self.path).map_err(|error| {
+                StorageError::backend(
+                    "restricting application credential database permissions",
+                    error,
+                )
+            })?;
+        }
         Ok(revision)
     }
 }

@@ -116,9 +116,10 @@ pub use phoenixd_checkpoint::{
 pub use phoenixd_read::MAX_PHOENIXD_PAGE_ROWS;
 pub use plugin_checkpoint::PLUGIN_STREAM;
 pub use plugin_read::{MAX_PLUGIN_PAGE_ROWS, StoredPluginRecord};
+pub use plugin_remap::RemapAction;
 pub use record_movements::{
     AmpInvoice, LN_CHAIN_MOVE_ORIGIN, LN_CHANNEL_MOVE_ORIGIN, LN_CHANNEL_ORIGIN, LN_FORWARD_ORIGIN,
     LN_INVOICE_ORIGIN, LN_PAYMENT_ORIGIN, NWC_TRANSACTION_ORIGIN, PHOENIXD_PAYMENT_ORIGIN,
-    PaymentHashKeys, RecordKeyOverride, RecordMovementSource,
+    PaymentHashKeyFormat, PaymentHashKeys, RecordKeyOverride, RecordMovementSource,
 };
 pub(crate) use source_network::{guard_import_network, stored_network, write_network};

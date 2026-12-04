@@ -196,6 +196,7 @@ const fn transport_name(
         clams_storage_sqlite::api::catalogue::LndTransport::Rest => "rest",
         clams_storage_sqlite::api::catalogue::LndTransport::Grpc => "grpc",
         clams_storage_sqlite::api::catalogue::LndTransport::Lnc => "lnc",
+        _ => "other",
     }
 }
 

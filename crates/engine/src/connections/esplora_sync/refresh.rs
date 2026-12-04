@@ -2,18 +2,18 @@
 
 use bitcoin::Txid;
 use clams_storage_sqlite::{
-    ChainHeader, FrontierUpdate, MAX_PAGE_ROWS, ScanCompletion, StopReason, StoredFrontier,
-    WatchedScript,
+    ChainHeader, ScanCompletion, StopReason, StoredFrontier, WatchedScript,
 };
 
 use super::{
     error::EsploraSyncError,
     fold::{Harvest, Status, watched},
     session::Session,
-    sync::{EsploraSyncSpec, finished},
+    sync::EsploraSyncSpec,
 };
 use crate::connections::chain_sync::{
-    ChainSyncKind, ChainSyncOutcome, MemberProgress, chain_tip, reopen,
+    ChainSyncKind, ChainSyncOutcome, MemberProgress, WatchedPages, chain_tip, reopen,
+    tip_advance_frontier,
 };
 
 #[doc = "How a refresh of a complete scan ended."]
@@ -34,21 +34,15 @@ impl Session<'_> {
         members: &mut [MemberProgress],
     ) -> Result<Refreshed, EsploraSyncError> {
         let chunk_size = usize::try_from(spec.limits.scripts_per_round)?;
-        let mut after = None;
-        loop {
-            let page = self
-                .store
-                .watched_scripts_page(self.connection, after, MAX_PAGE_ROWS)?;
-            let Some(last) = page.last() else {
-                break;
-            };
-            after = Some((last.member, last.index));
+        let mut pages = WatchedPages::new(self.connection);
+        while let Some(page) = pages.next_page(self.store)? {
             for chunk in page.chunks(chunk_size) {
                 if let Some(reason) = stop() {
-                    return Ok(Refreshed::Done(self.early(
+                    return Ok(Refreshed::Done(ChainSyncOutcome::refresh_early(
                         ChainSyncKind::Refresh,
                         stored,
-                        tip,
+                        chain_tip(tip),
+                        self.stats,
                         reason,
                     )));
                 }
@@ -59,41 +53,19 @@ impl Session<'_> {
         }
         if stored.frontier.tip != Some(chain_tip(tip)) {
             let mut checkpoint = self.checkpoint(&Harvest::default())?;
-            checkpoint.frontier = Some(FrontierUpdate {
-                members: Vec::new(),
-                tip: Some(chain_tip(tip)),
-                coverage: stored.frontier.coverage,
-                stop_reason: stored.frontier.stop_reason,
-            });
+            checkpoint.frontier = Some(tip_advance_frontier(chain_tip(tip), stored));
             checkpoint.completion = Some(ScanCompletion {
                 completed_at: spec.completed_at,
             });
             self.commit(&mut checkpoint)?;
         }
-        Ok(Refreshed::Done(finished(
+        Ok(Refreshed::Done(ChainSyncOutcome::finished(
             ChainSyncKind::Refresh,
             stored.frontier.coverage,
             stored.frontier.stop_reason,
             chain_tip(tip),
             self.stats,
         )))
-    }
-
-    pub(super) fn early(
-        &self,
-        kind: ChainSyncKind,
-        stored: &StoredFrontier,
-        tip: &ChainHeader,
-        reason: StopReason,
-    ) -> ChainSyncOutcome {
-        finished(
-            kind,
-            stored.frontier.coverage,
-            stored.frontier.stop_reason,
-            chain_tip(tip),
-            self.stats,
-        )
-        .stopped_by(reason)
     }
 
     fn refresh_chunk(

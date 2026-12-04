@@ -69,7 +69,8 @@ impl Engine {
                     | clams_storage_sqlite::api::ConnectionKind::River
                     | clams_storage_sqlite::api::ConnectionKind::LiquidDescriptor
                     | clams_storage_sqlite::api::ConnectionKind::Phoenixd
-                    | clams_storage_sqlite::api::ConnectionKind::Plugin => None,
+                    | clams_storage_sqlite::api::ConnectionKind::Plugin
+                    | _ => None,
                 };
                 if let Some(scope) = scope {
                     scopes.push(scope);

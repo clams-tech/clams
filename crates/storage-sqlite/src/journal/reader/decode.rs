@@ -1,9 +1,8 @@
 #![doc = r" Decoding of immutable journal columns into journal and posting values."]
 
 use super::{
-    AccountId, Amount, ArtifactError, AssetId, ConnectionId, DateTime, Decimal, EntrySide,
-    Instrument, InstrumentKind, JournalKind, JournalOrigin, LineId, Posting, PostingRole, Utc,
-    Uuid,
+    AccountId, Amount, ArtifactError, AssetId, ConnectionId, Decimal, EntrySide, Instrument,
+    InstrumentKind, JournalKind, JournalOrigin, LineId, Posting, PostingRole, Timestamp,
 };
 use crate::codec::column;
 
@@ -22,15 +21,15 @@ pub(super) fn decode_origin(
     ))
 }
 
-pub(super) fn decode_timestamp(seconds: i64, nanos: i64) -> Result<DateTime<Utc>, ArtifactError> {
+pub(super) fn decode_timestamp(seconds: i64, nanos: i64) -> Result<Timestamp, ArtifactError> {
     let nanos = u32::try_from(nanos).map_err(ArtifactError::invalid_data_because(
         "invalid timestamp nanoseconds",
     ))?;
-    DateTime::from_timestamp(seconds, nanos)
+    Timestamp::from_timestamp(seconds, nanos)
         .ok_or(ArtifactError::InvalidData("invalid UTC timestamp"))
 }
-pub(super) fn decode_uuid(bytes: &[u8]) -> Result<Uuid, ArtifactError> {
-    Uuid::from_slice(bytes).map_err(ArtifactError::invalid_data_because("invalid UUID bytes"))
+pub(super) fn decode_bytes16(bytes: &[u8]) -> Result<[u8; 16], ArtifactError> {
+    <[u8; 16]>::try_from(bytes).map_err(ArtifactError::invalid_data_because("invalid 16-byte UUID"))
 }
 pub(super) fn decode_i128(bytes: &[u8]) -> Result<i128, ArtifactError> {
     <[u8; 16]>::try_from(bytes)
@@ -53,8 +52,8 @@ pub(crate) fn decode_posting(
     let account_bytes = blob_ref(row, column(offset, 1))?;
     let instrument = decode_instrument(row, column(offset, 2))?;
     let asset_bytes = blob_ref(row, column(offset, 5))?;
-    let account_id = AccountId::try_from(decode_uuid(account_bytes)?)?;
-    let asset_id = AssetId::try_from(decode_uuid(asset_bytes)?)?;
+    let account_id = AccountId::try_from_bytes(decode_bytes16(account_bytes)?)?;
+    let asset_id = AssetId::try_from_bytes(decode_bytes16(asset_bytes)?)?;
     let side = decode_side(row, column(offset, 6))?;
     let amount = decode_amount(row, column(offset, 7))?;
     let role = decode_role(row, column(offset, 9))?;
@@ -66,7 +65,7 @@ pub(crate) fn decode_posting(
 #[doc = "Decodes an instrument from its connection column at `index` and kind and provider key after it."]
 fn decode_instrument(row: &rusqlite::Row<'_>, index: usize) -> Result<Instrument, ArtifactError> {
     let connection_bytes = blob_ref(row, index)?;
-    let connection_id = ConnectionId::try_from(decode_uuid(connection_bytes)?)?;
+    let connection_id = ConnectionId::try_from_bytes(decode_bytes16(connection_bytes)?)?;
     let code = u8::try_from(row.get::<_, i64>(column(index, 1)).map_err(adapter)?).map_err(
         ArtifactError::invalid_data_because("invalid instrument kind"),
     )?;

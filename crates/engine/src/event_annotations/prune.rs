@@ -3,9 +3,10 @@
 use clams_storage_sqlite::api::event_metadata::PruneOrphansOutcome;
 
 use super::EventAnnotationError;
-use crate::{CancellationToken, Engine};
+use crate::{CancellationToken, Engine, WriteMode};
 
 #[doc = "Whether orphan pruning commits its deletion or previews it without writing."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PruneMode {
     #[doc = "Delete every orphaned metadata record."]
@@ -29,7 +30,10 @@ impl Engine {
             &CancellationToken::default(),
         )
         .map_err(crate::JournalReadError::from)?;
-        let dry_run = matches!(mode, PruneMode::Preview);
-        Ok(self.store.prune_orphaned_event_metadata(dry_run)?)
+        let write_mode = match mode {
+            PruneMode::Apply => WriteMode::Apply,
+            PruneMode::Preview => WriteMode::DryRun,
+        };
+        Ok(self.store.prune_orphaned_event_metadata(write_mode)?)
     }
 }

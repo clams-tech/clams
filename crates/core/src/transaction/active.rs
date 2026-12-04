@@ -7,6 +7,7 @@ use crate::bitcoin::processing::{
 };
 
 #[doc = r" An explicit selection cannot repair absent confirmation or incomplete evidence."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ActiveChainSelectionError {
     #[doc = r" Confirmation must be acquired independently of the selection assertion."]

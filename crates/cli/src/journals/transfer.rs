@@ -7,11 +7,11 @@ use crate::{
     storage::{CliResult, Output},
     write_status::WriteStatus,
 };
+use clams_engine::WriteMode;
+use clams_engine::api::TransferLinkId;
+use clams_engine::api::transfer_links::{TransferLink, TransferLinkFilter, TransferLinkOutcome};
 use clams_journal::decisions::{JournalLine, TransferLinkStatus};
-use clams_ledger::{JournalId, LineId, Uuid};
-use clams_storage_sqlite::api::transfer_links::{
-    TransferLink, TransferLinkFilter, TransferLinkOutcome,
-};
+use clams_ledger::{JournalId, LineId};
 
 pub(super) fn run(args: TransferArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
@@ -34,12 +34,13 @@ pub(super) fn run(args: TransferArgs) -> CliResult<Output> {
         }
         TransferCommand::Link(args) => {
             let request = TransferLink {
-                id: Uuid::new_v4(),
+                id: TransferLinkId::try_from(uuid::Uuid::new_v4().into_bytes())?,
                 from: endpoint(&args.from_journal, &args.from_line)?,
                 to: endpoint(&args.to_journal, &args.to_line)?,
-                asserted_at: std::time::SystemTime::now().into(),
+                asserted_at: crate::display::now_timestamp(),
             };
-            let (outcome, eligibility) = engine.link_transfer(&request, args.dry_run)?;
+            let (outcome, eligibility) =
+                engine.link_transfer(&request, write_mode(args.dry_run))?;
             mutation("link", args.dry_run, outcome, Some(eligibility))
         }
         TransferCommand::Delete(args) => {
@@ -47,9 +48,18 @@ pub(super) fn run(args: TransferArgs) -> CliResult<Output> {
                 args.removal,
                 &format!("deleting transfer link {}", args.link),
             )?;
-            let outcome = engine.delete_transfer_link(args.link, args.removal.dry_run)?;
+            let outcome =
+                engine.delete_transfer_link(args.link, write_mode(args.removal.dry_run))?;
             mutation("delete", args.removal.dry_run, outcome, None)
         }
+    }
+}
+
+const fn write_mode(dry_run: bool) -> WriteMode {
+    if dry_run {
+        WriteMode::DryRun
+    } else {
+        WriteMode::Apply
     }
 }
 
@@ -69,6 +79,7 @@ fn mutation(
     let (changed, link) = match outcome {
         TransferLinkOutcome::Changed(link) => (true, Some(link)),
         TransferLinkOutcome::Unchanged(link) => (false, link),
+        _ => (false, None),
     };
     let status = if dry_run {
         WriteStatus::DryRun {

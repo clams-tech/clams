@@ -116,13 +116,15 @@ impl Engine {
             &normalized.settings,
             &watched,
         )?;
-        let configuration = ConnectionConfiguration {
+        let mut configuration = ConnectionConfiguration::new(
             connection_id,
-            label: current.configuration.label,
-            config_reference: connection.config_reference,
-            source_override: current.configuration.source_override,
-            settings: Some(normalized.settings),
-        };
+            current.configuration.label,
+            connection.config_reference,
+        )
+        .with_settings(normalized.settings);
+        if let Some(source_override) = current.configuration.source_override {
+            configuration = configuration.with_source_override(source_override);
+        }
         Ok(ConfigurePlan {
             changes: CatalogueChangeSet {
                 changes: vec![CatalogueMutation::PutWatchedConnectionConfiguration {

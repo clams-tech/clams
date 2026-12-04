@@ -10,6 +10,7 @@ use std::fmt;
 #[doc = r" `Display` renders only the closed, secret-free reason, never a supplied value. The"]
 #[doc = r" parser or validator failure stays the error source; it renders only its type name"]
 #[doc = r" because its own text can echo descriptors, keys, or endpoints."]
+#[non_exhaustive]
 pub struct ConfigurationRejection {
     reason: Option<ConfigurationReason>,
     cause: Option<ConnectionCause>,

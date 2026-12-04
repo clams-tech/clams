@@ -5,12 +5,12 @@ use clams_ledger::{ConnectionId, Instrument, Revision};
 use rusqlite::{Transaction, params};
 
 use super::{
-    chain_checkpoint::SourceCursor,
+    chain_checkpoint::{MAX_CHECKPOINT_ITEMS, SourceCursor},
     chain_write::record_removals,
     checkpoint_transaction::CheckpointTransaction,
     cursor::upsert_cursor,
     full_pass::{FullPass, clear_cursors, remove_unreturned, restamp_through},
-    limits::widen,
+    limits::{check_bound, widen},
     managed_activity_rows::{delete_activity, replace_activity},
     plugin_charge_rows, plugin_trade_rows, plugin_transfer_rows,
 };
@@ -28,27 +28,20 @@ fn cursor(checkpoint: &PluginCheckpoint) -> SourceCursor {
     }
 }
 
-fn checkpoint_error(error: PluginCheckpointError) -> StorageError {
-    match error {
-        PluginCheckpointError::LimitExceeded {
+fn checkpoint_error(error: &PluginCheckpointError) -> StorageError {
+    if let PluginCheckpointError::LimitExceeded {
+        resource,
+        maximum,
+        actual,
+    } = error
+    {
+        StorageError::LimitExceeded {
             resource,
-            maximum,
-            actual,
-        } => StorageError::LimitExceeded {
-            resource,
-            maximum: widen(maximum),
-            actual: widen(actual),
-        },
-        invalid @ (PluginCheckpointError::ProviderId
-        | PluginCheckpointError::ForeignActivity { .. }
-        | PluginCheckpointError::InvalidTrade { .. }
-        | PluginCheckpointError::InvalidTransfer { .. }
-        | PluginCheckpointError::DuplicateRecord { .. }
-        | PluginCheckpointError::AccountLabel { .. }
-        | PluginCheckpointError::Account(_)
-        | PluginCheckpointError::DuplicateAccount) => {
-            StorageError::InvalidInput(invalid.to_string())
+            maximum: widen(*maximum),
+            actual: widen(*actual),
         }
+    } else {
+        StorageError::InvalidInput(error.to_string())
     }
 }
 
@@ -127,13 +120,52 @@ fn write_record(
             statement.execute(params![
                 connection,
                 record.provider_id.as_bytes(),
-                record.record,
+                clams_source::RecordEncoding::OpaqueBytes.encode_tagged(&record.record),
                 record.mapping_version,
                 restamp,
                 next_revision
             ])
         })
         .map_err(|error| map_sql_error("storing plugin record", error))
+}
+
+pub(super) fn delete_record(
+    transaction: &Transaction<'_>,
+    connection: [u8; 16],
+    provider_id: &str,
+) -> Result<usize, StorageError> {
+    transaction
+        .prepare_cached("DELETE FROM plugin_records WHERE connection_id = ?1 AND provider_id = ?2")
+        .and_then(|mut statement| statement.execute(params![connection, provider_id.as_bytes()]))
+        .map_err(|error| map_sql_error("deleting plugin record", error))
+}
+
+fn validate_deleted(checkpoint: &PluginCheckpoint, deleted: &[String]) -> Result<(), StorageError> {
+    check_bound(
+        "deleted plugin records",
+        MAX_CHECKPOINT_ITEMS,
+        deleted.len(),
+    )?;
+    let upserted: std::collections::BTreeSet<&str> = checkpoint
+        .records
+        .iter()
+        .map(|record| record.provider_id.as_str())
+        .collect();
+    for id in deleted {
+        if id.is_empty() || id.len() > clams_journal::transfer::managed_balance::MAX_SOURCE_ID_BYTES
+        {
+            return Err(invalid(format!(
+                "deleted plugin record provider id must be 1 to {} bytes",
+                clams_journal::transfer::managed_balance::MAX_SOURCE_ID_BYTES
+            )));
+        }
+        if upserted.contains(id.as_str()) {
+            return Err(invalid(format!(
+                "plugin checkpoint both updates and deletes record {id}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[doc = r" Replaces all accounting facts of one provider record with its latest outcome."]
@@ -215,9 +247,10 @@ impl SqliteStorage {
     pub fn write_plugin_checkpoint(
         &mut self,
         checkpoint: &PluginCheckpoint,
+        deleted: &[String],
         full_pass: Option<FullPass>,
     ) -> Result<Revision, StorageError> {
-        self.write_plugin_checkpoint_with_secret(checkpoint, full_pass, None)
+        self.write_plugin_checkpoint_with_secret(checkpoint, deleted, full_pass, None)
     }
 
     #[doc = "Like [`Self::write_plugin_checkpoint`], and when `updated_secret` is `Some`, updates the"]
@@ -228,10 +261,14 @@ impl SqliteStorage {
     pub fn write_plugin_checkpoint_with_secret(
         &mut self,
         checkpoint: &PluginCheckpoint,
+        deleted: &[String],
         full_pass: Option<FullPass>,
         updated_secret: Option<&[u8]>,
     ) -> Result<Revision, StorageError> {
-        let instruments = checkpoint.validate().map_err(checkpoint_error)?;
+        let instruments = checkpoint
+            .validate()
+            .map_err(|error| checkpoint_error(&error))?;
+        validate_deleted(checkpoint, deleted)?;
         let cursor = cursor(checkpoint);
         let mut writer = CheckpointTransaction::begin(
             &mut self.connection,
@@ -262,7 +299,7 @@ impl SqliteStorage {
                 (connection, restamp, next_revision),
                 record,
             )?);
-            let (changed, deleted) = store_outcome(
+            let (changed, outcome_deleted) = store_outcome(
                 transaction,
                 checkpoint.connection_id,
                 &record.provider_id,
@@ -270,7 +307,10 @@ impl SqliteStorage {
                 next_revision,
             )?;
             rows = rows.saturating_add(changed);
-            removed = removed.saturating_add(deleted);
+            removed = removed.saturating_add(outcome_deleted);
+        }
+        for id in deleted {
+            removed = removed.saturating_add(delete_record(transaction, connection, id)?);
         }
         record_removals(transaction, connection, removed)?;
         rows = rows
@@ -285,15 +325,32 @@ impl SqliteStorage {
         if let Some(secret) = updated_secret {
             let rotated = transaction
                 .prepare_cached(
-                    "UPDATE connection_material SET plugin_secret = ?2 \
-                     WHERE connection_id = ?1 AND plugin_secret IS NOT ?2",
+                    "INSERT INTO connection_material_secrets(connection_id, kind, value) \
+                     SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM connection_material WHERE connection_id = ?1) \
+                     ON CONFLICT(connection_id, kind) DO UPDATE SET value = excluded.value \
+                     WHERE value IS NOT excluded.value",
                 )
-                .and_then(|mut statement| statement.execute(params![connection, secret]))
+                .and_then(|mut statement| {
+                    statement.execute(params![
+                        connection,
+                        crate::connection_material::write::SECRET_PLUGIN_SECRET,
+                        secret
+                    ])
+                })
                 .map_err(|error| map_sql_error("updating rotated plugin credential", error))?;
             progress = progress.saturating_add(rotated);
         }
         writer.record_rows(rows);
         writer.record_progress_rows(progress);
-        writer.commit()
+        let revision = writer.commit()?;
+        if updated_secret.is_some() {
+            crate::private_file::restrict_database(&self.path).map_err(|error| {
+                StorageError::backend(
+                    "restricting rotated application credential database permissions",
+                    error,
+                )
+            })?;
+        }
+        Ok(revision)
     }
 }

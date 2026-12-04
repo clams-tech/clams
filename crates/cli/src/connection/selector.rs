@@ -1,15 +1,12 @@
 #![doc = "UUID and exact-label selection of a connection from one committed view, and a connection's label for display."]
 
 use crate::storage::CliResult;
-use clams_engine::{EngineRead, LocalEngine};
+use clams_engine::api::PageLimit;
+use clams_engine::{Engine, EngineRead};
 use clams_ledger::ConnectionId;
-use clams_storage_sqlite::api::PageLimit;
 
 #[doc = "Resolves UUID and case-sensitive label matches, rejecting distinct-ID ambiguity."]
-pub(super) fn find_connection(
-    engine: &LocalEngine,
-    selector: &str,
-) -> CliResult<Option<ConnectionId>> {
+pub(super) fn find_connection(engine: &Engine, selector: &str) -> CliResult<Option<ConnectionId>> {
     let read = engine.read()?;
     let requested_id = selector.parse::<ConnectionId>();
     let mut found = if let Ok(id) = &requested_id {
@@ -46,7 +43,7 @@ pub(super) fn find_connection(
 }
 
 #[doc = "Requires a UUID or exact label match, with actionable missing-connection errors."]
-pub(crate) fn resolve_connection(engine: &LocalEngine, selector: &str) -> CliResult<ConnectionId> {
+pub(crate) fn resolve_connection(engine: &Engine, selector: &str) -> CliResult<ConnectionId> {
     if let Some(id) = find_connection(engine, selector)? {
         Ok(id)
     } else if let Ok(id) = selector.parse::<ConnectionId>() {

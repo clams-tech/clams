@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use bitcoin::{Transaction, Txid, consensus::deserialize};
-use clams_ledger::{DateTime, JournalId, Utc};
+use clams_ledger::{JournalId, Timestamp};
 use rusqlite::params;
 
 use crate::{SqliteReadView, UNIT_KIND_BITCOIN_TX, api::StorageError, codec::map_sql_error};
@@ -15,7 +15,7 @@ impl SqliteReadView {
     pub fn bitcoin_journal_order(
         &self,
         network: &str,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<BTreeMap<JournalId, JournalId>, StorageError> {
         let read = |error| map_sql_error("reading simultaneous Bitcoin journals", error);
         let mut statement = self.connection.prepare_cached(

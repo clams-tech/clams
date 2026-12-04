@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 
 use ::bitcoin::{Amount as BitcoinAmount, BlockHash, Network, OutPoint, Script, Transaction, Txid};
-use clams_ledger::{ConnectionId, DateTime, Utc};
+use clams_ledger::{ConnectionId, Timestamp};
 use thiserror::Error;
 mod ownership;
 pub use ownership::Confirmation;

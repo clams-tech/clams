@@ -171,7 +171,7 @@ pub(super) fn run(args: &InstallArgs, directory: &Path) -> CliResult<Output> {
     };
     let publisher = match package.signer() {
         Signer::Publisher(key) => Some(key),
-        Signer::Unsigned => None,
+        Signer::Unsigned | _ => None,
     };
     let mut value = describe(manifest, package.source(), publisher);
     if let Some(object) = value.as_object_mut() {

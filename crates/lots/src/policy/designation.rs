@@ -11,6 +11,7 @@ pub const MAX_DESIGNATED_LOTS: usize = 1_000;
 
 #[doc = r" The acquisition lots, and the satoshis of each, that one disposal leg consumes."]
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Designation {
     disposal: EventId,
     leg: DisposalLeg,

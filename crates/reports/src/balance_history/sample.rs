@@ -2,15 +2,17 @@
 
 use super::AccountSelection;
 use crate::account_balances::{AccountBalanceRow, ConnectionBreakdown};
-use chrono::{DateTime, Utc};
-use clams_ledger::balances::{BalanceOrigin, BalanceStatus, BalanceStreamSummary, JournalCoverage};
+use clams_ledger::{
+    Timestamp,
+    balances::{BalanceOrigin, BalanceStatus, BalanceStreamSummary, JournalCoverage},
+};
 
 #[doc = r" Owned point-in-time rows, provisional until the producing stream finishes."]
 #[doc = r""]
 #[doc = r" Direct, subtree and connection quantities overlap and must not be summed."]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BalanceHistorySample {
-    pub(super) as_of: DateTime<Utc>,
+    pub(super) as_of: Timestamp,
     pub(super) origin: BalanceOrigin,
     pub(super) coverage: JournalCoverage,
     pub(super) status: BalanceStatus,
@@ -21,7 +23,7 @@ pub struct BalanceHistorySample {
 impl BalanceHistorySample {
     #[doc = r" Returns the inclusive UTC cutoff."]
     #[must_use]
-    pub const fn as_of(&self) -> DateTime<Utc> {
+    pub const fn as_of(&self) -> Timestamp {
         self.as_of
     }
     #[doc = r" Returns unchanged starting-position provenance."]
@@ -64,6 +66,7 @@ impl BalanceHistorySample {
 }
 
 #[doc = r" Successful finalization counts; does not retain the emitted history."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BalanceHistorySummary {
     pub(super) ledger: BalanceStreamSummary,

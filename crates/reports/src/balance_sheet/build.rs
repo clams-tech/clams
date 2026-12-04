@@ -110,7 +110,7 @@ impl BalanceSheetAssetTotals {
             AccountKind::Asset => (&mut self.assets, BalanceSheetArithmetic::Assets),
             AccountKind::Liability => (&mut self.liabilities, BalanceSheetArithmetic::Liabilities),
             AccountKind::Equity => (&mut self.equity, BalanceSheetArithmetic::Equity),
-            AccountKind::Income | AccountKind::Expense => (
+            AccountKind::Income | AccountKind::Expense | _ => (
                 &mut self.unclosed_earnings,
                 BalanceSheetArithmetic::UnclosedEarnings,
             ),

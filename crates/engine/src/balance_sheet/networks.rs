@@ -34,9 +34,8 @@ pub(super) fn calculate(
     let reader = EngineJournalRead::open(prepared.read, request.read_limits)?;
     let (mut movements, scanned, excluded) = prepared.movements(&reader, cancellation)?;
     movements.retain(|movement| request.postings.includes(chart, movement.key));
-    let catalogue = reader.generation_report_metadata()?;
-    let networks = catalogue
-        .connections
+    let connections = reader.generation_connection_metadata()?;
+    let networks = connections
         .into_iter()
         .map(|connection| {
             (
@@ -49,12 +48,8 @@ pub(super) fn calculate(
         .collect::<BTreeMap<_, _>>();
     let partitions = partition(&networks, movements, request.basis);
     let mut reports = Vec::new();
-    let mut summary = BalanceStreamSummary {
-        journals: scanned.checked_sub(excluded).ok_or_else(overflow)?,
-        samples: 0,
-        emitted_rows: 0,
-        balance_keys: 0,
-    };
+    let mut summary =
+        BalanceStreamSummary::new(scanned.checked_sub(excluded).ok_or_else(overflow)?, 0, 0, 0);
     for partition in partitions {
         check_cancelled(cancellation)?;
         let (report, stream) = build(partition, prepared, chart, metadata, evidence.coverage)?;
@@ -134,7 +129,7 @@ fn build(
             original.as_of(),
             partition.opening,
         )?),
-        BalanceBasis::Inception | BalanceBasis::Unknown => None,
+        BalanceBasis::Inception | BalanceBasis::Unknown | _ => None,
     };
     let basis = match &opening {
         Some(opening) => BalanceBasis::Opening(opening),

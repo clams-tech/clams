@@ -8,11 +8,11 @@ use clams_storage_sqlite::{SqliteStorage, StopReason};
 use super::{error::ElectrumSyncError, rpc::Rpc, session::Session};
 use crate::connections::chain_sync::{
     ChainSyncKind, ChainSyncOutcome, DeriveError, MemberProgress, MemberSpec, ScriptEntry,
-    SyncStats, TipRelation, chain_tip, checkpoint_fits, has_rows_above_tip, initial_progress,
-    needs_stored_header, relate,
+    SyncStats, TipRelation, chain_tip, checkpoint_fits, initial_progress, observe_tip_relation,
 };
 
 #[doc = "Per-sync bounds."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ElectrumSyncLimits {
     #[doc = "Scripts queried per round, from one to the pipeline maximum."]
@@ -25,7 +25,26 @@ pub struct ElectrumSyncLimits {
     pub max_response_bytes: usize,
 }
 
+impl ElectrumSyncLimits {
+    #[doc = "Builds per-sync bounds for an Electrum archive sync."]
+    #[must_use]
+    pub const fn new(
+        scripts_per_round: u32,
+        scripts_per_checkpoint: u32,
+        max_scripts: u64,
+        max_response_bytes: usize,
+    ) -> Self {
+        Self {
+            scripts_per_round,
+            scripts_per_checkpoint,
+            max_scripts,
+            max_response_bytes,
+        }
+    }
+}
+
 #[doc = "Everything a sync needs to know about one connection."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug)]
 pub struct ElectrumSyncSpec<'a> {
     #[doc = "Connection the archive rows belong to."]
@@ -41,6 +60,34 @@ pub struct ElectrumSyncSpec<'a> {
     #[doc = "The root revision a full resync started at: scan from the beginning, restamp every row and keep the"]
     #[doc = "stored position until the scan completes; `None` resumes the stored scan."]
     pub full_resync: Option<clams_ledger::Revision>,
+}
+
+impl<'a> ElectrumSyncSpec<'a> {
+    #[doc = "Builds a resuming Electrum archive sync specification."]
+    #[must_use]
+    pub const fn new(
+        connection_id: ConnectionId,
+        network: Network,
+        members: &'a [MemberSpec],
+        limits: ElectrumSyncLimits,
+        completed_at: u64,
+    ) -> Self {
+        Self {
+            connection_id,
+            network,
+            members,
+            limits,
+            completed_at,
+            full_resync: None,
+        }
+    }
+
+    #[doc = "Configures an optional full-resync root revision."]
+    #[must_use]
+    pub const fn with_full_resync(mut self, full_resync: Option<clams_ledger::Revision>) -> Self {
+        self.full_resync = full_resync;
+        self
+    }
 }
 
 fn validate(spec: &ElectrumSyncSpec<'_>) -> Result<(), ElectrumSyncError> {
@@ -101,20 +148,16 @@ pub fn sync_electrum(
     else {
         return session.scan(spec, &mut derive, &mut stop, &tip, members);
     };
-    let relation = if has_rows_above_tip(session.store, session.connection, complete.frontier.tip)?
-    {
-        TipRelation::Reorged
-    } else {
-        match complete.frontier.tip {
-            Some(old) if needs_stored_header(old, &tip) => {
-                let at_stored = session.rpc.headers(&[old.height])?;
-                session.stats.headers_fetched = session.stats.headers_fetched.saturating_add(1);
-                relate(old, &tip, at_stored.first())
-            }
-            Some(old) => relate(old, &tip, None),
-            None => TipRelation::Advanced,
-        }
-    };
+    let (relation, fetched) = observe_tip_relation(
+        session.store,
+        session.connection,
+        complete.frontier.tip,
+        &tip,
+        |height| Ok::<_, ElectrumSyncError>(session.rpc.headers(&[height])?.into_iter().next()),
+    )?;
+    if fetched {
+        session.stats.headers_fetched = session.stats.headers_fetched.saturating_add(1);
+    }
     let probed = match relation {
         TipRelation::Unchanged => ChainSyncOutcome::new(
             ChainSyncKind::Refresh,

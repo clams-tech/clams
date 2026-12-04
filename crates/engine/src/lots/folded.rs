@@ -10,7 +10,7 @@ use clams_reports::{InputCoverage, ReportCoverage, ReportIssue, ReportIssueKind}
 use clams_source::EventId;
 use clams_storage_sqlite::api::PublishedGeneration;
 
-use super::{BASIS_PRECISION, LotsError, LotsRequest, types::ValuationError};
+use super::{BASIS_PRECISION, LotsError, LotsRequest, rate_price, types::ValuationError};
 use crate::rates::RateLookup;
 
 mod carryover;
@@ -75,7 +75,7 @@ pub(super) fn valuation_from_lookup(
     lookup: RateLookup,
 ) -> Result<Valuation, ValuationError> {
     Ok(match lookup {
-        RateLookup::Found(rate) => Valuation::Price(rate.price()),
+        RateLookup::Found(rate) => Valuation::Price(rate_price(&rate)?),
         RateLookup::Stale { age_hours, .. } => Valuation::Unknown(reference(&format!(
             "rate-stale:{pair}:{}:age-{age_hours}h",
             hour.unix_seconds()

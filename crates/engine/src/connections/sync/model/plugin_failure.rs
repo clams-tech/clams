@@ -4,6 +4,7 @@ use std::fmt;
 
 #[doc = "Closed class of a plugin connection's sync failure. The plugin's own redacted message is the row's"]
 #[doc = "`error_detail`.\n"]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PluginSyncFailure {
     #[doc = "The connection's plugin is not installed on this machine.\n"]
@@ -51,15 +52,13 @@ impl fmt::Display for PluginSyncFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::NotInstalled => {
-                "the connection's plugin is not installed; install it with clams plugin install"
+                "the connection's plugin is not installed; install the plugin before syncing"
             }
             Self::Unloadable => {
-                "the installed plugin cannot be loaded; install it again with clams plugin install"
+                "the installed plugin cannot be loaded; reinstall the plugin before syncing"
             }
             Self::Sandbox => "the plugin broke a sandbox bound and was stopped",
-            Self::ReauthorizationRequired => {
-                "the plugin connection requires re-authorization; run clams connection authorize"
-            }
+            Self::ReauthorizationRequired => "the plugin connection requires re-authorization",
             Self::RateLimited => "the provider rate-limited this plugin; try syncing again later",
             Self::Transient => "the plugin hit a transient upstream error; try syncing again later",
             Self::Failed => "the plugin reported a failure",
@@ -68,7 +67,7 @@ impl fmt::Display for PluginSyncFailure {
             }
             Self::ResyncLoop => "the plugin asked for a full resync during a full resync",
             Self::LicenseRequired => {
-                "the plugin needs a valid license; fetch it with clams plugin license fetch"
+                "the plugin needs a valid license; obtain or import a license for it"
             }
         })
     }

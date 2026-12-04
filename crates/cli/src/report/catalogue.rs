@@ -1,7 +1,7 @@
 #![doc = r" Balance-report asset, connection and instrument display metadata read from the catalogue entries a generation references."]
 
+use clams_engine::api::journal::JournalReportMetadata;
 use clams_reports::{AssetMetadata, ConnectionMetadata, account_balances::AccountBalanceMetadata};
-use clams_storage_sqlite::api::journal::JournalReportMetadata;
 use serde_json::{Value, json};
 
 use crate::{args::report::BalanceBy, storage::CliResult};
@@ -35,7 +35,7 @@ pub(super) fn balance_metadata(
             ConnectionMetadata::try_new_with_deleted(
                 connection.id,
                 &connection.label,
-                connection.deleted,
+                connection.lifecycle == clams_engine::api::RecordLifecycle::Deleted,
             )
             .and_then(|metadata| metadata.with_network(connection.network.as_deref()))
         })

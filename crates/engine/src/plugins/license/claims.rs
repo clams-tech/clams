@@ -1,6 +1,7 @@
 #![doc = r" Parses unverified `clams-license v1` claim fields for human and JSON status display; plugins still own cryptographic signature verification."]
 
 #[doc = r" Parsed claim fields from a `clams-license v1` message (unverified, for display only)."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LicenseClaims {
     #[doc = r" Plugin id named in `plugin=`."]
@@ -18,6 +19,7 @@ pub struct LicenseClaims {
 }
 
 #[doc = r" Display-only validity classification of a stored license's unverified claims at `now`."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LicenseValidity {
     #[doc = r" Claim window covers `now` (`not_before <= now < not_after`)."]

@@ -1,7 +1,7 @@
 #![doc = "Header fields shared by settled Lightning payments and invoices."]
 use super::{
-    ConnectionId, DateTime, Network, SettlementAssetLocation, SettlementCorrelation,
-    SettlementLinkId, SettlementRail, Utc,
+    ConnectionId, Network, SettlementAssetLocation, SettlementCorrelation, SettlementLinkId,
+    SettlementRail, Timestamp,
 };
 
 #[doc = r" Source identity and routing facts shared by payment and invoice settlements."]
@@ -13,7 +13,7 @@ pub struct SettlementHeader<Id> {
     pub(super) rail: SettlementRail,
     pub(super) asset_location: SettlementAssetLocation,
     pub(super) wallet: ConnectionId,
-    pub(super) settled_at: DateTime<Utc>,
+    pub(super) settled_at: Timestamp,
     pub(super) settlement_link: Option<SettlementLinkId>,
 }
 
@@ -24,7 +24,7 @@ impl<Id> SettlementHeader<Id> {
         correlation: SettlementCorrelation,
         rail: SettlementRail,
         wallet: ConnectionId,
-        settled_at: DateTime<Utc>,
+        settled_at: Timestamp,
     ) -> Self {
         Self {
             network,
@@ -86,7 +86,7 @@ impl<Id> SettlementHeader<Id> {
 
     #[doc = r" Returns the source settlement timestamp."]
     #[must_use]
-    pub const fn settled_at(&self) -> DateTime<Utc> {
+    pub const fn settled_at(&self) -> Timestamp {
         self.settled_at
     }
 

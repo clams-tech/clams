@@ -30,7 +30,7 @@ pub(crate) enum RouteError {
     #[doc = "The pair text was not a valid pair."]
     #[error("not a pair")]
     UnknownPair(#[source] ModelError),
-    #[doc = "Only GET is served."]
+    #[doc = "Only GET and HEAD are served."]
     #[error("method not allowed")]
     MethodNotAllowed,
     #[doc = "The query was malformed."]
@@ -60,7 +60,7 @@ impl RouteError {
     #[doc = "The client-visible reply. It never repeats request input."]
     pub(crate) fn reply(&self) -> Reply {
         match self {
-            Self::NotFound | Self::UnknownPair(_) => {
+            Self::NotFound | Self::UnknownPair(_) | Self::Pair(PairError::Unsupported) => {
                 Reply::text(StatusCode::NOT_FOUND, "not found")
             }
             Self::MethodNotAllowed => Reply::method_not_allowed(),
@@ -75,7 +75,7 @@ impl RouteError {
             ),
             Self::NotReady => Reply::text(StatusCode::SERVICE_UNAVAILABLE, "rates are loading")
                 .with(RETRY_AFTER, HeaderValue::from(NOT_READY_RETRY_SECONDS)),
-            Self::Pair(_) | Self::Render(_) => {
+            Self::Pair(PairError::Arithmetic | PairError::Model(_)) | Self::Render(_) => {
                 Reply::text(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
             }
         }
@@ -93,21 +93,27 @@ pub(crate) fn cost(path: &str) -> u32 {
 
 #[doc = "Answer a request from the current snapshot, or `None` while the first one loads."]
 pub(crate) fn route(snapshot: Option<&Snapshot>, parts: &Parts) -> Result<Reply, RouteError> {
-    if parts.method != Method::GET {
-        return Err(RouteError::MethodNotAllowed);
-    }
+    let is_head = match parts.method {
+        Method::GET => false,
+        Method::HEAD => true,
+        _ => return Err(RouteError::MethodNotAllowed),
+    };
     let snapshot = snapshot.ok_or(RouteError::NotReady)?;
     let path = parts.uri.path();
-    if path == "/healthz" {
-        return Ok(Reply::text(StatusCode::OK, "ok"));
+    let reply = if path == "/healthz" {
+        Reply::text(StatusCode::OK, "ok")
+    } else if let Some(name) = path.strip_prefix(ARCHIVE_PREFIX) {
+        archive(snapshot, name, &parts.headers)?
+    } else if let Some(name) = path.strip_prefix(RECENT_PREFIX) {
+        recent(snapshot, name, parts.uri.query().unwrap_or_default())?
+    } else {
+        return Err(RouteError::NotFound);
+    };
+    if is_head {
+        Ok(reply.without_body())
+    } else {
+        Ok(reply)
     }
-    if let Some(name) = path.strip_prefix(ARCHIVE_PREFIX) {
-        return archive(snapshot, name, &parts.headers);
-    }
-    if let Some(name) = path.strip_prefix(RECENT_PREFIX) {
-        return recent(snapshot, name, parts.uri.query().unwrap_or_default());
-    }
-    Err(RouteError::NotFound)
 }
 
 fn archive(snapshot: &Snapshot, name: &str, headers: &HeaderMap) -> Result<Reply, RouteError> {
@@ -146,6 +152,10 @@ fn is_fresh(headers: &HeaderMap, archive: &Archive) -> Result<bool, RouteError> 
 
 fn recent(snapshot: &Snapshot, name: &str, query: &str) -> Result<Reply, RouteError> {
     let pair: CurrencyPair = name.parse().map_err(RouteError::UnknownPair)?;
+    let quote = pair.quote().as_str();
+    if quote != "USD" && crate::cross::fx_spec(quote).is_none() {
+        return Err(RouteError::NotFound);
+    }
     let (from, to) = window(query)?;
     check_window(snapshot.latest(), from, to)?;
     let rates = snapshot.recent(&pair, from, to).map_err(RouteError::Pair)?;

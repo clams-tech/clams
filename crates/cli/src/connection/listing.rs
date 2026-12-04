@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU32;
 
-use clams_storage_sqlite::api::{ConnectionState, PageLimit};
+use clams_engine::api::{ConnectionState, PageLimit};
 use serde_json::json;
 
 use crate::{
@@ -34,15 +34,10 @@ pub(super) fn list(args: &ListArgs) -> CliResult<Output> {
         items.push(item);
     }
     let next = crate::presentation::encode_optional_cursor(page.next.as_ref())?;
-    let message = if page.items.is_empty() {
-        empty.to_owned()
-    } else {
-        let mut message = table::render(&super::display::HEADINGS, &rows);
-        if let Some(cursor) = next.as_deref() {
-            crate::presentation::push_continuation(&mut message, cursor);
-        }
-        message
-    };
+    let mut message = table::listing(&super::display::HEADINGS, &rows, empty);
+    if let Some(cursor) = next.as_deref() {
+        crate::presentation::push_continuation(&mut message, cursor);
+    }
     output(
         message,
         json!({ "schema": "clams.connection-list.v1", "items": items, "next": next }),

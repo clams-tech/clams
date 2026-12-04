@@ -44,6 +44,7 @@ impl RuntimeToken {
 #[doc = r" Safe failures from local runtime material decoding."]
 #[doc = r""]
 #[doc = r" The variants retain no input bytes, file paths, or parser diagnostics."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub enum RuntimeMaterialError {
     #[doc = r" The supplied raw file bytes exceed the decoder's fixed bound."]
@@ -104,9 +105,7 @@ impl fmt::Display for RuntimeMaterialError {
             Self::PasswordEmptyOrTooLong => formatter.write_str(
                 "Phoenixd password file must contain one bounded limited-access password",
             ),
-            Self::PairingJson(_) => {
-                formatter.write_str("invalid LNC pairing JSON; see connection sync --help")
-            }
+            Self::PairingJson(_) => formatter.write_str("invalid LNC pairing JSON"),
             Self::PairingCredential(error) => fmt::Display::fmt(error, formatter),
         }
     }

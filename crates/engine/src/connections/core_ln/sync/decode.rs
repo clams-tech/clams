@@ -86,6 +86,7 @@ fn decode_envelope<'a>(
                     }
                 })
         }
+        _ => Err(DecodeFailure::Invalid(DecodeError::InvalidLimits)),
     }
 }
 

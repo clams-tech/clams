@@ -11,7 +11,6 @@ pub(super) fn facts_cte() -> &'static str {
             a.line_id IS NOT NULL overridden,j.unit_kind,j.timestamp_seconds,j.timestamp_nanos,
             g.network,COALESCE(ca.account_id,m.custody_asset_account,c.account_id) custody_account,ci.connection_id custody_connection,
             EXISTS(SELECT 1 FROM journals peer WHERE peer.unit_kind=j.unit_kind
-                AND substr(peer.unit_key,-16)=substr(j.unit_key,-16)
                 AND peer.unit_key=j.unit_key AND peer.journal_key<>j.journal_key) unit_has_peers,config.record_json,
             source.network reported_network,p.account_id raw_account_id,j.link_key IS NOT NULL linked
         FROM link_endpoints e LEFT JOIN journals j ON j.journal_id=e.journal_id
@@ -55,8 +54,8 @@ pub(crate) fn adjustments_cte(
         .filter_map(|resolved| match resolved.status {
             TransferLinkStatus::Active(terms) => Some(format!(
                 "(X'{}',X'{}')",
-                resolved.link.id.simple(),
-                terms.clearing_account.into_uuid().simple()
+                crate::codec::hex_lower(resolved.link.id.to_bytes()),
+                crate::codec::hex_lower(terms.clearing_account.to_bytes())
             )),
             TransferLinkStatus::Inactive(_) => None,
         })
@@ -74,7 +73,7 @@ pub(crate) fn adjustments_cte(
                 sql_text(&overlay.event),
                 sql_text(overlay.journal.as_str()),
                 sql_text(overlay.line.as_str()),
-                overlay.account.into_uuid().simple()
+                crate::codec::hex_lower(overlay.account.to_bytes())
             )
         })
         .collect::<Vec<_>>();
@@ -85,20 +84,20 @@ pub(crate) fn adjustments_cte(
     };
     format!("resolved_links(id,account_id) AS ({link_values}),
     link_endpoints AS (
-        SELECT r.account_id,l.from_journal journal_id,l.from_line line_id FROM resolved_links r JOIN main.transfer_links l ON l.id=r.id
-        UNION ALL SELECT r.account_id,l.to_journal,l.to_line FROM resolved_links r JOIN main.transfer_links l ON l.id=r.id
+        SELECT r.account_id,l.from_journal journal_id,l.from_line line_id FROM resolved_links r CROSS JOIN main.transfer_links l ON l.id=r.id
+        UNION ALL SELECT r.account_id,l.to_journal,l.to_line FROM resolved_links r CROSS JOIN main.transfer_links l ON l.id=r.id
     ), link_accounts AS (
         SELECT j.canonical_entity_id event_id,e.journal_id,e.line_id,e.account_id
-        FROM link_endpoints e JOIN journals j ON j.journal_id=e.journal_id
-        JOIN posting_lines l ON l.line_id=e.line_id
-        JOIN postings p ON p.journal_key=j.journal_key AND p.line_key=l.line_key
+        FROM link_endpoints e CROSS JOIN journals j ON j.journal_id=e.journal_id
+        CROSS JOIN posting_lines l ON l.line_id=e.line_id
+        CROSS JOIN postings p ON p.journal_key=j.journal_key AND p.line_key=l.line_key
     ), custody_accounts(event_id,journal_id,line_id,account_id) AS ({custody_values}),
     live_manual AS (
         SELECT a.event_id,a.journal_id,a.line_id,a.account_id
         FROM main.journal_account_adjustments a
-        JOIN journals j ON j.journal_id=a.journal_id AND j.canonical_entity_id=a.event_id
-        JOIN posting_lines l ON l.line_id=a.line_id
-        JOIN postings p ON p.journal_key=j.journal_key AND p.line_key=l.line_key
+        CROSS JOIN journals j ON j.journal_id=a.journal_id AND j.canonical_entity_id=a.event_id
+        CROSS JOIN posting_lines l ON l.line_id=a.line_id
+        CROSS JOIN postings p ON p.journal_key=j.journal_key AND p.line_key=l.line_key
     ), effective_adjustments AS (
         SELECT event_id,journal_id,line_id,account_id FROM live_manual
         UNION ALL

@@ -8,21 +8,22 @@ mod provenance;
 pub use events::FoldEvent;
 pub use provenance::{acquisition_journal_id, journal_evidence_id};
 
-use clams_ledger::{Amount, DateTime, Decimal, EntrySide, Utc};
+use clams_ledger::{Amount, Decimal, EntrySide, Timestamp};
 
 use crate::realized_gains::SignedAmount;
 use crate::{
-    DisposalOutcome, DisposalTreatment, EvidenceRef, Inventory, InventoryLimits, LotError,
-    PoolScope, SelectionPolicy, TransferOutcome, TransferPlan,
+    DisposalOutcome, DisposalTreatment, EvidenceRef, Inventory, LotError, PoolScope,
+    SelectionPolicy, TransferOutcome, TransferPlan,
 };
 
 #[doc = r" Carryover basis and original holding-period start for a gifted or transferred-in acquisition."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CarryoverBasis {
     #[doc = r" Donor's total basis carried into the acquired units."]
     pub basis: Amount,
     #[doc = r" Donor's original acquisition instant (preserved as holding-period start)."]
-    pub acquired_at: DateTime<Utc>,
+    pub acquired_at: Timestamp,
     #[doc = r" Optional FMV floor for IRC s.1015 dual-basis loss calculations (at most `basis`)."]
     pub loss_basis: Option<Amount>,
 }
@@ -48,7 +49,7 @@ pub struct JournalInput {
     #[doc = r" Stable journal identity; ties on `at` break by this text."]
     pub id: String,
     #[doc = r" Journal timestamp, used as causal and recognition time."]
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     #[doc = r" Bitcoin postings only."]
     pub postings: Vec<PostingInput>,
     #[doc = r" Total basis-asset cost the same journal settles, when it carries one."]
@@ -114,6 +115,7 @@ pub struct Gap {
 }
 
 #[doc = r" Why a journal could not be folded."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum FoldError<E: std::error::Error + 'static> {
     #[doc = r" The inventory rejected an event; journals must arrive in time order."]
@@ -138,14 +140,9 @@ pub struct LotFold {
 impl LotFold {
     #[doc = r" Starts from zero inventory under the chosen selection policy."]
     #[must_use]
-    pub fn new(
-        scope: PoolScope,
-        policy: SelectionPolicy,
-        reference: EvidenceRef,
-        limits: InventoryLimits,
-    ) -> Self {
+    pub fn new(scope: PoolScope, policy: SelectionPolicy, reference: EvidenceRef) -> Self {
         Self {
-            inventory: Inventory::new(scope, policy, reference, limits),
+            inventory: Inventory::new(scope, policy, reference),
             gaps: Vec::new(),
             events: None,
         }
@@ -161,14 +158,9 @@ impl LotFold {
     #[doc = r" Starts a recording fold that tracks custody balances and gaps without maintaining open"]
     #[doc = r" lots, for callers that immediately replay every emitted event through a gains ledger."]
     #[must_use]
-    pub fn events_only(
-        scope: PoolScope,
-        policy: SelectionPolicy,
-        reference: EvidenceRef,
-        limits: InventoryLimits,
-    ) -> Self {
+    pub fn events_only(scope: PoolScope, policy: SelectionPolicy, reference: EvidenceRef) -> Self {
         Self {
-            inventory: Inventory::custody_only(scope, policy, reference, limits),
+            inventory: Inventory::custody_only(scope, policy, reference),
             gaps: Vec::new(),
             events: Some(Vec::new()),
         }

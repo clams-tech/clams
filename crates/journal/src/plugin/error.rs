@@ -6,6 +6,7 @@ use super::checkpoint::{MAX_ACCOUNT_LABEL_BYTES, MAX_PLUGIN_TRADE_CHARGES};
 use crate::transfer::managed_balance::MAX_SOURCE_ID_BYTES;
 
 #[doc = r" A plugin page that breaks a bound or a consistency rule; nothing in it may be committed."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum PluginCheckpointError {
     #[doc = r" The page has more of `resource` than its bound."]

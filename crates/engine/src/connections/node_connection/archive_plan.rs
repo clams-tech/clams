@@ -99,7 +99,9 @@ impl Node {
             Self::CoreLn(_) => ScopedArchiveProfile::CoreLnUpdatedHistory,
             Self::Lnd(binding) => match binding.transport() {
                 LndTransport::Rest => ScopedArchiveProfile::LndCurrentState,
-                LndTransport::Grpc | LndTransport::Lnc => ScopedArchiveProfile::LndGrpcCurrentState,
+                LndTransport::Grpc | LndTransport::Lnc | _ => {
+                    ScopedArchiveProfile::LndGrpcCurrentState
+                }
             },
         }
     }

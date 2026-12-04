@@ -4,7 +4,19 @@ mod access;
 mod default_source;
 pub use default_source::{DefaultOnchainSourceError, OnchainSourceCandidate};
 
-use crate::{EngineRead, LocalEngine};
+#[doc = "Why an encrypted on-chain TLS certificate could not be enrolled."]
+#[non_exhaustive]
+#[derive(Debug, thiserror::Error)]
+pub enum OnchainTlsError {
+    #[doc = "Reading the book's saved proxy settings failed."]
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+    #[doc = "The endpoint, Tor proxy, or TLS handshake failed."]
+    #[error(transparent)]
+    Tls(#[from] clams_electrum::Error),
+}
+
+use crate::{Engine, EngineRead};
 use clams_ledger::OnchainSourceId;
 use clams_ledger::Revision;
 use clams_storage_sqlite::api::StorageError;
@@ -12,14 +24,14 @@ use clams_storage_sqlite::api::catalogue::{
     ConfigurationRule, OnchainChain, OnchainSourceSettings, OnchainTls,
 };
 
-impl LocalEngine {
+impl Engine {
     #[doc = "Captures the certificate presented by an encrypted onchain endpoint before sending application data."]
     #[doc = "# Errors"]
     #[doc = "Returns settings, endpoint, network or handshake failures. Onion endpoints require a saved Tor proxy."]
     pub fn enroll_onchain_tls(
         &self,
         settings: &OnchainSourceSettings,
-    ) -> Result<OnchainTls, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<OnchainTls, OnchainTlsError> {
         use std::time::{Duration, Instant};
         let deadline = Instant::now()
             .checked_add(Duration::from_secs(settings.timeout_seconds()))

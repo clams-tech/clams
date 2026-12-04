@@ -13,6 +13,7 @@ pub const MAX_DISPLAY_LABEL_CHARS: usize = 128;
 
 #[doc = r" A validated, stable machine-readable account key."]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SemanticKey(String);
 
 impl SemanticKey {
@@ -68,6 +69,24 @@ impl fmt::Display for SemanticKey {
     }
 }
 
+#[cfg(feature = "serde")]
+fn deserialize_text<'de, D, T, E>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: FromStr<Err = E>,
+    E: fmt::Display,
+{
+    let text = <String as serde::Deserialize>::deserialize(deserializer)?;
+    text.parse().map_err(serde::de::Error::custom)
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for SemanticKey {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserialize_text(deserializer)
+    }
+}
+
 pub(crate) const fn is_valid_semantic_key(bytes: &[u8]) -> bool {
     let Some((first, mut remaining)) = bytes.split_first() else {
         return false;
@@ -93,6 +112,7 @@ pub(crate) const fn is_valid_semantic_key(bytes: &[u8]) -> bool {
 
 #[doc = r" A validated human-readable Unicode account label."]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct DisplayLabel(String);
 
 impl DisplayLabel {
@@ -144,6 +164,13 @@ impl FromStr for DisplayLabel {
 impl fmt::Display for DisplayLabel {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(formatter)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for DisplayLabel {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserialize_text(deserializer)
     }
 }
 

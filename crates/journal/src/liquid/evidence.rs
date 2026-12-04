@@ -1,6 +1,6 @@
 #![doc = "Owned wallet identities, provider confirmations and exact acquired Liquid amounts."]
 
-use super::{BlockHash, ConnectionId, DateTime, LiquidAssetId, Utc};
+use super::{BlockHash, ConnectionId, LiquidAssetId, Timestamp};
 
 #[doc = "Ledger precision used to represent one native Liquid atom exactly."]
 pub const LIQUID_ATOM_PRECISION: u8 = 3;
@@ -25,12 +25,12 @@ pub enum LiquidOwnership {
 pub struct LiquidConfirmation {
     pub(super) block_hash: BlockHash,
     pub(super) height: u32,
-    pub(super) timestamp: DateTime<Utc>,
+    pub(super) timestamp: Timestamp,
 }
 impl LiquidConfirmation {
     #[doc = r" Records the chosen provider's confirmation coordinates."]
     #[must_use]
-    pub const fn new(block_hash: BlockHash, height: u32, timestamp: DateTime<Utc>) -> Self {
+    pub const fn new(block_hash: BlockHash, height: u32, timestamp: Timestamp) -> Self {
         Self {
             block_hash,
             height,
@@ -52,7 +52,7 @@ impl LiquidConfirmation {
 
     #[doc = r" Returns the asserted sidechain block time."]
     #[must_use]
-    pub const fn timestamp(self) -> DateTime<Utc> {
+    pub const fn timestamp(self) -> Timestamp {
         self.timestamp
     }
 }

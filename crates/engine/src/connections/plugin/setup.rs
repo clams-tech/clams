@@ -7,7 +7,7 @@ use clams_ledger::{ConnectionId, Generation, Revision};
 use clams_plugin_host::{Manifest, PluginKind};
 use clams_storage_sqlite::ConnectionMaterialBinding;
 use clams_storage_sqlite::api::catalogue::{
-    CatalogueChangeSet, CatalogueMutation, ConnectionConfiguration, ConnectionSettings,
+    CatalogueChangeSet, CatalogueMutation, ConnectionSettings,
 };
 
 use super::credential::plugin_material;
@@ -102,13 +102,10 @@ impl Engine {
         endpoint_trust(&settings, ca.as_deref())?;
         let material = (saved.credential.is_some() || ca.is_some())
             .then(|| plugin_material(saved.binding.clone(), saved.credential.clone(), ca));
+        let mut configuration = saved.configuration;
+        configuration.settings = Some(ConnectionSettings::Plugin(settings));
         let changes = CatalogueChangeSet {
-            changes: vec![CatalogueMutation::PutConnectionConfiguration {
-                configuration: ConnectionConfiguration {
-                    settings: Some(ConnectionSettings::Plugin(settings)),
-                    ..saved.configuration
-                },
-            }],
+            changes: vec![CatalogueMutation::PutConnectionConfiguration { configuration }],
         };
         Ok(self
             .store
@@ -116,7 +113,7 @@ impl Engine {
     }
 
     #[doc = r" Partially updates a plugin connection's endpoint, options, or CA, preserving omitted"]
-    #[doc = r" endpoint and options, and optionally previews without writing when `dry_run` is true."]
+    #[doc = r" endpoint and options, and validates without writing when `mode` is [`crate::WriteMode::DryRun`]."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns [`PluginSetupError`] when validation fails; nothing is written on error or dry run."]
@@ -125,7 +122,7 @@ impl Engine {
         connection: ConnectionId,
         plugins: &Path,
         setup: &PluginSetup,
-        dry_run: bool,
+        mode: crate::WriteMode,
     ) -> Result<Revision, PluginSetupError> {
         let saved = self.plugin_connection(connection)?;
         let manifest = connector(plugins, &saved.plugin)?;
@@ -137,18 +134,15 @@ impl Engine {
             None => None,
         };
         endpoint_trust(&settings, ca.as_deref())?;
-        if dry_run {
+        if matches!(mode, crate::WriteMode::DryRun) {
             return Ok(self.read()?.root_info()?.data_revision);
         }
         let material = (saved.credential.is_some() || ca.is_some())
             .then(|| plugin_material(saved.binding.clone(), saved.credential.clone(), ca));
+        let mut configuration = saved.configuration;
+        configuration.settings = Some(ConnectionSettings::Plugin(settings));
         let changes = CatalogueChangeSet {
-            changes: vec![CatalogueMutation::PutConnectionConfiguration {
-                configuration: ConnectionConfiguration {
-                    settings: Some(ConnectionSettings::Plugin(settings)),
-                    ..saved.configuration
-                },
-            }],
+            changes: vec![CatalogueMutation::PutConnectionConfiguration { configuration }],
         };
         Ok(self
             .store

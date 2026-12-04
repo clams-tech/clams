@@ -5,10 +5,9 @@ use std::sync::Arc;
 
 use super::{JournalAnnotation, ReportError, ReportRange};
 use crate::{ReportCoverage, ReportStatus};
-use chrono::{DateTime, Utc};
 use clams_ledger::{
     AccountId, Amount, AssetId, ConnectionId, EntrySide, Instrument, JournalId, LineId, PostingId,
-    PostingRole,
+    PostingRole, Timestamp,
 };
 
 #[doc = r" One owned posting projection suitable for display or transport encoding."]
@@ -21,7 +20,7 @@ pub struct JournalEntryRow {
     pub(super) journal_id: JournalId,
     pub(super) line_id: LineId,
     pub(super) posting_id: PostingId,
-    pub(super) timestamp: DateTime<Utc>,
+    pub(super) timestamp: Timestamp,
     pub(super) account_id: AccountId,
     pub(super) account_label: String,
     pub(super) instrument: Instrument,
@@ -65,7 +64,7 @@ impl JournalEntryRow {
 
     #[doc = r" Returns the journal timestamp without reducing its precision."]
     #[must_use]
-    pub const fn timestamp(&self) -> DateTime<Utc> {
+    pub const fn timestamp(&self) -> Timestamp {
         self.timestamp
     }
 
@@ -200,7 +199,7 @@ pub struct JournalEntriesReport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JournalEntryBatch {
     pub(super) journal_id: JournalId,
-    pub(super) timestamp: DateTime<Utc>,
+    pub(super) timestamp: Timestamp,
     pub(super) rows: Vec<JournalEntryRow>,
 }
 
@@ -213,7 +212,7 @@ impl JournalEntryBatch {
 
     #[doc = r" Returns the journal timestamp shared by every row in the batch."]
     #[must_use]
-    pub const fn timestamp(&self) -> DateTime<Utc> {
+    pub const fn timestamp(&self) -> Timestamp {
         self.timestamp
     }
 

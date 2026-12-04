@@ -84,7 +84,8 @@ const fn identity_kind(settings: &ConnectionSettings) -> Option<IdentityKind> {
         | ConnectionSettings::Phoenixd(_)
         | ConnectionSettings::LiquidDescriptor(_)
         | ConnectionSettings::Plugin(_)
-        | ConnectionSettings::Custom(_) => None,
+        | ConnectionSettings::Custom(_)
+        | _ => None,
     }
 }
 
@@ -105,7 +106,7 @@ pub(crate) fn watched_sources<'a>(
                 ))?;
             let kind = match identity.kind() {
                 WatchKind::Chain => WatchedSourceKind::Chain,
-                WatchKind::Script => WatchedSourceKind::Script,
+                WatchKind::Script | _ => WatchedSourceKind::Script,
             };
             Ok(WatchedSource::new(kind, *identity.as_bytes()))
         })

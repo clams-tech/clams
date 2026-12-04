@@ -9,12 +9,13 @@ use crate::connections::SyncExecution;
 use crate::connections::lightning_records::RECORDS_PER_CHECKPOINT;
 use crate::connections::lnd::{LndConnectionError, LndSyncSession};
 use clams_source::lnd_rest::{InvoicePageRequest, Request};
-use clams_storage_sqlite::LndCheckpoint;
-use std::collections::BTreeSet;
+use clams_storage_sqlite::{LndCheckpoint, LndRecordKind};
+use std::collections::{BTreeSet, VecDeque};
 
 #[doc = "Where one sync is in refreshing the invoices the archive still holds open."]
 pub(in crate::connections::lnd) struct PendingInvoices {
-    open: Vec<u64>,
+    open: VecDeque<u64>,
+    open_set: BTreeSet<u64>,
     offset: u64,
     seen: BTreeSet<u64>,
     listed: bool,
@@ -22,9 +23,12 @@ pub(in crate::connections::lnd) struct PendingInvoices {
 
 impl PendingInvoices {
     fn start(open: Vec<u64>) -> Self {
+        let open_set: BTreeSet<u64> = open.iter().copied().collect();
+        let offset = open.first().map_or(0, |first| first.saturating_sub(1));
         Self {
-            offset: open.first().map_or(0, |first| first.saturating_sub(1)),
-            open,
+            open: open.into(),
+            open_set,
+            offset,
             seen: BTreeSet::new(),
             listed: false,
         }
@@ -67,7 +71,16 @@ impl LndSyncSession {
             pending.offset = next;
             for row in &rows {
                 pending.seen.insert(row.key);
-                checkpoint.invoices.push(converter.invoice(row));
+                let record = converter.invoice(row);
+                if pending.open_set.contains(&row.key)
+                    && engine
+                        .store
+                        .lnd_record(connection_id, LndRecordKind::Invoices, &record.provider_id)?
+                        .is_some_and(|stored| stored.record == record.record)
+                {
+                    continue;
+                }
+                checkpoint.invoices.push(record);
             }
         }
         if pending.listed {
@@ -75,7 +88,7 @@ impl LndSyncSession {
             pending.seen.clear();
         }
         while pending.listed && !retry && checkpoint.invoices.len() < RECORDS_PER_CHECKPOINT {
-            let Some(&index) = pending.open.first() else {
+            let Some(&index) = pending.open.front() else {
                 break;
             };
             let request = Request::ListInvoices(
@@ -89,7 +102,7 @@ impl LndSyncSession {
             checkpoint
                 .invoices
                 .extend(rows.iter().map(|row| converter.invoice(row)));
-            pending.open.remove(0);
+            pending.open.pop_front();
         }
         let wrote = !checkpoint.invoices.is_empty();
         if wrote {

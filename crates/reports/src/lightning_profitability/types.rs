@@ -1,6 +1,6 @@
 #![doc = r" Lightning profitability scope, period, events."]
 
-use clams_ledger::{Amount, AmountError, AssetId, ConnectionId, DateTime, Utc};
+use clams_ledger::{Amount, AmountError, AssetId, ConnectionId, Timestamp};
 use thiserror::Error;
 
 #[doc = r" Explicit node and quantity identity; the caller establishes Bitcoin units."]
@@ -15,11 +15,12 @@ pub struct ProfitScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProfitPeriod {
     #[doc = r" Inclusive UTC start."]
-    pub start: DateTime<Utc>,
+    pub start: Timestamp,
     #[doc = r" Exclusive UTC end."]
-    pub end: DateTime<Utc>,
+    pub end: Timestamp,
 }
 #[doc = r" Explicit economic disposition; no account-name or signature inference occurs."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfitKind {
     #[doc = r" Fees earned from externally funded forwarding."]
@@ -51,11 +52,12 @@ pub struct ProfitComponent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfitEvent {
     #[doc = r" Original UTC timestamp."]
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     #[doc = r" Disjoint economic components."]
     pub components: Vec<ProfitComponent>,
 }
 #[doc = r" Exact signed result; zero uses `Surplus`."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperatingResult {
     #[doc = r" Income equals or exceeds included costs."]
@@ -73,6 +75,7 @@ impl std::fmt::Display for OperatingResult {
     }
 }
 #[doc = r" Economic quantities or unresolved-component counts cannot be represented."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ProfitError {
     #[doc = "A report counter exceeded its integer representation."]

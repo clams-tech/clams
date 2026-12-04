@@ -57,12 +57,6 @@ impl SqliteStorage {
         if registration.is_none() {
             super::write::validate_binding(&transaction, &material.binding)?;
         }
-        crate::private_file::restrict_database(&self.path).map_err(|error| {
-            StorageError::backend(
-                "restricting application credential database permissions",
-                error,
-            )
-        })?;
         let id = material.binding.connection_id;
         let previous = crate::catalogue::configuration(&transaction, id)?;
         let viewing = super::read::read(&transaction, id)?.and_then(|stored| stored.liquid_viewing);
@@ -91,6 +85,12 @@ impl SqliteStorage {
         transaction
             .commit()
             .map_err(|error| map_sql_error("committing connection configuration", error))?;
+        crate::private_file::restrict_database(&self.path).map_err(|error| {
+            StorageError::backend(
+                "restricting application credential database permissions",
+                error,
+            )
+        })?;
         Ok(revision)
     }
 }

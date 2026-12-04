@@ -4,14 +4,16 @@ use crate::api::StorageError;
 use crate::api::rates::{ExchangeRateRecord, RateBatchRecord, RatePersistReceipt};
 use rusqlite::{Statement, Transaction, params};
 
-use super::codec::{decode_rate, granularity_code, is_archive, source_code, sql};
+use super::codec::{decode_rate, granularity_code, is_archive, source_text, sql};
 use crate::SqliteStorage;
 use crate::write::begin_write;
 
 const SELECT_RATE: &str = "SELECT at_seconds, price, granularity, source FROM exchange_rates WHERE pair = ?1 AND at_seconds = ?2";
 const UPSERT_RATE: &str = "INSERT OR REPLACE INTO exchange_rates(pair, at_seconds, price, granularity, source) VALUES(?1, ?2, ?3, ?4, ?5)";
-const ADVANCE_ARCHIVE: &str = "INSERT INTO exchange_rate_archives(pair, archive_through) VALUES(?1, ?2)
-     ON CONFLICT(pair) DO UPDATE SET archive_through = max(archive_through, excluded.archive_through)";
+const ADVANCE_ARCHIVE: &str = "INSERT INTO exchange_rate_archives(pair, archive_through, etag) VALUES(?1, ?2, ?3)
+     ON CONFLICT(pair) DO UPDATE SET
+         archive_through = max(archive_through, excluded.archive_through),
+         etag = CASE WHEN excluded.archive_through >= exchange_rate_archives.archive_through THEN excluded.etag ELSE exchange_rate_archives.etag END";
 
 impl SqliteStorage {
     #[doc = r" Durably stores a validated batch in one transaction and updates coverage."]
@@ -31,7 +33,10 @@ impl SqliteStorage {
         let receipt = write_rates(&transaction, batch)?;
         if let (true, Some(last)) = (is_archive(batch.kind), batch.rates.last()) {
             transaction
-                .execute(ADVANCE_ARCHIVE, params![batch.pair, last.at_unix_seconds])
+                .execute(
+                    ADVANCE_ARCHIVE,
+                    params![batch.pair, last.at_unix_seconds, batch.etag.as_deref()],
+                )
                 .map_err(sql)?;
         }
         transaction.commit().map_err(sql)?;
@@ -45,23 +50,23 @@ fn write_rates(
 ) -> Result<RatePersistReceipt, StorageError> {
     let mut select = transaction.prepare_cached(SELECT_RATE).map_err(sql)?;
     let mut upsert = transaction.prepare_cached(UPSERT_RATE).map_err(sql)?;
-    let mut receipt = RatePersistReceipt::default();
+    let (mut inserted, mut unchanged, mut replaced) = (0_u64, 0_u64, 0_u64);
     for rate in &batch.rates {
         match stored(&mut select, &batch.pair, rate.at_unix_seconds)? {
             Some(existing) if existing == *rate => {
-                receipt.unchanged = receipt.unchanged.saturating_add(1);
+                unchanged = unchanged.saturating_add(1);
             }
             Some(_replaced) => {
                 insert(&mut upsert, &batch.pair, rate)?;
-                receipt.replaced = receipt.replaced.saturating_add(1);
+                replaced = replaced.saturating_add(1);
             }
             None => {
                 insert(&mut upsert, &batch.pair, rate)?;
-                receipt.inserted = receipt.inserted.saturating_add(1);
+                inserted = inserted.saturating_add(1);
             }
         }
     }
-    Ok(receipt)
+    Ok(RatePersistReceipt::new(inserted, unchanged, replaced))
 }
 
 fn stored(
@@ -74,11 +79,12 @@ fn stored(
         return Ok(None);
     };
     let price: String = row.get(1).map_err(sql)?;
+    let source: String = row.get(3).map_err(sql)?;
     decode_rate(
         row.get(0).map_err(sql)?,
         &price,
         row.get(2).map_err(sql)?,
-        row.get(3).map_err(sql)?,
+        &source,
     )
     .map(Some)
 }
@@ -94,7 +100,7 @@ fn insert(
             rate.at_unix_seconds,
             rate.price.to_string(),
             granularity_code(rate.granularity),
-            source_code(rate.source)
+            source_text(&rate.source)
         ])
         .map_err(sql)?;
     Ok(())

@@ -5,9 +5,11 @@ mod document;
 mod json;
 mod selection;
 
-use clams_engine::{CancellationToken, EngineRead, LotsError, PortfolioHistoryRequest};
+use clams_engine::{
+    CancellationToken, EngineRead, LotsError, PortfolioHistoryRequest,
+    api::journal::JournalReadLimits,
+};
 use clams_reports::balance_history::CalendarError;
-use clams_storage_sqlite::api::journal::JournalReadLimits;
 
 use super::output_file::Destination;
 use super::{history, lots::report_networks};
@@ -56,6 +58,11 @@ pub(super) fn run(
             document::sections(&receipts, &request, args),
         ),
         None if json_output => json::render(&receipts, &request, args),
+        None if crate::presentation::plain() => {
+            let rendered = json::render(&receipts, &request, args)?;
+            let value: serde_json::Value = serde_json::from_str(&rendered)?;
+            Ok(crate::presentation::plain_record(&value))
+        }
         None => super::document::text(
             document::TITLE,
             document::sections(&receipts, &request, args),
@@ -66,26 +73,28 @@ pub(super) fn run(
 fn request(
     args: &PortfolioHistoryArgs,
     read: &EngineRead<'_>,
-    parsed_from: Option<clams_ledger::DateTime<clams_ledger::Utc>>,
-    parsed_to: Option<clams_ledger::DateTime<clams_ledger::Utc>>,
+    parsed_from: Option<clams_ledger::Timestamp>,
+    parsed_to: Option<clams_ledger::Timestamp>,
     timezone: clams_ledger::Zone,
 ) -> CliResult<PortfolioHistoryRequest> {
-    let policy = match args.selection.method {
-        Some(method) => clams_lots::SelectionPolicy::from(method).into(),
-        None => read.settings()?.effective_gains(),
-    };
+    let policy_args = args
+        .selection
+        .rules
+        .clone()
+        .into_policy_args(args.selection.method, Some(args.tz.clone()));
+    let policy =
+        super::gains_policy::effective(&read.settings()?, args.selection.method, &policy_args)?;
     let (from, to) = history::resolve_range(read, parsed_from, parsed_to)?;
-    Ok(PortfolioHistoryRequest {
-        fiat: crate::setup::reporting_fiat(read, args.fiat.as_deref())?,
+    Ok(PortfolioHistoryRequest::new(
+        crate::setup::reporting_fiat(read, args.fiat.as_deref())?,
         policy,
-        network: None,
         from,
         to,
         timezone,
-        interval: args.interval.into(),
-        read_limits: JournalReadLimits::default(),
-        max_samples: history::MAX_HISTORY_SAMPLES,
-    })
+        args.interval.into(),
+        history::MAX_HISTORY_SAMPLES,
+    )
+    .with_read_limits(JournalReadLimits::default()))
 }
 
 fn read_error(error: LotsError) -> Box<dyn std::error::Error> {

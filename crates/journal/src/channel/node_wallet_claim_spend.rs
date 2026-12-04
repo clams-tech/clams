@@ -2,7 +2,7 @@
 use super::node_wallet_legs::Legs;
 use crate::{AccountRole, ActivityKind, ChannelActivityKind, JournalPlan};
 use bitcoin::{Network, OutPoint, Txid};
-use clams_ledger::{AssetId, ConnectionId, DateTime, EntrySide, Instrument, JournalId, Utc};
+use clams_ledger::{AssetId, ConnectionId, EntrySide, Instrument, JournalId, Timestamp};
 
 #[doc = r" Maximum owned inputs and outputs one node-wallet claim spend may carry."]
 pub const MAX_NODE_WALLET_CLAIM_SPEND_LEGS: usize = 256;
@@ -81,7 +81,7 @@ pub enum NodeWalletClaimSpendOutcome {
 pub fn plan_node_wallet_claim_spend(
     network: Network,
     txid: Txid,
-    timestamp: DateTime<Utc>,
+    timestamp: Timestamp,
     asset: AssetId,
     spend: &NodeWalletClaimSpend,
 ) -> Result<NodeWalletClaimSpendOutcome, String> {

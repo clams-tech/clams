@@ -92,6 +92,7 @@ fn block(text: &mut Text, block: &Block) -> CliResult<()> {
                 .iter()
                 .try_for_each(|row| text.lines(layout.lines(row)))
         }
+        _ => Ok(()),
     }
 }
 

@@ -6,6 +6,7 @@ use super::{Deserialize, Serialize, StorageError, fmt, invalid};
 pub const MAX_ONCHAIN_TLS_BYTES: usize = 64 * 1024;
 
 #[doc = "Endpoint-specific TLS material. Absence uses public roots."]
+#[non_exhaustive]
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 pub enum OnchainTls {
     #[doc = "Add the operator-provided DER trust anchor to the public roots."]

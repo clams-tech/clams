@@ -3,7 +3,7 @@
 use std::{fmt, str::FromStr};
 
 use clams_ledger::{
-    Amount, AssetId, ConnectionId, DateTime, EntrySide, Instrument, JournalId, LineId, Utc,
+    Amount, AssetId, ConnectionId, EntrySide, Instrument, JournalId, LineId, Timestamp,
 };
 use thiserror::Error;
 mod categories;

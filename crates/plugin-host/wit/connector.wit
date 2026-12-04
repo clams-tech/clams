@@ -80,7 +80,7 @@ interface http {
     /// name is sent repeatedly. The host adds no credentials. An invalid
     /// header name or value fails the request with an error string.
     headers: list<tuple<string, string>>,
-    /// The request body bytes, sent as given; empty for none.
+    /// The request body bytes, sent as given; empty for none, at most 1 MiB (1048576 bytes).
     body: list<u8>,
   }
 
@@ -106,18 +106,20 @@ interface http {
   /// Sends `req` and returns its response.
   ///
   /// Each request has a 60 second deadline, cut short by the call's remaining
-  /// wall time, and its decompressed body is bounded at 16 MiB. The host never retries and
-  /// never follows redirects. Network, DNS, TLS, timeout and response-size
-  /// failures, and an invalid method, URL or header, return `err` with text
-  /// describing the failure, and the call continues. A URL off the approved
-  /// origins stops the call instead.
+  /// wall time, its request body is bounded at 1 MiB, and its decompressed
+  /// response body is bounded at 16 MiB. The host never retries and never
+  /// follows redirects. Network, DNS, TLS, timeout and size-limit failures,
+  /// and an invalid method, URL or header, return `err` with text describing
+  /// the failure, and the call continues. A URL off the approved origins stops
+  /// the call instead.
   fetch: func(req: request) -> result<response, string>;
 
   /// Sends up to 8 requests concurrently and returns their responses in order.
   ///
   /// Passing more than 8 requests, or any URL off the approved origins, stops
-  /// the call. Individual transport or header failures return `err` at their
-  /// corresponding index without cancelling the other requests in the batch.
+  /// the call. Individual request-body limit, transport or header failures
+  /// return `err` at their corresponding index without cancelling the other
+  /// requests in the batch.
   fetch-batch: func(reqs: list<request>) -> list<result<response, string>>;
 }
 
@@ -138,7 +140,7 @@ interface connector {
   }
 
   /// What a provider account is to its owner.
-  variant account-kind {
+  enum account-kind {
     /// An asset account, such as a checking or savings account. Its balance
     /// increases on the debit side.
     deposit,
@@ -148,7 +150,7 @@ interface connector {
   }
 
   /// Whether a leg increases or decreases the balance of its target.
-  variant effect {
+  enum effect {
     /// The target's balance grows.
     increase,
     /// The target's balance shrinks.
@@ -156,7 +158,7 @@ interface connector {
   }
 
   /// An accounting side.
-  variant side {
+  enum side {
     /// The debit side.
     debit,
     /// The credit side.
@@ -266,37 +268,46 @@ interface connector {
     bought: quantity,
     /// Explicit fees and rebates (0 to 8 charges with distinct ids).
     charges: list<charge>,
+    /// Optional settlement network context, when applicable.
+    network: option<string>,
+    /// Optional provider account key identifying the connection account that executed the trade.
+    managed-account: option<string>,
   }
 
-  /// Which way BTC principal crosses the connection's account.
-  variant transfer-direction {
-    /// BTC arrives from outside the provider: the gross principal enters the
-    /// account before any fee is taken.
+  /// Which way principal crosses the connection's account.
+  enum transfer-direction {
+    /// Principal arrives from outside the provider: the gross principal enters
+    /// the account before any fee is taken.
     deposit,
-    /// BTC leaves the provider: the principal leaves the account, and fees are
-    /// charged on top of it.
+    /// Principal leaves the provider: the principal leaves the account, and
+    /// fees are charged on top of it.
     withdrawal,
   }
 
-  /// A settled BTC deposit into, or withdrawal from, the provider, identified by
-  /// its provider record id. Transfers are BTC only and settle on Bitcoin
-  /// mainnet; any other asset in a transfer is invalid output. When it names
-  /// the settlement, Clams links it to the user's own wallet or node leg of
-  /// the same transaction or payment as a transfer between their accounts.
+  /// A settled deposit into, or withdrawal from, the provider, identified by
+  /// its provider record id. When it names the settlement, Clams links it to
+  /// the user's own wallet or node leg of the same transaction or payment as a
+  /// transfer between their accounts.
   record transfer {
     /// The settlement timestamp in Unix milliseconds (UTC).
     settled-at-millis: s64,
-    /// Whether BTC enters or leaves the account.
+    /// Whether principal enters or leaves the account.
     direction: transfer-direction,
-    /// Positive principal in satoshis with millisatoshi precision, the same
-    /// text as a `BTC` `quantity` amount (e.g. `"50000.000"`). It excludes
-    /// fees for both directions.
+    /// Exact asset code in the book's catalogue (such as `BTC`).
+    asset: string,
+    /// Positive principal in the asset's accounting unit at catalogue precision
+    /// (for `BTC`, satoshis with millisatoshi precision, e.g. `"50000.000"`).
+    /// Excludes fees for both directions.
     principal: string,
     /// Explicit fees the provider charged (0 to 8 charges with distinct ids).
-    /// Each fee is in `BTC`; a rebate is invalid output.
+    /// A rebate is invalid output.
     fees: list<charge>,
-    /// The Bitcoin transaction id that settled the transfer on chain, as 64
-    /// lowercase hex characters in the usual display order.
+    /// Settlement network (defaults to `"bitcoin"` when omitted).
+    network: option<string>,
+    /// Optional provider account key identifying the connection account for the transfer.
+    managed-account: option<string>,
+    /// The on-chain transaction id that settled the transfer, as 64 lowercase
+    /// hex characters in the usual display order.
     txid: option<string>,
     /// The payment hash of the Lightning payment that settled the transfer, as
     /// 64 lowercase hex characters. At most one of `txid` and `payment-hash`
@@ -342,6 +353,30 @@ interface connector {
     now: s64,
   }
 
+  /// The value of one option, of the kind its manifest declares.
+  variant option-value {
+    /// A `string` or `choices` option.
+    text(string),
+    /// A `string-list` option, in the order the user gave its items.
+    text-list(list<string>),
+    /// A `bool` option.
+    flag(bool),
+    /// An `integer` option.
+    integer(s64),
+    /// A `decimal` option as exact decimal text.
+    decimal(string),
+    /// A `date` option in `YYYY-MM-DD` format.
+    date(string),
+  }
+
+  /// One option the manifest declares, with its value.
+  record plugin-option {
+    /// The declared name.
+    name: string,
+    /// The value the user gave, or the declared default.
+    value: option-value,
+  }
+
   /// Everything one `sync-page` call receives, and nothing else.
   record page-input {
     /// The browser-issued or user-supplied credential, as saved.
@@ -360,11 +395,9 @@ interface connector {
     /// manifest sets `user_endpoint = true`. Every call of the connection, authorization and
     /// revocation included, may fetch its origin.
     endpoint: option<string>,
-    /// Every option the manifest's `[[options]]` declares that has a value, given for the
-    /// connection or defaulted, as `(name, value)` in declaration order. A value is spelled as
-    /// `NAME=VALUE` text spells it: a `string-list` joins its items with commas, a `bool` is
-    /// `true` or `false`, and a number is plain decimal.
-    options: list<tuple<string, string>>,
+    /// Every declared option that has a value, given for the connection or
+    /// defaulted, in manifest declaration order.
+    options: list<plugin-option>,
     /// The stored license, present exactly when the manifest declares `[license]`.
     license: option<license>,
   }
@@ -404,12 +437,31 @@ interface connector {
     failed(string),
   }
 
+  /// Structured reason why an authorization, validation, revocation, or remap call failed.
+  variant plugin-error {
+    /// The stored license is missing, expired, or rejected; user must fetch or renew it.
+    license-invalid(string),
+    /// The provider rate-limited the request; optional retry delay in seconds.
+    rate-limited(option<u32>),
+    /// A transient network or 5xx error; safe to retry later.
+    transient(string),
+    /// The credential, poll state, or stored record was rejected or invalid.
+    rejected(string),
+    /// Any other permanent or unclassified failure.
+    failed(string),
+  }
+
   /// Returns the page of the provider's history after `input.cursor`.
   sync-page: func(input: page-input) -> result<page-output, sync-error>;
 
   /// Maps one stored record again under the plugin's current mapping, from
   /// the stored bytes alone: it receives no credential and must not refetch.
-  remap: func(provider-id: string, %record: list<u8>) -> result<outcome, string>;
+  remap: func(
+    provider-id: string,
+    %record: list<u8>,
+    endpoint: option<string>,
+    options: list<plugin-option>,
+  ) -> result<outcome, plugin-error>;
 
   /// The version of the mapping from provider records to outcomes.
   mapping-version: func() -> u32;
@@ -417,7 +469,7 @@ interface connector {
   /// A started authorization.
   record authorization-start {
     /// The page where the user approves the connection: an `https` URL on an
-    /// approved origin, at most 2048 bytes.
+    /// approved origin (or the configured `endpoint` origin), at most 2048 bytes.
     url: string,
     /// Opaque state passed back unchanged to every `poll-authorization`, at
     /// most 64 KiB. Kept in memory only.
@@ -441,10 +493,16 @@ interface connector {
   begin-authorization: func(
     license: option<license>,
     existing-credential: option<list<u8>>,
-  ) -> result<authorization-start, string>;
+    endpoint: option<string>,
+    options: list<plugin-option>,
+  ) -> result<authorization-start, plugin-error>;
 
   /// Asks whether the authorization `poll-state` belongs to is answered.
-  poll-authorization: func(poll-state: list<u8>) -> result<authorization-status, string>;
+  poll-authorization: func(
+    poll-state: list<u8>,
+    endpoint: option<string>,
+    options: list<plugin-option>,
+  ) -> result<authorization-status, plugin-error>;
 
   /// Validates a user-supplied file credential before the host saves it.
   ///
@@ -454,10 +512,16 @@ interface connector {
   validate-credential: func(
     credential: list<u8>,
     license: option<license>,
-  ) -> result<_, string>;
+    endpoint: option<string>,
+    options: list<plugin-option>,
+  ) -> result<_, plugin-error>;
 
   /// Revokes `credential` at the server that issued it.
-  revoke: func(credential: list<u8>) -> result<_, string>;
+  revoke: func(
+    credential: list<u8>,
+    endpoint: option<string>,
+    options: list<plugin-option>,
+  ) -> result<_, plugin-error>;
 }
 
 /// A connector plugin: imports only `http` and exports `connector`.

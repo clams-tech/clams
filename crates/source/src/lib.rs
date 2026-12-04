@@ -48,10 +48,14 @@ pub mod settlement_datasets;
 mod spent_output;
 pub mod transactions;
 
+pub use bitcoin;
+#[cfg(feature = "liquid")]
+pub use elements;
+
 #[doc = r" The sole supported source decoder contract for this unreleased baseline."]
 pub const CURRENT_DECODER_VERSION: u32 = 1;
 
-pub use cause::Cause;
+pub use cause::{Cause, JsonErrorKind};
 pub use identity::{
     CanonicalEntityId, CanonicalEntityIdTag, EventId, EventIdTag, IdentityError, ObservationKey,
     ParticipantId, ParticipantIdTag, SourceRecordId, SourceRecordIdTag, TextId, TextIdTag,

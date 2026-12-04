@@ -22,10 +22,11 @@
 ///
 /// 1. Install. The user installs the component with its manifest beside it,
 ///    exactly as for a connector plugin, through `plugin install`, and keeps it
-///    current with `plugin update`. The manifest is TOML of at most 16 KiB with
+///    current with `plugin update`. The manifest is TOML of at most 64 KiB with
 ///    the keys `id` (1 to 64 bytes of lowercase ASCII letters, digits and `-`,
 ///    starting with a letter), `version` (`MAJOR.MINOR.PATCH`), `world`
-///    (`clams:report/report-plugin@1.0.0`), `lot_methods` and optionally
+///    (`clams:report/report-plugin@1.0.0` or
+///    `clams:report/streaming-report-plugin@1.0.0`), `lot_methods` and optionally
 ///    `publisher`, `selection_scopes`, `loss_deferral`, `holding_period`,
 ///    `tax_year_start`, `options` and a `[license]` table (see Licenses
 ///    below). A report manifest must not name `origins`.
@@ -71,9 +72,9 @@
 ///      NAME=VALUE`: `name` (1 to 64 bytes of lowercase ASCII letters, digits
 ///      and `-`, starting with a letter or digit, distinct), `description` (1
 ///      to 256 bytes of printable ASCII, shown when an option is refused),
-///      `kind` (`string`, `string-list` or `bool`), and optionally `required`
-///      (`true` or `false`, the default) or `default`, a value of the kind (a
-///      string, an array of strings or a boolean), but not both. The host
+///      `kind` (`string`, `string-list`, `bool`, `choices`, `integer`, `decimal`,
+///      or `date`), and optionally `required` (`true` or `false`, the default)
+///      or `default`, a value of the kind, but not both. The host refuses an
 ///      refuses an export with an unknown option, an option given twice, a
 ///      missing required option or a value of the wrong kind before it
 ///      computes anything. A `string` value is 1 to 1024 bytes, a
@@ -261,8 +262,13 @@ interface report {
     /// The acquisition lot the units came from; `none` exactly when
     /// `matched-by` is `pool`.
     acquisition: option<acquisition>,
-    /// The bitcoin taken, in millisatoshis.
-    quantity-msat: u64,
+    /// Exact asset code, such as `BTC`.
+    asset: string,
+    /// Exact non-negative quantity taken, in the asset's accounting unit at
+    /// `quantity-precision`.
+    quantity: string,
+    /// Number of fractional decimal digits in `quantity`.
+    quantity-precision: u8,
     /// When the disposal happened, in Unix seconds (UTC), rounded down.
     disposed-at: s64,
     /// The disposal's calendar date in the report's time zone, `YYYY-MM-DD`.
@@ -378,16 +384,20 @@ interface report {
     provisional-disposals: u64,
     /// Unfunded spends (history gaps) in the network's history.
     history-gaps: u64,
-    /// Opening bitcoin inventory at `tax-year.start`, in millisatoshis.
-    opening-quantity-msat: u64,
+    /// Exact asset code for the pool's quantities, such as `BTC`.
+    asset: string,
+    /// Number of fractional decimal digits in the pool's quantities.
+    quantity-precision: u8,
+    /// Opening inventory at `tax-year.start`, in the asset's accounting unit.
+    opening-quantity: string,
     /// Opening cost basis at `tax-year.start`.
     opening-basis: amount,
-    /// Total bitcoin acquired during the tax year, in millisatoshis.
-    acquired-quantity-msat: u64,
+    /// Total acquired during the tax year, in the asset's accounting unit.
+    acquired-quantity: string,
     /// Total cost basis acquired during the tax year.
     acquired-basis: amount,
-    /// Closing bitcoin inventory at `tax-year.end`, in millisatoshis.
-    closing-quantity-msat: u64,
+    /// Closing inventory at `tax-year.end`, in the asset's accounting unit.
+    closing-quantity: string,
     /// Closing cost basis at `tax-year.end`.
     closing-basis: amount,
     /// Saved lot designations not applied to any disposal in this network.
@@ -461,8 +471,8 @@ interface report {
     acquired-at: s64,
     /// Calendar date of acquisition in the report's time zone, `YYYY-MM-DD`.
     acquired-date: string,
-    /// Remaining bitcoin in millisatoshis.
-    quantity-msat: u64,
+    /// Remaining quantity in the asset's accounting unit at `holdings-snapshot.quantity-precision`.
+    quantity: string,
     /// Remaining cost basis in the report currency.
     cost-basis: amount,
     /// Allocated year-end market value, when a closing rate was cached.
@@ -483,8 +493,8 @@ interface report {
   record connection-holding {
     /// The connection.
     connection: connection,
-    /// Remaining bitcoin in millisatoshis.
-    quantity-msat: u64,
+    /// Remaining quantity in the asset's accounting unit at `holdings-snapshot.quantity-precision`.
+    quantity: string,
   }
 
   /// Year-end holdings for one source network (populated when `inputs` includes `holdings`).
@@ -497,12 +507,16 @@ interface report {
     network: string,
     /// Overall holdings status.
     status: report-status,
-    /// Total remaining bitcoin in millisatoshis.
-    total-quantity-msat: u64,
+    /// Exact asset code for the snapshot's quantities, such as `BTC`.
+    asset: string,
+    /// Number of fractional decimal digits in the snapshot's quantities.
+    quantity-precision: u8,
+    /// Total remaining quantity in the asset's accounting unit.
+    total-quantity: string,
     /// Known remaining cost basis subtotal.
     known-basis: string,
-    /// Quantity with unknown basis, in millisatoshis.
-    unknown-basis-quantity-msat: u64,
+    /// Quantity with unknown basis, in the asset's accounting unit.
+    unknown-basis-quantity: string,
     /// Whole-pool market value at year end.
     market-value: amount,
     /// Unrealized gain subtotal over known-basis lots.
@@ -681,11 +695,11 @@ interface report {
     blocks: list<block>,
   }
 
-  /// A document Clams renders to PDF with the standard Helvetica fonts.
+  /// A document Clams renders to PDF using embedded, subset Noto Sans fonts.
   ///
-  /// Text has no control characters, and every character must be in the
-  /// Windows-1252 (WinAnsi) set, or rendering fails. The document has at most
-  /// 200000 table rows and 32 MiB of text in total.
+  /// Text has no control characters and supports Latin, Greek and Cyrillic
+  /// letters, digits, punctuation and currency symbols. The document has at
+  /// most 200000 table rows and 32 MiB of text in total.
   record document {
     /// The title, 1 to 4096 bytes.
     title: string,
@@ -711,20 +725,269 @@ interface report {
 /// and journal rows in bounded chunks inside one WebAssembly instance so linear
 /// memory scales with chunk size instead of total annual history.
 interface streaming {
-  use report.{
-    amount,
-    balance-sheet-data,
-    gain-row,
-    holdings-snapshot,
-    journal-entry-row,
-    license,
-    lightning-node-pnl,
-    plugin-option,
-    report-output,
-    report-status,
-    tax-year,
-    unused-designation,
-  };
+  /// Whether a report is complete.
+  enum report-status {
+    complete,
+    incomplete,
+    unknown,
+  }
+
+  /// Which part of a disposal a row is.
+  enum leg {
+    principal,
+    fee,
+  }
+
+  /// Whether a row's cost can still change.
+  enum settlement {
+    final,
+    provisional,
+  }
+
+  /// An amount in the report currency, or the fact that it is unknown.
+  variant amount {
+    known(string),
+    unknown,
+  }
+
+  /// A connection of the book.
+  record connection {
+    id: string,
+    label: string,
+  }
+
+  /// The acquisition lot a row's units came from.
+  record acquisition {
+    id: string,
+    acquired-at: s64,
+    acquired-date: string,
+    evidence: string,
+  }
+
+  /// What matched a row's units to its disposal.
+  variant matched-by {
+    method,
+    designation,
+    rule(string),
+    pool,
+  }
+
+  /// Form 2086 portfolio-proportional cession terms.
+  record portfolio-cession {
+    portfolio-value: amount,
+    pta-before: amount,
+    pta-after: amount,
+  }
+
+  /// One realized-gain disposal row.
+  record gain-row {
+    disposal-id: string,
+    acquisition: option<acquisition>,
+    asset: string,
+    quantity: string,
+    quantity-precision: u8,
+    disposed-at: s64,
+    disposed-date: string,
+    leg: leg,
+    proceeds: amount,
+    cost-basis: amount,
+    gain: amount,
+    term: option<string>,
+    matched-by: matched-by,
+    designated-at: option<s64>,
+    status: string,
+    settlement: settlement,
+    connections: list<connection>,
+    disallowed-loss: option<string>,
+    gross-proceeds: amount,
+    selling-expense: option<string>,
+    basis-adjustment: option<string>,
+    holding-period-start: option<s64>,
+    holding-period-start-date: option<string>,
+    treatment: string,
+    grandfathered: bool,
+    activity-kind: string,
+    note: option<string>,
+    rate-price: option<string>,
+    rate-source: option<string>,
+    portfolio: option<portfolio-cession>,
+    cost-method: string,
+    disposal-evidence: string,
+    tags: list<string>,
+  }
+
+  /// A saved lot designation not applied to any disposal in the reported network.
+  record unused-designation {
+    disposal-id: string,
+    leg: leg,
+    reason: string,
+  }
+
+  /// The reported tax year.
+  record tax-year {
+    year: s32,
+    first-day: string,
+    last-day: string,
+    start: s64,
+    end: s64,
+    time-zone: string,
+  }
+
+  /// A signed license the host fetched from the manifest's license server.
+  record license {
+    message: list<u8>,
+    signature: list<u8>,
+    now: s64,
+  }
+
+  /// The value of one option, of the kind its manifest declares.
+  variant option-value {
+    text(string),
+    text-list(list<string>),
+    flag(bool),
+    integer(s64),
+    decimal(string),
+    date(string),
+  }
+
+  /// One option the manifest declares, with its value.
+  record plugin-option {
+    name: string,
+    value: option-value,
+  }
+
+  /// One remaining open lot at the end of the tax year.
+  record holding-lot {
+    id: string,
+    acquired-at: s64,
+    acquired-date: string,
+    quantity: string,
+    cost-basis: amount,
+    market-value: amount,
+    unrealized-gain: amount,
+    holding-period-start: option<s64>,
+    holding-period-start-date: option<string>,
+    term: option<string>,
+    evidence: string,
+  }
+
+  /// Remaining custody held by one connection at year end.
+  record connection-holding {
+    connection: connection,
+    quantity: string,
+  }
+
+  /// Year-end holdings for one source network.
+  record holdings-snapshot {
+    as-of: s64,
+    as-of-date: string,
+    network: string,
+    status: report-status,
+    asset: string,
+    quantity-precision: u8,
+    total-quantity: string,
+    known-basis: string,
+    unknown-basis-quantity: string,
+    market-value: amount,
+    unrealized-gain: amount,
+    lots: list<holding-lot>,
+    connections: list<connection-holding>,
+  }
+
+  /// One account/asset row of the year-end balance sheet.
+  record balance-sheet-row {
+    network: string,
+    account-key: string,
+    account-name: string,
+    category: string,
+    asset: string,
+    unit: string,
+    balance: string,
+    side: string,
+  }
+
+  /// Year-end balance sheet.
+  record balance-sheet-data {
+    as-of: s64,
+    as-of-date: string,
+    status: report-status,
+    rows: list<balance-sheet-row>,
+  }
+
+  /// One journal posting row within the tax year.
+  record journal-entry-row {
+    journal-id: string,
+    event-id: option<string>,
+    occurred-at: s64,
+    occurred-date: string,
+    account-name: string,
+    asset: string,
+    unit: string,
+    side: string,
+    amount: string,
+    role: string,
+    connection: connection,
+    network: option<string>,
+    note: option<string>,
+    tags: list<string>,
+  }
+
+  /// One Lightning node's operating P&L for the tax year.
+  record lightning-node-pnl {
+    connection: connection,
+    status: report-status,
+    routing-income-msat: u64,
+    liquidity-cost-msat: u64,
+    lifecycle-mining-cost-msat: u64,
+    net-profit-msat: s64,
+    average-capital-msat: option<u64>,
+    annualized-yield: option<string>,
+  }
+
+  /// One output file.
+  record file {
+    name: string,
+    media-type: string,
+    contents: list<u8>,
+  }
+
+  /// A label and its value.
+  record field {
+    label: string,
+    value: string,
+  }
+
+  /// A table.
+  record table {
+    header: list<string>,
+    rows: list<list<string>>,
+  }
+
+  /// One block of a section.
+  variant block {
+    heading(string),
+    paragraph(string),
+    fields(list<field>),
+    table(table),
+  }
+
+  /// A headed section of the document.
+  record section {
+    heading: string,
+    blocks: list<block>,
+  }
+
+  /// A document Clams renders to PDF using embedded, subset Noto Sans fonts.
+  record document {
+    title: string,
+    sections: list<section>,
+  }
+
+  /// Report output.
+  record report-output {
+    files: list<file>,
+    document: option<document>,
+  }
 
   /// Report metadata and compact datasets sent once at the start of a streaming export.
   record report-header {
@@ -748,11 +1011,13 @@ interface streaming {
     rate-gap-disposals: u64,
     provisional-disposals: u64,
     history-gaps: u64,
-    opening-quantity-msat: u64,
+    asset: string,
+    quantity-precision: u8,
+    opening-quantity: string,
     opening-basis: amount,
-    acquired-quantity-msat: u64,
+    acquired-quantity: string,
     acquired-basis: amount,
-    closing-quantity-msat: u64,
+    closing-quantity: string,
     closing-basis: amount,
     unused-designations: list<unused-designation>,
   }

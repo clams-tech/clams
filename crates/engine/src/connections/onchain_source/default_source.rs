@@ -7,6 +7,7 @@ use clams_storage_sqlite::api::{PageLimit, StorageError};
 use std::fmt;
 
 #[doc = "One live onchain source on the requested chain, named so the user can pick it."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OnchainSourceCandidate {
     #[doc = "Catalogue identity to set as the connection's `source_id`."]
@@ -16,11 +17,12 @@ pub struct OnchainSourceCandidate {
 }
 
 #[doc = "Why no onchain source could be chosen for a connection that names none."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum DefaultOnchainSourceError {
     #[doc = "No live onchain source serves the connection's chain."]
     #[error(
-        "no {chain} onchain source is registered; add one with onchain add --chain {chain}, or set {setting}"
+        "no {chain} onchain source is registered; register a {chain} onchain source or set {setting}"
     )]
     NoSource {
         #[doc = "Chain the connection reads."]

@@ -1,8 +1,8 @@
 #![doc = r" Journal page queries, filters, order and read ceilings."]
 
 use super::{
-    AccountId, ArtifactError, AssetId, ConnectionId, DateTime, Deserialize, Generation, JournalId,
-    Revision, Serialize, Utc, Uuid, is_lower_hex, uuid_serde,
+    AccountId, ArtifactError, AssetId, ConnectionId, Deserialize, Generation, JournalId, Revision,
+    RootId, Serialize, Timestamp, is_lower_hex,
 };
 
 #[doc = r" Maximum whole journals accepted by one read request."]
@@ -13,6 +13,7 @@ pub const MAX_JOURNAL_READ_ROWS: u64 = 1_000_000;
 pub const MAX_JOURNAL_ASSET_FILTERS: usize = 64;
 
 #[doc = r" Direction of chronological journal pages."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JournalPageOrder {
@@ -27,8 +28,7 @@ pub enum JournalPageOrder {
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct JournalPageCursor {
     #[doc = r" Root identity which issued the cursor."]
-    #[serde(with = "uuid_serde")]
-    pub root_id: Uuid,
+    pub root_id: RootId,
     #[doc = r" Root incarnation which issued the cursor."]
     pub instance_epoch: Generation,
     #[doc = r" Journal generation which issued the cursor."]
@@ -51,9 +51,9 @@ pub struct JournalPageCursor {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JournalPageQuery {
     #[doc = r" Inclusive lower timestamp bound."]
-    pub time_from: Option<DateTime<Utc>>,
+    pub time_from: Option<Timestamp>,
     #[doc = r" Exclusive upper timestamp bound."]
-    pub time_to: Option<DateTime<Utc>>,
+    pub time_to: Option<Timestamp>,
     #[doc = r" Exact immutable source kind."]
     pub kind: Option<String>,
     #[doc = r" At least one effective posting account must match."]

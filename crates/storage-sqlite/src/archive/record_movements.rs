@@ -47,8 +47,9 @@ pub const PHOENIXD_PAYMENT_ORIGIN: u32 = 9;
 
 const CHAIN_ORIGIN: u32 = super::movements::ONCHAIN_TRANSACTION_ORIGIN;
 mod hash_keys;
+mod indexes;
 use hash_keys::write_hash_keys;
-pub use hash_keys::{AmpInvoice, PaymentHashKeys, RecordKeyOverride};
+pub use hash_keys::{AmpInvoice, PaymentHashKeyFormat, PaymentHashKeys, RecordKeyOverride};
 
 const TXID: u32 = MovementLinkKind::Txid.code();
 const PAYMENT_HASH: u32 = MovementLinkKind::PaymentHash.code();
@@ -157,8 +158,11 @@ fn parts(source: RecordMovementSource<'_>) -> Vec<&'static Part> {
     }
 }
 
-fn movement_id(part: &Part) -> String {
-    format!("CAST(char({}) || provider_id AS BLOB)", part.origin)
+fn movement_id(part: &Part) -> Result<String, StorageError> {
+    let origin = u8::try_from(part.origin).map_err(StorageError::corrupt_because(
+        "movement origin code is out of byte range",
+    ))?;
+    Ok(format!("CAST(x'{origin:02x}' || provider_id AS BLOB)"))
 }
 
 fn chain_header_table(source: RecordMovementSource<'_>) -> Option<(&'static str, &str)> {
@@ -221,7 +225,14 @@ impl SqliteStorage {
         };
         if stamped_after.is_some() {
             delete_stamped(&transaction, source, &stamp)?;
-        } else {
+        } else if has_movements(&transaction, &stamp.connection)? {
+            transaction
+                .execute(
+                    "DELETE FROM movement_link_keys WHERE movement_key IN \
+                     (SELECT movement_key FROM movements WHERE connection_id = ?1)",
+                    params![stamp.connection],
+                )
+                .map_err(|error| map_sql_error("clearing movement link keys", error))?;
             transaction
                 .execute(
                     "DELETE FROM movements WHERE connection_id = ?1",
@@ -241,30 +252,6 @@ impl SqliteStorage {
         commit_traced(transaction, 1)
             .map_err(|error| map_sql_error("committing record movements", error))
     }
-
-    #[doc = "Drops `movement_link_keys_by_key` so a full movement rewrite does not maintain it."]
-    #[doc = ""]
-    #[doc = "The process transaction rolls the drop back when the build fails."]
-    #[doc = ""]
-    #[doc = "# Errors"]
-    #[doc = "Returns a storage error when the drop fails."]
-    pub fn drop_movement_link_key_index(&self) -> Result<(), StorageError> {
-        self.connection
-            .execute_batch("DROP INDEX IF EXISTS movement_link_keys_by_key")
-            .map_err(|error| map_sql_error("dropping the movement link key index", error))
-    }
-
-    #[doc = "Rebuilds `movement_link_keys_by_key` after a full movement rewrite."]
-    #[doc = ""]
-    #[doc = "# Errors"]
-    #[doc = "Returns a storage error when the build fails."]
-    pub fn create_movement_link_key_index(&self) -> Result<(), StorageError> {
-        self.connection
-            .execute_batch(
-                "CREATE INDEX movement_link_keys_by_key ON movement_link_keys(key_kind, key)",
-            )
-            .map_err(|error| map_sql_error("building the movement link key index", error))
-    }
 }
 
 struct Stamp {
@@ -272,22 +259,45 @@ struct Stamp {
     after: u64,
 }
 
+fn has_movements(
+    transaction: &rusqlite::Connection,
+    connection: &[u8],
+) -> Result<bool, StorageError> {
+    transaction
+        .prepare_cached("SELECT 1 FROM movements WHERE connection_id = ?1 LIMIT 1")
+        .and_then(|mut statement| statement.exists(params![connection]))
+        .map_err(|error| map_sql_error("checking stored movements", error))
+}
+
 fn delete_stamped(
     transaction: &rusqlite::Connection,
     source: RecordMovementSource<'_>,
     stamp: &Stamp,
 ) -> Result<(), StorageError> {
-    let mut stamped = parts(source)
-        .into_iter()
-        .map(|part| (movement_id(part), part.table))
-        .collect::<Vec<_>>();
+    let mut stamped = Vec::new();
+    for part in parts(source) {
+        stamped.push((movement_id(part)?, part.table));
+    }
     if chain_header_table(source).is_some() {
+        let origin = u8::try_from(CHAIN_ORIGIN).map_err(StorageError::corrupt_because(
+            "chain origin code is out of byte range",
+        ))?;
         stamped.push((
-            format!("CAST(char({CHAIN_ORIGIN}) || txid AS BLOB)"),
+            format!("CAST(x'{origin:02x}' || txid AS BLOB)"),
             "connection_transactions",
         ));
     }
     for (id, table) in stamped {
+        transaction
+            .execute(
+                &format!(
+                    "DELETE FROM movement_link_keys WHERE movement_key IN \
+                     (SELECT movement_key FROM movements WHERE connection_id = ?1 AND movement_id IN \
+                      (SELECT {id} FROM {table} WHERE connection_id = ?1 AND revision > ?2))"
+                ),
+                params![stamp.connection, stamp.after],
+            )
+            .map_err(|error| map_sql_error("clearing stamped movement link keys", error))?;
         transaction
             .execute(
                 &format!(
@@ -306,7 +316,7 @@ fn write_part(
     part: &Part,
     stamp: &Stamp,
 ) -> Result<(), StorageError> {
-    let id = movement_id(part);
+    let id = movement_id(part)?;
     transaction
         .execute(
             &format!(
@@ -342,7 +352,10 @@ fn write_chain_part(
     network: &str,
     stamp: &Stamp,
 ) -> Result<(), StorageError> {
-    let id = format!("CAST(char({CHAIN_ORIGIN}) || ct.txid AS BLOB)");
+    let origin = u8::try_from(CHAIN_ORIGIN).map_err(StorageError::corrupt_because(
+        "chain origin code is out of byte range",
+    ))?;
+    let id = format!("CAST(x'{origin:02x}' || ct.txid AS BLOB)");
     transaction
         .execute(
             &format!(

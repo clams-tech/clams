@@ -2,9 +2,9 @@
 
 use rusqlite::{Connection, Row, params};
 
-use clams_ledger::{DateTime, Utc};
+use clams_ledger::{Amount, Decimal, Timestamp};
 
-use crate::codec::{decode_datetime, map_sql_error};
+use crate::codec::{decode_i128, decode_timestamp, map_sql_error};
 use crate::{
     SqliteReadView,
     api::{
@@ -13,17 +13,34 @@ use crate::{
     },
 };
 
-const SELECT: &str = "SELECT disposal_lot_id,leg,acquisition_lot_id,quantity_msats,designated_seconds,designated_nanos FROM lot_designations";
+const SELECT: &str = "SELECT disposal_lot_id,leg,acquisition_lot_id,quantity_mantissa,quantity_precision,designated_seconds,designated_nanos FROM lot_designations";
 
 fn error(error: rusqlite::Error) -> StorageError {
     map_sql_error("reading lot designations", error)
 }
 
-type Decoded = (String, DesignationLeg, DesignatedLot, DateTime<Utc>);
+type Decoded = (String, DesignationLeg, DesignatedLot, Timestamp);
+
+pub(crate) fn decode_amount(
+    mantissa: &[u8],
+    precision: i64,
+    what: &'static str,
+) -> Result<Amount, StorageError> {
+    let mantissa = decode_i128(mantissa, what)?;
+    let precision = u8::try_from(precision).map_err(StorageError::corrupt_because(
+        "stored quantity precision is out of range",
+    ))?;
+    let decimal = Decimal::try_from_i128_with_scale(mantissa, u32::from(precision)).map_err(
+        StorageError::corrupt_because("stored quantity is out of range"),
+    )?;
+    Amount::new(decimal, precision)
+        .map_err(StorageError::corrupt_because("stored quantity is invalid"))
+}
 
 fn decode(row: &Row<'_>) -> Result<Decoded, StorageError> {
     let leg: String = row.get(1).map_err(error)?;
-    let quantity: i64 = row.get(3).map_err(error)?;
+    let mantissa: Vec<u8> = row.get(3).map_err(error)?;
+    let precision: i64 = row.get(4).map_err(error)?;
     Ok((
         row.get(0).map_err(error)?,
         DesignationLeg::decode(&leg).ok_or_else(|| {
@@ -31,13 +48,11 @@ fn decode(row: &Row<'_>) -> Result<Decoded, StorageError> {
         })?,
         DesignatedLot {
             acquisition_lot_id: row.get(2).map_err(error)?,
-            quantity_msats: u64::try_from(quantity).map_err(StorageError::corrupt_because(
-                "negative designated quantity",
-            ))?,
+            quantity: decode_amount(&mantissa, precision, "lot designation quantity")?,
         },
-        decode_datetime(
-            row.get(4).map_err(error)?,
+        decode_timestamp(
             row.get(5).map_err(error)?,
+            row.get(6).map_err(error)?,
             "lot designation",
         )?,
     ))

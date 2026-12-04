@@ -12,6 +12,7 @@ impl TransactionObservation {
     }
 }
 #[doc = r" A structural, scope, binding, or monetary failure in Bitcoin facts."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum FactsError {

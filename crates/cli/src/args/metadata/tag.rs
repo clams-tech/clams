@@ -14,11 +14,11 @@ pub(crate) enum TagCommand {
     #[command(after_help = r#"Examples:
   clams metadata tag list
   clams metadata tag list --limit 25 --json
-  clams metadata tag list --limit 25 --cursor '<NEXT_JSON>' --json
+  clams metadata tag list --limit 25 --cursor '<next>' --json
 
 Tags are created implicitly when attached to an event with `clams metadata set <EVENT_ID> --tag TAG`. Removing the final membership removes the tag from this listing. Use `clams metadata list --tag TAG` to inspect the events carrying a tag.
 
-Returns one page in tag order. JSON uses schema clams.metadata-tag-list.v1 with tags[].tag, tags[].record_count, tags[].orphaned_count and next. Copy the entire next object as one quoted JSON value to --cursor; next=null means the last page. Cursors belong to one book, query and committed state; restart without --cursor after a change.
+Returns one page in tag order. JSON uses schema clams.metadata-tag-list.v1 with items[].tag, items[].record_count, items[].orphaned_count and next. Pass the opaque next token to --cursor; next=null means the last page. Cursors belong to one book, query and committed state; restart without --cursor after a change.
 
 Requires an existing book. Reads local metadata without syncing or processing journals. Results go to stdout and errors to stderr. Exit 0 includes an empty page, exit 1 means invalid values, cursor or storage failure, and exit 2 means invalid flags."#)]
     List(TagPageArgs),
@@ -70,9 +70,9 @@ pub(crate) struct DeleteTagArgs {
 #[derive(Args)]
 pub(crate) struct TagPageArgs {
     #[doc = "Maximum tags per page; 1 through 1000."]
-    #[arg(long, default_value_t = 100)]
+    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N")]
     pub limit: u32,
-    #[doc = "Entire next object from the preceding JSON page, quoted as one argument."]
+    #[doc = "Opaque continuation token returned as next by the preceding JSON page."]
     #[arg(long)]
     pub cursor: Option<String>,
 }

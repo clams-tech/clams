@@ -2,9 +2,9 @@
 
 mod cutover;
 
-use clams_engine::{LotDesignationHealth, LotDesignationStatus};
+use clams_engine::api::lot_designations::{DesignatedLot, DesignationLeg, LotDesignation};
+use clams_engine::{LotDesignationHealth, LotDesignationStatus, WriteMode};
 use clams_ledger::Amount;
-use clams_storage_sqlite::api::lot_designations::{DesignatedLot, DesignationLeg, LotDesignation};
 use serde_json::{Value, json};
 
 use crate::{
@@ -29,8 +29,11 @@ pub(crate) fn run(command: DesignationCommand) -> CliResult<Output> {
                 ),
             )?;
             let mut engine = crate::book::open()?;
-            let removed =
-                engine.delete_lot_designation(&args.disposal_lot_id, leg, args.removal.dry_run)?;
+            let removed = engine.delete_lot_designation(
+                &args.disposal_lot_id,
+                leg,
+                write_mode(args.removal.dry_run),
+            )?;
             let status = status(args.removal.dry_run, removed.is_some());
             let message = format!(
                 "Designation of disposal {} {}: {}",
@@ -58,6 +61,14 @@ const fn leg(leg: LegArg) -> DesignationLeg {
     }
 }
 
+const fn write_mode(dry_run: bool) -> WriteMode {
+    if dry_run {
+        WriteMode::DryRun
+    } else {
+        WriteMode::Apply
+    }
+}
+
 const fn status(dry_run: bool, changed: bool) -> WriteStatus {
     if dry_run {
         WriteStatus::DryRun {
@@ -76,11 +87,9 @@ fn lot(text: &str) -> CliResult<DesignatedLot> {
     };
     let (id, quantity) = text.rsplit_once('=').ok_or_else(invalid)?;
     let amount = Amount::parse(quantity, 3).map_err(|error| format!("{}: {error}", invalid()))?;
-    let quantity_msats = u64::try_from(amount.value().mantissa())
-        .map_err(|error| format!("{}: {error}", invalid()))?;
     Ok(DesignatedLot {
         acquisition_lot_id: id.to_owned(),
-        quantity_msats,
+        quantity: amount,
     })
 }
 
@@ -93,10 +102,10 @@ fn set(args: &SetDesignationArgs) -> CliResult<Output> {
             .iter()
             .map(|text| lot(text))
             .collect::<CliResult<Vec<_>>>()?,
-        designated_at: std::time::SystemTime::now().into(),
+        designated_at: crate::display::now_timestamp(),
     };
     let mut engine = crate::book::open()?;
-    let replaced = engine.set_lot_designation(&designation, args.dry_run)?;
+    let replaced = engine.set_lot_designation(&designation, write_mode(args.dry_run))?;
     let status = status(args.dry_run, replaced.as_ref() != Some(&designation));
     let message = format!(
         "Designation of disposal {} {}: {}",
@@ -130,7 +139,7 @@ fn list() -> CliResult<Output> {
         message,
         json!({
             "schema": "clams.designation-list.v1",
-            "designations": statuses.iter().map(designation_status_json).collect::<Vec<_>>(),
+            "items": statuses.iter().map(designation_status_json).collect::<Vec<_>>(),
         }),
     )
 }
@@ -156,6 +165,7 @@ fn designation_status_line(item: &LotDesignationStatus) -> String {
             }
             format!("orphaned: {}", reasons.join(", "))
         }
+        _ => "unknown".to_owned(),
     };
     format!(
         "[{}] {} {}: {} (designated {})",
@@ -176,6 +186,7 @@ fn designation_status_json(item: &LotDesignationStatus) -> Value {
             missing_disposal,
             missing_acquisitions,
         } => ("orphaned", *missing_disposal, missing_acquisitions.clone()),
+        _ => ("unknown", false, Vec::new()),
     };
     json!({
         "disposal_lot_id": designation.disposal_lot_id,
@@ -189,7 +200,7 @@ fn designation_status_json(item: &LotDesignationStatus) -> Value {
 }
 
 fn sats(lot: &DesignatedLot) -> String {
-    Amount::from_msats(lot.quantity_msats).to_string()
+    lot.quantity.to_string()
 }
 
 #[doc = "Designated lots as `ID=SATS` in order, comma separated."]

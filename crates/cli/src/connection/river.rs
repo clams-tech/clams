@@ -29,12 +29,9 @@ pub(super) fn import(args: &ImportArgs) -> CliResult<Output> {
         network: bitcoin::Network::Bitcoin,
         trade,
     };
-    let receipt = engine.import_standard_river_statement(&StandardRiverImportRequest {
-        imported_at_millis,
-        original,
-        context,
-        corrections,
-    })?;
+    let request = StandardRiverImportRequest::new(imported_at_millis, original, context)
+        .with_corrections(corrections);
+    let receipt = engine.import_standard_river_statement(&request)?;
     statement::import_output(
         "River",
         "river-account-activity",

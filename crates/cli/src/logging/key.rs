@@ -33,7 +33,7 @@ fn create(path: &Path) -> io::Result<[u8; KEY_BYTES]> {
     if let Some(parent) = path.parent() {
         super::files::create_private_dir(parent)?;
     }
-    let staging = path.with_extension(format!("{}.tmp", clams_ledger::Uuid::new_v4().simple()));
+    let staging = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
     let key = random_key();
     let written = write_private(&staging, &key).and_then(|()| fs::hard_link(&staging, path));
     let removed = fs::remove_file(&staging);
@@ -74,8 +74,8 @@ fn read(path: &Path) -> io::Result<[u8; KEY_BYTES]> {
 
 #[doc = r" Two version-4 UUIDs from the operating system's random source: 244 random bits."]
 fn random_key() -> [u8; KEY_BYTES] {
-    let first = clams_ledger::Uuid::new_v4();
-    let second = clams_ledger::Uuid::new_v4();
+    let first = uuid::Uuid::new_v4();
+    let second = uuid::Uuid::new_v4();
     let mut key = [0; KEY_BYTES];
     for (slot, byte) in key
         .iter_mut()

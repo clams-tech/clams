@@ -14,9 +14,11 @@ use crate::codec::{account_blob, map_sql_error};
 use crate::{SqliteReadView, SqliteStorage, UNIT_KIND_BITCOIN_TX, UNIT_KIND_LIGHTNING_HASH};
 
 use candidates::{
-    CandidateMode, clearing_account, load_chart, load_settlement_candidates,
-    load_statement_candidates,
+    CandidateMode, clearing_account, lightning_unit_key, load_chart,
+    load_lightning_settlements_batch, load_onchain_settlements_batch,
+    load_statement_candidates_batch,
 };
+use units::active_connection_networks;
 pub use units::lightning_payment_hash;
 
 fn sql(error: rusqlite::Error) -> StorageError {
@@ -58,23 +60,59 @@ fn matches_of(
         return Ok(Vec::new());
     };
     let (chart, owned) = load_chart(connection)?;
+    let mode = mode(clearing);
+    let key_list = keys.iter().cloned().collect::<Vec<_>>();
+    let mut statements_by_key =
+        load_statement_candidates_batch(connection, (&chart, &owned), &key_list, mode)?;
+    if statements_by_key.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut onchain_entities = BTreeSet::new();
+    let mut lightning_units = BTreeSet::new();
+    for (raw_key, statements) in &statements_by_key {
+        match TransferLinkKey::parse(raw_key) {
+            Some(TransferLinkKey::Txid { network, txid }) => {
+                onchain_entities.insert(format!("ce:v1:{network}:onchain-transaction:{txid}"));
+            }
+            Some(TransferLinkKey::PaymentHash { network, hash }) => {
+                for candidate in statements {
+                    lightning_units.insert(lightning_unit_key(network, candidate.asset, hash));
+                }
+            }
+            None => {}
+        }
+    }
+    let onchain_list = onchain_entities.into_iter().collect::<Vec<_>>();
+    let lightning_list = lightning_units.into_iter().collect::<Vec<_>>();
+    let mut onchain_by_entity =
+        load_onchain_settlements_batch(connection, (&chart, &owned), &onchain_list, mode)?;
+    let mut lightning_by_unit =
+        load_lightning_settlements_batch(connection, (&chart, &owned), &lightning_list, mode)?;
     let mut matches = Vec::new();
-    for link_key in keys {
-        let Some(key) = TransferLinkKey::parse(link_key) else {
+    for (raw_key, statements) in &mut statements_by_key {
+        let Some(key) = TransferLinkKey::parse(raw_key) else {
             continue;
         };
-        let statements =
-            load_statement_candidates(connection, (&chart, &owned), link_key, mode(clearing))?;
-        if statements.is_empty() {
-            continue;
-        }
-        let settlements = load_settlement_candidates(
-            connection,
-            (&chart, &owned),
-            (key, &statements),
-            mode(clearing),
-        )?;
-        matches.extend(match_linked_transfers(&statements, &settlements, clearing));
+        let settlements = match key {
+            TransferLinkKey::Txid { network, txid } => onchain_by_entity
+                .remove(&format!("ce:v1:{network}:onchain-transaction:{txid}"))
+                .unwrap_or_default(),
+            TransferLinkKey::PaymentHash { network, hash } => {
+                let assets = statements
+                    .iter()
+                    .map(|candidate| candidate.asset)
+                    .collect::<BTreeSet<_>>();
+                let mut rows = Vec::new();
+                for asset in assets {
+                    let unit = lightning_unit_key(network, asset, hash);
+                    if let Some(unit_rows) = lightning_by_unit.remove(&unit) {
+                        rows.extend(unit_rows);
+                    }
+                }
+                rows
+            }
+        };
+        matches.extend(match_linked_transfers(statements, &settlements, clearing));
     }
     Ok(matches)
 }
@@ -104,6 +142,12 @@ impl SqliteStorage {
             .map_err(sql)?;
         for matched in matches {
             for line in [&matched.departure, &matched.arrival] {
+                crate::journal::rollups::reclassify_posting(
+                    &self.connection,
+                    line.journal_id.as_str(),
+                    line.line_id.as_str(),
+                    clearing_bytes,
+                )?;
                 update
                     .execute(params![
                         clearing_bytes.as_slice(),
@@ -140,31 +184,108 @@ fn touched_link_keys(
     connection: &Connection,
     dirty: Option<&DirtyUnits>,
 ) -> Result<BTreeSet<Vec<u8>>, StorageError> {
-    let hashes = dirty.map_or_else(BTreeSet::new, |dirty| {
-        dirty
-            .units
-            .iter()
-            .filter(|(kind, _)| *kind == UNIT_KIND_LIGHTNING_HASH)
-            .filter_map(|(_, key)| lightning_payment_hash(key))
-            .collect::<BTreeSet<_>>()
-    });
+    let Some(dirty) = dirty else {
+        return Ok(linked_journals(connection)?
+            .into_iter()
+            .map(|(_, _, link_key)| link_key)
+            .collect());
+    };
+    if dirty.networks.is_empty() {
+        touched_link_keys_from_units(connection, dirty)
+    } else {
+        touched_link_keys_with_networks(connection, dirty)
+    }
+}
+
+fn touched_link_keys_with_networks(
+    connection: &Connection,
+    dirty: &DirtyUnits,
+) -> Result<BTreeSet<Vec<u8>>, StorageError> {
+    let hashes = dirty
+        .units
+        .iter()
+        .filter(|(kind, _)| *kind == UNIT_KIND_LIGHTNING_HASH)
+        .filter_map(|(_, key)| lightning_payment_hash(key))
+        .collect::<BTreeSet<_>>();
     let mut keys = BTreeSet::new();
     for (unit_kind, unit_key, link_key) in linked_journals(connection)? {
-        let include = dirty.is_none_or(|dirty| {
-            dirty.units.contains(&(unit_kind, unit_key))
-                || match TransferLinkKey::parse(&link_key) {
-                    Some(TransferLinkKey::Txid { network, txid }) => {
-                        dirty.networks.contains(network)
-                            || dirty
-                                .units
-                                .contains(&(UNIT_KIND_BITCOIN_TX, txid.as_bytes().to_vec()))
-                    }
-                    Some(TransferLinkKey::PaymentHash { hash, .. }) => hashes.contains(hash),
-                    None => false,
+        let include = dirty.units.contains(&(unit_kind, unit_key))
+            || match TransferLinkKey::parse(&link_key) {
+                Some(TransferLinkKey::Txid { network, txid }) => {
+                    dirty.networks.contains(network)
+                        || dirty
+                            .units
+                            .contains(&(UNIT_KIND_BITCOIN_TX, txid.as_bytes().to_vec()))
                 }
-        });
+                Some(TransferLinkKey::PaymentHash { hash, .. }) => hashes.contains(hash),
+                None => false,
+            };
         if include {
             keys.insert(link_key);
+        }
+    }
+    Ok(keys)
+}
+
+fn collect_probe_keys(
+    active_networks: &[String],
+    unit_kind: i64,
+    unit_key: &[u8],
+    probe_keys: &mut Vec<Vec<u8>>,
+) {
+    if unit_kind == UNIT_KIND_BITCOIN_TX
+        && let Ok(txid) = std::str::from_utf8(unit_key)
+    {
+        for network in active_networks {
+            probe_keys.push(TransferLinkKey::Txid { network, txid }.to_bytes());
+        }
+    } else if unit_kind == UNIT_KIND_LIGHTNING_HASH
+        && let Some(hash) = lightning_payment_hash(unit_key)
+    {
+        for network in active_networks {
+            probe_keys.push(TransferLinkKey::PaymentHash { network, hash }.to_bytes());
+        }
+    }
+}
+
+fn touched_link_keys_from_units(
+    connection: &Connection,
+    dirty: &DirtyUnits,
+) -> Result<BTreeSet<Vec<u8>>, StorageError> {
+    let mut keys = BTreeSet::new();
+    let mut unit_stmt = connection
+        .prepare_cached(
+            "SELECT DISTINCT link_key FROM journals WHERE unit_kind=?1 AND unit_key=?2 AND link_key IS NOT NULL",
+        )
+        .map_err(sql)?;
+    let mut probe_keys = Vec::new();
+    let active_networks = active_connection_networks(connection)?;
+    for (unit_kind, unit_key) in &dirty.units {
+        let rows = unit_stmt
+            .query_map(params![unit_kind, unit_key], |row| row.get::<_, Vec<u8>>(0))
+            .map_err(sql)?;
+        for link_key in rows {
+            keys.insert(link_key.map_err(sql)?);
+        }
+        collect_probe_keys(&active_networks, *unit_kind, unit_key, &mut probe_keys);
+    }
+    for chunk in probe_keys.chunks(250) {
+        let sql_str = format!(
+            "SELECT DISTINCT link_key FROM journals WHERE link_key IN ({})",
+            crate::codec::placeholders(chunk.len())
+        );
+        let mut stmt = connection.prepare(&sql_str).map_err(sql)?;
+        let params = chunk
+            .iter()
+            .map(|key| rusqlite::types::Value::Blob(key.clone()))
+            .collect::<Vec<_>>();
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(params), |row| {
+                row.get::<_, Vec<u8>>(0)
+            })
+            .map_err(sql)?;
+        for link_key in rows {
+            keys.insert(link_key.map_err(sql)?);
         }
     }
     Ok(keys)

@@ -66,7 +66,7 @@ pub(crate) fn rates_between(
             rates.push(
                 Leg {
                     price,
-                    source: leg.source.crossed(),
+                    source: leg.source.crossed().map_err(ModelError::from)?,
                     ..leg
                 }
                 .into_rate()?,
@@ -88,13 +88,13 @@ fn usd_legs(sources: &Sources, from: UtcHour, to: UtcHour) -> Vec<Leg> {
             at: *at,
             price: *price,
             granularity: Granularity::Day,
-            source: Source::CoinCodex,
+            source: Source::COINCODEX,
         });
     let hourly = bitstamp.between(from, to).iter().map(|(at, price)| Leg {
         at: *at,
         price: *price,
         granularity: Granularity::Hour,
-        source: Source::Bitstamp,
+        source: Source::BITSTAMP,
     });
     prehistory.chain(hourly).collect()
 }

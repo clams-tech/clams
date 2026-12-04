@@ -14,18 +14,33 @@ use super::replace_units::{
 use crate::SqliteStorage;
 use crate::codec::map_sql_error;
 use crate::journal::FRAME_LIMITS;
+use crate::journal::rollups::{self, RollupKey};
 
 #[doc = "Reusable lookup caches held across one journal build."]
 #[derive(Default)]
 pub struct JournalWriteCache {
-    lines: HashMap<String, i64>,
-    instruments: HashMap<Instrument, i64>,
+    pub(super) lines: HashMap<String, i64>,
+    pub(super) instruments: HashMap<Instrument, i64>,
     has_statements: Option<bool>,
+    pub(super) daily_rollups: Option<HashMap<RollupKey, i128>>,
+}
+
+impl JournalWriteCache {
+    #[doc = "Creates a cache that batches `posting_daily_totals` in memory for one flush at the end of a full build."]
+    #[must_use]
+    pub fn for_full_build() -> Self {
+        Self {
+            lines: HashMap::new(),
+            instruments: HashMap::new(),
+            has_statements: None,
+            daily_rollups: Some(HashMap::new()),
+        }
+    }
 }
 
 const JOURNAL_INDEXES: &str = include_str!("../journals_indexes.sql");
 
-const INDEX_BUILD_CACHE_KIB: i64 = 8 * 1024;
+const INDEX_BUILD_CACHE_KIB: i64 = 64 * 1024;
 
 const INDEX_BUILD_THREADS: i64 = 4;
 
@@ -92,9 +107,26 @@ impl SqliteStorage {
     #[doc = "Returns a storage error when a delete fails."]
     pub fn clear_journals(&self) -> Result<(), StorageError> {
         self.connection
-            .execute_batch("DELETE FROM postings; DELETE FROM posting_lines; DELETE FROM journals;")
+            .execute_batch(
+                "DELETE FROM posting_daily_totals; DELETE FROM postings; DELETE FROM posting_lines; DELETE FROM journals;",
+            )
             .map_err(|error| map_sql_error("clearing journals for replacement", error))?;
         super::deletion::release_instruments(&self.connection)
+    }
+
+    #[doc = "Flushes batched full-build daily posting totals from `cache` into `posting_daily_totals`."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns a storage error when writing the rollup rows fails."]
+    pub fn flush_posting_daily_totals(
+        &self,
+        cache: &mut JournalWriteCache,
+    ) -> Result<(), StorageError> {
+        if let Some(totals) = cache.daily_rollups.as_mut() {
+            rollups::insert_fresh(&self.connection, totals)?;
+            totals.clear();
+        }
+        Ok(())
     }
 
     #[doc = "Deletes every stored journal and posting of the dirty units."]
@@ -138,6 +170,7 @@ impl SqliteStorage {
             lines: std::mem::take(lines),
             instruments: HashMap::new(),
             has_statements: None,
+            daily_rollups: None,
         };
         let result = self.place_journal_cached(envelope, unit, dirty, &mut cache);
         *lines = cache.lines;
@@ -192,8 +225,7 @@ impl SqliteStorage {
         }
         insert_journal(
             &self.connection,
-            &mut cache.lines,
-            &mut cache.instruments,
+            cache,
             envelope,
             encoded_bytes,
             &unit,

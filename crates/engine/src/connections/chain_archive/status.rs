@@ -8,6 +8,7 @@ use clams_storage_sqlite::{ChainTip, Coverage, StopReason};
 use crate::Engine;
 
 #[doc = "What a connection's chain archive holds, read offline after a sync."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChainArchiveStatus {
     #[doc = "Current connection generation."]

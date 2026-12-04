@@ -1,6 +1,12 @@
 #![doc = "Effectful local-root boundary used by the Clams CLI and future native application. It opens the storage backend recorded by the durable manifest, coordinates cross-process maintenance and orchestrates bounded sync, journal processing, report, backup and restore workflows. `Engine::process_journals` builds one journal generation from every eligible retained source without provider I/O. Sync runs keep an explicit standalone or connection execution scope."]
 
+pub use bitcoin;
+pub use elements;
+pub use uuid;
+
 mod account_lookup;
+pub mod api;
+pub use api::{RecordLifecycle, WriteMode};
 mod asset_deletion;
 mod asset_registration;
 pub use account_lookup::AccountLookupError;
@@ -23,6 +29,7 @@ pub use connections::lightning_csv::{
 mod custom;
 mod effective_journal;
 mod engine_read;
+mod engine_reader;
 mod issue_resolution;
 pub use issue_resolution::{ArchivePurpose, IssueResolution};
 mod transfer_links;
@@ -50,7 +57,8 @@ mod projection;
 pub mod rates;
 pub mod report_file;
 pub use catalogue_write::{CatalogueRecord, CatalogueWriteError};
-mod cancellation;
+pub use clams_ledger::CancellationToken;
+mod progress;
 mod review;
 mod river;
 mod root;
@@ -59,11 +67,11 @@ mod seams;
 mod statement;
 
 pub use backup::{BackupReceipt, BackupRequest, RestoreReceipt, RestoreRequest};
-pub use cancellation::CancellationToken;
 pub use custom::{
     CustomImportError, CustomImportRequest, CustomStatementPolicy, StandardCustomImportRequest,
 };
 pub use engine_read::EngineRead;
+pub use engine_reader::EngineReader;
 pub use event_annotations::{
     EventAnnotationBatchRequest, EventAnnotationEdit, EventAnnotationError, EventAnnotationOutcome,
     EventAnnotationPlan, EventAnnotationRequest, OrphanedEventMetadataPage, PruneMode,
@@ -72,8 +80,8 @@ pub use journal_entries::{
     JournalEntriesCsvReceipt, JournalEntriesCsvRequest, JournalEntriesReadError,
     JournalEntriesReceipt, JournalEntriesRequest,
 };
-pub use journal_read::{EngineJournalPage, EngineJournalRead, JournalReadError};
-pub use local::{LocalEngine, LocalEngineFactory, LocalFactoryError};
+pub use journal_read::{ActivitySpan, EngineJournalPage, EngineJournalRead, JournalReadError};
+pub use local::{LocalEngineFactory, LocalFactoryError};
 pub use lots::{
     ConnectionCustody, DesignationUnused, DisposalRate, HoldingsBreakdown, HoldingsReceipt,
     HoldingsRequest, LotDesignationHealth, LotDesignationStatus, LotsError, PeriodInventorySummary,
@@ -87,6 +95,7 @@ pub use phoenix::{
     PhoenixImportRequest, PhoenixStatementPolicy, PhoenixStatementProducer,
     StandardPhoenixImportRequest,
 };
+pub use progress::{OperationProgress, ProgressObserver, ProgressStage};
 pub use projection::issue_detail;
 pub use projection::{
     BitcoinArchiveOptions, JournalCsvReceipt, JournalGenerationError, JournalSource,

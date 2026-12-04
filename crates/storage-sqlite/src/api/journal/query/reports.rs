@@ -1,17 +1,15 @@
 #![doc = r" Journal report queries, cursors and pages."]
 
 use super::{
-    AccountId, ArtifactError, AssetId, ConnectionId, DateTime, Deserialize, Generation,
-    JournalEvent, JournalId, MAX_JOURNAL_ASSET_FILTERS, Revision, Serialize, Utc, Uuid,
-    is_lower_hex, uuid_serde,
+    AccountId, ArtifactError, AssetId, ConnectionId, Deserialize, Generation, JournalEvent,
+    JournalId, MAX_JOURNAL_ASSET_FILTERS, Revision, RootId, Serialize, Timestamp, is_lower_hex,
 };
 
 #[doc = r" Stable report-order cursor using `(timestamp, journal_id)` without event kind."]
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct JournalReportCursor {
     #[doc = r" Root identity which issued the cursor."]
-    #[serde(with = "uuid_serde")]
-    pub root_id: Uuid,
+    pub root_id: RootId,
     #[doc = r" Root incarnation which issued the cursor."]
     pub instance_epoch: Generation,
     #[doc = r" Journal generation which issued the cursor."]
@@ -32,9 +30,9 @@ pub struct JournalReportCursor {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JournalReportQuery {
     #[doc = r" Inclusive lower timestamp bound."]
-    pub time_from: Option<DateTime<Utc>>,
+    pub time_from: Option<Timestamp>,
     #[doc = r" Exclusive upper timestamp bound."]
-    pub time_to: Option<DateTime<Utc>>,
+    pub time_to: Option<Timestamp>,
     #[doc = r" Optional effective posting-account selection."]
     pub account_id: Option<AccountId>,
     #[doc = r" Optional posting-connection selection."]

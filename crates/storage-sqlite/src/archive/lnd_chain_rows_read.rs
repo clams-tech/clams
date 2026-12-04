@@ -181,21 +181,27 @@ impl SqliteStorage {
         vout: u32,
     ) -> Result<Option<(u64, Vec<u8>)>, StorageError> {
         let read = |error| map_sql_error("reading chain prevout", error);
-        Ok(self.connection
+        self.connection
             .prepare_cached(
                 "SELECT value, script FROM chain_prevouts WHERE network = ?1 AND txid = ?2 AND vout = ?3 AND native_asset IS NULL",
             )
             .map_err(read)?
             .query_row(
                 params![network.to_string(), txid.to_byte_array(), vout],
-                |row| Ok((row.get::<_, [u8; 8]>(0)?, row.get::<_, Vec<u8>>(1)?)),
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)),
             )
             .optional()
             .map_err(read)?
-            .map(|(value, script)| (u64::from_be_bytes(value), script)))
+            .map(|(value, script)| {
+                let value = u64::try_from(value).map_err(StorageError::corrupt_because(
+                    "stored chain prevout value is negative",
+                ))?;
+                Ok::<_, StorageError>((value, script))
+            })
+            .transpose()
     }
 
-    #[doc = "Reads the block and time answers of every wallet transaction of a connection."]
+    #[doc = "Reads the block, time, and raw payload answers of every wallet transaction of a connection."]
     #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Fails on database errors or malformed stored rows."]
@@ -207,27 +213,47 @@ impl SqliteStorage {
         let mut statement = self
             .connection
             .prepare_cached(
-                "SELECT txid, height, occurred_at, record FROM ln_chain_moves \
+                "SELECT txid, height, occurred_at, block_hash, record FROM ln_chain_moves \
                  WHERE connection_id = ?1 AND kind = ?2 ORDER BY provider_id",
             )
             .map_err(read)?;
         let mut rows = statement
             .query(params![connection_blob(connection_id), WALLET_ROW])
             .map_err(read)?;
-        let mut found = Vec::new();
-        while let Some(row) = rows.next().map_err(read)? {
-            let timestamp: i64 = row.get(2).map_err(read)?;
-            let hash: Vec<u8> = row.get(3).map_err(read)?;
-            found.push(LndWalletRow {
-                txid: Txid::from_byte_array(row.get(0).map_err(read)?),
-                height: row.get(1).map_err(read)?,
-                block_hash: hash.first_chunk::<32>().copied(),
-                timestamp: Some(timestamp)
-                    .filter(|time| *time > 0)
-                    .map(i64::unsigned_abs),
-            });
-        }
-        Ok(found)
+        collect_wallet_rows(&mut rows, read)
+    }
+
+    #[doc = "Reads up to `limit` wallet transaction rows of a connection ordered by `provider_id`, after `after` when given."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects a `limit` of zero or above [`MAX_LND_PAGE_ROWS`], and fails on database errors or malformed stored rows."]
+    pub fn lnd_wallet_rows_page(
+        &self,
+        connection_id: ConnectionId,
+        after: Option<Txid>,
+        limit: usize,
+    ) -> Result<Vec<LndWalletRow>, StorageError> {
+        let limit = super::chain_read::page_limit(limit)?;
+        let after_bytes = after
+            .map(|txid| txid.to_byte_array().to_vec())
+            .unwrap_or_default();
+        let read = |error| map_sql_error("reading LND wallet rows page", error);
+        let mut statement = self
+            .connection
+            .prepare_cached(
+                "SELECT txid, height, occurred_at, block_hash, record FROM ln_chain_moves \
+                 WHERE connection_id = ?1 AND kind = ?2 AND provider_id > ?3 ORDER BY provider_id LIMIT ?4",
+            )
+            .map_err(read)?;
+        let mut rows = statement
+            .query(params![
+                connection_blob(connection_id),
+                WALLET_ROW,
+                after_bytes,
+                limit
+            ])
+            .map_err(read)?;
+        collect_wallet_rows(&mut rows, read)
     }
 
     #[doc = "Lists the connection's attached transactions confirmed at or above `height`."]
@@ -291,4 +317,26 @@ fn output_assertion((txid, vout, owned, height): (Txid, u32, bool, u32)) -> LndO
         owned,
         height,
     }
+}
+
+fn collect_wallet_rows(
+    rows: &mut rusqlite::Rows<'_>,
+    read: fn(rusqlite::Error) -> StorageError,
+) -> Result<Vec<LndWalletRow>, StorageError> {
+    let mut found = Vec::new();
+    while let Some(row) = rows.next().map_err(read)? {
+        let timestamp: i64 = row.get(2).map_err(read)?;
+        let block_hash: Option<[u8; 32]> = row.get(3).map_err(read)?;
+        let record_bytes: Vec<u8> = row.get(4).map_err(read)?;
+        found.push(LndWalletRow {
+            txid: Txid::from_byte_array(row.get(0).map_err(read)?),
+            height: row.get(1).map_err(read)?,
+            block_hash,
+            timestamp: Some(timestamp)
+                .filter(|time| *time > 0)
+                .map(i64::unsigned_abs),
+            record: super::lnd_records_read::decode_record(&record_bytes)?,
+        });
+    }
+    Ok(found)
 }

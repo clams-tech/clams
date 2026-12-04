@@ -1,8 +1,7 @@
 #![doc = r" HTTP server loop, shared state and request limits."]
 use std::{
     convert::Infallible,
-    io,
-    net::IpAddr,
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex, PoisonError, RwLock},
     time::Duration,
 };
@@ -10,7 +9,7 @@ use std::{
 use bytes::Bytes;
 use http_body_util::Full;
 use hyper::{
-    HeaderMap, Request, Response,
+    HeaderMap, Method, Request, Response,
     body::Incoming,
     header::{HeaderName, HeaderValue},
     http::request::Parts,
@@ -20,16 +19,13 @@ use hyper::{
 use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{
-        OwnedSemaphorePermit, Semaphore,
-        mpsc::{self, error::TrySendError},
-    },
+    sync::{OwnedSemaphorePermit, Semaphore},
 };
 
 use crate::{
     config::Limits,
     limiter::{Admission, ClientKey, RateLimiter},
-    log::report,
+    log::ErrorLog,
     reply::Reply,
     routes,
     snapshot::Snapshot,
@@ -38,7 +34,6 @@ use crate::{
 
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
-const FATAL_CHANNEL: usize = 1;
 const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 
 #[doc = "A monotonic millisecond clock, injected so tests control time."]
@@ -52,6 +47,7 @@ pub(crate) struct AppState {
     client_ip_header: Option<HeaderName>,
     connections: Arc<Semaphore>,
     lifetime: Duration,
+    log: ErrorLog,
 }
 
 impl AppState {
@@ -68,6 +64,7 @@ impl AppState {
             client_ip_header,
             connections: Arc::new(Semaphore::new(limits.connections.get())),
             lifetime: limits.connection_lifetime,
+            log: ErrorLog::new(),
         }
     }
 
@@ -88,7 +85,7 @@ impl AppState {
     }
 
     #[doc = "Decide one request: charge the client's bucket, then route."]
-    pub(crate) fn respond(&self, peer: IpAddr, parts: &Parts) -> (Reply, io::Result<()>) {
+    pub(crate) fn respond(&self, peer: IpAddr, parts: &Parts) -> Reply {
         let client = ClientKey::new(self.client_address(peer, &parts.headers));
         let cost = routes::cost(parts.uri.path());
         let admission = self
@@ -97,12 +94,25 @@ impl AppState {
             .unwrap_or_else(PoisonError::into_inner)
             .admit(client, cost, (self.clock)());
         if let Admission::Limited { retry_after_secs } = admission {
-            return (Reply::limited(retry_after_secs), Ok(()));
+            let reply = Reply::limited(retry_after_secs);
+            return if parts.method == Method::HEAD {
+                reply.without_body()
+            } else {
+                reply
+            };
         }
         let snapshot = self.snapshot();
         match routes::route(snapshot.as_deref(), parts) {
-            Ok(reply) => (reply, Ok(())),
-            Err(error) => (error.reply(), report("request failed", &error)),
+            Ok(reply) => reply,
+            Err(error) => {
+                self.log.report("request failed", &error);
+                let reply = error.reply();
+                if parts.method == Method::HEAD {
+                    reply.without_body()
+                } else {
+                    reply
+                }
+            }
         }
     }
 
@@ -115,48 +125,41 @@ impl AppState {
 }
 
 fn forwarded(value: &HeaderValue, peer: IpAddr) -> IpAddr {
-    std::str::from_utf8(value.as_bytes())
-        .map(str::trim)
-        .map_or(peer, |text| text.parse().unwrap_or(peer))
+    let Ok(text) = std::str::from_utf8(value.as_bytes()) else {
+        return peer;
+    };
+    let Some(first) = text.split(',').map(str::trim).find(|part| !part.is_empty()) else {
+        return peer;
+    };
+    parse_forwarded_ip(first).unwrap_or(peer)
+}
+
+fn parse_forwarded_ip(candidate: &str) -> Option<IpAddr> {
+    if let Ok(ip) = candidate.parse::<IpAddr>() {
+        return Some(ip);
+    }
+    if let Ok(socket) = candidate.parse::<SocketAddr>() {
+        return Some(socket.ip());
+    }
+    let inner = candidate.strip_prefix('[')?.strip_suffix(']')?;
+    let Ok(ip) = inner.parse::<IpAddr>() else {
+        return None;
+    };
+    Some(ip)
 }
 
 #[doc = "Accept connections until the task is aborted, never holding more than the configured number."]
-#[doc = "Stops with `LogUnavailable` once standard error can no longer be written."]
 pub(crate) async fn serve(listener: TcpListener, state: Arc<AppState>) -> Result<(), StartupError> {
-    let (fatal, mut unlogged) = mpsc::channel(FATAL_CHANNEL);
     loop {
-        let permit = or_fatal(
-            &mut unlogged,
-            Arc::clone(&state.connections).acquire_owned(),
-        )
-        .await??;
-        match or_fatal(&mut unlogged, listener.accept()).await? {
+        let permit = Arc::clone(&state.connections).acquire_owned().await?;
+        match listener.accept().await {
             Ok((stream, peer)) => {
-                spawn_connection(Arc::clone(&state), permit, stream, peer.ip(), fatal.clone());
+                spawn_connection(Arc::clone(&state), permit, stream, peer.ip());
             }
             Err(error) => {
-                report("accepting a connection failed", &error)
-                    .map_err(StartupError::LogUnavailable)?;
+                state.log.report("accepting a connection failed", &error);
                 tokio::time::sleep(ACCEPT_ERROR_PAUSE).await;
             }
-        }
-    }
-}
-
-async fn or_fatal<T>(
-    unlogged: &mut mpsc::Receiver<io::Error>,
-    work: impl Future<Output = T>,
-) -> Result<T, StartupError> {
-    tokio::select! {
-        output = work => Ok(output),
-        Some(error) = unlogged.recv() => Err(StartupError::LogUnavailable(error)),
-    }
-}
-
-fn note_unlogged(fatal: &mpsc::Sender<io::Error>, logged: io::Result<()>) {
-    if let Err(error) = logged {
-        match fatal.try_send(error) {
-            Ok(()) | Err(TrySendError::Full(_) | TrySendError::Closed(_)) => {}
         }
     }
 }
@@ -166,18 +169,12 @@ fn spawn_connection(
     permit: OwnedSemaphorePermit,
     stream: TcpStream,
     peer: IpAddr,
-    fatal: mpsc::Sender<io::Error>,
 ) {
     tokio::spawn(async move {
         let lifetime = state.lifetime;
         let service = service_fn(move |request| {
             let state = Arc::clone(&state);
-            let fatal = fatal.clone();
-            async move {
-                let (response, logged) = handle(&state, peer, request);
-                note_unlogged(&fatal, logged);
-                Ok::<_, Infallible>(response)
-            }
+            async move { Ok::<_, Infallible>(handle(&state, peer, request)) }
         });
         let connection = http1::Builder::new()
             .timer(TokioTimer::new())
@@ -190,13 +187,8 @@ fn spawn_connection(
     });
 }
 
-fn handle(
-    state: &AppState,
-    peer: IpAddr,
-    request: Request<Incoming>,
-) -> (Response<Full<Bytes>>, io::Result<()>) {
+fn handle(state: &AppState, peer: IpAddr, request: Request<Incoming>) -> Response<Full<Bytes>> {
     let (parts, body) = request.into_parts();
     drop(body);
-    let (reply, logged) = state.respond(peer, &parts);
-    (reply.into_response(), logged)
+    state.respond(peer, &parts).into_response()
 }

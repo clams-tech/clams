@@ -77,7 +77,7 @@ impl Checked {
             "source": self.installed.source().map(ToString::to_string),
             "publisher": match &self.signer {
                 Signer::Publisher(key) => Some(key.as_str()),
-                Signer::Unsigned => None,
+                Signer::Unsigned | _ => None,
             },
             "updated": updated,
         })
@@ -345,12 +345,21 @@ pub(super) fn run(args: &UpdateArgs, directory: &Path) -> CliResult<Output> {
         write!(&mut message, "; failed to update: {failed}")?;
     }
     let failure_json: Vec<Value> = failures.iter().map(UpdateFailure::json).collect();
-    record_output(
+    let mut output = record_output(
         message,
         status.with(json!({
             "schema": "clams.plugin-update.v1",
             "plugins": outcome.reports,
             "failures": failure_json,
         })),
-    )
+    )?;
+    if !failures.is_empty() {
+        output.exit_code = 1;
+        output.outcome = if outcome.applied.is_empty() && outcome.planned.is_empty() {
+            crate::storage::CommandOutcome::Failed
+        } else {
+            crate::storage::CommandOutcome::Partial
+        };
+    }
+    Ok(output)
 }

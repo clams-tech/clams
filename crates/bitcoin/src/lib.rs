@@ -2,6 +2,7 @@
 mod inventory;
 mod order;
 mod ownership;
+pub use bitcoin;
 pub use order::parent_first;
 
 pub mod archive;

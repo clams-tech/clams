@@ -146,6 +146,7 @@ pub enum BitcoinNormalization {
 
 #[doc = r" Invalid normalization input or invalid transaction-bound monetary facts."]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum BitcoinNormalizationError {
     #[doc = "An allocation wallet is not a connection UUID."]
     #[error("allocation wallet `{value}` is invalid; use the connection UUID")]
@@ -233,4 +234,7 @@ pub enum BitcoinNormalizationError {
         #[source]
         source: FactsError,
     },
+    #[doc = r" Previous-output inventory resolution failed."]
+    #[error(transparent)]
+    Prevout(#[from] clams_bitcoin::PrevoutError),
 }

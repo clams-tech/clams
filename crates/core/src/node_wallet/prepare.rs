@@ -8,7 +8,7 @@ use super::{
 };
 use bitcoin::hashes::Hash;
 use clams_journal::bitcoin::{PlanOutcome, plan_node_wallet_external_receipt_at};
-use clams_ledger::{DateTime, Utc};
+use clams_ledger::Timestamp;
 use clams_source::transactions::NativeTransactionKind;
 
 #[doc = r" Validates and plans one candidate receipt from retained LND transaction history."]
@@ -205,7 +205,7 @@ fn owned_output_total(
 
 fn inclusion_and_time(
     request: &NodeWalletReceiptRequest<'_>,
-) -> Result<(NodeWalletReceiptInclusion, DateTime<Utc>), NodeWalletReceiptReviewReason> {
+) -> Result<(NodeWalletReceiptInclusion, Timestamp), NodeWalletReceiptReviewReason> {
     let observed = request.record.observed();
     let (Some(block_hash), Some(height), Some(confirmations)) = (
         observed.block_hash,
@@ -234,7 +234,7 @@ fn inclusion_and_time(
         .ok_or(NodeWalletReceiptReviewReason::Metadata(
             NodeWalletReceiptMetadataReason::InvalidTransactionTimestamp,
         ))?;
-    let effective_at = DateTime::<Utc>::from_timestamp(timestamp_seconds, 0).ok_or(
+    let effective_at = Timestamp::from_timestamp(timestamp_seconds, 0).ok_or(
         NodeWalletReceiptReviewReason::Metadata(
             NodeWalletReceiptMetadataReason::InvalidTransactionTimestamp,
         ),

@@ -13,7 +13,7 @@ use clams_source::EventId;
 use rusqlite::{Connection, Transaction, params, params_from_iter, types::Value};
 
 use crate::codec::{
-    account_blob, decode_account, decode_datetime, decode_i128, i128_blob, map_sql_error,
+    account_blob, decode_account, decode_i128, decode_timestamp, i128_blob, map_sql_error,
 };
 
 struct EncodedTreatment<'record> {
@@ -110,7 +110,7 @@ pub(crate) fn replace(
     };
     transaction
         .execute(
-            "INSERT INTO event_metadata(event_id, revision, note, note_search, excluded, btc_fiat_rate_mantissa, btc_fiat_rate_precision, btc_fiat_pair, tax_treatment, carryover_basis_mantissa, carryover_basis_precision, carryover_pair, carryover_acquired_seconds, carryover_acquired_nanos, carryover_loss_basis_mantissa, carryover_loss_basis_precision, custody_asset_account, custody_liability_account, custody_fee_payer) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) ON CONFLICT(event_id) DO UPDATE SET revision = excluded.revision, note = excluded.note, note_search = excluded.note_search, excluded = excluded.excluded, btc_fiat_rate_mantissa = excluded.btc_fiat_rate_mantissa, btc_fiat_rate_precision = excluded.btc_fiat_rate_precision, btc_fiat_pair = excluded.btc_fiat_pair, tax_treatment = excluded.tax_treatment, carryover_basis_mantissa = excluded.carryover_basis_mantissa, carryover_basis_precision = excluded.carryover_basis_precision, carryover_pair = excluded.carryover_pair, carryover_acquired_seconds = excluded.carryover_acquired_seconds, carryover_acquired_nanos = excluded.carryover_acquired_nanos, carryover_loss_basis_mantissa = excluded.carryover_loss_basis_mantissa, carryover_loss_basis_precision = excluded.carryover_loss_basis_precision, custody_asset_account = excluded.custody_asset_account, custody_liability_account = excluded.custody_liability_account, custody_fee_payer = excluded.custody_fee_payer",
+            "INSERT INTO event_metadata(event_id, revision, note, note_search, excluded, rate_mantissa, rate_precision, rate_pair, tax_treatment, carryover_basis_mantissa, carryover_basis_precision, carryover_pair, carryover_acquired_seconds, carryover_acquired_nanos, carryover_loss_basis_mantissa, carryover_loss_basis_precision, custody_asset_account, custody_liability_account, custody_fee_payer) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) ON CONFLICT(event_id) DO UPDATE SET revision = excluded.revision, note = excluded.note, note_search = excluded.note_search, excluded = excluded.excluded, rate_mantissa = excluded.rate_mantissa, rate_precision = excluded.rate_precision, rate_pair = excluded.rate_pair, tax_treatment = excluded.tax_treatment, carryover_basis_mantissa = excluded.carryover_basis_mantissa, carryover_basis_precision = excluded.carryover_basis_precision, carryover_pair = excluded.carryover_pair, carryover_acquired_seconds = excluded.carryover_acquired_seconds, carryover_acquired_nanos = excluded.carryover_acquired_nanos, carryover_loss_basis_mantissa = excluded.carryover_loss_basis_mantissa, carryover_loss_basis_precision = excluded.carryover_loss_basis_precision, custody_asset_account = excluded.custody_asset_account, custody_liability_account = excluded.custody_liability_account, custody_fee_payer = excluded.custody_fee_payer",
             params![
                 record.event_id.as_str(),
                 record.revision.0,
@@ -198,6 +198,9 @@ pub(crate) fn batch_records(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
+    if !has_any_metadata(connection)? {
+        return Ok(vec![None; ids.len()]);
+    }
     let mut unique = ids.iter().map(EventId::as_str).collect::<Vec<_>>();
     unique.sort_unstable();
     unique.dedup();
@@ -232,6 +235,15 @@ pub(crate) fn batch_records(
         .collect())
 }
 
+fn has_any_metadata(connection: &Connection) -> Result<bool, StorageError> {
+    let mut statement = connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM event_metadata)")
+        .map_err(|error| map_sql_error("probing event metadata presence", error))?;
+    statement
+        .query_row([], |row| row.get::<_, bool>(0))
+        .map_err(|error| map_sql_error("probing event metadata presence", error))
+}
+
 fn numbered_placeholders(count: usize) -> String {
     (1..=count)
         .map(|index| format!("?{index}"))
@@ -249,7 +261,7 @@ fn load_tags(
         "SELECT event_id, tag FROM event_metadata_tags WHERE event_id IN ({placeholders}) ORDER BY event_id, tag"
     );
     let mut statement = connection
-        .prepare(&sql)
+        .prepare_cached(&sql)
         .map_err(|error| map_sql_error("preparing event metadata tags", error))?;
     let rows = statement
         .query_map(params_from_iter(values.iter()), |row| {
@@ -282,7 +294,7 @@ fn load_adjustments(
         "SELECT event_id, journal_id, line_id, account_id, effective_seconds, effective_nanos FROM journal_account_adjustments WHERE event_id IN ({placeholders}) ORDER BY event_id, journal_id, line_id"
     );
     let mut statement = connection
-        .prepare(&sql)
+        .prepare_cached(&sql)
         .map_err(|error| map_sql_error("preparing journal account adjustments", error))?;
     let rows = statement
         .query_map(params_from_iter(values.iter()), |row| {
@@ -314,14 +326,14 @@ fn load_adjustments(
                     StorageError::Corruption(::std::format!("invalid adjusted line ID: {error}"))
                 })?,
                 account_id: decode_account(&account)?,
-                changed_at: decode_datetime(seconds, nanos, "journal account adjustment")?,
+                changed_at: decode_timestamp(seconds, nanos, "journal account adjustment")?,
             });
     }
     Ok(())
 }
 
 #[doc = "SQL predicate selecting `event_metadata` rows `m` that carry at least one user decision."]
-pub(crate) const NON_EMPTY_METADATA_SQL: &str = "(m.note IS NOT NULL OR m.excluded = 1 OR m.btc_fiat_pair IS NOT NULL OR m.tax_treatment IS NOT NULL OR m.custody_asset_account IS NOT NULL OR EXISTS(SELECT 1 FROM event_metadata_tags t WHERE t.event_id = m.event_id) OR EXISTS(SELECT 1 FROM journal_account_adjustments a WHERE a.event_id = m.event_id))";
+pub(crate) const NON_EMPTY_METADATA_SQL: &str = "(m.note IS NOT NULL OR m.excluded = 1 OR m.rate_pair IS NOT NULL OR m.tax_treatment IS NOT NULL OR m.custody_asset_account IS NOT NULL OR EXISTS(SELECT 1 FROM event_metadata_tags t WHERE t.event_id = m.event_id) OR EXISTS(SELECT 1 FROM journal_account_adjustments a WHERE a.event_id = m.event_id))";
 
 #[doc = "Deletes `event_metadata` rows that no longer carry any user metadata."]
 pub(crate) fn delete_empty_rows(transaction: &Transaction<'_>) -> Result<(), StorageError> {

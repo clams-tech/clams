@@ -8,11 +8,23 @@ use serde::Serialize;
 use std::fmt;
 
 #[doc = r" Replacement of one registered NWC configuration from the wallet's pairing string."]
+#[non_exhaustive]
 pub struct ConfigureNwcConnectionRequest {
     #[doc = r" Registered NWC sync connection."]
     pub connection_id: ConnectionId,
     #[doc = r" The `nostr+walletconnect://` pairing string, which carries the client secret."]
     pub pairing: String,
+}
+
+impl ConfigureNwcConnectionRequest {
+    #[doc = r" Builds a pairing-string replacement request for an NWC connection."]
+    #[must_use]
+    pub fn new(connection_id: ConnectionId, pairing: impl Into<String>) -> Self {
+        Self {
+            connection_id,
+            pairing: pairing.into(),
+        }
+    }
 }
 
 impl fmt::Debug for ConfigureNwcConnectionRequest {
@@ -25,6 +37,7 @@ impl fmt::Debug for ConfigureNwcConnectionRequest {
 }
 
 #[doc = r" Wallet-service list traversal coverage; list pages never prove complete history."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NwcHistoryCoverage {
@@ -33,6 +46,7 @@ pub enum NwcHistoryCoverage {
 }
 
 #[doc = r" Safe current NWC state without endpoint, keys, payloads, or credential data."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct NwcSyncStatus {
     #[doc = r" Current connection generation."]

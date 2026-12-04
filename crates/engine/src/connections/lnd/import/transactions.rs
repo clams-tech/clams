@@ -10,7 +10,7 @@ use clams_source::transactions::{
     TransactionDecodeError,
 };
 use clams_source::{OriginalPayload, RecordEncoding};
-use clams_storage_sqlite::LndCheckpoint;
+use clams_storage_sqlite::{LndCheckpoint, LndRecordBytes, LndRecordEncoding};
 
 use super::super::chain_fill::{LndChainFill, fill, lookup};
 use super::super::sync::native::absorb_transaction_record;
@@ -84,7 +84,11 @@ pub(super) fn import(
                 review_rows = review_rows.saturating_add(1);
                 continue;
             };
-            if absorb_transaction_record(&record, &mut checkpoint).is_some() {
+            let raw = LndRecordBytes {
+                encoding: LndRecordEncoding::Json,
+                bytes: row.original.to_vec(),
+            };
+            if absorb_transaction_record(&record, raw, &mut checkpoint).is_some() {
                 records = records.saturating_add(1);
             } else {
                 skipped = skipped.saturating_add(1);

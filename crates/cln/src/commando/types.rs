@@ -68,11 +68,15 @@ impl fmt::Debug for CommandoEndpoint {
 }
 
 #[doc = " Closed, secret-free failures for one Commando connection or response."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CommandoError {
     #[doc = " The node address does not use the supported bounded syntax."]
     #[error("invalid Core Lightning Commando endpoint")]
     InvalidEndpoint,
+    #[doc = " An onion peer was requested without an explicit `SOCKS5h` Tor proxy."]
+    #[error("Core Lightning Commando onion endpoint requires an explicit SOCKS5h Tor proxy")]
+    TorProxyRequired,
     #[doc = " A current-thread transport runtime could not be created."]
     #[error("Core Lightning Commando runtime setup failed")]
     RuntimeSetup,
@@ -107,6 +111,7 @@ impl From<clams_http::Error> for CommandoError {
         match error.kind() {
             Kind::Timeout => Self::Timeout,
             Kind::InvalidEndpoint => Self::InvalidEndpoint,
+            Kind::TorProxyRequired => Self::TorProxyRequired,
             Kind::ResponseTooLarge => Self::ResponseTooLarge,
             Kind::InvalidLimits
             | Kind::InvalidCertificateAuthority
@@ -115,7 +120,10 @@ impl From<clams_http::Error> for CommandoError {
             | Kind::Busy
             | Kind::RequestEncoding
             | Kind::InvalidCredential
-            | Kind::Transport => Self::Transport,
+            | Kind::DisallowedAddress
+            | Kind::Cancelled
+            | Kind::Transport
+            | _ => Self::Transport,
         }
     }
 }

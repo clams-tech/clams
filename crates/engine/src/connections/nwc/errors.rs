@@ -9,6 +9,7 @@ use clams_storage_sqlite::api::StorageError;
 use std::fmt;
 
 #[doc = r" Closed safe failures for the live NWC workflow."]
+#[non_exhaustive]
 #[derive(thiserror::Error)]
 pub enum NwcConnectionError {
     #[doc = r" The selected connection does not exist."]

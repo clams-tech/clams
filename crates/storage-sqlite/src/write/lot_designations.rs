@@ -2,13 +2,13 @@
 
 use rusqlite::params;
 
-use super::{begin_write, to_sql_u64, transaction::finish_data_write};
-use crate::codec::map_sql_error;
+use super::{begin_write, transaction::finish_data_write};
+use crate::codec::{i128_blob, map_sql_error};
 use crate::read::lot_designations;
 use crate::{
     SqliteStorage,
     api::{
-        StorageError,
+        StorageError, WriteMode,
         lot_designations::{DesignatedLot, DesignationLeg, LotDesignation},
     },
 };
@@ -18,15 +18,16 @@ const FINISH_OPERATION: &str = "finishing lot designation transaction";
 impl SqliteStorage {
     #[doc = "Replaces the designation of its disposal leg and returns the one it replaced."]
     #[doc = "An identical designation, including its time, writes nothing; the same lots at a new time record that time."]
-    #[doc = "A dry run executes the same transaction and rolls it back."]
+    #[doc = "[`WriteMode::DryRun`] executes the same transaction and rolls it back."]
     #[doc = "Whether the lots exist is checked when a report applies the designation."]
     #[doc = "# Errors"]
     #[doc = "Rejects empty, repeated or zero-quantity lots, revision overflow and SQLite failures without durable changes."]
     pub fn set_lot_designation(
         &mut self,
         designation: &LotDesignation,
-        dry_run: bool,
+        mode: WriteMode,
     ) -> Result<Option<LotDesignation>, StorageError> {
+        let dry_run = matches!(mode, WriteMode::DryRun);
         validate(designation)?;
         let transaction = begin_write(&mut self.connection, "setting lot designation")?;
         let previous =
@@ -38,13 +39,14 @@ impl SqliteStorage {
         for (position, lot) in designation.lots.iter().enumerate() {
             transaction
                 .execute(
-                    "INSERT INTO lot_designations(disposal_lot_id,leg,position,acquisition_lot_id,quantity_msats,designated_seconds,designated_nanos) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                    "INSERT INTO lot_designations(disposal_lot_id,leg,position,acquisition_lot_id,quantity_mantissa,quantity_precision,designated_seconds,designated_nanos) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
                     params![
                         designation.disposal_lot_id,
                         designation.leg.as_str(),
                         i64::try_from(position).map_err(StorageError::invalid_because("designation has too many lots"))?,
                         lot.acquisition_lot_id,
-                        to_sql_u64(lot.quantity_msats, "designated quantity")?,
+                        i128_blob(lot.quantity.value().mantissa()),
+                        i64::from(lot.quantity.precision()),
                         designation.designated_at.timestamp(),
                         designation.designated_at.timestamp_subsec_nanos(),
                     ],
@@ -56,15 +58,16 @@ impl SqliteStorage {
     }
 
     #[doc = "Removes one disposal leg's designation and returns it, or absent when there was none."]
-    #[doc = "A dry run executes the same transaction and rolls it back."]
+    #[doc = "[`WriteMode::DryRun`] executes the same transaction and rolls it back."]
     #[doc = "# Errors"]
     #[doc = "Returns revision overflow or SQLite failures without durable changes."]
     pub fn delete_lot_designation(
         &mut self,
         disposal_lot_id: &str,
         leg: DesignationLeg,
-        dry_run: bool,
+        mode: WriteMode,
     ) -> Result<Option<LotDesignation>, StorageError> {
+        let dry_run = matches!(mode, WriteMode::DryRun);
         let transaction = begin_write(&mut self.connection, "removing lot designation")?;
         let previous = lot_designations::by_leg(&transaction, disposal_lot_id, leg)?;
         if previous.is_none() {
@@ -89,7 +92,7 @@ fn validate(designation: &LotDesignation) -> Result<(), StorageError> {
 pub(super) fn validate_lots(lots: &[DesignatedLot]) -> Result<(), StorageError> {
     let reject = |reason: &str| Err(StorageError::InvalidInput(reason.to_owned()));
     for (index, lot) in lots.iter().enumerate() {
-        if lot.acquisition_lot_id.is_empty() || lot.quantity_msats == 0 {
+        if lot.acquisition_lot_id.is_empty() || lot.quantity.value().is_zero() {
             return reject("each acquisition lot must have an identity and a positive quantity");
         }
         if lots

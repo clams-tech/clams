@@ -2,7 +2,7 @@
 use std::{collections::BTreeSet, fmt};
 
 use ::bitcoin::{Amount as BitcoinAmount, Network, OutPoint};
-use clams_ledger::{ConnectionId, DateTime, Utc};
+use clams_ledger::{ConnectionId, Timestamp};
 use thiserror::Error;
 
 pub use ::bitcoin::hashes::sha256::Hash as PaymentHash;

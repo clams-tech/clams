@@ -7,6 +7,7 @@ use super::{AssetId, Deserialize, Serialize, StorageError, asset_id, invalid, te
 mod decimal_text;
 
 #[doc = "Pricing instructions independent of asset class; unsupported prices remain unknown."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ValuationPolicy {

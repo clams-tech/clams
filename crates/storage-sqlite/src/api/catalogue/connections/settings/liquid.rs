@@ -189,7 +189,7 @@ impl LiquidDescriptorConnectionConfiguration {
                     member: u32::try_from(member_ordinal)
                         .map_err(StorageError::invalid_because("invalid range"))?,
                     index,
-                    script: derived.script_pubkey().clone(),
+                    script: elements::Script::from(derived.script_pubkey().as_bytes().to_vec()),
                 });
             }
         }

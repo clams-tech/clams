@@ -1,6 +1,6 @@
 #![doc = r" Immutable classification carried alongside opaque ledger identities."]
 
-use clams_ledger::{DateTime, JournalGroup, JournalId, Utc};
+use clams_ledger::{JournalGroup, JournalId, Timestamp};
 use thiserror::Error;
 
 use crate::ActivityKind;
@@ -160,7 +160,7 @@ impl JournalEnvelope {
     }
     #[doc = r" Returns the accounting event time."]
     #[must_use]
-    pub const fn timestamp(&self) -> DateTime<Utc> {
+    pub const fn timestamp(&self) -> Timestamp {
         self.journal.timestamp()
     }
     #[doc = r" Returns the complete posting group."]

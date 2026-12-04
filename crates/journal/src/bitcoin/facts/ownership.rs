@@ -1,5 +1,5 @@
 #![doc = "Ownership and ownership scope of Bitcoin inputs and outputs."]
-use super::{BlockHash, ConnectionId, DateTime, FactsError, OutPoint, Utc};
+use super::{BlockHash, ConnectionId, FactsError, OutPoint, Timestamp};
 
 #[doc = r" What is known about a value relative to an explicit wallet-ownership scope."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -65,12 +65,12 @@ impl OwnershipScope {
 pub struct Confirmation {
     pub(super) block_hash: BlockHash,
     pub(super) height: u32,
-    pub(super) timestamp: DateTime<Utc>,
+    pub(super) timestamp: Timestamp,
 }
 impl Confirmation {
     #[doc = r" Creates a caller-supplied active-chain confirmation assertion."]
     #[must_use]
-    pub const fn new(block_hash: BlockHash, height: u32, timestamp: DateTime<Utc>) -> Self {
+    pub const fn new(block_hash: BlockHash, height: u32, timestamp: Timestamp) -> Self {
         Self {
             block_hash,
             height,
@@ -92,7 +92,7 @@ impl Confirmation {
 
     #[doc = r" Returns the asserted block timestamp."]
     #[must_use]
-    pub const fn timestamp(&self) -> DateTime<Utc> {
+    pub const fn timestamp(&self) -> Timestamp {
         self.timestamp
     }
 }

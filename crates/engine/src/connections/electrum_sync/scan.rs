@@ -10,19 +10,9 @@ use super::{
     sync::ElectrumSyncSpec,
 };
 use crate::connections::chain_sync::{
-    ChainSyncKind, ChainSyncOutcome, DeriveError, MemberProgress, ScriptEntry, Window, chain_tip,
-    checkpoint_due, plan_round, verdict,
+    ChainSyncKind, ChainSyncOutcome, DeriveError, MemberProgress, ScriptEntry, chain_tip,
+    checkpoint_due, derive_windows, plan_round, verdict,
 };
-
-fn derive_windows(
-    windows: &[Window],
-    derive: &mut impl FnMut(u32, u32, u32) -> Result<Vec<ScriptEntry>, DeriveError>,
-) -> Result<Vec<(Window, Vec<ScriptEntry>)>, ElectrumSyncError> {
-    windows
-        .iter()
-        .map(|window| Ok((*window, derive(window.member, window.start, window.end)?)))
-        .collect()
-}
 
 impl Session<'_> {
     fn flush(
@@ -107,18 +97,13 @@ impl Session<'_> {
             let completed_at = (coverage == Coverage::Complete).then_some(spec.completed_at);
             self.flush(std::mem::take(&mut pending), tip, frontier, completed_at)?;
             if finished {
-                let outcome = ChainSyncOutcome::new(
+                return Ok(ChainSyncOutcome::finished(
                     ChainSyncKind::Scan,
                     coverage,
                     stop_reason,
                     chain_tip(tip),
                     self.stats,
-                );
-                return Ok(if coverage == Coverage::Partial {
-                    outcome.stopped_by(stop_reason)
-                } else {
-                    outcome
-                });
+                ));
             }
         }
     }

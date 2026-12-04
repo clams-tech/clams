@@ -7,6 +7,7 @@ use super::plan::MemberSpec;
 use crate::connections::onchain_source::ResolvedOnchainSource;
 
 #[doc = "One derived script of a window, as supplied by the plan's derivation."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ScriptEntry {
     #[doc = "Derivation index inside the member."]
@@ -15,7 +16,16 @@ pub struct ScriptEntry {
     pub script: Vec<u8>,
 }
 
+impl ScriptEntry {
+    #[doc = "Builds a derived script entry from its index and scriptPubKey bytes."]
+    #[must_use]
+    pub const fn new(index: u32, script: Vec<u8>) -> Self {
+        Self { index, script }
+    }
+}
+
 #[doc = "Why a plan could not derive the scripts a sync asked for."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum DeriveError {
     #[doc = "The wallet definition rejected a derivation request."]

@@ -2,6 +2,7 @@
 use crate::{rate::Rate, time::UtcHour};
 
 #[doc = "The outcome of asking for the rate at an instant. There is no silent default."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lookup<'a> {
     #[doc = "A rate whose granularity window covers the requested hour."]
@@ -27,7 +28,7 @@ pub enum Lookup<'a> {
 #[doc = "use rust_decimal::Decimal;"]
 #[doc = ""]
 #[doc = "let hour = UtcHour::from_unix_seconds(1_704_067_200)?;"]
-#[doc = "let rate = Rate::new(hour, Decimal::new(4_200_000, 2), Granularity::Hour, Source::Bitstamp)?;"]
+#[doc = "let rate = Rate::new(hour, Decimal::new(4_200_000, 2), Granularity::Hour, Source::BITSTAMP)?;"]
 #[doc = "assert_eq!(lookup(hour, Some(&rate)), Lookup::Found(&rate));"]
 #[doc = "assert_eq!(lookup(hour, None), Lookup::Missing);"]
 #[doc = "# Ok::<(), clams_rates::ModelError>(())"]

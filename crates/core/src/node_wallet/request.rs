@@ -9,6 +9,7 @@ use clams_source::transactions::NativeTransactionRecord;
 #[doc = r" `source_wallet` is the caller's source-to-wallet binding. It must identify"]
 #[doc = r" the same connection as `node_wallet`; the native ownership flags apply only"]
 #[doc = r" within that node wallet's scope."]
+#[non_exhaustive]
 #[derive(Clone, Copy)]
 pub struct NodeWalletReceiptRequest<'a> {
     pub(super) record: &'a NativeTransactionRecord,

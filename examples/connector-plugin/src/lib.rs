@@ -36,7 +36,7 @@ mod map;
 
 use crate::bindings::exports::clams::connector::connector::{
     AuthorizationStart, AuthorizationStatus, Guest, License, Mode, Outcome, PageInput, PageOutput,
-    SyncError,
+    PluginError, PluginOption, SyncError,
 };
 
 #[doc = r" Bindings generated from `wit/connector.wit`."]
@@ -57,16 +57,22 @@ impl Guest for Connector {
     fn begin_authorization(
         _license: Option<License>,
         _existing_credential: Option<Vec<u8>>,
-    ) -> Result<AuthorizationStart, String> {
-        let started = api::begin_authorization()?;
+        _endpoint: Option<String>,
+        _options: Vec<PluginOption>,
+    ) -> Result<AuthorizationStart, PluginError> {
+        let started = api::begin_authorization().map_err(PluginError::Failed)?;
         Ok(AuthorizationStart {
             url: started.url,
             poll_state: started.poll_token.into_bytes(),
         })
     }
 
-    fn poll_authorization(poll_state: Vec<u8>) -> Result<AuthorizationStatus, String> {
-        let polled = api::poll_authorization(&poll_state)?;
+    fn poll_authorization(
+        poll_state: Vec<u8>,
+        _endpoint: Option<String>,
+        _options: Vec<PluginOption>,
+    ) -> Result<AuthorizationStatus, PluginError> {
+        let polled = api::poll_authorization(&poll_state).map_err(PluginError::Failed)?;
         match (polled.status.as_str(), polled.token) {
             ("pending", _) => Ok(AuthorizationStatus::Pending),
             ("authorized", Some(token)) => Ok(AuthorizationStatus::Authorized(token.into_bytes())),
@@ -75,21 +81,27 @@ impl Guest for Connector {
                     || "Example Bank denied access".to_owned(),
                 )))
             }
-            (status, _) => Err(format!(
+            (status, _) => Err(PluginError::Failed(format!(
                 "Example Bank answered authorization status {status} without a token"
-            )),
+            ))),
         }
     }
 
     fn validate_credential(
         _credential: Vec<u8>,
         _license: Option<License>,
-    ) -> Result<(), String> {
+        _endpoint: Option<String>,
+        _options: Vec<PluginOption>,
+    ) -> Result<(), PluginError> {
         Ok(())
     }
 
-    fn revoke(credential: Vec<u8>) -> Result<(), String> {
-        api::revoke(&credential)
+    fn revoke(
+        credential: Vec<u8>,
+        _endpoint: Option<String>,
+        _options: Vec<PluginOption>,
+    ) -> Result<(), PluginError> {
+        api::revoke(&credential).map_err(PluginError::Failed)
     }
 
     fn sync_page(input: PageInput) -> Result<PageOutput, SyncError> {
@@ -97,8 +109,8 @@ impl Guest for Connector {
             Mode::Full => None,
             Mode::Incremental => input.cursor,
         };
-        let Some(page) = api::transactions(&input.credential, cursor.as_deref())
-            .map_err(SyncError::Failed)?
+        let Some(page) =
+            api::transactions(&input.credential, cursor.as_deref()).map_err(SyncError::Failed)?
         else {
             return Ok(PageOutput {
                 accounts: Vec::new(),
@@ -128,8 +140,13 @@ impl Guest for Connector {
         })
     }
 
-    fn remap(_provider_id: String, record: Vec<u8>) -> Result<Outcome, String> {
-        map::remap(&record)
+    fn remap(
+        _provider_id: String,
+        record: Vec<u8>,
+        _endpoint: Option<String>,
+        _options: Vec<PluginOption>,
+    ) -> Result<Outcome, PluginError> {
+        map::remap(&record).map_err(PluginError::Failed)
     }
 
     fn mapping_version() -> u32 {

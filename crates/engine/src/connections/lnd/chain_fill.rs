@@ -54,6 +54,7 @@ impl ChainFillError {
 }
 
 #[doc = "What one fill named and committed."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct LndChainFill {
     #[doc = "Transactions the channel rows name that the connection did not yet hold."]

@@ -48,20 +48,19 @@ Discovery:
 Global options work before or after nested commands. --version and -V work at every depth.
 
 Book selection:
-  --root DIR overrides CLAMS_ROOT, then $HOME/.clams/data ($USERPROFILE/.clams/data on Windows),
+  --root DIR overrides CLAMS_ROOT, then CLAMS_HOME/data, then $HOME/.clams/data ($USERPROFILE/.clams/data on Windows),
   then ./.clams/data.
   restore rejects --root and takes <BACKUP_FILE> <DEST_DIR> as positional arguments.
 
 Output:
   --json and --plain are mutually exclusive. JSON is always compact.
-  --plain prints tables as tab-separated columns. report balance-history, portfolio-history
-  and realized-gains print their sections as tab-separated tables and fields with exact amounts.
-  Records, receipts and the other reports print key<TAB>value lines
+  --plain prints tables as tab-separated columns without surrounding prose.
+  Records, receipts and reports print key<TAB>value lines
   of their JSON fields: nested keys are dotted, array elements use their
   index (networks.0.status), empty arrays and objects print [] and {}, and null is unset.
-  JSON results go to stdout; errors go to stderr as an object with error and caused_by fields. A hint on errors gives the recovery or help command.
+  JSON results go to stdout; errors go to stderr with schema clams.error.v1, error and caused_by fields. A hint on errors gives the recovery or help command.
   Each JSON result names its versioned format in schema, such as clams.asset-add.v1.
-  Paged JSON has next (null on the last page); pass it unchanged as --cursor. Human pages end
+  Paged JSON returns collection arrays in items and next (null on the last page); pass next unchanged as --cursor. Human pages end
   with the exact --cursor argument. Writes report status applied or unchanged; --dry-run (-n)
   writes nothing and reports status=dry_run, dry_run=true and would_change.
   Commands that remove data (delete, clear, prune, metadata tag rename, --clear-* flags) ask you to
@@ -72,12 +71,14 @@ Output:
   --quiet (-q) disables notices and paging; results and errors remain visible.
 
 Environment:
+  CLAMS_HOME overrides $HOME/.clams ($USERPROFILE/.clams on Windows) for plugins, logs and default data.
+  CLAMS_PLUGIN_REGISTRY overrides the registry URL and CLAMS_PLUGIN_REGISTRY_KEY overrides its minisign public key.
   NO_COLOR or TERM=dumb disables application error color and takes precedence over FORCE_COLOR.
   Otherwise FORCE_COLOR enables color, or color follows the stderr terminal.
   COLUMNS, or else the stdout terminal's width, sets the table width; wider tables wrap their
   text columns. Only --plain prints tab-separated columns.
-  A nonempty DEBUG permits progress notices outside a terminal unless --quiet is set.
-  Every command appends redacted log lines to $HOME/.clams/logs; the 14 newest daily files are
+  A nonempty CLAMS_DEBUG permits progress notices outside a terminal unless --quiet or --json is set.
+  Every command appends redacted log lines to CLAMS_HOME/logs (default $HOME/.clams/logs); the 14 newest daily files are
   kept. CLAMS_LOG=debug|info|warn|error sets the level (default info) and any other value is
   rejected before the command runs. --verbose (-v) also prints the lines to stderr, except with --json.
 

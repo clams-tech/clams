@@ -34,8 +34,9 @@ impl RestAccess {
                 let certificates = clams_http::parse_pem_bundle(pem, crate::MAX_LND_TLS_PEM_BYTES)?;
                 Tls::Preconfigured(Box::new(crate::tls::additional_pem_tls(&certificates)?))
             }
+            _ => return Err(Error::InvalidCertificateAuthority),
         };
-        let setup = Setup::new(endpoint.0, limits.0, tls);
+        let setup = Setup::new(endpoint.0, limits.0, tls).allow_private_loopback();
         Ok(Self { setup, credential })
     }
 }

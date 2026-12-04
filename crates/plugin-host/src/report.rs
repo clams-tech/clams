@@ -5,6 +5,7 @@ mod output;
 mod wit;
 
 use clams_journal::plugin::PluginId;
+use clams_ledger::Zone;
 use wasmtime::component::{ComponentExportIndex, Instance, Linker};
 
 use crate::error::PluginError;
@@ -12,12 +13,13 @@ use crate::fetch::Fetchers;
 use crate::limits::HostLimits;
 use crate::manifest::{Manifest, PluginKind, ReportRequirements, World};
 use crate::runner::{ImportRule, Runner, export_functions};
-use crate::sandbox::CallState;
+use crate::sandbox::{CallControl, CallState};
 
 pub use input::{
     ReportAcquisition, ReportBalanceSheet, ReportBalanceSheetRow, ReportConnection,
-    ReportConnectionHolding, ReportHoldingLot, ReportHoldings, ReportJournalRow,
-    ReportLightningPnl, ReportNetwork, ReportRequest, ReportRow, ReportUnusedDesignation,
+    ReportConnectionHolding, ReportHeader, ReportHoldingLot, ReportHoldings, ReportJournalRow,
+    ReportLightningPnl, ReportNetwork, ReportNetworkSummary, ReportRequest, ReportRow,
+    ReportUnusedDesignation,
 };
 pub use output::{
     MAX_FILE_NAME_BYTES, MAX_REPORT_FILE_BYTES, MAX_REPORT_FILES, REPORT_MEDIA_TYPES, ReportFile,
@@ -31,8 +33,8 @@ type UnitResult = (Result<(), String>,);
 const STREAM_CHUNK_ROWS: usize = 4_096;
 
 #[doc = r" A `clams:report` plugin may import nothing at all."]
-const REPORT_IMPORTS: ImportRule = ImportRule {
-    allowed: &[],
+const REPORT_IMPORTS: ImportRule<'static> = ImportRule {
+    allowed: None,
     statement: "a report plugin may import nothing, so it cannot contact any host",
 };
 
@@ -57,6 +59,101 @@ pub struct ReportPlugin {
     exports: ReportExports,
 }
 
+#[doc = r" One active streaming session against a `streaming-report-plugin` WebAssembly instance."]
+pub struct StreamingReportSession<'a> {
+    plugin: &'a ReportPlugin,
+    exports: &'a StreamingExports,
+    store: wasmtime::Store<CallState>,
+    instance: Instance,
+    zone: Zone,
+    secrets: Vec<Vec<u8>>,
+}
+
+impl StreamingReportSession<'_> {
+    fn secret_slices(&self) -> Vec<&[u8]> {
+        self.secrets.iter().map(Vec::as_slice).collect()
+    }
+
+    fn failed(&self, message: &str) -> PluginError {
+        let slices = self.secret_slices();
+        self.plugin.runner.failed(message, &slices)
+    }
+
+    #[doc = r" Announces the next network before its gain rows arrive via [`Self::push_gain_rows`]."]
+    #[doc = r""]
+    #[doc = r"# Errors"]
+    #[doc = r" Returns [`PluginError`] when the plugin breaks a bound, cancels, traps, or fails."]
+    pub fn begin_network(&mut self, summary: &ReportNetworkSummary) -> Result<(), PluginError> {
+        let summary = (input::lower_network_summary(summary),);
+        let (begun,): UnitResult = self.plugin.runner.call(
+            &mut self.store,
+            &self.instance,
+            &self.exports.begin_network,
+            summary,
+        )?;
+        begun.map_err(|message| self.failed(&message))
+    }
+
+    #[doc = r" Pushes a slice of realized-gain rows for the current network in bounded chunks."]
+    #[doc = r""]
+    #[doc = r"# Errors"]
+    #[doc = r" Returns [`PluginError`] when the plugin breaks a bound, cancels, traps, or fails."]
+    pub fn push_gain_rows(&mut self, rows: &[ReportRow]) -> Result<(), PluginError> {
+        let periods = self.plugin.requirements.holding_periods();
+        for chunk in rows.chunks(STREAM_CHUNK_ROWS) {
+            let lowered: Vec<wit::input::GainRow> = chunk
+                .iter()
+                .map(|row| input::lower_row(row, periods, self.zone))
+                .collect();
+            let (pushed,): UnitResult = self.plugin.runner.call(
+                &mut self.store,
+                &self.instance,
+                &self.exports.push_gain_rows,
+                (lowered,),
+            )?;
+            pushed.map_err(|message| self.failed(&message))?;
+        }
+        Ok(())
+    }
+
+    #[doc = r" Pushes a slice of journal posting rows for the tax year in bounded chunks."]
+    #[doc = r""]
+    #[doc = r"# Errors"]
+    #[doc = r" Returns [`PluginError`] when the plugin breaks a bound, cancels, traps, or fails."]
+    pub fn push_journal_rows(&mut self, rows: &[ReportJournalRow]) -> Result<(), PluginError> {
+        for chunk in rows.chunks(STREAM_CHUNK_ROWS) {
+            let lowered = input::lower_journal_chunk(chunk, self.zone);
+            let (pushed,): UnitResult = self.plugin.runner.call(
+                &mut self.store,
+                &self.instance,
+                &self.exports.push_journal_rows,
+                (lowered,),
+            )?;
+            pushed.map_err(|message| self.failed(&message))?;
+        }
+        Ok(())
+    }
+
+    #[doc = r" Finishes the streaming export and returns the validated output files and document."]
+    #[doc = r""]
+    #[doc = r"# Errors"]
+    #[doc = r" Returns [`PluginError`] when the plugin breaks a bound, traps, fails, or returns invalid output."]
+    pub fn finish(mut self) -> Result<ReportOutput, PluginError> {
+        let (rendered,): RenderResult = self.plugin.runner.call(
+            &mut self.store,
+            &self.instance,
+            &self.exports.finish_report,
+            (),
+        )?;
+        let raw = rendered.map_err(|message| self.failed(&message))?;
+        output::validate(raw).map_err(|reason| PluginError::InvalidOutput {
+            plugin: self.plugin.plugin().clone(),
+            provider: None,
+            reason,
+        })
+    }
+}
+
 impl ReportPlugin {
     #[doc = r" Compiles `wasm`, refusing it if it imports anything."]
     #[doc = r""]
@@ -64,13 +161,14 @@ impl ReportPlugin {
     #[doc = r""]
     #[doc = r" Returns [`PluginError::Kind`] for a manifest of another kind, [`PluginError::Load`] for"]
     #[doc = r" bytes that are not a component, [`PluginError::ForbiddenImports`] listing every import,"]
-    #[doc = r" and [`PluginError::Interface`] when neither `clams:report/report@1.0.0` nor"]
-    #[doc = r" `clams:report/streaming@1.0.0` is exported."]
+    #[doc = r" and [`PluginError::Interface`] when the manifest's `clams:report` interface is missing."]
     pub fn load(manifest: Manifest, wasm: &[u8], limits: HostLimits) -> Result<Self, PluginError> {
         let plugin = manifest.id().clone();
         let requirements = match (manifest.world(), manifest.report()) {
-            (World::ReportV1, Some(requirements)) => requirements.clone(),
-            (World::ReportV1 | World::ConnectorV1 | World::CsvTemplateV1, _) => {
+            (World::ReportV1 | World::StreamingReportV1, Some(requirements)) => {
+                requirements.clone()
+            }
+            (_, _) => {
                 return Err(PluginError::Kind {
                     plugin,
                     expected: PluginKind::Report,
@@ -86,39 +184,49 @@ impl ReportPlugin {
             |engine| Ok(Linker::new(engine)),
             Fetchers::none(),
         )?;
-        let exports = if component
-            .get_export_index(None, wit::streaming::INTERFACE)
-            .is_some()
-        {
-            let [
-                begin_report,
-                begin_network,
-                push_gain_rows,
-                push_journal_rows,
-                finish_report,
-            ] = export_functions(
-                &component,
-                wit::streaming::INTERFACE,
-                [
-                    "begin-report",
-                    "begin-network",
-                    "push-gain-rows",
-                    "push-journal-rows",
-                    "finish-report",
-                ],
-            )
-            .map_err(|message| PluginError::Interface { plugin, message })?;
-            ReportExports::Streaming(StreamingExports {
-                begin_report,
-                begin_network,
-                push_gain_rows,
-                push_journal_rows,
-                finish_report,
-            })
-        } else {
-            let [render] = export_functions(&component, wit::input::INTERFACE, ["render"])
+        let version = manifest.interface_version();
+        let exports = match manifest.world() {
+            World::StreamingReportV1 => {
+                let interface = wit::streaming::interface(version);
+                let [
+                    begin_report,
+                    begin_network,
+                    push_gain_rows,
+                    push_journal_rows,
+                    finish_report,
+                ] = export_functions(
+                    &component,
+                    &interface,
+                    [
+                        "begin-report",
+                        "begin-network",
+                        "push-gain-rows",
+                        "push-journal-rows",
+                        "finish-report",
+                    ],
+                )
                 .map_err(|message| PluginError::Interface { plugin, message })?;
-            ReportExports::OneShot(render)
+                ReportExports::Streaming(StreamingExports {
+                    begin_report,
+                    begin_network,
+                    push_gain_rows,
+                    push_journal_rows,
+                    finish_report,
+                })
+            }
+            World::ReportV1 => {
+                let interface = wit::input::interface(version);
+                let [render] = export_functions(&component, &interface, ["render"])
+                    .map_err(|message| PluginError::Interface { plugin, message })?;
+                ReportExports::OneShot(render)
+            }
+            World::ConnectorV1 | World::CsvTemplateV1 => {
+                return Err(PluginError::Kind {
+                    plugin,
+                    expected: PluginKind::Report,
+                    found: manifest.kind(),
+                });
+            }
         };
         Ok(Self {
             manifest,
@@ -140,84 +248,104 @@ impl ReportPlugin {
         &self.requirements
     }
 
+    #[doc = r" Reports whether this plugin targets `streaming-report-plugin` and supports [`Self::begin_streaming`]."]
+    #[must_use]
+    pub const fn is_streaming(&self) -> bool {
+        matches!(self.exports, ReportExports::Streaming(_))
+    }
+
+    #[doc = r" Begins a chunked streaming session against a `streaming-report-plugin` component."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`PluginError::Interface`] if the plugin targets one-shot `report-plugin`, or"]
+    #[doc = r" [`PluginError`] when initialization fails or is cancelled."]
+    pub fn begin_streaming(
+        &self,
+        header: &ReportHeader,
+        control: &CallControl,
+    ) -> Result<StreamingReportSession<'_>, PluginError> {
+        let ReportExports::Streaming(exports) = &self.exports else {
+            return Err(PluginError::Interface {
+                plugin: self.plugin().clone(),
+                message: "plugin targets report-plugin, not streaming-report-plugin".to_owned(),
+            });
+        };
+        let secrets: Vec<Vec<u8>> = header
+            .license
+            .iter()
+            .flat_map(crate::license::License::secrets)
+            .map(<[u8]>::to_vec)
+            .collect();
+        let (mut store, instance) = self.runner.instantiate_with(control)?;
+        let lowered = (header.lower(self.requirements.holding_periods()),);
+        let (started,): UnitResult =
+            self.runner
+                .call(&mut store, &instance, &exports.begin_report, lowered)?;
+        if let Err(message) = started {
+            let slices: Vec<&[u8]> = secrets.iter().map(Vec::as_slice).collect();
+            return Err(self.runner.failed(&message, &slices));
+        }
+        Ok(StreamingReportSession {
+            plugin: self,
+            exports,
+            store,
+            instance,
+            zone: header.tax_year.zone(),
+            secrets,
+        })
+    }
+
     #[doc = r" Renders `request` once, labelling rows with the manifest's holding-period terms, and"]
-    #[doc = r" validates the output. Streaming components receive gain and journal rows in bounded"]
-    #[doc = r" chunks inside one WebAssembly instance."]
+    #[doc = r" validates the output."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r""]
     #[doc = r" Returns [`PluginError`] when the plugin breaks a bound, traps, reports its own failure,"]
     #[doc = r" or returns output that breaks a rule of its world."]
     pub fn render(&self, request: &ReportRequest) -> Result<ReportOutput, PluginError> {
-        let secrets: Vec<&[u8]> = request
-            .license
-            .iter()
-            .flat_map(crate::license::License::secrets)
-            .collect();
-        let output = match &self.exports {
-            ReportExports::OneShot(render) => {
-                let input = (request.lower(self.requirements.holding_periods()),);
-                let (rendered,): RenderResult = self
-                    .runner
-                    .run(|store, instance| self.runner.call(store, instance, render, input))?;
-                rendered.map_err(|message| self.runner.failed(&message, &secrets))?
-            }
-            ReportExports::Streaming(streaming) => self.runner.run(|store, instance| {
-                self.run_streaming(store, instance, streaming, request, &secrets)
-            })?,
-        };
-        output::validate(output).map_err(|reason| PluginError::InvalidOutput {
-            plugin: self.plugin().clone(),
-            provider: None,
-            reason,
-        })
+        self.render_with(request, &CallControl::default())
     }
 
-    fn run_streaming(
+    #[doc = r" Like [`Self::render`], respecting `control`'s cancellation token and deadline."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`PluginError`] as [`Self::render`] does, including [`PluginError::Cancelled`]."]
+    pub fn render_with(
         &self,
-        store: &mut wasmtime::Store<CallState>,
-        instance: &Instance,
-        streaming: &StreamingExports,
         request: &ReportRequest,
-        secrets: &[&[u8]],
-    ) -> Result<wit::ReportOutput, PluginError> {
-        let periods = self.requirements.holding_periods();
-        let zone = request.tax_year.zone();
-        let header = (request.lower_header(periods),);
-        let (started,): UnitResult =
-            self.runner
-                .call(store, instance, &streaming.begin_report, header)?;
-        started.map_err(|message| self.runner.failed(&message, secrets))?;
-        for network in &request.networks {
-            let summary = (input::lower_network_summary(network),);
-            let (begun,): UnitResult =
-                self.runner
-                    .call(store, instance, &streaming.begin_network, summary)?;
-            begun.map_err(|message| self.runner.failed(&message, secrets))?;
-            for chunk in network.rows.chunks(STREAM_CHUNK_ROWS) {
-                let rows: Vec<wit::input::GainRow> = chunk
+        control: &CallControl,
+    ) -> Result<ReportOutput, PluginError> {
+        match &self.exports {
+            ReportExports::OneShot(render) => {
+                let secrets: Vec<&[u8]> = request
+                    .license
                     .iter()
-                    .map(|row| input::lower_row(row, periods, zone))
+                    .flat_map(crate::license::License::secrets)
                     .collect();
-                let (pushed,): UnitResult =
-                    self.runner
-                        .call(store, instance, &streaming.push_gain_rows, (rows,))?;
-                pushed.map_err(|message| self.runner.failed(&message, secrets))?;
+                let input = (request.lower(self.requirements.holding_periods()),);
+                let (rendered,): RenderResult =
+                    self.runner.run_with(control, |store, instance| {
+                        self.runner.call(store, instance, render, input)
+                    })?;
+                let raw = rendered.map_err(|message| self.runner.failed(&message, &secrets))?;
+                output::validate(raw).map_err(|reason| PluginError::InvalidOutput {
+                    plugin: self.plugin().clone(),
+                    provider: None,
+                    reason,
+                })
+            }
+            ReportExports::Streaming(_) => {
+                let mut session = self.begin_streaming(&request.header(), control)?;
+                for network in &request.networks {
+                    session.begin_network(&ReportNetworkSummary::from_network(network))?;
+                    session.push_gain_rows(&network.rows)?;
+                }
+                if let Some(entries) = request.journal_entries.as_deref() {
+                    session.push_journal_rows(entries)?;
+                }
+                session.finish()
             }
         }
-        if let Some(entries) = request.journal_entries.as_deref() {
-            for chunk in entries.chunks(STREAM_CHUNK_ROWS) {
-                let rows = input::lower_journal_chunk(chunk, zone);
-                let (pushed,): UnitResult =
-                    self.runner
-                        .call(store, instance, &streaming.push_journal_rows, (rows,))?;
-                pushed.map_err(|message| self.runner.failed(&message, secrets))?;
-            }
-        }
-        let (rendered,): RenderResult =
-            self.runner
-                .call(store, instance, &streaming.finish_report, ())?;
-        rendered.map_err(|message| self.runner.failed(&message, secrets))
     }
 
     const fn plugin(&self) -> &PluginId {

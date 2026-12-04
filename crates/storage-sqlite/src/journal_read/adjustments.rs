@@ -1,5 +1,6 @@
 #![doc = r" Journal page candidates selected by account adjustments."]
 
+use super::candidate_decode::CANDIDATE_COLUMNS;
 use super::*;
 
 impl SqliteJournalRead<'_> {
@@ -54,11 +55,11 @@ impl SqliteJournalRead<'_> {
             format!(" AND {}", clauses.join(" AND "))
         };
         let sql = format!(
-            "SELECT DISTINCT j.journal_id,j.timestamp_seconds,j.timestamp_nanos,j.kind,j.row_count,j.canonical_entity_id
+            "SELECT DISTINCT {CANDIDATE_COLUMNS}
              FROM effective_adjustments x
-             JOIN journals j ON j.journal_id=x.journal_id AND j.canonical_entity_id=x.event_id
-             JOIN posting_lines l ON l.line_id=x.line_id
-             JOIN postings p ON p.journal_key=j.journal_key AND p.line_key=l.line_key
+             CROSS JOIN journals j ON j.journal_id=x.journal_id AND j.canonical_entity_id=x.event_id
+             CROSS JOIN posting_lines l ON l.line_id=x.line_id
+             CROSS JOIN postings p ON p.journal_key=j.journal_key AND p.line_key=l.line_key
              WHERE x.account_id=?1{suffix}
              ORDER BY j.timestamp_seconds {order},j.timestamp_nanos {order},j.kind {order},j.journal_id {order}
              LIMIT ?{limit}"
@@ -108,11 +109,11 @@ impl SqliteJournalRead<'_> {
             format!(" AND {}", clauses.join(" AND "))
         };
         let sql = format!(
-            "SELECT DISTINCT j.journal_id,j.timestamp_seconds,j.timestamp_nanos,j.kind,j.row_count,j.canonical_entity_id
+            "SELECT DISTINCT {CANDIDATE_COLUMNS}
              FROM effective_adjustments x
-             JOIN journals j ON j.journal_id=x.journal_id AND j.canonical_entity_id=x.event_id
-             JOIN posting_lines l ON l.line_id=x.line_id
-             JOIN postings p ON p.journal_key=j.journal_key AND p.line_key=l.line_key
+             CROSS JOIN journals j ON j.journal_id=x.journal_id AND j.canonical_entity_id=x.event_id
+             CROSS JOIN posting_lines l ON l.line_id=x.line_id
+             CROSS JOIN postings p ON p.journal_key=j.journal_key AND p.line_key=l.line_key
              WHERE x.account_id=?1{suffix}
              ORDER BY j.timestamp_seconds,j.timestamp_nanos,j.journal_id
              LIMIT ?{limit}"

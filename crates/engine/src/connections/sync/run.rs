@@ -10,6 +10,7 @@ use super::{
     },
     prepare::{Prepared, PreparedFamily, SourceDrive},
 };
+use crate::progress::{OperationProgress, ProgressObserver, ProgressStage, notify};
 use crate::{
     Engine,
     connections::{SyncExecution, SyncStop},
@@ -32,6 +33,7 @@ pub(super) fn run(
     prepared: Prepared,
     request: &ConnectionSyncRequest,
     execution: &mut SyncExecution<'_>,
+    progress: &mut Option<&mut dyn ProgressObserver>,
 ) -> (
     ConnectionSyncSummary,
     std::collections::BTreeMap<ConnectionId, bitcoin::secp256k1::PublicKey>,
@@ -44,11 +46,18 @@ pub(super) fn run(
     tracing::info!(selected_count = prepared.sources.len(), "sync started");
 
     let selected = prepared.sources.len();
+    let total = u64::try_from(selected).unwrap_or(u64::MAX);
     let mut rows = Vec::with_capacity(selected);
     let mut stop_all = None;
     let mut peers = std::collections::BTreeMap::new();
 
-    for source in prepared.sources {
+    for (index, source) in prepared.sources.into_iter().enumerate() {
+        notify(
+            progress,
+            OperationProgress::new(ProgressStage::SyncingConnection)
+                .with_connection(source.descriptor.connection.id)
+                .with_counts(u64::try_from(index).unwrap_or(u64::MAX), Some(total)),
+        );
         let (row, peer) = run_source(engine, source, request, execution);
         if let Some(peer) = peer {
             peers.insert(row.connection_id, peer);

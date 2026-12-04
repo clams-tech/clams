@@ -13,7 +13,9 @@ pub use usage::AssetUser;
 pub use valuation::{AssetIssuer, ValuationPolicy};
 
 #[doc = r" Network-qualified external asset identity. Aliases use the same uniqueness domain."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AssetReference {
     #[doc = r" Fiat currency identity keyed by its canonical code."]
     Fiat {
@@ -54,7 +56,9 @@ impl AssetReference {
     }
 }
 #[doc = r" Economic classification consumed by application reporting policy."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AssetClass {
     #[doc = r" Bitcoin-denominated assets, including native BTC and issued representations."]
     Bitcoin,

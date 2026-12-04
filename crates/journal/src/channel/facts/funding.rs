@@ -1,12 +1,13 @@
 #![doc = "Channel transaction constructors and funding fact validation."]
 use super::super::NodeWalletFundingTime;
 use super::{
-    BTreeMap, ChannelId, ChannelParty, ChannelTransaction, ConnectionId, DateTime, FeeAllocation,
-    FeeSource, FeeTreatment, InputDisposition, LifecycleFactsError, OutPoint, OutputDisposition,
-    PartySide, PurposePolicy, ResolvedBitcoinTransaction, Txid, Utc, checked_sum, transaction_fee,
+    BTreeMap, ChannelId, ChannelParty, ChannelTransaction, ConnectionId, FeeAllocation, FeeSource,
+    FeeTreatment, InputDisposition, LifecycleFactsError, OutPoint, OutputDisposition, PartySide,
+    PurposePolicy, ResolvedBitcoinTransaction, Txid, checked_sum, transaction_fee,
     validate_fee_allocations, validate_fee_sources, validate_input_dispositions,
     validate_output_dispositions,
 };
+use clams_ledger::Timestamp;
 
 impl ChannelTransaction {
     #[doc = r" Validates references, positive role evidence, wallet ownership, and exact"]
@@ -154,7 +155,7 @@ impl ChannelTransaction {
 
     #[doc = r" Returns the caller-supplied active-chain timestamp, if confirmed."]
     #[must_use]
-    pub fn timestamp(&self) -> Option<DateTime<Utc>> {
+    pub fn timestamp(&self) -> Option<Timestamp> {
         self.transaction
             .confirmation()
             .map(crate::bitcoin::Confirmation::timestamp)

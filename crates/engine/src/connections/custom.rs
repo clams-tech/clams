@@ -1,12 +1,13 @@
 #![doc = "Custom connection settings: the saved statement mapping and the fiat quote assets it registers."]
 
-use clams_ledger::{AssetId, Uuid};
+use clams_ledger::AssetId;
 use clams_rates::FiatCode;
 use clams_source::csv_mapping::{StatementMapping, decode_statement_mapping};
 use clams_storage_sqlite::api::catalogue::{
-    AssetClass, AssetDefinition, CatalogueChangeSet, CatalogueMutation, ConnectionConfiguration,
-    ConnectionSettings, CustomConnectionConfiguration,
+    AssetClass, AssetDefinition, CatalogueChangeSet, CatalogueMutation, ConnectionSettings,
+    CustomConnectionConfiguration,
 };
+use uuid::Uuid;
 
 use super::{
     ConnectionSetupError,
@@ -49,11 +50,10 @@ impl Engine {
                 changes.push(CatalogueMutation::PutAsset { definition });
             }
         }
+        let mut updated = configuration;
+        updated.settings = Some(ConnectionSettings::Custom(settings.clone()));
         changes.push(CatalogueMutation::PutConnectionConfiguration {
-            configuration: ConnectionConfiguration {
-                settings: Some(ConnectionSettings::Custom(settings.clone())),
-                ..configuration
-            },
+            configuration: updated,
         });
         Ok(ConfigurePlan {
             changes: CatalogueChangeSet { changes },
@@ -94,7 +94,7 @@ pub(super) fn missing_river_usd(
     if read.asset_by_code(RIVER_QUOTE)?.is_some() {
         return Ok(None);
     }
-    let id = AssetId::try_from(Uuid::new_v4()).map_err(|error| {
+    let id = AssetId::try_from_bytes(Uuid::new_v4().into_bytes()).map_err(|error| {
         clams_storage_sqlite::api::StorageError::InvalidInput(error.to_string())
     })?;
     Ok(Some(AssetDefinition::reporting_fiat(id, RIVER_QUOTE)?))
@@ -129,6 +129,8 @@ fn quote_registration(
     if FiatCode::parse(code).is_err() || !accepts(2) {
         return Err(missing());
     }
-    let id = AssetId::try_from(Uuid::new_v4())?;
+    let id = AssetId::try_from_bytes(Uuid::new_v4().into_bytes()).map_err(|error| {
+        clams_storage_sqlite::api::StorageError::InvalidInput(error.to_string())
+    })?;
     Ok(Some(AssetDefinition::reporting_fiat(id, code)?))
 }

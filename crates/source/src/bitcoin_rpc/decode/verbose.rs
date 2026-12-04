@@ -3,7 +3,7 @@ use super::{DecodeError, Response, expected_transaction, hash, u32_field};
 use crate::Cause;
 use crate::SpentOutput;
 use bitcoin::{Amount, BlockHash, Denomination, ScriptBuf, Transaction, TxOut};
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 
 #[doc = r" A transaction returned by verbose `getrawtransaction`."]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +41,10 @@ pub(super) fn blockchain_info(value: &Value) -> Result<Response, DecodeError> {
     })
 }
 
-pub(super) fn transaction_detail(value: &Value) -> Result<TransactionDetail, DecodeError> {
+pub(super) fn transaction_detail(
+    value: &Value,
+    raw_bytes: &[u8],
+) -> Result<TransactionDetail, DecodeError> {
     let object = value
         .as_object()
         .ok_or(DecodeError::InvalidField(Cause::Rejected))?;
@@ -60,7 +63,7 @@ pub(super) fn transaction_detail(value: &Value) -> Result<TransactionDetail, Dec
             return Err(DecodeError::InvalidField(Cause::Rejected));
         }
     };
-    let spent_outputs = spent_outputs(object, &transaction)?;
+    let spent_outputs = spent_outputs(object, &transaction, raw_bytes)?;
     Ok(TransactionDetail {
         transaction,
         block,
@@ -68,24 +71,60 @@ pub(super) fn transaction_detail(value: &Value) -> Result<TransactionDetail, Dec
     })
 }
 
+#[derive(serde::Deserialize)]
+struct RawDetailEnvelope<'a> {
+    #[serde(borrow)]
+    result: Option<RawDetailResult<'a>>,
+}
+
+#[derive(serde::Deserialize)]
+struct RawDetailResult<'a> {
+    #[serde(borrow, default)]
+    vin: Vec<RawDetailInput<'a>>,
+}
+
+#[derive(serde::Deserialize)]
+struct RawDetailInput<'a> {
+    #[serde(borrow)]
+    prevout: Option<RawDetailPrevout<'a>>,
+}
+
+#[derive(serde::Deserialize)]
+struct RawDetailPrevout<'a> {
+    #[serde(borrow)]
+    value: Option<&'a RawValue>,
+}
+
 #[doc = r" Decodes each non-coinbase input's `prevout`, bound to the transaction's inputs."]
 fn spent_outputs(
     object: &serde_json::Map<String, Value>,
     transaction: &Transaction,
+    raw_bytes: &[u8],
 ) -> Result<Option<Vec<SpentOutput>>, DecodeError> {
     let inputs = object
         .get("vin")
         .and_then(Value::as_array)
         .filter(|inputs| inputs.len() == transaction.input.len())
         .ok_or(DecodeError::InvalidField(Cause::Rejected))?;
+    let raw_inputs = serde_json::from_slice::<RawDetailEnvelope<'_>>(raw_bytes)
+        .map_err(|error| DecodeError::InvalidJson(Cause::from(error)))?
+        .result
+        .map(|detail| detail.vin)
+        .ok_or(DecodeError::InvalidField(Cause::Rejected))?;
     let mut spent = Vec::with_capacity(inputs.len());
-    for (input, decoded) in inputs.iter().zip(&transaction.input) {
+    for ((input, raw_input), decoded) in
+        inputs.iter().zip(raw_inputs.iter()).zip(&transaction.input)
+    {
         if decoded.previous_output.is_null() {
             continue;
         }
         let Some(prevout) = input.get("prevout").filter(|prevout| !prevout.is_null()) else {
             return Ok(None);
         };
+        let raw_value = raw_input
+            .prevout
+            .as_ref()
+            .and_then(|raw_prevout| raw_prevout.value);
         spent.push(SpentOutput {
             outpoint: decoded.previous_output,
             output: TxOut {
@@ -93,6 +132,7 @@ fn spent_outputs(
                     prevout
                         .get("value")
                         .ok_or(DecodeError::InvalidField(Cause::Rejected))?,
+                    raw_value,
                 )?,
                 script_pubkey: script_hex(
                     prevout
@@ -107,11 +147,14 @@ fn spent_outputs(
 }
 
 #[doc = r" Parses a JSON decimal BTC amount exactly, without binary floating point."]
-fn exact_bitcoin(value: &Value) -> Result<Amount, DecodeError> {
-    let Value::Number(number) = value else {
+fn exact_bitcoin(value: &Value, raw_value: Option<&RawValue>) -> Result<Amount, DecodeError> {
+    if !matches!(value, Value::Number(_)) {
         return Err(DecodeError::InvalidField(Cause::Rejected));
-    };
-    Amount::from_str_in(&number.to_string(), Denomination::Bitcoin)
+    }
+    let text = raw_value
+        .map(|raw| raw.get().trim())
+        .ok_or(DecodeError::InvalidField(Cause::Rejected))?;
+    Amount::from_str_in(text, Denomination::Bitcoin)
         .map_err(|error| DecodeError::InvalidField(Cause::from(error)))
 }
 

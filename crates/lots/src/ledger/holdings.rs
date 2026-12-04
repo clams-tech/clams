@@ -23,7 +23,7 @@ pub(super) enum Holder {
 
 impl GainsLedger {
     pub(super) fn new_pool(&self, policy: crate::SelectionPolicy) -> Pool {
-        Pool::new(policy, self.scope.zero_basis(), self.max_selections)
+        Pool::new(policy, self.scope.zero_basis(), Some(self.max_selections))
     }
 
     pub(super) fn pool_mut(&mut self, location: Option<CustodyId>) -> &mut Pool {

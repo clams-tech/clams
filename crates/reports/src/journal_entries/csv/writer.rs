@@ -2,8 +2,7 @@
 
 use std::io::{self, Write};
 
-use chrono::{DateTime, Utc};
-use clams_ledger::{JournalId, LineId};
+use clams_ledger::{JournalId, LineId, Timestamp};
 
 use super::super::JournalEntryBatch;
 use super::encoding::{
@@ -24,7 +23,7 @@ use crate::{ReportCoverage, ReportStatus};
 #[doc = " and make it visible only after [`Self::finish`] and durable-file validation."]
 pub struct JournalEntriesCsvWriter<W: Write> {
     csv: csv::Writer<LimitedWriter<W>>,
-    last_order: Option<(DateTime<Utc>, JournalId, LineId)>,
+    last_order: Option<(Timestamp, JournalId, LineId)>,
     status: &'static str,
     input_coverage: &'static str,
     expected_evidence: JournalCsvEvidenceSummary,
@@ -140,7 +139,12 @@ impl<W: Write> JournalEntriesCsvWriter<W> {
             .terminator(csv::Terminator::CRLF)
             .from_writer(LimitedWriter::new(writer, maximum_bytes));
         if let Err(source) = csv.write_record(CSV_COLUMNS) {
-            return Err(csv_output_error(&csv, CsvError::Encode { source }));
+            return Err(csv_output_error(
+                &csv,
+                CsvError::Encode {
+                    message: source.to_string(),
+                },
+            ));
         }
         if let Err(error) =
             write_non_posting_record(&mut csv, "report", status, input_coverage, &report_evidence)
@@ -275,7 +279,7 @@ impl<W: Write> JournalEntriesCsvWriter<W> {
             posting_rows,
             excluded_journals,
         })
-        .map_err(CsvError::EvidenceEncode)?;
+        .map_err(|error| CsvError::EvidenceEncode(error.to_string()))?;
         if let Err(error) = write_non_posting_record(
             &mut self.csv,
             "summary",

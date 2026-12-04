@@ -6,6 +6,7 @@ use thiserror::Error;
 use crate::account_balances::AccountBalanceError;
 
 #[doc = r" Statement total whose exact accumulation failed."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BalanceSheetArithmetic {
     #[doc = r" Asset-account net positions."]
@@ -42,6 +43,7 @@ impl std::fmt::Display for BalanceSheetArithmetic {
 }
 
 #[doc = r" Balance-sheet validation or exact calculation failure."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum BalanceSheetError {
     #[doc = r" The underlying account hierarchy projection failed."]

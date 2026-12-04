@@ -11,7 +11,7 @@ use clams_storage_sqlite::{ClnCheckpoint, ClnWalletOutput, LndChannelState};
 use super::super::archive::observations::source_limits;
 use super::super::sync::convert::Converter;
 use super::super::sync::decode::Row;
-use super::super::sync::snapshots::{channel_snapshot, confirmed_transaction, record};
+use super::super::sync::snapshots::{channel_snapshot, confirmed_transaction, record, wallet_row};
 use super::{CHECKPOINT_CHUNK, CoreLnJsonImportError, CoreLnJsonImportReceipt};
 use crate::Engine;
 
@@ -320,6 +320,9 @@ pub(super) fn import_transactions(
         for row in chunk {
             if let Some((chain, attached)) = confirmed_transaction(row.original)? {
                 records = records.saturating_add(1);
+                checkpoint
+                    .wallet
+                    .push(wallet_row(&chain, attached, row.original)?);
                 checkpoint.chain.transactions.push(chain);
                 checkpoint.chain.connection_transactions.push(attached);
             } else {

@@ -1,10 +1,10 @@
 #![doc = r"Asset argument conversion and partial edits of common catalogue metadata."]
 
 use clams_engine::EngineRead;
-use clams_ledger::{AssetId, Uuid};
-use clams_storage_sqlite::api::catalogue::{
-    AssetClass, AssetDefinition, AssetIssuer, AssetReference,
+use clams_engine::api::catalogue::{
+    AssetClass, AssetDefinition, AssetIssuer, AssetReference, ValuationPolicy,
 };
+use clams_ledger::AssetId;
 
 use crate::args::asset::{
     AddAssetArgs, AssetClassArg, AssetDetailsArgs, ClearAssetDetailsArgs, UpdateAssetArgs,
@@ -23,12 +23,12 @@ pub(super) fn new(read: &EngineRead<'_>, args: &AddAssetArgs) -> CliResult<Asset
         }
     };
     let default_valuation = if matches!(args.class, AssetClassArg::Fiat) {
-        clams_storage_sqlite::api::catalogue::ValuationPolicy::NativeFiat
+        ValuationPolicy::NativeFiat
     } else {
-        clams_storage_sqlite::api::catalogue::ValuationPolicy::Unsupported
+        ValuationPolicy::Unsupported
     };
     let definition = AssetDefinition {
-        id: AssetId::try_from(Uuid::new_v4())?,
+        id: AssetId::try_from(uuid::Uuid::new_v4().into_bytes())?,
         code: args.code.clone(),
         label: args.label.clone().unwrap_or_else(|| args.code.clone()),
         class: args.class.into(),

@@ -5,13 +5,13 @@ mod lightning;
 mod liquid;
 mod xpub;
 
+use clams_engine::api::ConnectionKind;
 use clams_engine::{
-    LocalEngine,
+    Engine,
     connections::{ConnectionSetup, PluginSetup, RegisterConnectionRequest},
 };
 use clams_journal::plugin::PluginId;
-use clams_ledger::{ConnectionId, Uuid};
-use clams_storage_sqlite::api::ConnectionKind;
+use clams_ledger::ConnectionId;
 use serde_json::json;
 use std::{fmt::Write as _, path::PathBuf};
 
@@ -62,7 +62,9 @@ pub(super) fn run(args: AddKind) -> CliResult<Output> {
         AddKind::Xpub {
             file: args,
             account,
-        } if account.xpub.is_some() => (ConnectionKind::XPub, args.name, Input::Account(account)),
+        } if account.xpub_file.is_some() => {
+            (ConnectionKind::XPub, args.name, Input::Account(account))
+        }
         AddKind::Xpub { file: args, .. } => file(ConnectionKind::XPub, args),
         AddKind::Phoenix(name) => (ConnectionKind::Phoenix, name, Input::File(None)),
         AddKind::Custom { name, mapping } => {
@@ -141,7 +143,7 @@ enum Registration {
 impl Input {
     fn resolve(
         self,
-        engine: &LocalEngine,
+        engine: &Engine,
         kind: ConnectionKind,
         files: &CredentialArgs,
     ) -> CliResult<Registration> {
@@ -157,11 +159,10 @@ impl Input {
             Self::Plugin(onboarding) => {
                 return Ok(Registration::Plugin {
                     id: onboarding.plugin.parse()?,
-                    setup: PluginSetup {
-                        endpoint: onboarding.endpoint,
-                        options: onboarding.options,
-                        ca: credential_files::read(files, kind)?.ca,
-                    },
+                    setup: PluginSetup::new()
+                        .with_endpoint(onboarding.endpoint)
+                        .with_options(onboarding.options)
+                        .with_ca(credential_files::read(files, kind)?.ca),
                     authorize: onboarding.authorize,
                     credential_file: onboarding.credential_file,
                     no_open_browser: onboarding.no_open_browser,
@@ -182,12 +183,8 @@ fn register(
     input: Input,
     files: &CredentialArgs,
 ) -> CliResult<Output> {
-    let connection = ConnectionId::try_from(Uuid::new_v4())?;
-    let request = RegisterConnectionRequest {
-        connection_id: connection,
-        kind,
-        label: name.label,
-    };
+    let connection = ConnectionId::try_from(uuid::Uuid::new_v4().into_bytes())?;
+    let request = RegisterConnectionRequest::new(connection, kind, name.label);
     let mut engine = crate::book::open()?;
     let registration = input.resolve(&engine, kind, files)?;
     let configured = matches!(registration, Registration::Configured(_));
@@ -288,7 +285,7 @@ fn plugin_next_command(
 #[doc = "Registers a connection without settings, a River one with the book's USD asset, and names"]
 #[doc = "the command that comes next."]
 fn register_unconfigured(
-    engine: &mut LocalEngine,
+    engine: &mut Engine,
     request: &RegisterConnectionRequest,
 ) -> CliResult<(clams_ledger::Revision, String)> {
     let kind = request.kind;

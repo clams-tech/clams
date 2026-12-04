@@ -2,20 +2,26 @@
 
 use crate::api::StorageError;
 use clams_ledger::ConnectionId;
-use rusqlite::{OptionalExtension as _, Row, params};
+use rusqlite::{Row, params};
 
 use super::{
-    keyed_page::{KeyedRows, read_keyed_one, read_keyed_page},
+    keyed_page::{KeyedRows, KeyedTable},
     phoenixd_checkpoint::{PhoenixdCursor, PhoenixdDirection, PhoenixdPayment, PhoenixdTraversal},
 };
 use crate::SqliteStorage;
 use crate::codec::{connection_blob, map_sql_error};
 
-const PAYMENT_SELECT: &str = "SELECT provider_id, direction, subtype, supported, payment_hash, amount_sat, fees_sat, \
-     created_at, completed_at, record FROM phoenixd_payments";
+const PAYMENT_SELECT: &str = "SELECT provider_id, direction, subtype, supported, payment_hash, amount_msat, fees_msat, \
+     created_at_ms, completed_at_ms, record FROM phoenixd_payments";
 
 #[doc = "Maximum payments one Phoenixd page read returns."]
 pub const MAX_PHOENIXD_PAGE_ROWS: usize = 10_000;
+
+const PAYMENTS: KeyedTable<PhoenixdPayment> = KeyedTable {
+    select: PAYMENT_SELECT,
+    max_page: MAX_PHOENIXD_PAGE_ROWS,
+    decode: payment,
+};
 
 fn corrupt(what: &str) -> StorageError {
     StorageError::Corruption(format!("stored Phoenixd {what} is malformed"))
@@ -45,17 +51,20 @@ fn optional_unsigned(row: &Row<'_>, index: usize) -> Result<Option<u64>, Storage
 
 fn payment(row: &Row<'_>) -> Result<PhoenixdPayment, StorageError> {
     let code: i64 = row.get(1).map_err(read_error)?;
+    let raw_record: Vec<u8> = row.get(9).map_err(read_error)?;
+    let (_, record_bytes) = clams_source::RecordEncoding::decode_tagged(&raw_record)
+        .ok_or_else(|| corrupt("record encoding"))?;
     Ok(PhoenixdPayment {
         provider_id: row.get(0).map_err(read_error)?,
         direction: PhoenixdDirection::from_code(code).ok_or_else(|| corrupt("direction"))?,
         subtype: row.get(2).map_err(read_error)?,
         supported: row.get(3).map_err(read_error)?,
         payment_hash: row.get(4).map_err(read_error)?,
-        amount_sat: unsigned(row, 5)?,
-        fees_sat: optional_unsigned(row, 6)?,
-        created_at: unsigned(row, 7)?,
-        completed_at: optional_unsigned(row, 8)?,
-        record: row.get(9).map_err(read_error)?,
+        amount_msat: unsigned(row, 5)?,
+        fees_msat: optional_unsigned(row, 6)?,
+        created_at_ms: unsigned(row, 7)?,
+        completed_at_ms: optional_unsigned(row, 8)?,
+        record: record_bytes.to_vec(),
     })
 }
 
@@ -69,15 +78,7 @@ impl SqliteStorage {
         connection_id: ConnectionId,
         direction: PhoenixdDirection,
     ) -> Result<Option<PhoenixdCursor>, StorageError> {
-        let bytes: Option<Vec<u8>> = self
-            .connection
-            .query_row(
-                "SELECT cursor FROM source_cursors WHERE connection_id = ?1 AND stream = ?2",
-                params![connection_blob(connection_id), direction.stream()],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(read_error)?;
+        let bytes = self.source_cursor(connection_id, direction.stream())?;
         bytes
             .map(|bytes| {
                 let array = <[u8; 8]>::try_from(bytes.as_slice()).map_err(
@@ -85,7 +86,7 @@ impl SqliteStorage {
                 )?;
                 Ok(PhoenixdCursor {
                     direction,
-                    completed_at: u64::from_be_bytes(array),
+                    completed_at_ms: u64::from_be_bytes(array),
                 })
             })
             .transpose()
@@ -136,13 +137,7 @@ impl SqliteStorage {
         after: Option<&[u8]>,
         limit: usize,
     ) -> Result<Vec<PhoenixdPayment>, StorageError> {
-        read_keyed_page(
-            &self.connection,
-            (PAYMENT_SELECT, rows),
-            (connection_id, after, limit),
-            MAX_PHOENIXD_PAGE_ROWS,
-            payment,
-        )
+        PAYMENTS.page(&self.connection, connection_id, rows, after, limit)
     }
 
     #[doc = "Reads the one payment with exactly this provider id, when stored."]
@@ -154,11 +149,18 @@ impl SqliteStorage {
         connection_id: ConnectionId,
         provider_id: &[u8],
     ) -> Result<Option<PhoenixdPayment>, StorageError> {
-        read_keyed_one(
-            &self.connection,
-            PAYMENT_SELECT,
-            (connection_id, provider_id),
-            payment,
-        )
+        PAYMENTS.one(&self.connection, connection_id, provider_id)
+    }
+
+    #[doc = "Reads all stored payments matching `provider_ids` in a batched query, ordered by provider id."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects more ids than [`MAX_PHOENIXD_PAGE_ROWS`] or fails on database errors / malformed rows."]
+    pub fn phoenixd_payments_by_ids(
+        &self,
+        connection_id: ConnectionId,
+        provider_ids: &[&[u8]],
+    ) -> Result<Vec<PhoenixdPayment>, StorageError> {
+        PAYMENTS.by_ids(&self.connection, connection_id, provider_ids)
     }
 }

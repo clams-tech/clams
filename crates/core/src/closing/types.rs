@@ -9,6 +9,7 @@ use clams_bitcoin::{
 };
 
 #[doc = r" One complete close with explicit protocol and accounting evidence."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy)]
 pub struct ClosingRequest<'a> {
     #[doc = r" Caller asserted Bitcoin network."]
@@ -37,6 +38,63 @@ pub struct ClosingRequest<'a> {
     pub ownership: &'a OwnershipIndex,
     #[doc = r" Complete spend sets for the funding input."]
     pub spends: &'a BitcoinSpendEvidence,
+}
+
+impl<'a> ClosingRequest<'a> {
+    #[doc = r" Creates a cooperative close request with empty purpose claims and no confirmation."]
+    #[must_use]
+    pub const fn new(
+        network: Network,
+        archive: &'a EvidenceRef,
+        snapshot: &'a EvidenceRef,
+        transaction: &'a Transaction,
+        observed: &'a EvidenceRef,
+        close: (
+            &'a SpentOutputRecord,
+            &'a CooperativeCloseEvidence,
+            &'a [crate::funding::FundingPartyBinding; 2],
+        ),
+        evidence: (&'a OwnershipIndex, &'a BitcoinSpendEvidence),
+    ) -> Self {
+        let (funding, protocol, parties) = close;
+        let (ownership, spends) = evidence;
+        Self {
+            network,
+            archive,
+            snapshot,
+            transaction,
+            funding,
+            observed,
+            confirmation: None,
+            protocol,
+            parties,
+            input_purposes: &[],
+            output_purposes: &[],
+            ownership,
+            spends,
+        }
+    }
+
+    #[doc = r" Attaches the caller-asserted active-chain confirmation."]
+    #[must_use]
+    pub const fn with_confirmation(mut self, confirmation: Option<ChainConfirmation>) -> Self {
+        self.confirmation = confirmation;
+        self
+    }
+
+    #[doc = r" Attaches explicit input purpose assertions."]
+    #[must_use]
+    pub const fn with_input_purposes(mut self, input_purposes: &'a [InputPurposeClaim]) -> Self {
+        self.input_purposes = input_purposes;
+        self
+    }
+
+    #[doc = r" Attaches explicit output purpose assertions."]
+    #[must_use]
+    pub const fn with_output_purposes(mut self, output_purposes: &'a [OutputPurposeClaim]) -> Self {
+        self.output_purposes = output_purposes;
+        self
+    }
 }
 #[doc = r" Per-transaction bounds applied before copying evidence."]
 pub use crate::channel_close::CloseProcessingLimits as ClosingProcessingLimits;

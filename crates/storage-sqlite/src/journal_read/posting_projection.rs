@@ -3,7 +3,7 @@
 use super::SelectedJournal;
 use crate::api::StorageError;
 use crate::api::journal::JournalPostingProjection;
-use crate::codec::{decode_datetime, map_sql_error};
+use crate::codec::{decode_timestamp, map_sql_error};
 use clams_ledger::{AccountId, JournalId, LineId};
 use rusqlite::{Connection, params};
 
@@ -80,7 +80,7 @@ fn append_projection_rows(
             );
         items.push(JournalPostingProjection {
             journal_id: journal_id.clone(),
-            timestamp: decode_datetime(seconds, nanos, "journal posting timestamp")?,
+            timestamp: decode_timestamp(seconds, nanos, "journal posting timestamp")?,
             kind: selected.candidate.kind.clone(),
             posting,
             effective_account_id,

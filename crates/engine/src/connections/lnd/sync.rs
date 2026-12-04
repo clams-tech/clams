@@ -19,7 +19,7 @@ use bitcoin::Txid;
 use bitcoin::secp256k1::PublicKey;
 use clams_source::lnd_rest::TransactionPaginationMode;
 use clams_storage_sqlite::{LndCheckpoint, LndResume};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 pub(super) const REORG_WINDOW_BLOCKS: u32 = 6;
 
@@ -42,13 +42,15 @@ pub(crate) struct Progress {
     pub(super) peer: Option<PublicKey>,
     pub(super) mode: Option<TransactionPaginationMode>,
     pub(super) page_limit: u16,
-    #[doc = r" LND `index_offset` of the next payment page once this sync has paged payments; the first"]
-    #[doc = r" page of each sync starts just before the oldest stored in-flight payment instead."]
+    #[doc = r" LND `index_offset` of the next payment page once this sync has paged payments."]
     pub(super) payment_offset: Option<u64>,
+    #[doc = r" Stored in-flight payment indices remaining to re-check individually before paging new payments."]
+    pub(super) in_flight_payments: Option<VecDeque<u64>>,
     pub(super) wrote: bool,
     pub(super) finished: bool,
     pub(super) fetched: BTreeSet<Txid>,
     pub(super) pending: Option<pending::PendingInvoices>,
+    pub(super) tx_offset: u32,
     pub(super) highest_confirmed: u32,
     pub(super) stats: LndSyncStats,
     pub(super) full: Option<FullResync>,
@@ -62,10 +64,12 @@ impl Progress {
             mode: None,
             page_limit: super::PAGE_SIZE,
             payment_offset: None,
+            in_flight_payments: None,
             wrote: false,
             finished: false,
             fetched: BTreeSet::new(),
             pending: None,
+            tx_offset: 0,
             highest_confirmed: 0,
             stats: LndSyncStats::default(),
             full: None,

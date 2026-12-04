@@ -54,12 +54,21 @@ impl Limits {
 }
 
 #[doc = r" Exact JSON-RPC response evidence. Bodies and request identifiers are redacted in Debug."]
+#[non_exhaustive]
 #[derive(Clone, Eq, PartialEq)]
 pub struct Response {
     #[doc = r" Request whose JSON-RPC method was sent."]
     pub request: Request,
     #[doc = r" Exact bounded response body, including malformed protocol payloads."]
     pub body: Vec<u8>,
+}
+
+impl Response {
+    #[doc = r" Construct an Electrum response from its request and raw body."]
+    #[must_use]
+    pub const fn new(request: Request, body: Vec<u8>) -> Self {
+        Self { request, body }
+    }
 }
 
 impl fmt::Debug for Response {

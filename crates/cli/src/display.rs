@@ -2,7 +2,7 @@
 
 use crate::args::report::BtcDisplayUnit;
 use clams_chart::NormalBalance;
-use clams_ledger::{Amount, DateTime, Decimal, EntrySide, Utc, Zone, balances::NetBalance};
+use clams_ledger::{Amount, Decimal, EntrySide, Timestamp, Zone, balances::NetBalance};
 
 #[doc = r" Places at or below which an amount keeps every decimal, as fiat cents do."]
 const KEPT_PLACES: u8 = 2;
@@ -36,11 +36,15 @@ pub(crate) fn amount(value: Amount) -> String {
 #[doc = r" An exact decimal, such as a price, with its whole part grouped by thousands: `62,817.96`."]
 #[doc = r" `--plain` keeps the exact decimal unchanged."]
 pub(crate) fn decimal(value: Decimal) -> String {
-    let text = value.to_string();
+    decimal_text(&value.to_string())
+}
+
+#[doc = r" Exact decimal text grouped by thousands (`62,817.96`), or unchanged under `--plain`."]
+pub(crate) fn decimal_text(text: &str) -> String {
     if crate::presentation::plain() {
-        return text;
+        return text.to_owned();
     }
-    let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
     grouped(whole, fraction)
 }
 
@@ -90,16 +94,22 @@ pub(crate) fn btc_amount(value: Amount) -> String {
     }
 }
 
-#[doc = r" Formats a satoshi-denominated Bitcoin amount in either satoshis or whole BTC."]
+#[doc = r" Formats a satoshi-denominated Bitcoin amount in either satoshis or whole BTC (`--plain` retains satoshis)."]
 pub(crate) fn sat_amount(value: Amount, unit: BtcDisplayUnit) -> String {
+    if crate::presentation::plain() {
+        return amount(value);
+    }
     match unit {
         BtcDisplayUnit::Sat => amount(value),
         BtcDisplayUnit::Btc => btc_amount(value),
     }
 }
 
-#[doc = r" `sat_amount` with a leading minus except for zero."]
+#[doc = r" `sat_amount` with a leading minus except for zero (`--plain` retains satoshis)."]
 pub(crate) fn sat_negative(value: Amount, unit: BtcDisplayUnit) -> String {
+    if crate::presentation::plain() {
+        return negative(value);
+    }
     if value.value().is_zero() {
         sat_amount(value, unit)
     } else {
@@ -126,7 +136,8 @@ pub(crate) fn signed_balance(
         | (Some(EntrySide::Credit), NormalBalance::Debit) => true,
         (Some(EntrySide::Debit), NormalBalance::Debit)
         | (Some(EntrySide::Credit), NormalBalance::Credit)
-        | (None, NormalBalance::Debit | NormalBalance::Credit) => false,
+        | (None, NormalBalance::Debit | NormalBalance::Credit)
+        | (_, _) => false,
     };
     let text = format_amount(value.amount());
     if contrary && !value.amount().value().is_zero() {
@@ -154,18 +165,67 @@ pub(crate) fn asset_unit(code: &str, unit: &str) -> String {
 
 #[doc = r" A UTC instant to the second, with any nonzero fraction kept so distinct instants read"]
 #[doc = r" distinctly: `2026-09-01 10:02:00 UTC`, `2026-09-01 10:02:00.000000001 UTC`."]
-pub(crate) fn utc(instant: DateTime<Utc>) -> String {
-    instant.format("%Y-%m-%d %H:%M:%S%.f UTC").to_string()
+pub(crate) fn utc(instant: Timestamp) -> String {
+    instant.format_utc("%Y-%m-%d %H:%M:%S%.f UTC")
 }
 
-#[doc = r" An instant in `zone` with its offset, a nonzero fraction kept as in [`utc`]:"]
-#[doc = r" `2026-09-01 20:02:00 +10:00`, or as [`utc`] in UTC."]
-pub(crate) fn zoned(instant: DateTime<Utc>, zone: Zone) -> String {
+#[doc = r" Formats `instant` in local `zone` without fractional noise when zero, plus the offset."]
+pub(crate) fn zoned(instant: Timestamp, zone: Zone) -> String {
     if zone == Zone::utc() {
         return utc(instant);
     }
-    instant
-        .with_timezone(&zone)
-        .format("%Y-%m-%d %H:%M:%S%.f %:z")
-        .to_string()
+    let offset_seconds = zone.utc_offset_seconds(instant);
+    let Some(shifted) = instant.checked_add_seconds(i64::from(offset_seconds)) else {
+        return utc(instant);
+    };
+    let sign = if offset_seconds < 0 { '-' } else { '+' };
+    let abs = offset_seconds.unsigned_abs();
+    let hours = abs.checked_div(3_600).unwrap_or(0);
+    let minutes = abs
+        .checked_rem(3_600)
+        .unwrap_or(0)
+        .checked_div(60)
+        .unwrap_or(0);
+    format!(
+        "{} {sign}{hours:02}:{minutes:02}",
+        shifted.format_utc("%Y-%m-%d %H:%M:%S%.f")
+    )
+}
+
+#[doc = r" Wall-clock timestamp text in `zone` without offset, used for compact table headers."]
+pub(crate) fn zoned_wall(instant: Timestamp, zone: Zone) -> String {
+    let offset_seconds = zone.utc_offset_seconds(instant);
+    let shifted = instant
+        .checked_add_seconds(i64::from(offset_seconds))
+        .unwrap_or(instant);
+    let date = shifted.date_utc();
+    let fraction = shifted.timestamp_subsec_nanos();
+    if shifted.hour() == 0 && shifted.minute() == 0 && shifted.second() == 0 && fraction == 0 {
+        date.to_string()
+    } else {
+        shifted.format_utc("%Y-%m-%d %H:%M:%S%.f")
+    }
+}
+
+#[doc = r" Current UTC timestamp from the system clock."]
+pub(crate) fn now_timestamp() -> Timestamp {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(elapsed) => {
+            let seconds = i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX);
+            Timestamp::from_timestamp(seconds, elapsed.subsec_nanos()).unwrap_or(Timestamp::MAX)
+        }
+        Err(before_epoch) => {
+            let gap = before_epoch.duration();
+            let seconds = i64::try_from(gap.as_secs()).map_or(i64::MIN, i64::saturating_neg);
+            Timestamp::from_timestamp(seconds, 0).unwrap_or(Timestamp::UNIX_EPOCH)
+        }
+    }
+}
+
+#[doc = r" Formats a source timestamp as RFC 3339, falling back to Unix seconds when out of range."]
+pub(crate) fn source_rfc3339(time: clams_source::Timestamp) -> String {
+    match Timestamp::from_timestamp(time.seconds(), time.nanoseconds()) {
+        Some(timestamp) => timestamp.to_rfc3339(),
+        None => format!("Unix {}.{:09}", time.seconds(), time.nanoseconds()),
+    }
 }

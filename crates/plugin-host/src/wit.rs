@@ -1,11 +1,20 @@
-#![doc = r" Host-side mirror of the unified `clams:connector@1.0.0` world in `wit/connector.wit`; wasmtime checks these shapes against the plugin's exports and imports when it binds them."]
+#![doc = r" Host-side mirror of the `clams:connector` WIT world in `wit/connector.wit`; wasmtime checks these shapes against the plugin's exports and imports when it binds them."]
 
 use wasmtime::component::{ComponentType, Lift, Lower};
 
-#[doc = r" The import interface the host provides, and its only one."]
-pub(crate) const HTTP_INTERFACE: &str = "clams:connector/http@1.0.0";
-#[doc = r" The export interface every connector plugin provides."]
-pub(crate) const CONNECTOR_INTERFACE: &str = "clams:connector/connector@1.0.0";
+use crate::manifest::{
+    OptionValue as HostOptionValue, PluginOption as HostPluginOption, PluginVersion,
+};
+
+#[doc = r" The import interface the host provides for `version`."]
+pub(crate) fn http_interface(version: PluginVersion) -> String {
+    format!("clams:connector/http@{version}")
+}
+
+#[doc = r" The export interface every connector plugin provides for `version`."]
+pub(crate) fn connector_interface(version: PluginVersion) -> String {
+    format!("clams:connector/connector@{version}")
+}
 
 #[doc = r" `http.request`: one HTTP request a plugin asks the host to send."]
 #[derive(ComponentType, Lift)]
@@ -37,9 +46,10 @@ pub(crate) enum Mode {
     Incremental,
 }
 
-#[doc = r" `connector.account-kind`, a payload-free variant."]
-#[derive(ComponentType, Lift, Clone, Copy)]
-#[component(variant)]
+#[doc = r" `connector.account-kind`."]
+#[derive(ComponentType, Lift, Clone, Copy, PartialEq, Eq)]
+#[component(enum)]
+#[repr(u8)]
 pub(crate) enum AccountKind {
     #[component(name = "deposit")]
     Deposit,
@@ -47,9 +57,10 @@ pub(crate) enum AccountKind {
     Credit,
 }
 
-#[doc = r" `connector.effect`, a payload-free variant."]
-#[derive(ComponentType, Lift, Clone, Copy)]
-#[component(variant)]
+#[doc = r" `connector.effect`."]
+#[derive(ComponentType, Lift, Clone, Copy, PartialEq, Eq)]
+#[component(enum)]
+#[repr(u8)]
 pub(crate) enum Effect {
     #[component(name = "increase")]
     Increase,
@@ -57,9 +68,10 @@ pub(crate) enum Effect {
     Decrease,
 }
 
-#[doc = r" `connector.side`, a payload-free variant."]
-#[derive(ComponentType, Lift, Clone, Copy)]
-#[component(variant)]
+#[doc = r" `connector.side`."]
+#[derive(ComponentType, Lift, Clone, Copy, PartialEq, Eq)]
+#[component(enum)]
+#[repr(u8)]
 pub(crate) enum Side {
     #[component(name = "debit")]
     Debit,
@@ -163,11 +175,15 @@ pub(crate) struct Trade {
     pub(crate) sold: Quantity,
     pub(crate) bought: Quantity,
     pub(crate) charges: Vec<Charge>,
+    pub(crate) network: Option<String>,
+    #[component(name = "managed-account")]
+    pub(crate) managed_account: Option<String>,
 }
 
-#[doc = r" `connector.transfer-direction`, a payload-free variant."]
-#[derive(ComponentType, Lift, Clone, Copy)]
-#[component(variant)]
+#[doc = r" `connector.transfer-direction`."]
+#[derive(ComponentType, Lift, Clone, Copy, PartialEq, Eq)]
+#[component(enum)]
+#[repr(u8)]
 pub(crate) enum TransferDirection {
     #[component(name = "deposit")]
     Deposit,
@@ -182,8 +198,12 @@ pub(crate) struct Transfer {
     #[component(name = "settled-at-millis")]
     pub(crate) settled_at_millis: i64,
     pub(crate) direction: TransferDirection,
+    pub(crate) asset: String,
     pub(crate) principal: String,
     pub(crate) fees: Vec<Charge>,
+    pub(crate) network: Option<String>,
+    #[component(name = "managed-account")]
+    pub(crate) managed_account: Option<String>,
     pub(crate) txid: Option<String>,
     #[component(name = "payment-hash")]
     pub(crate) payment_hash: Option<String>,
@@ -233,6 +253,50 @@ pub(crate) fn license(license: &crate::license::License, now: i64) -> License {
     }
 }
 
+#[doc = r" `connector.option-value`."]
+#[derive(ComponentType, Lower)]
+#[component(variant)]
+pub(crate) enum OptionValue {
+    #[component(name = "text")]
+    Text(String),
+    #[component(name = "text-list")]
+    TextList(Vec<String>),
+    #[component(name = "flag")]
+    Flag(bool),
+    #[component(name = "integer")]
+    Integer(i64),
+    #[component(name = "decimal")]
+    Decimal(String),
+    #[component(name = "date")]
+    Date(String),
+}
+
+#[doc = r" `connector.plugin-option`."]
+#[derive(ComponentType, Lower)]
+#[component(record)]
+pub(crate) struct PluginOption {
+    pub(crate) name: String,
+    pub(crate) value: OptionValue,
+}
+
+#[doc = r" Lowers host options into `connector.plugin-option` values."]
+pub(crate) fn lower_options(options: &[HostPluginOption]) -> Vec<PluginOption> {
+    options
+        .iter()
+        .map(|option| PluginOption {
+            name: option.name.clone(),
+            value: match &option.value {
+                HostOptionValue::Text(text) => OptionValue::Text(text.clone()),
+                HostOptionValue::TextList(items) => OptionValue::TextList(items.clone()),
+                HostOptionValue::Flag(flag) => OptionValue::Flag(*flag),
+                HostOptionValue::Integer(number) => OptionValue::Integer(*number),
+                HostOptionValue::Decimal(text) => OptionValue::Decimal(text.clone()),
+                HostOptionValue::Date(text) => OptionValue::Date(text.clone()),
+            },
+        })
+        .collect()
+}
+
 #[doc = r" `connector.page-input`: everything a plugin call receives, and nothing more."]
 #[derive(ComponentType, Lower)]
 #[component(record)]
@@ -245,8 +309,24 @@ pub(crate) struct PageInput {
     #[component(name = "now-millis")]
     pub(crate) now_millis: i64,
     pub(crate) endpoint: Option<String>,
-    pub(crate) options: Vec<(String, String)>,
+    pub(crate) options: Vec<PluginOption>,
     pub(crate) license: Option<License>,
+}
+
+#[doc = r" `connector.plugin-error`."]
+#[derive(ComponentType, Lift)]
+#[component(variant)]
+pub(crate) enum PluginError {
+    #[component(name = "license-invalid")]
+    LicenseInvalid(String),
+    #[component(name = "rate-limited")]
+    RateLimited(Option<u32>),
+    #[component(name = "transient")]
+    Transient(String),
+    #[component(name = "rejected")]
+    Rejected(String),
+    #[component(name = "failed")]
+    Failed(String),
 }
 
 #[doc = r" `connector.page-output`."]

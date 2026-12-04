@@ -71,7 +71,7 @@ pub(crate) fn write_configuration(
 ) -> Result<(), StorageError> {
     record.validate()?;
     super::live_configurations::require_label_free(tx, &record.configuration)?;
-    tx.execute("INSERT INTO catalogue_connection_configurations(id,revision,record_json) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,record_json=excluded.record_json,deleted_at=NULL",params![connection_blob(record.configuration.connection_id),record.revision.0,encode(record)?]).map_err(|e|map_sql_error("writing connection configuration",e))?;
+    tx.execute("INSERT INTO catalogue_connection_configurations(id,revision,record_json) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,record_json=excluded.record_json,deleted_revision=NULL",params![connection_blob(record.configuration.connection_id),record.revision.0,encode(record)?]).map_err(|e|map_sql_error("writing connection configuration",e))?;
     tx.execute(
         "UPDATE connections SET config_reference=?2 WHERE id=?1",
         params![

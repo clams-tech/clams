@@ -7,14 +7,15 @@ use url::Url;
 const MAX_ENDPOINT_BYTES: usize = 2048;
 
 #[doc = r" Relay URL outside the strict production endpoint profile."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RelayEndpointError {
     #[doc = r" Relay URL is outside the strict WSS profile."]
     #[error("invalid NWC relay endpoint")]
     InvalidEndpoint,
     #[doc = r" Relay URL is not syntactically valid."]
-    #[error("malformed NWC relay endpoint")]
-    Malformed(#[from] url::ParseError),
+    #[error("malformed NWC relay endpoint: {0}")]
+    Malformed(String),
 }
 
 #[doc = r" One canonical WSS relay endpoint without embedded credentials or query data."]
@@ -35,7 +36,8 @@ impl RelayEndpoint {
         if value.is_empty() || value.len() > MAX_ENDPOINT_BYTES {
             return Err(RelayEndpointError::InvalidEndpoint);
         }
-        let mut parsed = Url::parse(value)?;
+        let mut parsed =
+            Url::parse(value).map_err(|error| RelayEndpointError::Malformed(error.to_string()))?;
         if parsed.scheme() != "wss"
             || parsed.cannot_be_a_base()
             || !parsed.username().is_empty()

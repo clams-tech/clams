@@ -11,6 +11,7 @@ use clams_storage_sqlite::api::catalogue::AddressConnectionConfiguration;
 use std::fmt;
 
 #[doc = r" An exact configuration replacement for one registered Address connection."]
+#[non_exhaustive]
 #[derive(Clone)]
 pub struct ConfigureAddressConnectionRequest {
     #[doc = r" Existing connection to configure."]
@@ -19,7 +20,22 @@ pub struct ConfigureAddressConnectionRequest {
     pub configuration: AddressConnectionConfiguration,
 }
 
+impl ConfigureAddressConnectionRequest {
+    #[doc = r" Builds a configuration replacement request for an Address connection."]
+    #[must_use]
+    pub const fn new(
+        connection_id: ConnectionId,
+        configuration: AddressConnectionConfiguration,
+    ) -> Self {
+        Self {
+            connection_id,
+            configuration,
+        }
+    }
+}
+
 #[doc = r" Safe Address workflow failures never include endpoint or address text."]
+#[non_exhaustive]
 #[derive(thiserror::Error)]
 pub enum AddressConnectionError {
     #[doc = r" The connection identity does not exist."]

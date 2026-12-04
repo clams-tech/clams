@@ -1,7 +1,7 @@
 #![doc = "Saves, lists and removes cutover allocations and presents them."]
 
-use clams_ledger::{DateTime, Utc};
-use clams_storage_sqlite::api::cutover_allocations::CutoverAllocation;
+use clams_engine::api::cutover_allocations::CutoverAllocation;
+use clams_ledger::Timestamp;
 use serde_json::{Value, json};
 
 use crate::{
@@ -17,7 +17,7 @@ pub(super) fn run(command: CutoverCommand) -> CliResult<Output> {
     }
 }
 
-fn instant(text: &str) -> CliResult<DateTime<Utc>> {
+fn instant(text: &str) -> CliResult<Timestamp> {
     Ok(
         crate::report::journal_entries::parse_bound("--effective-from", Some(text))?
             .ok_or("--effective-from needs an RFC 3339 timestamp")?,
@@ -35,7 +35,7 @@ fn set(args: &SetCutoverArgs) -> CliResult<Output> {
             .collect::<CliResult<Vec<_>>>()?,
     };
     let mut engine = crate::book::open()?;
-    let replaced = engine.set_cutover_allocation(&allocation, args.dry_run)?;
+    let replaced = engine.set_cutover_allocation(&allocation, super::write_mode(args.dry_run))?;
     let status = super::status(args.dry_run, replaced.as_ref() != Some(&allocation));
     record_output(
         format!(
@@ -63,7 +63,11 @@ fn remove(args: &RemoveCutoverArgs) -> CliResult<Output> {
         ),
     )?;
     let mut engine = crate::book::open()?;
-    let removed = engine.delete_cutover_allocation(at, &args.custody, args.removal.dry_run)?;
+    let removed = engine.delete_cutover_allocation(
+        at,
+        &args.custody,
+        super::write_mode(args.removal.dry_run),
+    )?;
     let status = super::status(args.removal.dry_run, removed.is_some());
     record_output(
         format!(
@@ -104,7 +108,7 @@ fn list() -> CliResult<Output> {
         message,
         json!({
             "schema": "clams.designation-cutover-list.v1",
-            "allocations": allocations.iter().map(allocation_json).collect::<Vec<_>>(),
+            "items": allocations.iter().map(allocation_json).collect::<Vec<_>>(),
         }),
     )
 }

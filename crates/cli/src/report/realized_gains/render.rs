@@ -6,12 +6,14 @@ use clams_engine::{
     DesignationUnused, DisposalRate, RealizedGainsCsvReceipt, RealizedGainsReceipt,
     RealizedGainsRow, RealizedGainsSource,
 };
-use clams_ledger::Amount;
-use clams_lots::Basis;
+use clams_ledger::{Amount, Timestamp};
 use clams_reports::realized_gains::{DisposalLeg, GainsTotals, ProceedsValue, SignedGain};
 use serde_json::{Value, json};
 
-use crate::storage::CliResult;
+use crate::{
+    report::lots::json::{amount_json, basis_json, signed_amount_json, signed_json},
+    storage::CliResult,
+};
 
 #[doc = "The overall status and every reason it is not complete, as the JSON banner."]
 fn banner(receipt: &RealizedGainsReceipt) -> String {
@@ -86,6 +88,7 @@ fn unused_reason(receipt: &RealizedGainsReceipt, reason: DesignationUnused) -> S
             "cost method {} does not use designations; choose specific identification to apply it",
             crate::report::gains_policy::schedule_text(&receipt.policy)
         ),
+        _ => "designation could not be applied".to_owned(),
     }
 }
 
@@ -94,7 +97,7 @@ pub(super) fn csv_receipt(
     destination: &Path,
     json_output: bool,
 ) -> CliResult<String> {
-    if json_output {
+    if json_output || crate::presentation::plain() {
         let networks = receipt
             .networks
             .iter()
@@ -103,35 +106,39 @@ pub(super) fn csv_receipt(
                     "network": network.network, "status": network.status.as_str(),
                     "row_count": network.row_count, "rate_gap_disposals": network.rate_gap_disposals,
                     "history_gaps": network.history_gaps,
-                    "disallowed_loss": network.disallowed_loss.to_string(),
+                    "disallowed_loss": amount_json(network.disallowed_loss),
                     "totals": totals_json(&network.totals, network.fee_cost)?,
                 }))
             })
             .collect::<CliResult<Vec<_>>>()?;
-        Ok(crate::presentation::format_json(&json!({
+        let value = json!({
             "schema": "clams.realized-gains-csv.v1", "destination": destination,
             "preserved_previous": receipt.preserved_previous, "generation": receipt.generation,
             "root_revision": receipt.root_revision, "file_bytes": receipt.file_bytes,
             "networks": networks,
-        }))?)
-    } else {
-        let networks = receipt
-            .networks
-            .iter()
-            .map(|network| {
-                format!(
-                    "{}: {} rows ({})",
-                    network.network, network.row_count, network.status
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
-        Ok(format!(
-            "Exported realized gains to {}: {networks}{}",
-            destination.display(),
-            crate::report::output_file::preserved_text(receipt.preserved_previous.as_deref())
-        ))
+        });
+        return if json_output {
+            Ok(crate::presentation::format_json(&value)?)
+        } else {
+            Ok(crate::presentation::plain_record(&value))
+        };
     }
+    let networks = receipt
+        .networks
+        .iter()
+        .map(|network| {
+            format!(
+                "{}: {} rows ({})",
+                network.network, network.row_count, network.status
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    Ok(format!(
+        "Exported realized gains to {}: {networks}{}",
+        destination.display(),
+        crate::report::output_file::preserved_text(receipt.preserved_previous.as_deref())
+    ))
 }
 
 pub(super) fn bounded_document(receipts: &[RealizedGainsReceipt]) -> CliResult<String> {
@@ -162,9 +169,9 @@ struct ReceiptHeader<'a> {
     fiat: &'a str,
     gains_policies: Value,
     provisional_disposals: u64,
-    disallowed_loss: String,
+    disallowed_loss: Value,
     journal_coverage: &'static str,
-    period: Value,
+    range: Value,
     rate_gap_disposals: u64,
     next_command: Option<String>,
     history_gaps: u64,
@@ -186,11 +193,12 @@ impl<'a> ReceiptHeader<'a> {
             fiat: receipt.fiat.as_str(),
             gains_policies: crate::report::gains_policy::schedule_json(&receipt.policy),
             provisional_disposals: receipt.provisional_disposals,
-            disallowed_loss: receipt.disallowed_loss.to_string(),
+            disallowed_loss: amount_json(receipt.disallowed_loss),
             journal_coverage: receipt.report.coverage().status().as_str(),
-            period: json!({
-                "from": range.start().map(|time| time.to_rfc3339()),
-                "to": range.end().map(|time| time.to_rfc3339()),
+            range: json!({
+                "from": range.start().map(clams_ledger::Timestamp::to_rfc3339),
+                "to": range.end().map(clams_ledger::Timestamp::to_rfc3339),
+                "endpoints_inclusive": false,
             }),
             rate_gap_disposals: receipt.rate_gap_disposals,
             next_command: (receipt.rate_gap_disposals > 0)
@@ -198,11 +206,11 @@ impl<'a> ReceiptHeader<'a> {
             history_gaps: receipt.history_gaps,
             totals: totals_json(receipt.report.totals(), receipt.fee_cost)?,
             summary: json!({
-                "opening_quantity_sats": receipt.summary.opening_quantity.to_string(),
+                "opening_quantity": amount_json(receipt.summary.opening_quantity),
                 "opening_basis": basis_json(&receipt.summary.opening_basis),
-                "acquired_quantity_sats": receipt.summary.acquired_quantity.to_string(),
+                "acquired_quantity": amount_json(receipt.summary.acquired_quantity),
                 "acquired_basis": basis_json(&receipt.summary.acquired_basis),
-                "closing_quantity_sats": receipt.summary.closing_quantity.to_string(),
+                "closing_quantity": amount_json(receipt.summary.closing_quantity),
                 "closing_basis": basis_json(&receipt.summary.closing_basis),
             }),
             unused_designations: receipt
@@ -237,17 +245,17 @@ impl serde::Serialize for StreamingRows<'_> {
 
 fn totals_json(totals: &GainsTotals, fee_cost: Amount) -> CliResult<Value> {
     Ok(json!({
-        "quantity": totals.quantity().to_string(),
-        "known_basis": totals.known_basis().to_string(),
-        "known_proceeds": totals.known_proceeds().to_string(),
-        "known_gain": signed_text(totals.known_gain()?),
+        "quantity": amount_json(totals.quantity()),
+        "known_basis": amount_json(totals.known_basis()),
+        "known_proceeds": signed_amount_json(totals.known_proceeds()),
+        "known_gain": gain_json(totals.known_gain()?),
         "known_return_percent": totals.known_return_percent()?.map(|percent| percent.to_string()),
-        "unknown_basis_quantity": totals.unknown_basis_quantity().to_string(),
-        "unknown_proceeds_quantity": totals.unknown_proceeds_quantity().to_string(),
-        "unvalued_quantity": totals.unvalued_quantity().to_string(),
+        "unknown_basis_quantity": amount_json(totals.unknown_basis_quantity()),
+        "unknown_proceeds_quantity": amount_json(totals.unknown_proceeds_quantity()),
+        "unvalued_quantity": amount_json(totals.unvalued_quantity()),
         "selections": totals.selection_count(),
         "disposals": totals.disposal_count(),
-        "fee_cost": fee_cost.to_string(),
+        "fee_cost": amount_json(fee_cost),
     }))
 }
 
@@ -270,26 +278,26 @@ fn row_json(row: &RealizedGainsRow) -> Value {
         "acquisition_at": acquisition.map(|acquisition| acquisition.at.to_rfc3339()),
         "holding_period_start": acquisition
             .and_then(|acquisition| acquisition.holding_period_start)
-            .map(|time| time.to_rfc3339()),
-        "quantity_sats": row.quantity.to_string(),
+            .map(clams_ledger::Timestamp::to_rfc3339),
+        "quantity": amount_json(row.quantity),
         "cost_basis": basis_json(&row.cost_basis),
         "proceeds": proceeds_json(&row.proceeds),
         "gross_proceeds": proceeds_json(&row.gross_proceeds),
-        "selling_expense": row.selling_expense.map(|amount| amount.to_string()),
-        "gain": row.gain.map(signed_text),
+        "selling_expense": row.selling_expense.map(amount_json),
+        "gain": row.gain.map(gain_json),
         "status": row.status.as_str(),
         "rate": rate_json(&row.rate),
         "cost_method": row.method.as_str(),
         "settlement": row.settlement.as_str(),
         "matched_by": row.matched_by.as_text(),
-        "basis_adjustment": row.basis_adjustment.map(|amount| amount.to_string()),
-        "disallowed_loss": row.disallowed_loss.map(|amount| amount.to_string()),
-        "designated_at": row.designated_at.map(|time| time.to_rfc3339()),
+        "basis_adjustment": row.basis_adjustment.map(amount_json),
+        "disallowed_loss": row.disallowed_loss.map(amount_json),
+        "designated_at": row.designated_at.map(clams_ledger::Timestamp::to_rfc3339),
         "treatment": treatment_name(row.treatment),
         "grandfathered": row.grandfathered,
         "activity_kind": row.disposal_source.activity_kind(),
         "portfolio": row.portfolio.as_ref().map(|terms| json!({
-            "portfolio_value": terms.portfolio_value.map(|amount| amount.to_string()),
+            "portfolio_value": terms.portfolio_value.map(amount_json),
             "pta_before": basis_json(&terms.pta_before),
             "pta_after": basis_json(&terms.pta_after),
         })),
@@ -301,6 +309,7 @@ const fn treatment_name(treatment: clams_lots::DisposalTreatment) -> &'static st
         clams_lots::DisposalTreatment::Taxable => "taxable",
         clams_lots::DisposalTreatment::NonRealization => "non_realization",
         clams_lots::DisposalTreatment::WriteOff => "write_off",
+        _ => "unknown",
     }
 }
 
@@ -311,7 +320,8 @@ fn source_connections(source: &RealizedGainsSource) -> Vec<Value> {
         .map(|connection| {
             json!({
                 "id": connection.id.to_string(), "label": connection.label,
-                "network": connection.network, "deleted": connection.deleted,
+                "network": connection.network,
+                "deleted": connection.lifecycle == clams_engine::api::RecordLifecycle::Deleted,
             })
         })
         .collect()
@@ -321,61 +331,57 @@ pub(super) const fn leg_name(leg: DisposalLeg) -> &'static str {
     match leg {
         DisposalLeg::Principal => "principal",
         DisposalLeg::Fee => "fee",
-    }
-}
-
-fn basis_json(basis: &Basis) -> Value {
-    match basis {
-        Basis::Known(amount) => json!({"known": amount.to_string()}),
-        Basis::Unknown { reference } => {
-            json!({"known": null, "unknown_evidence": reference.as_str()})
-        }
+        _ => "unknown",
     }
 }
 
 fn proceeds_json(proceeds: &ProceedsValue) -> Value {
     match proceeds {
-        ProceedsValue::Known(amount) => json!({"known": amount.to_string()}),
+        ProceedsValue::Known(amount) => {
+            json!({"kind": "known", "amount": signed_amount_json(*amount)})
+        }
         ProceedsValue::Unknown { reference } => {
-            json!({"known": null, "unknown_evidence": reference.as_str()})
+            json!({"kind": "unknown", "evidence": reference.as_str()})
         }
     }
 }
 
-fn signed_text(gain: SignedGain) -> String {
+fn gain_json(gain: SignedGain) -> Value {
     match gain {
-        SignedGain::Gain(amount) => amount.to_string(),
-        SignedGain::Loss(amount) => format!("-{amount}"),
+        SignedGain::Gain(amount) => signed_json("gain", amount),
+        SignedGain::Loss(amount) => signed_json("loss", amount),
     }
+}
+
+fn hour_rfc3339(hour: clams_rates::UtcHour) -> Option<String> {
+    Timestamp::from_timestamp(hour.unix_seconds(), 0).map(clams_ledger::Timestamp::to_rfc3339)
 }
 
 fn rate_json(rate: &DisposalRate) -> Value {
     match rate {
-        DisposalRate::Journal => json!({ "state": "journal" }),
+        DisposalRate::Journal => json!({ "status": "journal", "rate": null, "age_hours": null }),
         DisposalRate::Applied { hour, rate } => json!({
-            "state": "applied",
-            "disposal_hour": hour.unix_seconds(),
-            "rate_hour": rate.at().unix_seconds(),
-            "price": rate.price().to_string(),
-            "source": rate.source().as_str(),
-            "granularity": rate.granularity().as_str(),
+            "status": "found",
+            "disposal_at": hour_rfc3339(*hour),
+            "rate": crate::rates::rate_json(rate),
+            "age_hours": null,
         }),
         DisposalRate::Stale {
             hour,
             rate,
             age_hours,
         } => json!({
-            "state": "stale",
-            "disposal_hour": hour.unix_seconds(),
-            "rate_hour": rate.at().unix_seconds(),
-            "price": rate.price().to_string(),
-            "source": rate.source().as_str(),
-            "granularity": rate.granularity().as_str(),
+            "status": "stale",
+            "disposal_at": hour_rfc3339(*hour),
+            "rate": crate::rates::rate_json(rate),
             "age_hours": age_hours,
         }),
         DisposalRate::Missing { hour } => json!({
-            "state": "missing",
-            "disposal_hour": hour.unix_seconds(),
+            "status": "missing",
+            "disposal_at": hour_rfc3339(*hour),
+            "rate": null,
+            "age_hours": null,
         }),
+        _ => json!({ "status": "unknown", "rate": null, "age_hours": null }),
     }
 }

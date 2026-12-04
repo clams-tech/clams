@@ -86,23 +86,8 @@ pub(super) fn every_summary(
     full: bool,
     source_labels: &BTreeMap<ConnectionId, String>,
 ) -> CliResult<Output> {
-    let message = match summary.disposition {
-        ConnectionSyncDisposition::Cancelled => "Connection sync was cancelled",
-        ConnectionSyncDisposition::Failed => "One or more connection syncs failed",
-        ConnectionSyncDisposition::NeedsReview => "Connection sync completed with review outcomes",
-        ConnectionSyncDisposition::Limited => {
-            "Connection sync stopped before every source finished"
-        }
-        ConnectionSyncDisposition::Completed => "Connection sync completed",
-    };
-    let exit_code = match summary.disposition {
-        ConnectionSyncDisposition::Cancelled => 130,
-        ConnectionSyncDisposition::Failed => 1,
-        ConnectionSyncDisposition::NeedsReview
-        | ConnectionSyncDisposition::Limited
-        | ConnectionSyncDisposition::Completed => 0,
-    };
-    let mut message = message.to_owned();
+    let (heading, exit_code, outcome) = disposition_summary(summary.disposition);
+    let mut message = heading.to_owned();
     for row in &summary.rows {
         message.push('\n');
         message.push_str(&row.connection_id.to_string());
@@ -140,15 +125,40 @@ pub(super) fn every_summary(
         row.error_code
             .is_some_and(ConnectionSyncError::is_unexpected)
     });
-    result.outcome = match summary.disposition {
-        ConnectionSyncDisposition::Completed => crate::storage::CommandOutcome::Succeeded,
-        ConnectionSyncDisposition::Cancelled => crate::storage::CommandOutcome::Cancelled,
-        ConnectionSyncDisposition::Failed => crate::storage::CommandOutcome::Failed,
-        ConnectionSyncDisposition::NeedsReview | ConnectionSyncDisposition::Limited => {
-            crate::storage::CommandOutcome::Partial
-        }
-    };
+    result.outcome = outcome;
     Ok(result)
+}
+
+const fn disposition_summary(
+    disposition: ConnectionSyncDisposition,
+) -> (&'static str, u8, crate::storage::CommandOutcome) {
+    match disposition {
+        ConnectionSyncDisposition::Cancelled => (
+            "Connection sync was cancelled",
+            130,
+            crate::storage::CommandOutcome::Cancelled,
+        ),
+        ConnectionSyncDisposition::Failed => (
+            "One or more connection syncs failed",
+            1,
+            crate::storage::CommandOutcome::Failed,
+        ),
+        ConnectionSyncDisposition::NeedsReview => (
+            "Connection sync completed with review outcomes",
+            0,
+            crate::storage::CommandOutcome::Partial,
+        ),
+        ConnectionSyncDisposition::Limited => (
+            "Connection sync stopped before every source finished",
+            0,
+            crate::storage::CommandOutcome::Partial,
+        ),
+        ConnectionSyncDisposition::Completed | _ => (
+            "Connection sync completed",
+            0,
+            crate::storage::CommandOutcome::Succeeded,
+        ),
+    }
 }
 
 #[doc = r" Whether a row's sync contacted its provider and so may have archived new facts."]
@@ -195,6 +205,7 @@ fn row_outcome(row: &ConnectionSyncRow, source_label: Option<&str>) -> String {
             }
             None => "failed".to_owned(),
         },
+        _ => "unknown".to_owned(),
     }
 }
 

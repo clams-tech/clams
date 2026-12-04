@@ -5,6 +5,7 @@ use clams_storage_sqlite::api::catalogue::ConnectionSyncState;
 use serde::{Deserialize, Serialize};
 
 #[doc = r" Closed source families considered by root-wide journal processing."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JournalSource {
@@ -34,6 +35,7 @@ pub enum JournalSource {
 }
 
 #[doc = r" Processing disposition for one exact retained source scope."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JournalSourceStatus {
@@ -49,6 +51,7 @@ pub enum JournalSourceStatus {
 }
 
 #[doc = r" Historical coverage established for one source scope."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JournalSourceCoverage {
@@ -61,6 +64,7 @@ pub enum JournalSourceCoverage {
 }
 
 #[doc = r" Source work that the outcome's retained evidence still awaits."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JournalSourcePending {
@@ -76,7 +80,7 @@ impl JournalSourcePending {
     pub(in crate::projection) const fn from_sync_state(state: ConnectionSyncState) -> Self {
         match state {
             ConnectionSyncState::Running => Self::UnfinishedSync,
-            ConnectionSyncState::TraversedPartial => Self::None,
+            ConnectionSyncState::TraversedPartial | _ => Self::None,
         }
     }
 
@@ -92,6 +96,7 @@ impl JournalSourcePending {
 }
 
 #[doc = r" Bounded outcome for one selected source scope."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(
     try_from = "JournalSourceOutcomeWire",

@@ -3,14 +3,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use clams_chart::{AccountKind, AssetAccount, ChartOfAccounts, StandardAccount};
-use clams_journal::decisions::{JournalLine, LinkedTransferCandidate, TransferLinkKey};
-use clams_ledger::{AccountId, ConnectionId, JournalId, PostingRole};
-use rusqlite::{Connection, OptionalExtension as _, Row, params};
+use clams_journal::decisions::{JournalLine, LinkedTransferCandidate};
+use clams_ledger::{AccountId, ConnectionId, JournalId, PostingRole, Timestamp};
+use rusqlite::{Connection, OptionalExtension as _, Row, params_from_iter, types::Value};
 
 use super::sql;
 use crate::api::StorageError;
-use crate::codec::{decode_account, decode_connection, decode_datetime};
+use crate::codec::{
+    account_blob, decode_account, decode_connection, decode_timestamp, placeholders,
+};
 use crate::{UNIT_KIND_BITCOIN_TX, UNIT_KIND_LIGHTNING_HASH};
+
+const CHUNK: usize = 250;
 
 #[derive(Clone, Copy)]
 pub(super) enum CandidateMode {
@@ -22,8 +26,8 @@ pub(super) fn clearing_account(connection: &Connection) -> Result<Option<Account
     let clearing = StandardAccount::Asset(AssetAccount::InternalTransferClearing).id();
     let exists = connection
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM main.catalogue_accounts WHERE id=?1 AND deleted_at IS NULL)",
-            params![clearing.to_string()],
+            "SELECT EXISTS(SELECT 1 FROM main.catalogue_accounts WHERE id=?1 AND deleted_revision IS NULL)",
+            [account_blob(clearing).to_vec()],
             |row| row.get::<_, bool>(0),
         )
         .optional()
@@ -49,90 +53,125 @@ pub(super) fn load_chart(
     Ok((chart, owned))
 }
 
-#[doc = "Which journals a candidate query reads: the statement side by its link key, or the owned settlement"]
-#[doc = "side by its on-chain transaction entity or its Lightning payment-hash unit."]
-enum Side<'a> {
-    Statement(&'a [u8]),
-    Onchain(String),
-    Lightning(Vec<u8>),
-}
-
-pub(super) fn load_statement_candidates(
+#[doc = "Batch-loads statement candidates for every link key in `link_keys`, grouped by `link_key`."]
+pub(super) fn load_statement_candidates_batch(
     connection: &Connection,
     (chart, owned): (&ChartOfAccounts, &BTreeSet<AccountId>),
-    link_key: &[u8],
+    link_keys: &[Vec<u8>],
     mode: CandidateMode,
-) -> Result<Vec<LinkedTransferCandidate>, StorageError> {
-    load(connection, (chart, owned), &Side::Statement(link_key), mode)
-}
-
-#[doc = "The owned on-chain or Lightning counterlegs of `key`, settled in one of the statement candidates' assets."]
-pub(super) fn load_settlement_candidates(
-    connection: &Connection,
-    (chart, owned): (&ChartOfAccounts, &BTreeSet<AccountId>),
-    (key, statements): (TransferLinkKey<'_>, &[LinkedTransferCandidate]),
-    mode: CandidateMode,
-) -> Result<Vec<LinkedTransferCandidate>, StorageError> {
-    match key {
-        TransferLinkKey::Txid { network, txid } => load(
-            connection,
-            (chart, owned),
-            &Side::Onchain(format!("ce:v1:{network}:onchain-transaction:{txid}")),
-            mode,
-        ),
-        TransferLinkKey::PaymentHash { network, hash } => {
-            let assets = statements
-                .iter()
-                .map(|candidate| candidate.asset)
-                .collect::<BTreeSet<_>>();
-            let mut candidates = Vec::new();
-            for asset in assets {
-                let mut unit = crate::lightning_partition(network, asset).into_bytes();
-                unit.extend_from_slice(format!("hash:{hash}").as_bytes());
-                candidates.extend(load(
-                    connection,
-                    (chart, owned),
-                    &Side::Lightning(unit),
-                    mode,
-                )?);
-            }
-            Ok(candidates)
-        }
+) -> Result<BTreeMap<Vec<u8>, Vec<LinkedTransferCandidate>>, StorageError> {
+    let mut grouped = BTreeMap::<Vec<u8>, Vec<LinkedTransferCandidate>>::new();
+    let effective = matches!(mode, CandidateMode::EffectiveClearing(_));
+    for chunk in link_keys.chunks(CHUNK) {
+        let query = batch_candidate_query(
+            "j.link_key",
+            "",
+            &format!("j.link_key IN ({})", placeholders(chunk.len())),
+            effective,
+        );
+        let mut statement = connection.prepare(&query).map_err(sql)?;
+        let params = chunk
+            .iter()
+            .map(|key| Value::Blob(key.clone()))
+            .collect::<Vec<_>>();
+        let rows = statement.query(params_from_iter(params)).map_err(sql)?;
+        collect_grouped(rows, (chart, owned), mode, &mut grouped)?;
     }
+    Ok(grouped)
 }
 
-fn load(
+#[doc = "Batch-loads owned on-chain settlement counterlegs for `entities`, grouped by `canonical_entity_id`."]
+pub(super) fn load_onchain_settlements_batch(
     connection: &Connection,
     (chart, owned): (&ChartOfAccounts, &BTreeSet<AccountId>),
-    side: &Side<'_>,
+    entities: &[String],
     mode: CandidateMode,
-) -> Result<Vec<LinkedTransferCandidate>, StorageError> {
-    let query = candidate_query(side, matches!(mode, CandidateMode::EffectiveClearing(_)));
-    let mut statement = connection.prepare_cached(&query).map_err(sql)?;
-    let rows = match side {
-        Side::Statement(key) => statement.query(params![key]),
-        Side::Onchain(entity) => statement.query(params![entity, UNIT_KIND_BITCOIN_TX]),
-        Side::Lightning(unit) => statement.query(params![unit, UNIT_KIND_LIGHTNING_HASH]),
-    }
-    .map_err(sql)?;
-    collect_candidates(rows, chart, owned, mode)
+) -> Result<BTreeMap<String, Vec<LinkedTransferCandidate>>, StorageError> {
+    load_settlements_batch(
+        connection,
+        (chart, owned),
+        ("j.canonical_entity_id", UNIT_KIND_BITCOIN_TX),
+        entities,
+        |entity| Value::Text(entity.clone()),
+        mode,
+    )
 }
 
-fn candidate_query(side: &Side<'_>, effective: bool) -> String {
-    let (custody_connection_filter, filter) = match side {
-        Side::Statement(_) => ("", "j.link_key=?1"),
-        Side::Onchain(_) => (
+#[doc = "Batch-loads owned Lightning payment-hash counterlegs for `units`, grouped by `unit_key`."]
+pub(super) fn load_lightning_settlements_batch(
+    connection: &Connection,
+    (chart, owned): (&ChartOfAccounts, &BTreeSet<AccountId>),
+    units: &[Vec<u8>],
+    mode: CandidateMode,
+) -> Result<BTreeMap<Vec<u8>, Vec<LinkedTransferCandidate>>, StorageError> {
+    load_settlements_batch(
+        connection,
+        (chart, owned),
+        ("j.unit_key", UNIT_KIND_LIGHTNING_HASH),
+        units,
+        |unit| Value::Blob(unit.clone()),
+        mode,
+    )
+}
+
+fn load_settlements_batch<K: Ord + rusqlite::types::FromSql, I>(
+    connection: &Connection,
+    (chart, owned): (&ChartOfAccounts, &BTreeSet<AccountId>),
+    (group_col, unit_kind): (&str, i64),
+    items: &[I],
+    to_value: impl Fn(&I) -> Value,
+    mode: CandidateMode,
+) -> Result<BTreeMap<K, Vec<LinkedTransferCandidate>>, StorageError> {
+    let mut grouped = BTreeMap::<K, Vec<LinkedTransferCandidate>>::new();
+    let effective = matches!(mode, CandidateMode::EffectiveClearing(_));
+    for chunk in items.chunks(CHUNK) {
+        let filter = format!(
+            "j.unit_kind=?1 AND {group_col} IN ({})",
+            placeholders_offset(2, chunk.len())
+        );
+        let query = batch_candidate_query(
+            group_col,
             " AND ci.connection_id=i.connection_id",
-            "j.unit_kind=?2 AND j.canonical_entity_id=?1",
-        ),
-        Side::Lightning(_) => (
-            " AND ci.connection_id=i.connection_id",
-            "j.unit_kind=?2 AND substr(j.unit_key,-16)=substr(?1,-16) AND j.unit_key=?1",
-        ),
-    };
+            &filter,
+            effective,
+        );
+        let mut statement = connection.prepare(&query).map_err(sql)?;
+        let mut params = Vec::with_capacity(chunk.len().saturating_add(1));
+        params.push(Value::Integer(unit_kind));
+        params.extend(chunk.iter().map(&to_value));
+        let rows = statement.query(params_from_iter(params)).map_err(sql)?;
+        collect_grouped(rows, (chart, owned), mode, &mut grouped)?;
+    }
+    Ok(grouped)
+}
+
+#[doc = "Builds the Lightning payment-hash unit key for `(network, asset, hash)`."]
+pub(super) fn lightning_unit_key(
+    network: &str,
+    asset: clams_ledger::AssetId,
+    hash: &str,
+) -> Vec<u8> {
+    let mut unit = crate::lightning_partition(network, asset).into_bytes();
+    unit.extend_from_slice(format!("hash:{hash}").as_bytes());
+    unit
+}
+
+fn placeholders_offset(start: usize, count: usize) -> String {
+    (start..start.saturating_add(count))
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn batch_candidate_query(
+    group_col: &str,
+    custody_connection_filter: &str,
+    filter: &str,
+    effective: bool,
+) -> String {
     if effective {
         format!(
-            "SELECT j.journal_id,j.timestamp_seconds,j.timestamp_nanos, \
+            "SELECT {group_col},j.journal_id,j.timestamp_seconds,j.timestamp_nanos, \
              l.line_id,COALESCE(a.account_id,p.account_id),i.connection_id,i.kind,i.provider_key,p.asset_id,p.side, \
              p.amount_mantissa,p.precision,p.role,p.account_id raw_account_id, \
              COALESCE(ca.account_id,c.account_id) custody_account,ci.connection_id custody_connection \
@@ -152,7 +191,7 @@ fn candidate_query(side: &Side<'_>, effective: bool) -> String {
         )
     } else {
         format!(
-            "SELECT j.journal_id,j.timestamp_seconds,j.timestamp_nanos, \
+            "SELECT {group_col},j.journal_id,j.timestamp_seconds,j.timestamp_nanos, \
              l.line_id,p.account_id,i.connection_id,i.kind,i.provider_key,p.asset_id,p.side, \
              p.amount_mantissa,p.precision,p.role,p.account_id raw_account_id, \
              c.account_id custody_account,ci.connection_id custody_connection \
@@ -167,69 +206,93 @@ fn candidate_query(side: &Side<'_>, effective: bool) -> String {
     }
 }
 
+#[doc = "Collects grouped settlement/statement candidates from a batched query."]
+fn collect_grouped<K: Ord + rusqlite::types::FromSql>(
+    mut rows: rusqlite::Rows<'_>,
+    (chart, owned): (&ChartOfAccounts, &BTreeSet<AccountId>),
+    mode: CandidateMode,
+    grouped: &mut BTreeMap<K, Vec<LinkedTransferCandidate>>,
+) -> Result<(), StorageError> {
+    let mut by_line = BTreeMap::<(K, JournalLine), PendingCandidate>::new();
+    while let Some(row) = rows.next().map_err(sql)? {
+        let group_key: K = row.get(0).map_err(sql)?;
+        record_pending_row(row, group_key, (chart, owned), mode, &mut by_line)?;
+    }
+    finish_grouped(by_line, grouped);
+    Ok(())
+}
+
 struct PendingCandidate {
-    at: clams_ledger::DateTime<clams_ledger::Utc>,
+    at: Timestamp,
     side: clams_ledger::EntrySide,
     asset: clams_ledger::AssetId,
     amount: clams_ledger::Amount,
     custodies: BTreeSet<(ConnectionId, AccountId)>,
 }
 
-fn collect_candidates(
-    mut rows: rusqlite::Rows<'_>,
-    chart: &ChartOfAccounts,
-    owned: &BTreeSet<AccountId>,
+fn record_pending_row<K: Ord>(
+    row: &Row<'_>,
+    group_key: K,
+    (chart, owned): (&ChartOfAccounts, &BTreeSet<AccountId>),
     mode: CandidateMode,
-) -> Result<Vec<LinkedTransferCandidate>, StorageError> {
-    let mut by_line = BTreeMap::<JournalLine, PendingCandidate>::new();
-    while let Some(row) = rows.next().map_err(sql)? {
-        let posting = crate::journal::decode_posting(row, 3)
-            .map_err(|error| StorageError::Corruption(error.to_string()))?;
-        if posting.role() != PostingRole::General {
-            continue;
-        }
-        let raw_account = decode_account(&row.get::<_, Vec<u8>>(13).map_err(sql)?)?;
-        if !eligible_account(chart, mode, raw_account, posting.account_id()) {
-            continue;
-        }
-        let line = JournalLine {
-            journal_id: JournalId::new(&row.get::<_, String>(0).map_err(sql)?).map_err(
-                StorageError::corrupt_because("invalid linked transfer journal"),
-            )?,
-            line_id: posting.line_id().clone(),
-        };
-        let at = decode_datetime(
-            row.get(1).map_err(sql)?,
-            row.get(2).map_err(sql)?,
-            "linked transfer journal",
-        )?;
-        let entry = by_line.entry(line).or_insert_with(|| PendingCandidate {
+    by_line: &mut BTreeMap<(K, JournalLine), PendingCandidate>,
+) -> Result<(), StorageError> {
+    let posting = crate::journal::decode_posting(row, 4)
+        .map_err(|error| StorageError::Corruption(error.to_string()))?;
+    if posting.role() != PostingRole::General {
+        return Ok(());
+    }
+    let raw_account = decode_account(&row.get::<_, Vec<u8>>(14).map_err(sql)?)?;
+    if !eligible_account(chart, mode, raw_account, posting.account_id()) {
+        return Ok(());
+    }
+    let line = JournalLine {
+        journal_id: JournalId::new(&row.get::<_, String>(1).map_err(sql)?).map_err(
+            StorageError::corrupt_because("invalid linked transfer journal"),
+        )?,
+        line_id: posting.line_id().clone(),
+    };
+    let at = decode_timestamp(
+        row.get(2).map_err(sql)?,
+        row.get(3).map_err(sql)?,
+        "linked transfer journal",
+    )?;
+    let entry = by_line
+        .entry((group_key, line))
+        .or_insert_with(|| PendingCandidate {
             at,
             side: posting.side(),
             asset: posting.asset_id(),
             amount: posting.amount(),
             custodies: BTreeSet::new(),
         });
-        if let Some(custody) = row_custody(row, owned)? {
-            entry.custodies.insert(custody);
-        }
+    if let Some(custody) = row_custody(row, owned)? {
+        entry.custodies.insert(custody);
     }
-    let mut candidates = Vec::new();
-    for (line, pending) in by_line {
+    Ok(())
+}
+
+fn finish_grouped<K: Ord>(
+    by_line: BTreeMap<(K, JournalLine), PendingCandidate>,
+    grouped: &mut BTreeMap<K, Vec<LinkedTransferCandidate>>,
+) {
+    for ((group_key, line), pending) in by_line {
         let mut iter = pending.custodies.into_iter();
         let (Some(custody), None) = (iter.next(), iter.next()) else {
             continue;
         };
-        candidates.push(LinkedTransferCandidate {
-            line,
-            at: pending.at,
-            side: pending.side,
-            asset: pending.asset,
-            amount: pending.amount,
-            custody,
-        });
+        grouped
+            .entry(group_key)
+            .or_default()
+            .push(LinkedTransferCandidate {
+                line,
+                at: pending.at,
+                side: pending.side,
+                asset: pending.asset,
+                amount: pending.amount,
+                custody,
+            });
     }
-    Ok(candidates)
 }
 
 fn eligible_account(
@@ -252,10 +315,10 @@ fn row_custody(
     row: &Row<'_>,
     owned: &BTreeSet<AccountId>,
 ) -> Result<Option<(ConnectionId, AccountId)>, StorageError> {
-    let Some(account_bytes) = row.get::<_, Option<Vec<u8>>>(14).map_err(sql)? else {
+    let Some(account_bytes) = row.get::<_, Option<Vec<u8>>>(15).map_err(sql)? else {
         return Ok(None);
     };
-    let Some(connection_bytes) = row.get::<_, Option<Vec<u8>>>(15).map_err(sql)? else {
+    let Some(connection_bytes) = row.get::<_, Option<Vec<u8>>>(16).map_err(sql)? else {
         return Ok(None);
     };
     let account = decode_account(&account_bytes)?;

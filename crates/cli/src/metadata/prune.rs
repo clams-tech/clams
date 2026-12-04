@@ -39,7 +39,7 @@ pub(super) fn run(args: &PruneArgs) -> CliResult<Output> {
 
 fn render(
     status: WriteStatus,
-    outcome: &clams_storage_sqlite::api::event_metadata::PruneOrphansOutcome,
+    outcome: &clams_engine::api::event_metadata::PruneOrphansOutcome,
 ) -> CliResult<Output> {
     let count = outcome.removed.len();
     let mut message = match status {

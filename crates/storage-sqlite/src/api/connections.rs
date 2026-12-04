@@ -1,8 +1,8 @@
 #![doc = r" Connection kinds and connection records."]
 
 use super::{
-    ConnectionId, Deserialize, Generation, Revision, Serialize, StorageError, Uuid,
-    connection_id_serde, uuid_serde, validate_counter,
+    ConnectionId, Deserialize, Generation, Revision, RootId, Serialize, StorageError,
+    connection_id_serde, validate_counter,
 };
 use std::str::FromStr;
 
@@ -10,7 +10,9 @@ use std::str::FromStr;
 #[doc = r""]
 #[doc = r" This selects the connection capability. It does not authorize a source"]
 #[doc = r" decoder for observed bytes."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ConnectionKind {
     #[doc = r" Core Lightning node."]
     #[serde(rename = "core-ln")]
@@ -201,7 +203,9 @@ impl PreparedConnection {
 }
 
 #[doc = r" Connection lifecycle visible to current queries."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ConnectionState {
     #[doc = r" Current work may read and mutate the connection."]
     Active,
@@ -213,8 +217,7 @@ pub enum ConnectionState {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ConnectionCursor {
     #[doc = r" Root identity which issued the cursor."]
-    #[serde(with = "uuid_serde")]
-    pub root_id: Uuid,
+    pub root_id: RootId,
     #[doc = r" Root revision represented by the listing."]
     pub data_revision: Revision,
     #[doc = r" Last returned connection identity."]

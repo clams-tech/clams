@@ -7,7 +7,7 @@ use clams_bitcoin::archive::SupportInput;
 use clams_core::{
     StandardRuleConnections, build_standard_rules, node_wallet_funding::NodeReportedConfirmation,
 };
-use clams_ledger::{ConnectionId, DateTime, Utc};
+use clams_ledger::ConnectionId;
 use clams_source::funding::{NativeFundingPush, NativeFundingRecord};
 
 use crate::{
@@ -110,7 +110,7 @@ pub(in crate::projection::process_bitcoin::node_wallet) fn node_confirmation(
     let block_height = u32::try_from(height).map_err(ProjectionError::invalid_because(
         "LND confirmation block height exceeds u32",
     ))?;
-    let Some(transaction_timestamp) = DateTime::<Utc>::from_timestamp(timestamp, 0) else {
+    let Some(transaction_timestamp) = clams_ledger::Timestamp::from_timestamp(timestamp, 0) else {
         return Ok(None);
     };
     Ok(Some(NodeReportedConfirmation {

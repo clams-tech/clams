@@ -29,7 +29,7 @@ pub(crate) fn concise_help_exit() -> ExitCode {
 }
 
 pub(crate) fn notice(message: &str) -> io::Result<()> {
-    if quiet() || (!super::session::verbose() && !io::stderr().is_terminal()) {
+    if json_mode() || quiet() || (!super::session::verbose() && !io::stderr().is_terminal()) {
         return Ok(());
     }
     writeln!(io::stderr(), "{message}")
@@ -60,7 +60,7 @@ pub(crate) fn write_stderr_text(text: &str) -> io::Result<()> {
     stderr.flush()
 }
 
-pub(crate) fn write_error(error: &dyn Error) -> io::Result<()> {
+pub(crate) fn write_error(error: &(dyn Error + 'static)) -> io::Result<()> {
     if json_mode() {
         return write_json_error(error);
     }
@@ -81,13 +81,13 @@ pub(crate) fn write_error(error: &dyn Error) -> io::Result<()> {
 #[doc = "Writes one `error`/`caused_by` JSON object to stderr without requiring a parsed session."]
 #[doc = "# Errors"]
 #[doc = "Returns the stderr write or flush error."]
-pub(crate) fn write_json_error(error: &dyn Error) -> io::Result<()> {
+pub(crate) fn write_json_error(error: &(dyn Error + 'static)) -> io::Result<()> {
     let mut stderr = io::stderr().lock();
     writeln!(stderr, "{}", error_json(error))?;
     stderr.flush()
 }
 
-pub(super) fn error_text(error: &dyn Error) -> String {
+pub(super) fn error_text(error: &(dyn Error + 'static)) -> String {
     let failure = diagnostic(error);
     let mut diagnostic = format!("error: {}", failure.error);
     for reason in failure.caused_by {
@@ -200,6 +200,7 @@ fn split_command_words(value: &str) -> Vec<String> {
 
 #[derive(Serialize)]
 struct Diagnostic {
+    schema: &'static str,
     error: String,
     caused_by: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -208,7 +209,7 @@ struct Diagnostic {
     field: Option<String>,
 }
 
-fn diagnostic(error: &dyn Error) -> Diagnostic {
+fn diagnostic(error: &(dyn Error + 'static)) -> Diagnostic {
     let headline = error.to_string();
     let mut caused_by = Vec::new();
     let mut hint = super::session::help_command();
@@ -221,15 +222,8 @@ fn diagnostic(error: &dyn Error) -> Diagnostic {
         if let Some(fault) = current.downcast_ref::<crate::config::InputFault>() {
             hint = Some(fault.hint.clone());
             field = (!fault.field.is_empty()).then(|| fault.field.clone());
-        } else if current.is::<clams_engine::JournalGenerationError>() {
-            hint = Some("clams journals process".into());
-        } else if matches!(
-            current.downcast_ref::<clams_engine::EngineError>(),
-            Some(clams_engine::EngineError::Root(
-                clams_engine::RootError::Missing(_)
-            ))
-        ) {
-            hint = Some("clams setup --help".into());
+        } else if let Some(cli_hint) = crate::failure::recovery_hint(current) {
+            hint = Some(cli_hint.to_owned());
         }
         let detail = current.to_string();
         if !current.is::<clams_engine::JournalGenerationError>() || detail != headline {
@@ -237,7 +231,13 @@ fn diagnostic(error: &dyn Error) -> Diagnostic {
         }
         cause = current.source();
     }
+    if let Some(cli_hint) = crate::failure::recovery_hint(error)
+        && hint == super::session::help_command()
+    {
+        hint = Some(cli_hint.to_owned());
+    }
     Diagnostic {
+        schema: "clams.error.v1",
         error: headline,
         caused_by,
         hint,
@@ -245,12 +245,14 @@ fn diagnostic(error: &dyn Error) -> Diagnostic {
     }
 }
 
-fn error_json(error: &dyn Error) -> String {
+fn error_json(error: &(dyn Error + 'static)) -> String {
     match serde_json::to_string(&diagnostic(error)) {
         Ok(encoded) => encoded,
         Err(error) => {
             let detail = error.to_string().replace(['"', '\\', '\n', '\r'], " ");
-            format!("{{\"error\":\"could not encode the error: {detail}\",\"caused_by\":[]}}")
+            format!(
+                "{{\"schema\":\"clams.error.v1\",\"error\":\"could not encode the error: {detail}\",\"caused_by\":[]}}"
+            )
         }
     }
 }

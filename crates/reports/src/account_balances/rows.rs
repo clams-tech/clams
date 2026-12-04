@@ -1,8 +1,8 @@
 #![doc = r" Account balances report rows and quantities."]
 
 use crate::{AssetMetadata, ConnectionMetadata};
-use chrono::{DateTime, Utc};
 use clams_chart::Account;
+use clams_ledger::Timestamp;
 use clams_ledger::{
     Amount, Instrument,
     balances::{BalanceOrigin, BalanceStatus, JournalCoverage, NetBalance},
@@ -134,7 +134,7 @@ impl AccountBalanceRow {
 #[doc = r" Flat hierarchical projection preserving the ledger's completeness assertions."]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountBalancesReport {
-    pub(super) as_of: DateTime<Utc>,
+    pub(super) as_of: Timestamp,
     pub(super) origin: BalanceOrigin,
     pub(super) coverage: JournalCoverage,
     pub(super) status: BalanceStatus,
@@ -144,7 +144,7 @@ pub struct AccountBalancesReport {
 impl AccountBalancesReport {
     #[doc = r" Returns the unchanged inclusive cutoff."]
     #[must_use]
-    pub const fn as_of(&self) -> DateTime<Utc> {
+    pub const fn as_of(&self) -> Timestamp {
         self.as_of
     }
     #[doc = r" Returns unchanged starting-position provenance."]

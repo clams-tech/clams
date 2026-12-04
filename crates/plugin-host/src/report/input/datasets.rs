@@ -1,13 +1,14 @@
 #![doc = r" Optional dataset inputs for report plugins (`holdings`, `balance_sheet`, `journal_entries`, `lightning_pnl`) and unused designations, plus their WIT lowering."]
 
-use clams_ledger::{Amount, DateTime, ReportStatus, Utc, Zone};
+use clams_ledger::{Amount, ReportStatus, Timestamp, Zone};
 use clams_lots::Basis;
 use clams_reports::holding_period::HoldingPeriods;
 use clams_reports::holdings::HoldingGain;
 use clams_reports::realized_gains::DisposalLeg;
 
 use super::super::wit;
-use super::{ReportConnection, basis, status};
+use super::ReportConnection;
+use super::lower::{basis, status};
 
 #[doc = r" A saved lot designation not applied to any disposal in a network."]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,9 +27,9 @@ pub struct ReportHoldingLot {
     #[doc = r" Lot identity."]
     pub id: String,
     #[doc = r" Acquisition timestamp."]
-    pub acquired_at: DateTime<Utc>,
-    #[doc = r" Remaining bitcoin in millisatoshis."]
-    pub quantity_msat: u64,
+    pub acquired_at: Timestamp,
+    #[doc = r" Remaining quantity in the snapshot's asset unit."]
+    pub quantity: Amount,
     #[doc = r" Remaining cost basis."]
     pub cost_basis: Basis,
     #[doc = r" Allocated year-end market value, if a closing rate was cached."]
@@ -36,7 +37,7 @@ pub struct ReportHoldingLot {
     #[doc = r" Unrealized gain or loss, when both basis and value are known."]
     pub unrealized_gain: Option<HoldingGain>,
     #[doc = r" Effective holding-period start when different from `acquired_at`."]
-    pub holding_period_start: Option<DateTime<Utc>>,
+    pub holding_period_start: Option<Timestamp>,
     #[doc = r" Evidence reference of the acquisition."]
     pub evidence: String,
 }
@@ -46,25 +47,27 @@ pub struct ReportHoldingLot {
 pub struct ReportConnectionHolding {
     #[doc = r" The connection."]
     pub connection: ReportConnection,
-    #[doc = r" Remaining bitcoin in millisatoshis."]
-    pub quantity_msat: u64,
+    #[doc = r" Remaining quantity in the snapshot's asset unit."]
+    pub quantity: Amount,
 }
 
 #[doc = r" Year-end holdings snapshot for one source network."]
 #[derive(Clone, Debug)]
 pub struct ReportHoldings {
     #[doc = r" Inclusive cutoff instant."]
-    pub as_of: DateTime<Utc>,
+    pub as_of: Timestamp,
     #[doc = r" Source network."]
     pub network: String,
+    #[doc = r" Exact asset code for the snapshot's quantities, such as `BTC`."]
+    pub asset: String,
     #[doc = r" Overall holdings status."]
     pub status: ReportStatus,
-    #[doc = r" Total remaining bitcoin in millisatoshis."]
-    pub total_quantity_msat: u64,
+    #[doc = r" Total remaining quantity in the asset's accounting unit."]
+    pub total_quantity: Amount,
     #[doc = r" Known remaining basis subtotal."]
     pub known_basis: Amount,
-    #[doc = r" Remaining quantity with unknown basis, in millisatoshis."]
-    pub unknown_basis_quantity_msat: u64,
+    #[doc = r" Remaining quantity with unknown basis in the asset's accounting unit."]
+    pub unknown_basis_quantity: Amount,
     #[doc = r" Whole-pool market value at year end."]
     pub market_value: Option<Amount>,
     #[doc = r" Unrealized gain subtotal over known-basis lots."]
@@ -100,7 +103,7 @@ pub struct ReportBalanceSheetRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReportBalanceSheet {
     #[doc = r" Inclusive cutoff instant."]
-    pub as_of: DateTime<Utc>,
+    pub as_of: Timestamp,
     #[doc = r" Overall balance-sheet status."]
     pub status: ReportStatus,
     #[doc = r" Non-empty direct account/asset rows."]
@@ -115,7 +118,7 @@ pub struct ReportJournalRow {
     #[doc = r" Source event identity, if retained."]
     pub event_id: Option<String>,
     #[doc = r" Journal timestamp."]
-    pub occurred_at: DateTime<Utc>,
+    pub occurred_at: Timestamp,
     #[doc = r" Account display name."]
     pub account_name: String,
     #[doc = r" Asset code."]
@@ -159,8 +162,8 @@ pub struct ReportLightningPnl {
     pub annualized_yield: Option<String>,
 }
 
-fn date_text(at: DateTime<Utc>, zone: Zone) -> String {
-    at.with_timezone(&zone).format("%Y-%m-%d").to_string()
+fn date_text(at: Timestamp, zone: Zone) -> String {
+    zone.local_date(at).to_string()
 }
 
 fn opt_amount(value: Option<Amount>) -> wit::Amount {
@@ -174,7 +177,7 @@ fn holding_gain(value: Option<HoldingGain>) -> wit::Amount {
     match value {
         Some(HoldingGain::Gain(amount)) => wit::Amount::Known(amount.to_string()),
         Some(HoldingGain::Loss(amount)) => wit::Amount::Known(format!("-{amount}")),
-        None => wit::Amount::Unknown,
+        None | Some(_) => wit::Amount::Unknown,
     }
 }
 
@@ -183,7 +186,7 @@ pub(super) fn lower_unused(item: &ReportUnusedDesignation) -> wit::datasets::Unu
         disposal_id: item.disposal_id.clone(),
         leg: match item.leg {
             DisposalLeg::Principal => wit::Leg::Principal,
-            DisposalLeg::Fee => wit::Leg::Fee,
+            DisposalLeg::Fee | _ => wit::Leg::Fee,
         },
         reason: item.reason.clone(),
     }
@@ -201,9 +204,11 @@ pub(super) fn lower_holdings(
             as_of_date: date_text(snap.as_of, zone),
             network: snap.network.clone(),
             status: status(snap.status),
-            total_quantity_msat: snap.total_quantity_msat,
+            asset: snap.asset.clone(),
+            quantity_precision: snap.total_quantity.precision(),
+            total_quantity: snap.total_quantity.to_string(),
             known_basis: snap.known_basis.to_string(),
-            unknown_basis_quantity_msat: snap.unknown_basis_quantity_msat,
+            unknown_basis_quantity: snap.unknown_basis_quantity.to_string(),
             market_value: opt_amount(snap.market_value),
             unrealized_gain: holding_gain(snap.unrealized_gain),
             lots: snap
@@ -213,11 +218,11 @@ pub(super) fn lower_holdings(
                     id: lot.id.clone(),
                     acquired_at: lot.acquired_at.timestamp(),
                     acquired_date: date_text(lot.acquired_at, zone),
-                    quantity_msat: lot.quantity_msat,
+                    quantity: lot.quantity.to_string(),
                     cost_basis: basis(&lot.cost_basis),
                     market_value: opt_amount(lot.market_value),
                     unrealized_gain: holding_gain(lot.unrealized_gain),
-                    holding_period_start: lot.holding_period_start.map(|at| at.timestamp()),
+                    holding_period_start: lot.holding_period_start.map(Timestamp::timestamp),
                     holding_period_start_date: lot
                         .holding_period_start
                         .map(|at| date_text(at, zone)),
@@ -236,7 +241,7 @@ pub(super) fn lower_holdings(
                         id: item.connection.id.clone(),
                         label: item.connection.label.clone(),
                     },
-                    quantity_msat: item.quantity_msat,
+                    quantity: item.quantity.to_string(),
                 })
                 .collect(),
         })

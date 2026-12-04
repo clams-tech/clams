@@ -13,14 +13,6 @@ impl Inventory {
     pub fn acquire(&mut self, acquisition: Acquisition) -> Result<(), LotError> {
         self.validate_event(acquisition.pool(), acquisition.key())?;
         self.validate_acquisition(&acquisition)?;
-        if self.pool.len() >= self.limits.max_open_lots() {
-            return Err(LotError::OpenLotLimit);
-        }
-        if !self.positions.contains_key(acquisition.custody_id())
-            && self.positions.len() >= self.limits.max_custody_positions()
-        {
-            return Err(LotError::CustodyLimit);
-        }
         let custody_id = acquisition.custody_id().clone();
         let balance = self
             .custody_quantity(&custody_id)
@@ -53,12 +45,6 @@ impl Inventory {
             .custody_quantity(transfer.to())
             .checked_add(transfer.quantity())?;
 
-        if !self.positions.contains_key(transfer.to())
-            && !source.value().is_zero()
-            && self.positions.len() >= self.limits.max_custody_positions()
-        {
-            return Err(LotError::CustodyLimit);
-        }
         self.set_custody(transfer.from().clone(), source);
         self.set_custody(transfer.to().clone(), destination);
         self.cursor = Some(transfer.into_key());

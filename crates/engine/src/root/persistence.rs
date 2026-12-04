@@ -86,7 +86,7 @@ pub(super) fn read_manifest_file(path: &Path) -> Result<RootManifest, RootError>
     let manifest: RootManifest =
         toml::from_slice(&bytes).map_err(|source| RootError::Manifest {
             path: path.to_path_buf(),
-            source,
+            reason: source.to_string(),
         })?;
     if manifest.format_version != MANIFEST_VERSION {
         return Err(RootError::UnsupportedManifestVersion {
@@ -116,7 +116,9 @@ pub(super) fn write_manifest(
     manifest: &RootManifest,
     durable: &DurableFs,
 ) -> Result<(), RootError> {
-    let bytes = toml::to_string_pretty(manifest)?.into_bytes();
+    let bytes = toml::to_string_pretty(manifest)
+        .map_err(|error| RootError::Encode(error.to_string()))?
+        .into_bytes();
     let path = root.join(MANIFEST_FILE);
     let temporary = root.join(format!(".{MANIFEST_FILE}.new"));
     if temporary.exists() {

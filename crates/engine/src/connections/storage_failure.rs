@@ -6,6 +6,7 @@ use std::borrow::Cow;
 #[doc = r" A provider connection's durable storage failure."]
 #[doc = r""]
 #[doc = r" Its text never enters formatting, because adapter messages can carry record data."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub enum ConnectionStorageFailure {
     #[doc = r" An atomic storage failure."]

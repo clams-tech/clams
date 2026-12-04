@@ -124,7 +124,7 @@ pub(super) fn connection() -> Reference {
             "unknown_counterparties",
             "object",
             false,
-            "All connections. Optional receipts and sends are UUIDs of active income and expense accounts respectively. Use chart account list to choose them. Omitted sides keep the standard uncategorized accounts.",
+            "All connections. Optional receipts and sends are UUIDs of active income and expense accounts respectively. Use chart list to choose them. Omitted sides keep the standard uncategorized accounts.",
         ),
         field(
             "lightning_profitability",

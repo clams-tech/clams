@@ -6,6 +6,7 @@ use super::{Flow, REORG_WINDOW_BLOCKS, Stage};
 use crate::Engine;
 use crate::cause::because;
 use crate::connections::SyncExecution;
+use crate::connections::lightning_records::RECORDS_PER_CHECKPOINT;
 use crate::connections::lnd::{LndConnectionError, LndSyncProgress, LndSyncSession};
 use std::collections::BTreeMap;
 
@@ -22,11 +23,50 @@ use clams_source::{OriginalPayload, RecordEncoding};
 use clams_storage_sqlite::api::catalogue::LndTransport;
 use clams_storage_sqlite::{
     ChainTransaction, ConnectionTransaction, LndChannelSnapshot, LndChannelState, LndCheckpoint,
-    LndInputAssertion, LndOutputAssertion, LndRecordEncoding, LndRecordKind, LndTransactionCursor,
-    LndWalletRow,
+    LndInputAssertion, LndOutputAssertion, LndRecordBytes, LndRecordEncoding, LndRecordKind,
+    LndTransactionCursor, LndWalletRow, MAX_CHECKPOINT_ITEMS,
 };
 
 impl LndSyncSession {
+    fn finish_transactions(
+        &mut self,
+        engine: &mut Engine,
+        start: u32,
+        mut checkpoint: LndCheckpoint,
+    ) -> Result<Flow, LndConnectionError> {
+        let connection_id = self.state.connection.id;
+        let named = crate::connections::lnd::chain_fill::named_transactions(
+            &engine.store,
+            connection_id,
+            super::super::MAX_RESPONSE_BYTES,
+        )
+        .map_err(because(LndConnectionError::InvalidResponse))?;
+        let mut removed: Vec<Txid> = engine
+            .store
+            .lnd_transactions_from(connection_id, start)?
+            .into_iter()
+            .filter(|txid| !self.progress.fetched.contains(txid) && !named.contains(txid))
+            .collect();
+        while removed.len() > MAX_CHECKPOINT_ITEMS {
+            let tail = removed.split_off(MAX_CHECKPOINT_ITEMS);
+            let chunk = std::mem::replace(&mut removed, tail);
+            checkpoint.chain.removed_transactions = chunk;
+            self.commit(engine, &mut checkpoint)?;
+            checkpoint = LndCheckpoint::new(connection_id, self.state.settings.network);
+        }
+        checkpoint.chain.removed_transactions = removed;
+        checkpoint.push_cursor(
+            LndTransactionCursor {
+                start_height: self.progress.highest_confirmed,
+            }
+            .entry(),
+        );
+        self.commit(engine, &mut checkpoint)?;
+        self.progress.tx_offset = 0;
+        self.progress.stage = Stage::ClosedChannels;
+        Ok(Flow::Return(LndSyncProgress::Advanced))
+    }
+
     pub(super) fn transactions(
         &mut self,
         engine: &mut Engine,
@@ -40,15 +80,19 @@ impl LndSyncSession {
             .mode
             .ok_or(LndConnectionError::InvalidResponse)?;
         let mut limit = super::super::TRANSACTION_PAGE_SIZE;
-        let mut offset = 0_u32;
+        if self.progress.tx_offset == 0 {
+            self.progress.fetched.clear();
+            self.progress.highest_confirmed = stored.start_height;
+        }
         let mut checkpoint = LndCheckpoint::new(connection_id, self.state.settings.network);
-        self.progress.fetched.clear();
-        self.progress.highest_confirmed = stored.start_height;
-        loop {
+        let mut last = false;
+        let mut retry = false;
+        let mut records = 0_usize;
+        while records < RECORDS_PER_CHECKPOINT {
             let request = Request::GetTransactions(
                 match mode {
                     TransactionPaginationMode::Indexed => {
-                        TransactionPageRequest::new(start, offset, limit)
+                        TransactionPageRequest::new(start, self.progress.tx_offset, limit)
                     }
                     TransactionPaginationMode::WholeResponse => {
                         TransactionPageRequest::new_legacy_complete(start, limit)
@@ -59,7 +103,8 @@ impl LndSyncSession {
             let rows = match self.page(execution, &request)? {
                 Page::Rows(Decoded::Transactions { rows }) => rows,
                 Page::Rows(_) | Page::Retry => {
-                    return Ok(Flow::Return(LndSyncProgress::RetryableFailure));
+                    retry = true;
+                    break;
                 }
                 Page::TooLarge if mode == TransactionPaginationMode::Indexed && limit > 2 => {
                     limit = (limit / 2).max(2);
@@ -72,39 +117,31 @@ impl LndSyncSession {
                 }
             };
             let count = rows.len();
+            records = records.saturating_add(count);
             self.absorb_transactions(&rows, &mut checkpoint)?;
-            let last =
-                mode == TransactionPaginationMode::WholeResponse || count < usize::from(limit);
+            last = mode == TransactionPaginationMode::WholeResponse || count < usize::from(limit);
             if last {
                 break;
             }
-            offset = offset
+            self.progress.tx_offset = self
+                .progress
+                .tx_offset
                 .checked_add(
                     u32::try_from(count).map_err(because(LndConnectionError::InvalidResponse))?,
                 )
                 .ok_or(LndConnectionError::InvalidResponse)?;
         }
-        let named = crate::connections::lnd::chain_fill::named_transactions(
-            &engine.store,
-            connection_id,
-            super::super::MAX_RESPONSE_BYTES,
-        )
-        .map_err(because(LndConnectionError::InvalidResponse))?;
-        checkpoint.chain.removed_transactions = engine
-            .store
-            .lnd_transactions_from(connection_id, start)?
-            .into_iter()
-            .filter(|txid| !self.progress.fetched.contains(txid) && !named.contains(txid))
-            .collect();
-        checkpoint.push_cursor(
-            LndTransactionCursor {
-                start_height: self.progress.highest_confirmed,
-            }
-            .entry(),
-        );
-        self.commit(engine, &mut checkpoint)?;
-        self.progress.stage = Stage::ClosedChannels;
-        Ok(Flow::Return(LndSyncProgress::Advanced))
+        if last {
+            return self.finish_transactions(engine, start, checkpoint);
+        }
+        if !checkpoint.chain.transactions.is_empty() {
+            self.commit(engine, &mut checkpoint)?;
+        }
+        Ok(Flow::Return(if retry {
+            LndSyncProgress::RetryableFailure
+        } else {
+            LndSyncProgress::Advanced
+        }))
     }
 
     fn absorb_transactions(
@@ -117,15 +154,22 @@ impl LndSyncSession {
             max_payload_bytes: max,
             max_transaction_bytes: max,
         };
-        let encoding = match self.state.settings.transport {
-            LndTransport::Rest => RecordEncoding::Json,
-            LndTransport::Grpc | LndTransport::Lnc => RecordEncoding::Protobuf,
+        let (encoding, archive_encoding) = match self.state.settings.transport {
+            LndTransport::Rest => (RecordEncoding::Json, LndRecordEncoding::Json),
+            LndTransport::Grpc | LndTransport::Lnc => {
+                (RecordEncoding::Protobuf, LndRecordEncoding::Protobuf)
+            }
+            _ => return Err(LndConnectionError::InvalidResponse),
         };
         for row in rows {
             let payload = OriginalPayload::new(row.clone(), encoding);
             let record = crate::projection::decode_lnd_native_transaction(&payload, limits)
                 .map_err(because(LndConnectionError::InvalidResponse))?;
-            if let Some((txid, height)) = absorb_transaction_record(&record, checkpoint) {
+            let raw = LndRecordBytes {
+                encoding: archive_encoding,
+                bytes: row.clone(),
+            };
+            if let Some((txid, height)) = absorb_transaction_record(&record, raw, checkpoint) {
                 self.progress.fetched.insert(txid);
                 self.progress.highest_confirmed = self.progress.highest_confirmed.max(height);
             }
@@ -197,6 +241,7 @@ impl LndSyncSession {
 #[doc = "Appends one confirmed native LND wallet transaction and its ownership assertions to `checkpoint`."]
 pub(in crate::connections::lnd) fn absorb_transaction_record(
     record: &NativeTransactionRecord,
+    raw: LndRecordBytes,
     checkpoint: &mut LndCheckpoint,
 ) -> Option<(Txid, u32)> {
     let height = record
@@ -246,6 +291,7 @@ pub(in crate::connections::lnd) fn absorb_transaction_record(
             .timestamp_seconds
             .filter(|time| *time > 0)
             .map(i64::unsigned_abs),
+        record: raw,
     });
     Some((txid, height))
 }
@@ -278,13 +324,19 @@ pub(in crate::connections::lnd) fn known_pushes(
                 match stored.record.encoding {
                     LndRecordEncoding::Json => RecordEncoding::Json,
                     LndRecordEncoding::Protobuf => RecordEncoding::Protobuf,
+                    LndRecordEncoding::Csv
+                    | LndRecordEncoding::BitcoinConsensus
+                    | LndRecordEncoding::OpaqueBytes
+                    | _ => return Err(LndConnectionError::InvalidResponse),
                 },
             );
             let record = match payload.encoding {
                 RecordEncoding::Protobuf => decode_lnd_grpc_funding_record(&payload, max),
-                RecordEncoding::Json
+                RecordEncoding::Json => decode_lnd_funding_record(&payload, max),
+                RecordEncoding::Csv
                 | RecordEncoding::BitcoinConsensus
-                | RecordEncoding::OpaqueBytes => decode_lnd_funding_record(&payload, max),
+                | RecordEncoding::OpaqueBytes
+                | _ => return Err(LndConnectionError::InvalidResponse),
             }
             .map_err(because(LndConnectionError::InvalidResponse))?;
             if let Some(NativeFundingPush::TruncatedSat(sat)) = record.push() {

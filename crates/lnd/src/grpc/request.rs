@@ -12,6 +12,7 @@ use clams_source::lnd_rest::Request;
 use clams_source::lnd_rest::TransactionPaginationMode;
 
 #[doc = r" The closed `lnrpc` request message for one closed read-only request."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub enum ProtoRequest {
     #[doc = r" `lnrpc.Lightning/GetInfo`."]

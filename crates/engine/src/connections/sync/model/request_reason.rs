@@ -5,6 +5,7 @@ use clams_storage_sqlite::api::ConnectionKind;
 use std::fmt;
 
 #[doc = "Closed, secret-free reason a connection sync request was rejected before any effect.\n"]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SyncRequestReason {
     #[doc = "The selection is neither one connection UUID nor all active connections.\n"]
@@ -80,14 +81,9 @@ impl SyncRequestReason {
                 kind,
                 connection_id,
             } => {
-                let input = if kind == ConnectionKind::Nwc {
-                    "--pairing-file FILE"
-                } else {
-                    "--config FILE"
-                };
                 return write!(
                     formatter,
-                    "the {0} connection is not configured; run clams config connection add {0} for inputs, then clams connection update {connection_id} {input}",
+                    "the {0} connection ({connection_id}) is not configured; configure its settings and credentials before syncing",
                     kind.as_str()
                 );
             }
@@ -110,10 +106,10 @@ impl SyncRequestReason {
             Self::ConnectionInactive => "the selected connection is not active",
             Self::UnsupportedKind => "the connection kind has no provider sync",
             Self::LiquidViewingMissing => {
-                "Liquid viewing material is missing; run connection update with the wallet confidential descriptors"
+                "Liquid viewing material is missing; configure the connection with its confidential viewing descriptors"
             }
             Self::LiquidPolicyAssetUnknown => {
-                "the Liquid source is not Liquid mainnet or testnet, so its policy asset is unknown; add policy_asset to the configuration and run connection update again"
+                "the Liquid source is not Liquid mainnet or testnet, so its policy asset is unknown; set policy_asset in the configuration"
             }
             Self::ExecutionInUse => "the sync execution already has an active source",
             Self::InvocationTime => "the invocation time precedes the Unix epoch",

@@ -1,7 +1,7 @@
 #![doc = "Settled Lightning forward fact with HTLC lineage and asset locations."]
 use super::{
-    ConnectionId, DateTime, ForwardId, HtlcLineage, LightningFactsError, Network,
-    SettlementAssetLocation, Utc, source_journal_id, validate_maximum, validate_positive,
+    ConnectionId, ForwardId, HtlcLineage, LightningFactsError, Network, SettlementAssetLocation,
+    Timestamp, source_journal_id, validate_maximum, validate_positive,
 };
 use clams_ledger::JournalId;
 
@@ -11,7 +11,7 @@ pub struct SettledForward {
     pub(super) network: Network,
     pub(super) id: ForwardId,
     pub(super) wallet: ConnectionId,
-    pub(super) settled_at: DateTime<Utc>,
+    pub(super) settled_at: Timestamp,
     pub(super) incoming_msats: u64,
     pub(super) outgoing_msats: u64,
     pub(super) incoming_asset_location: SettlementAssetLocation,
@@ -30,7 +30,7 @@ impl SettledForward {
         network: Network,
         id: ForwardId,
         wallet: ConnectionId,
-        settled_at: DateTime<Utc>,
+        settled_at: Timestamp,
         incoming_msats: u64,
         outgoing_msats: u64,
     ) -> Result<Self, LightningFactsError> {
@@ -115,7 +115,7 @@ impl SettledForward {
 
     #[doc = r" Returns the source settlement timestamp."]
     #[must_use]
-    pub const fn settled_at(&self) -> DateTime<Utc> {
+    pub const fn settled_at(&self) -> Timestamp {
         self.settled_at
     }
 

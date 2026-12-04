@@ -1,8 +1,8 @@
 #![doc = r"Exact valuation policy parameters accepted by asset creation and updates."]
 
 use clams_engine::EngineRead;
+use clams_engine::api::catalogue::ValuationPolicy;
 use clams_ledger::Decimal;
-use clams_storage_sqlite::api::catalogue::ValuationPolicy;
 
 use crate::args::asset::{AssetDetailsArgs, ValuationArg};
 use crate::storage::CliResult;

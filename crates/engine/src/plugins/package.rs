@@ -58,12 +58,10 @@ fn check(manifest: Manifest, wasm: Option<&[u8]>) -> Result<(), PluginStoreError
                     source,
                 })
         }
-        (PluginKind::Connector | PluginKind::Report | PluginKind::CsvTemplate, _, _) => {
-            Err(PluginStoreError::PayloadMismatch {
-                plugin: manifest.id().clone(),
-                kind: manifest.kind(),
-            })
-        }
+        (_, _, _) => Err(PluginStoreError::PayloadMismatch {
+            plugin: manifest.id().clone(),
+            kind: manifest.kind(),
+        }),
     }
 }
 

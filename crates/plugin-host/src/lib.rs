@@ -37,6 +37,7 @@ pub use authorization::{
     AuthorizationStart, AuthorizationStatus, MAX_AUTHORIZATION_URL_BYTES, MAX_POLL_STATE_BYTES,
     PollState,
 };
+pub use clams_ledger::CancellationToken;
 pub use connection::{ConnectorInput, ConnectorSettingsError, EndpointError, UserEndpoint};
 pub use error::{MAX_PLUGIN_MESSAGE_BYTES, PluginError, redacted};
 pub use fetch::MAX_BATCH_REQUESTS;
@@ -46,7 +47,8 @@ pub use input::{
 pub use license::{License, LicenseError, MAX_LICENSE_MESSAGE_BYTES, MAX_LICENSE_SIGNATURE_BYTES};
 pub use limits::{
     HTTP_CEILING, HostLimits, LimitsError, MAX_CALL_WALL_TIME, MAX_COMPONENT_BYTES,
-    MAX_MEMORY_BYTES, MAX_REQUEST_TIMEOUT, MAX_RESPONSE_BYTES, MAX_TABLE_ELEMENTS,
+    MAX_MEMORY_BYTES, MAX_REQUEST_BODY_BYTES, MAX_REQUEST_TIMEOUT, MAX_RESPONSE_BYTES,
+    MAX_TABLE_ELEMENTS,
 };
 pub use manifest::{
     CONNECTOR_WORLD, Declared, LicenseRequirement, LicenseScope, LicenseServer, MAX_CHOICE_BYTES,
@@ -54,15 +56,15 @@ pub use manifest::{
     MAX_OPTION_DESCRIPTION_BYTES, MAX_OPTION_ITEMS, MAX_OPTION_NAME_BYTES, MAX_OPTION_TEXT_BYTES,
     MAX_OPTIONS, MAX_ORIGINS, MAX_PUBLISHER_BYTES, Manifest, ManifestError, OptionDeclaration,
     OptionDeclarationError, OptionError, OptionKind, OptionValue, Origin, PluginKind, PluginOption,
-    PluginVersion, REPORT_WORLD, ReportDataset, ReportRequirements, World,
+    PluginVersion, REPORT_WORLD, ReportDataset, ReportRequirements, STREAMING_REPORT_WORLD, World,
 };
-pub use output::{CatalogueAsset, Page};
-pub use plugin::Plugin;
+pub use output::{CatalogueAsset, Outcome, Page};
+pub use plugin::{Plugin, RemapBatch};
 pub use report::{
     MAX_FILE_NAME_BYTES, MAX_REPORT_FILE_BYTES, MAX_REPORT_FILES, REPORT_MEDIA_TYPES,
     ReportAcquisition, ReportBalanceSheet, ReportBalanceSheetRow, ReportConnection,
-    ReportConnectionHolding, ReportFile, ReportHoldingLot, ReportHoldings, ReportJournalRow,
-    ReportLightningPnl, ReportNetwork, ReportOutput, ReportPlugin, ReportRequest, ReportRow,
-    ReportUnusedDesignation,
+    ReportConnectionHolding, ReportFile, ReportHeader, ReportHoldingLot, ReportHoldings,
+    ReportJournalRow, ReportLightningPnl, ReportNetwork, ReportNetworkSummary, ReportOutput,
+    ReportPlugin, ReportRequest, ReportRow, ReportUnusedDesignation, StreamingReportSession,
 };
 pub use sandbox::CallControl;

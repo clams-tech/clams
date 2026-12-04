@@ -167,6 +167,7 @@ pub enum ChannelReviewReason {
     },
 }
 #[doc = r" Failure to calculate exact amounts or stable lifecycle identifiers."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum ChannelPlanError {
     #[doc = r" Input facts overflowed or violated a structural monetary invariant."]

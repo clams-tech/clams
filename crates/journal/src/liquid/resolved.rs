@@ -44,6 +44,7 @@ impl LiquidAssetBinding {
     }
 }
 #[doc = r" Invalid or incomplete Liquid accounting facts."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum LiquidError {
     #[doc = r" Structural or monetary facts conflict with the transaction."]

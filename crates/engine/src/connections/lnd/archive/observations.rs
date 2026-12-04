@@ -7,7 +7,7 @@ use crate::connections::archived_record::{
     ArchivedRecord, Decoded, RecordScope, Rows, read_records, visit_pages,
 };
 use clams_ledger::ConnectionId;
-use clams_source::{DatasetKind, RecordEncoding, SourceLimits};
+use clams_source::{DatasetKind, SourceLimits};
 use clams_storage_sqlite::api::catalogue::LndTransport;
 use clams_storage_sqlite::{LndChannelState, LndRecordEncoding, LndRecordKind, SqliteStore};
 
@@ -20,11 +20,11 @@ pub(crate) struct ArchiveSource<'a> {
 
 #[doc = r" Decode limits for this kind's retained source records."]
 pub(crate) fn source_limits() -> SourceLimits {
-    SourceLimits {
-        max_payload_bytes: u64::try_from(super::super::MAX_RESPONSE_BYTES).unwrap_or(u64::MAX),
-        max_fact_bytes: clams_storage_sqlite::api::MAX_PAGE_BYTES,
-        max_edges: 1000,
-    }
+    SourceLimits::new(
+        u64::try_from(super::super::MAX_RESPONSE_BYTES).unwrap_or(u64::MAX),
+        clams_storage_sqlite::api::MAX_PAGE_BYTES,
+        1000,
+    )
 }
 
 fn record_kind(dataset: DatasetKind) -> Option<LndRecordKind> {
@@ -44,7 +44,7 @@ fn record_kind(dataset: DatasetKind) -> Option<LndRecordKind> {
 fn expected_encoding(transport: LndTransport) -> LndRecordEncoding {
     match transport {
         LndTransport::Rest => LndRecordEncoding::Json,
-        LndTransport::Grpc | LndTransport::Lnc => LndRecordEncoding::Protobuf,
+        LndTransport::Grpc | LndTransport::Lnc | _ => LndRecordEncoding::Protobuf,
     }
 }
 
@@ -84,10 +84,7 @@ impl Rebuild {
                 "archived LND record encoding differs from the configured transport",
             ));
         }
-        let encoding = match stored.record.encoding {
-            LndRecordEncoding::Json => RecordEncoding::Json,
-            LndRecordEncoding::Protobuf => RecordEncoding::Protobuf,
-        };
+        let encoding = stored.record.encoding;
         self.scope
             .record(dataset, stored.record.bytes, encoding, decoder_version)
             .map_err(because(ProjectionError::InvalidRequest(
@@ -111,6 +108,25 @@ pub(crate) fn visit_archived_records(
     rows: Rows,
     mut visit: impl FnMut(ArchivedRecord, Decoded) -> Result<(), ProjectionError>,
 ) -> Result<(), ProjectionError> {
+    visit_archived_records_map(
+        source,
+        dataset,
+        decoder_version,
+        rows,
+        |record, decoded| Ok((record, decoded)),
+        |(record, decoded)| visit(record, decoded),
+    )
+}
+
+#[doc = r" Visits the archived `rows` of `dataset`, decoding and transforming each row in parallel in provider-id order."]
+pub(crate) fn visit_archived_records_map<T: Send>(
+    source: &ArchiveSource<'_>,
+    dataset: DatasetKind,
+    decoder_version: u32,
+    rows: Rows,
+    map: impl Fn(ArchivedRecord, Decoded) -> Result<T, ProjectionError> + Sync,
+    mut visit: impl FnMut(T) -> Result<(), ProjectionError>,
+) -> Result<(), ProjectionError> {
     let kind = kind_of(dataset)?;
     let rebuild = Rebuild::new(source)?;
     visit_pages(
@@ -118,26 +134,32 @@ pub(crate) fn visit_archived_records(
         source.connection_id,
         kind,
         rows,
-        |stored| rebuild.record(dataset, stored, decoder_version),
-        |(record, decoded)| visit(record, decoded),
+        |stored| {
+            let (record, decoded) = rebuild.record(dataset, stored, decoder_version)?;
+            map(record, decoded)
+        },
+        &mut visit,
     )
 }
 
-#[doc = r" Reads the archived records with these provider ids, each decoded once under `decoder_version`, in"]
-#[doc = r" input order; a provider id the archive lacks yields `None`."]
-pub(crate) fn archived_records(
+#[doc = r" Reads the archived records with these provider ids, decoding and transforming each in parallel in input order."]
+pub(crate) fn archived_records_map<T: Send>(
     source: &ArchiveSource<'_>,
     dataset: DatasetKind,
     provider_ids: &[Vec<u8>],
     decoder_version: u32,
-) -> Result<Vec<Option<(ArchivedRecord, Decoded)>>, ProjectionError> {
+    map: impl Fn(ArchivedRecord, Decoded) -> Result<T, ProjectionError> + Sync,
+) -> Result<Vec<Option<T>>, ProjectionError> {
     let rebuild = Rebuild::new(source)?;
     read_records(
         source.store,
         source.connection_id,
         kind_of(dataset)?,
         provider_ids,
-        |stored| rebuild.record(dataset, stored, decoder_version),
+        |stored| {
+            let (record, decoded) = rebuild.record(dataset, stored, decoder_version)?;
+            map(record, decoded)
+        },
     )
 }
 

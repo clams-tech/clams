@@ -8,6 +8,7 @@ use clams_storage_sqlite::{PhoenixdDirection, SqliteStorage};
 use crate::EngineRead;
 
 #[doc = r" When a connection last finished syncing, as far as its archive records."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LastSync {
     #[doc = r" The archive records completions for this connection and it has none."]
@@ -79,7 +80,7 @@ impl EngineRead<'_> {
                 incoming
                     .into_iter()
                     .chain(outgoing)
-                    .map(|cursor| cursor.completed_at / 1000)
+                    .map(|cursor| cursor.completed_at_ms / 1000)
                     .chain(import_seconds(store, connection_id)?)
                     .max()
             }
@@ -89,7 +90,8 @@ impl EngineRead<'_> {
             ConnectionKind::CoreLn
             | ConnectionKind::Lnd
             | ConnectionKind::LiquidDescriptor
-            | ConnectionKind::Plugin => return Ok(LastSync::NotRecorded),
+            | ConnectionKind::Plugin
+            | _ => return Ok(LastSync::NotRecorded),
         };
         Ok(LastSync::recorded(seconds.map(timestamp).transpose()?))
     }

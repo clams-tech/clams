@@ -187,16 +187,26 @@ impl Scan<'_> {
         let Rows::Chain { scope, archive_id } = &source.rows else {
             return Ok(Vec::new());
         };
+        if keys.scripts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let refs: Vec<&[u8]> = keys.scripts.iter().map(Vec::as_slice).collect();
         let mut found = BTreeSet::new();
-        for script in &keys.scripts {
-            for (member, index) in source.owned.get(script).into_iter().flatten() {
-                found.insert((*member, *index, script));
+        for chunk in refs.chunks(clams_storage_sqlite::MAX_CHECKPOINT_ITEMS) {
+            let matches = source
+                .store
+                .watched_scripts_for_scripts(scope.connection_id, chunk)
+                .map_err(ProjectionError::SourceStorage)?;
+            for script in matches.into_iter().filter(|script| {
+                crate::connections::chain_archive::asserted(scope.ownership, script)
+            }) {
+                found.insert((script.member, script.index, script.script));
             }
         }
         found
             .into_iter()
             .map(|(member, index, script)| {
-                ownership_record(scope, archive_id, member, index, script).map_err(
+                ownership_record(scope, archive_id, member, index, &script).map_err(
                     ProjectionError::invalid_because("ownership receipt could not be encoded"),
                 )
             })

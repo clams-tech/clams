@@ -2,6 +2,7 @@
 use super::{AccountRole, ActivityKind, ConnectionId, Error, JournalId, LineId};
 
 #[doc = r" A failure to construct or resolve account rules."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum RulesError {
     #[doc = r" Too many wallets were supplied."]

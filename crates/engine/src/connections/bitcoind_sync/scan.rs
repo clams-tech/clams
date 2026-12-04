@@ -96,7 +96,7 @@ impl Session<'_> {
                 .saturating_add(u64::try_from(round.script_count())?);
             let pass = Pass {
                 objects: &round.objects,
-                lookup: &round.lookup,
+                lookup: Some(&round.lookup),
                 filtered: chain.filtered,
             };
             let mut pending = Gathered::default();

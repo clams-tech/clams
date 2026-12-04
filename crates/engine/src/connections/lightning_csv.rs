@@ -13,9 +13,10 @@ use serde::Serialize;
 use thiserror::Error;
 
 #[doc = "Recovery guidance for a mapped channel's incomplete lifecycle evidence."]
-pub(crate) const LIFECYCLE_REVIEW: &str = "The channel CSV identifies the funding outpoint and any reported closing transaction. Import the confirmed transaction and its input prevouts under the owned Bitcoin wallet. For funding, set that wallet's bitcoin.funding policy with the funding keys, contributions or funder and push, party ownership, complete spend evidence, and fee allocation. For a cooperative close, use bitcoin.closing with both final balances, payout scripts, fee terms, and party ownership. Run `clams config connection policy set` for the fields, then `journals process`. Force-close commitment outputs and sweeps require native node claim evidence.";
+pub(crate) const LIFECYCLE_REVIEW: &str = "The channel CSV identifies the funding outpoint and any reported closing transaction. Import the confirmed transaction and its input prevouts under the owned Bitcoin wallet. For funding, set that wallet's bitcoin.funding policy with the funding keys, contributions or funder and push, party ownership, complete spend evidence, and fee allocation. For a cooperative close, use bitcoin.closing with both final balances, payout scripts, fee terms, and party ownership. Configure the connection policy fields and process journals. Force-close commitment outputs and sweeps require native node claim evidence.";
 
 #[doc = "One CSV file and its explicit original node and chain ownership."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct LightningCsvImportRequest<'a> {
     #[doc = "Active Custom connection that owns the exported Lightning node."]
@@ -28,7 +29,26 @@ pub struct LightningCsvImportRequest<'a> {
     pub mapping: &'a CsvMapping,
 }
 
+impl<'a> LightningCsvImportRequest<'a> {
+    #[doc = "Builds an offline Lightning CSV import request."]
+    #[must_use]
+    pub const fn new(
+        connection_id: ConnectionId,
+        network: Network,
+        original: &'a [u8],
+        mapping: &'a CsvMapping,
+    ) -> Self {
+        Self {
+            connection_id,
+            network,
+            original,
+            mapping,
+        }
+    }
+}
+
 #[doc = "The outcome of mapping or storing offline Lightning records."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct LightningCsvReceipt {
     #[doc = "Rows mapped successfully, including inactive payments and invoices."]
@@ -40,6 +60,7 @@ pub struct LightningCsvReceipt {
 }
 
 #[doc = "Read-only inspection of the typed records interpreted from an export."]
+#[non_exhaustive]
 #[derive(Debug, Serialize)]
 pub struct LightningCsvPreview {
     #[serde(flatten)]
@@ -51,6 +72,7 @@ pub struct LightningCsvPreview {
 }
 
 #[doc = "One interpreted source record with its CSV position and known missing evidence."]
+#[non_exhaustive]
 #[derive(Debug, Serialize)]
 pub struct LightningCsvPreviewRow {
     #[doc = "One-based CSV data row."]
@@ -62,6 +84,7 @@ pub struct LightningCsvPreviewRow {
 }
 
 #[doc = "An offline Lightning CSV import was rejected before publication."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum LightningCsvImportError {
     #[doc = "The connection is incompatible, or the same source identity appears twice in this file."]

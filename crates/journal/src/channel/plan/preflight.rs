@@ -7,7 +7,7 @@ use super::{
 pub(super) struct PreflightEvidence<'a> {
     pub(super) inputs: Vec<(&'a InputDisposition, u64)>,
     pub(super) outputs: Vec<(&'a OutputDisposition, &'a crate::bitcoin::OutputFact)>,
-    pub(super) timestamp: Option<clams_ledger::DateTime<clams_ledger::Utc>>,
+    pub(super) timestamp: Option<clams_ledger::Timestamp>,
 }
 
 pub(super) fn preflight(

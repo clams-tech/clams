@@ -1,17 +1,9 @@
-CREATE TABLE metadata (
-    id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL,
+CREATE TABLE settings (
+    key TEXT PRIMARY KEY CHECK (length(key) BETWEEN 1 AND 128),
     version INTEGER NOT NULL CHECK (version > 0),
-    value BLOB NOT NULL,
+    value_json TEXT NOT NULL,
     revision INTEGER NOT NULL CHECK (revision > 0)
 ) STRICT, WITHOUT ROWID;
-CREATE TABLE metadata_tags (
-    metadata_id TEXT NOT NULL,
-    tag TEXT NOT NULL,
-    PRIMARY KEY (metadata_id, tag),
-    FOREIGN KEY (metadata_id) REFERENCES metadata(id) ON DELETE CASCADE
-) STRICT, WITHOUT ROWID;
-CREATE INDEX metadata_tags_tag ON metadata_tags(tag, metadata_id);
 
 CREATE TABLE event_metadata (
     event_id TEXT PRIMARY KEY,
@@ -19,9 +11,9 @@ CREATE TABLE event_metadata (
     note TEXT,
     note_search TEXT,
     excluded INTEGER NOT NULL CHECK (excluded IN (0, 1)),
-    btc_fiat_rate_mantissa BLOB,
-    btc_fiat_rate_precision INTEGER,
-    btc_fiat_pair TEXT,
+    rate_mantissa BLOB,
+    rate_precision INTEGER,
+    rate_pair TEXT,
     tax_treatment TEXT,
     carryover_basis_mantissa BLOB,
     carryover_basis_precision INTEGER,
@@ -35,9 +27,9 @@ CREATE TABLE event_metadata (
     custody_fee_payer TEXT,
     CHECK ((note IS NULL) = (note_search IS NULL)),
     CHECK (
-        (btc_fiat_rate_mantissa IS NULL AND btc_fiat_rate_precision IS NULL AND btc_fiat_pair IS NULL)
+        (rate_mantissa IS NULL AND rate_precision IS NULL AND rate_pair IS NULL)
         OR
-        (length(btc_fiat_rate_mantissa) = 16 AND btc_fiat_rate_precision BETWEEN 0 AND 28 AND btc_fiat_pair IS NOT NULL)
+        (length(rate_mantissa) = 16 AND rate_precision BETWEEN 0 AND 28 AND rate_pair IS NOT NULL)
     ),
     CHECK (
         (tax_treatment IS NULL
@@ -45,25 +37,26 @@ CREATE TABLE event_metadata (
             AND carryover_pair IS NULL
             AND carryover_acquired_seconds IS NULL AND carryover_acquired_nanos IS NULL
             AND carryover_loss_basis_mantissa IS NULL AND carryover_loss_basis_precision IS NULL)
-        OR (tax_treatment IN ('non_realization', 'write_off')
-            AND carryover_basis_mantissa IS NULL AND carryover_basis_precision IS NULL
-            AND carryover_pair IS NULL
-            AND carryover_acquired_seconds IS NULL AND carryover_acquired_nanos IS NULL
-            AND carryover_loss_basis_mantissa IS NULL AND carryover_loss_basis_precision IS NULL)
-        OR (tax_treatment = 'carryover_basis'
-            AND length(carryover_basis_mantissa) = 16 AND carryover_basis_precision BETWEEN 0 AND 28
-            AND carryover_pair IS NOT NULL
-            AND carryover_acquired_seconds IS NOT NULL
-            AND carryover_acquired_nanos BETWEEN 0 AND 999999999
+        OR (tax_treatment IS NOT NULL AND length(tax_treatment) BETWEEN 1 AND 64
             AND (
-                (carryover_loss_basis_mantissa IS NULL AND carryover_loss_basis_precision IS NULL)
-                OR (length(carryover_loss_basis_mantissa) = 16 AND carryover_loss_basis_precision BETWEEN 0 AND 28)
+                (carryover_basis_mantissa IS NULL AND carryover_basis_precision IS NULL
+                    AND carryover_pair IS NULL
+                    AND carryover_acquired_seconds IS NULL AND carryover_acquired_nanos IS NULL
+                    AND carryover_loss_basis_mantissa IS NULL AND carryover_loss_basis_precision IS NULL)
+                OR (length(carryover_basis_mantissa) = 16 AND carryover_basis_precision BETWEEN 0 AND 28
+                    AND carryover_pair IS NOT NULL
+                    AND carryover_acquired_seconds IS NOT NULL
+                    AND carryover_acquired_nanos BETWEEN 0 AND 999999999
+                    AND (
+                        (carryover_loss_basis_mantissa IS NULL AND carryover_loss_basis_precision IS NULL)
+                        OR (length(carryover_loss_basis_mantissa) = 16 AND carryover_loss_basis_precision BETWEEN 0 AND 28)
+                    ))
             ))
     ),
     CHECK (
         (custody_asset_account IS NULL AND custody_liability_account IS NULL AND custody_fee_payer IS NULL)
         OR
-        (length(custody_asset_account) = 16 AND length(custody_liability_account) = 16 AND custody_fee_payer IN ('custodial', 'owner'))
+        (length(custody_asset_account) = 16 AND length(custody_liability_account) = 16 AND length(custody_fee_payer) BETWEEN 1 AND 64)
     )
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX event_metadata_excluded ON event_metadata(event_id) WHERE excluded = 1;
@@ -102,10 +95,11 @@ CREATE TABLE transfer_links (
 
 CREATE TABLE lot_designations (
     disposal_lot_id TEXT NOT NULL CHECK(length(disposal_lot_id) > 0),
-    leg TEXT NOT NULL CHECK(leg IN ('principal','fee')),
+    leg TEXT NOT NULL CHECK(length(leg) BETWEEN 1 AND 32),
     position INTEGER NOT NULL CHECK(position >= 0),
     acquisition_lot_id TEXT NOT NULL CHECK(length(acquisition_lot_id) > 0),
-    quantity_msats INTEGER NOT NULL CHECK(quantity_msats > 0),
+    quantity_mantissa BLOB NOT NULL CHECK(length(quantity_mantissa) = 16),
+    quantity_precision INTEGER NOT NULL CHECK(quantity_precision BETWEEN 0 AND 28),
     designated_seconds INTEGER NOT NULL,
     designated_nanos INTEGER NOT NULL CHECK(designated_nanos BETWEEN 0 AND 999999999),
     PRIMARY KEY(disposal_lot_id,leg,position),
@@ -118,7 +112,8 @@ CREATE TABLE cutover_allocations (
     custody_id TEXT NOT NULL CHECK(length(custody_id) > 0),
     position INTEGER NOT NULL CHECK(position >= 0),
     acquisition_lot_id TEXT NOT NULL CHECK(length(acquisition_lot_id) > 0),
-    quantity_msats INTEGER NOT NULL CHECK(quantity_msats > 0),
+    quantity_mantissa BLOB NOT NULL CHECK(length(quantity_mantissa) = 16),
+    quantity_precision INTEGER NOT NULL CHECK(quantity_precision BETWEEN 0 AND 28),
     PRIMARY KEY(effective_seconds,effective_nanos,custody_id,position),
     UNIQUE(effective_seconds,effective_nanos,custody_id,acquisition_lot_id)
 ) STRICT, WITHOUT ROWID;
@@ -134,7 +129,7 @@ CREATE TABLE generations (
     row_count INTEGER NOT NULL CHECK (row_count >= 0)
 ) STRICT;
 CREATE TABLE generation_sources (
-    connection_id BLOB PRIMARY KEY CHECK (length(connection_id) = 16),
+    connection_id BLOB PRIMARY KEY CHECK (length(connection_id) = 16) REFERENCES connections(id),
     data_revision INTEGER NOT NULL CHECK (data_revision >= 0),
     policy_revision INTEGER NOT NULL CHECK (policy_revision >= 0),
     configuration_revision INTEGER NOT NULL CHECK (configuration_revision >= 0),

@@ -13,10 +13,10 @@ pub(crate) use full::{ScanPosition, stage};
 pub use outcome::{ChainSyncKind, ChainSyncOutcome, SyncStats};
 pub use plan::MemberSpec;
 pub(crate) use plan::{
-    MemberProgress, Window, checkpoint_due, checkpoint_fits, initial_progress, plan_round, reopen,
-    verdict,
+    MemberProgress, checkpoint_due, checkpoint_fits, derive_windows, initial_progress, plan_round,
+    reopen, tip_advance_frontier, verdict,
 };
-pub(crate) use reorg::{fork_start, vanished};
+pub(crate) use reorg::{WatchedPages, fork_start, vanished};
 pub(crate) use source::{ArchivePlan, ChainPlan, ScriptSource};
 pub use source::{DeriveError, ScriptEntry};
-pub(crate) use tip::{TipRelation, chain_tip, has_rows_above_tip, needs_stored_header, relate};
+pub(crate) use tip::{TipRelation, chain_tip, has_rows_above_tip, observe_tip_relation};

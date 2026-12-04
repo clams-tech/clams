@@ -90,6 +90,75 @@ pub(crate) enum CutoverModeArg {
     Segregate,
 }
 
+#[doc = r" Gains policy building-block flags excluding `--tz`."]
+#[derive(Args, Default, Clone)]
+pub(crate) struct GainsPolicyRuleArgs {
+    #[doc = r" Order for disposals without a designation under specific-identification [default: fifo]."]
+    #[arg(long, value_enum, value_name = "METHOD")]
+    pub undesignated: Option<LotMethod>,
+    #[doc = r" Averaging period of periodic-average [default: year]."]
+    #[arg(long, value_enum, value_name = "PERIOD")]
+    pub period: Option<PeriodArg>,
+    #[doc = r" Holding length from which a lot is long-term under tax-optimized, such as more-than:1y or at-least:12m."]
+    #[arg(long, value_name = "THRESHOLD")]
+    pub long_term: Option<String>,
+    #[doc = r" Long-term tax treatment under tax-optimized [default: reduced-rate]."]
+    #[arg(long, value_enum, value_name = "MODE")]
+    pub long_term_tax: Option<LongTermTaxArg>,
+    #[doc = r" How Bitcoin fee legs are treated as disposals [default: separate-disposal, or non-cession for portfolio-proportional]."]
+    #[arg(long, value_enum, value_name = "POLICY")]
+    pub fee_policy: Option<FeePolicyArg>,
+    #[doc = r" Lots a disposal may consume [default: pool]. Choose custody to keep lots by spending location. Periodic-average, portfolio-proportional and --match require pool."]
+    #[arg(long, value_enum, value_name = "SCOPE")]
+    pub scope: Option<ScopeArg>,
+    #[doc = r" Match acquisitions before ordinary lot selection (fifo, lifo, hifo, lofo or average-cost). Repeat in priority order using same-day, days-after:N or days-before:N. Requires pool scope and conflicts with --loss-deferral."]
+    #[arg(long = "match", value_name = "RULE")]
+    pub matching: Vec<String>,
+    #[doc = r" Disallow losses on units replaced within BEFORE days before to AFTER days after the disposal. Use with lot methods, specific-identification or tax-optimized. Conflicts with --match."]
+    #[arg(long, value_name = "BEFORE:AFTER")]
+    pub loss_deferral: Option<String>,
+    #[doc = r" When a replacement must still be held under --loss-deferral [default: acquired]."]
+    #[arg(long, value_enum, value_name = "TEST")]
+    pub replacement_held: Option<HeldArg>,
+    #[doc = r" Holding period of a replacement under --loss-deferral [default: own]."]
+    #[arg(long, value_enum, value_name = "PERIOD")]
+    pub holding_period: Option<HoldingArg>,
+}
+
+impl GainsPolicyRuleArgs {
+    #[doc = r" Builds `GainsPolicyArgs` with an explicit time zone only when a rule or method override is active."]
+    pub(crate) fn into_policy_args(
+        self,
+        method: Option<GainsMethod>,
+        tz: Option<String>,
+    ) -> GainsPolicyArgs {
+        let active = method.is_some()
+            || self.undesignated.is_some()
+            || self.period.is_some()
+            || self.long_term.is_some()
+            || self.long_term_tax.is_some()
+            || self.fee_policy.is_some()
+            || self.scope.is_some()
+            || !self.matching.is_empty()
+            || self.loss_deferral.is_some()
+            || self.replacement_held.is_some()
+            || self.holding_period.is_some();
+        GainsPolicyArgs {
+            undesignated: self.undesignated,
+            period: self.period,
+            long_term: self.long_term,
+            long_term_tax: self.long_term_tax,
+            fee_policy: self.fee_policy,
+            scope: self.scope,
+            matching: self.matching,
+            loss_deferral: self.loss_deferral,
+            replacement_held: self.replacement_held,
+            holding_period: self.holding_period,
+            tz: if active { tz } else { None },
+        }
+    }
+}
+
 #[doc = r" Gains policy building blocks besides the method."]
 #[derive(Args, Default)]
 pub(crate) struct GainsPolicyArgs {

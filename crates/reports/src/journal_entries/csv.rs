@@ -2,8 +2,7 @@
 
 use std::io::{self, Write};
 
-use chrono::{DateTime, Utc};
-use clams_ledger::{JournalId, LineId};
+use clams_ledger::{JournalId, LineId, Timestamp};
 use thiserror::Error;
 
 mod encoding;
@@ -62,6 +61,7 @@ pub const CSV_COLUMNS: [&str; 25] = [
 ];
 
 #[doc = r" A failure to export a journal-entry report as CSV."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum CsvError {
     #[doc = r" The encoded CSV would exceed the caller's output-byte budget."]
@@ -89,15 +89,15 @@ pub enum CsvError {
     #[error("CSV scan summary requires accepted-generation provenance")]
     MissingProvenance,
     #[doc = r" Structured report or evidence metadata could not be encoded as JSON."]
-    #[error("could not encode journal-entry CSV evidence")]
-    EvidenceEncode(#[source] serde_json::Error),
+    #[error("could not encode journal-entry CSV evidence: {0}")]
+    EvidenceEncode(String),
     #[doc = r" A journal timestamp cannot be represented by RFC 3339's four-digit year."]
     #[error("journal `{journal_id}` timestamp {timestamp} is outside CSV year range 0000..9999")]
     TimestampOutOfRange {
         #[doc = r" Journal containing the unsupported timestamp."]
         journal_id: JournalId,
         #[doc = r" Full ledger timestamp that cannot be encoded in this CSV format."]
-        timestamp: DateTime<Utc>,
+        timestamp: Timestamp,
     },
     #[doc = r" Incremental batches were not supplied in stable report row order."]
     #[error("CSV row `{journal_id}`/`{line_id}` at {timestamp} is not in ascending report order")]
@@ -107,14 +107,13 @@ pub enum CsvError {
         #[doc = r" Line containing the out-of-order row."]
         line_id: LineId,
         #[doc = r" Timestamp of the out-of-order row."]
-        timestamp: DateTime<Utc>,
+        timestamp: Timestamp,
     },
     #[doc = r" The header or a data record could not be encoded or written."]
-    #[error("could not encode journal-entry CSV")]
+    #[error("could not encode journal-entry CSV: {message}")]
     Encode {
-        #[doc = r" CSV or underlying writer error."]
-        #[source]
-        source: csv::Error,
+        #[doc = r" Sanitized CSV encoding or write failure."]
+        message: String,
     },
     #[doc = r" The completed CSV stream could not be flushed to the supplied writer."]
     #[error("could not flush journal-entry CSV")]

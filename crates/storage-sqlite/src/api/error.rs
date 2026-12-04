@@ -12,6 +12,7 @@ fn revision_text(revision: Option<u64>) -> String {
 }
 
 #[doc = r" Failures shared by every persistence adapter."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum StorageError {
     #[doc = r" A statement-event revision expectation no longer matches durable state."]
@@ -150,5 +151,11 @@ impl StorageError {
             operation,
             source: Box::new(source),
         }
+    }
+}
+
+impl From<clams_ledger::RateSourceError> for StorageError {
+    fn from(error: clams_ledger::RateSourceError) -> Self {
+        Self::InvalidInput(error.to_string())
     }
 }

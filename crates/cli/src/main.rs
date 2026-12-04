@@ -115,7 +115,7 @@ fn execute(cli: Cli, matches: &clap::ArgMatches) -> ExecutionResult {
 }
 
 #[doc = "Reports an unsupported environment setting before the command runs and exits 2."]
-fn setting_error(error: &dyn std::error::Error) -> ExecutionResult {
+fn setting_error(error: &(dyn std::error::Error + 'static)) -> ExecutionResult {
     let exit_code = if presentation::write_error(error).is_err() {
         ExitCode::from(EXIT_DIAGNOSTIC_LOST)
     } else {
@@ -181,20 +181,23 @@ fn dispatch_command(
         Command::Onchain(options) => run_output(onchain::run(options.command), json),
         Command::Plugin(options) => run_output(plugin::run(options.command), json),
         Command::Report(options) => rendered(report::run(options.command, json, cancellation)),
-        Command::Rates(options) => run_output(rates::run(options.command), json),
+        Command::Rates(options) => run_output(rates::run(options.command, cancellation), json),
         Command::Logs(options) => run_output(logs::run(options.command), json),
-        Command::Book(command) => run_output(book_command(command), json),
+        Command::Book(command) => run_output(book_command(command, cancellation), json),
     }
 }
 
-fn book_command(command: BookCommand) -> storage::CliResult<storage::Output> {
+fn book_command(
+    command: BookCommand,
+    cancellation: &clams_engine::CancellationToken,
+) -> storage::CliResult<storage::Output> {
     match command {
         BookCommand::Asset(options) => asset::run(options),
         BookCommand::Chart(options) => chart::run(options.command),
         BookCommand::Metadata(options) => metadata::run(options.command),
         BookCommand::Designation(options) => designation::run(options.command),
-        BookCommand::Backup(options) => storage::backup(options),
-        BookCommand::Restore(options) => storage::restore(options),
+        BookCommand::Backup(options) => storage::backup(options, cancellation),
+        BookCommand::Restore(options) => storage::restore(options, cancellation),
     }
 }
 

@@ -3,6 +3,7 @@ use clams_source::nwc::{DecodeError, MAX_RELAYS, RelayEndpointError};
 use nostr::error::Error as NostrError;
 
 #[doc = r" Closed preparation and authorization failures with no secret or payload data."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum NwcError {
     #[doc = r" The pairing string is not one `nostr+walletconnect` URI with exactly one secret."]

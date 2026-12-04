@@ -86,6 +86,7 @@ pub enum ReviewReason {
     },
 }
 #[doc = r" A failure to construct validated identifiers or total exact amounts."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum PlanError {
     #[doc = r" The stable journal identifier could not be represented by the ledger."]

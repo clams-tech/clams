@@ -1,6 +1,6 @@
 #![doc = "Direct Bitcoin address and public descriptor registration inputs."]
 
-use bitcoin::Network;
+use crate::args::NetworkArg;
 use clap::{ArgGroup, Args};
 use std::path::PathBuf;
 
@@ -10,36 +10,25 @@ pub(crate) struct AddressArgs {
     #[arg(long, value_name = "ADDRESS", conflicts_with = "config")]
     pub address: Vec<String>,
     #[doc = "Network for these addresses. Supply when several test networks share an encoding."]
-    #[arg(long, requires = "address")]
-    pub network: Option<Network>,
+    #[arg(long, value_enum, requires = "address")]
+    pub network: Option<NetworkArg>,
     #[doc = "Bitcoin source UUID from onchain list; omit when exactly one source serves Bitcoin."]
     #[arg(long, requires = "address", value_name = "UUID")]
     pub source: Option<String>,
 }
 
 #[derive(Args)]
-#[command(group(ArgGroup::new("receive").args(["descriptor", "descriptor_file"]).conflicts_with("config")))]
+#[command(group(ArgGroup::new("receive").args(["descriptor_file"]).conflicts_with("config")))]
 pub(crate) struct DescriptorArgs {
-    #[doc = "Public receive or multipath Bitcoin output descriptor. Quote the complete descriptor."]
-    #[arg(long, value_name = "DESCRIPTOR")]
-    pub descriptor: Option<String>,
-    #[doc = "UTF-8 text file containing one public receive or multipath descriptor; surrounding whitespace is trimmed."]
+    #[doc = "UTF-8 text file containing one public receive or multipath descriptor (`-` for stdin); surrounding whitespace is trimmed."]
     #[arg(long, value_name = "FILE")]
     pub descriptor_file: Option<PathBuf>,
-    #[doc = "Public change descriptor, when the wallet exports change separately."]
-    #[arg(
-        long,
-        requires = "receive",
-        conflicts_with = "change_descriptor_file",
-        value_name = "DESCRIPTOR"
-    )]
-    pub change_descriptor: Option<String>,
-    #[doc = "UTF-8 text file containing the separate public change descriptor."]
+    #[doc = "UTF-8 text file containing the separate public change descriptor (`-` for stdin)."]
     #[arg(long, requires = "receive", value_name = "FILE")]
     pub change_descriptor_file: Option<PathBuf>,
     #[doc = "Bitcoin network. A mainnet extended public key selects bitcoin; supply --network for test keys or network-independent keys."]
-    #[arg(long, requires = "receive")]
-    pub network: Option<Network>,
+    #[arg(long, value_enum, requires = "receive")]
+    pub network: Option<NetworkArg>,
     #[doc = "Bitcoin source UUID from onchain list; omit when exactly one source serves Bitcoin."]
     #[arg(long, requires = "receive", value_name = "UUID")]
     pub source: Option<String>,

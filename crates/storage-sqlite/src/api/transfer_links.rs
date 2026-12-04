@@ -1,22 +1,22 @@
 #![doc = "Typed mutable decisions pairing two stable source journal lines."]
 
 use clams_journal::decisions::{JournalLine, TransferEndpointFacts, TransferLinkStatus};
-use clams_ledger::{DateTime, Utc, Uuid};
+use clams_ledger::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::uuid_serde;
+use super::TransferLinkId;
 
-#[doc = "An asserted correspondence between two source lines ."]
+#[doc = "An asserted correspondence between two source lines."]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransferLink {
     #[doc = "Stable user-decision identity."]
-    pub id: Uuid,
+    pub id: TransferLinkId,
     #[doc = "Departure source journal and line."]
     pub from: JournalLine,
     #[doc = "Arrival source journal and line."]
     pub to: JournalLine,
     #[doc = "Time supplied by the user or application at assertion."]
-    pub asserted_at: DateTime<Utc>,
+    pub asserted_at: Timestamp,
 }
 #[doc = "A retained transfer assertion paired with its status in one current journal read view."]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -29,6 +29,7 @@ pub struct ResolvedTransferLink {
     pub endpoints: [Option<TransferEndpointFacts>; 2],
 }
 #[doc = "A decision write result, including unchanged idempotent repeats."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TransferLinkOutcome {
     #[doc = "A link was inserted or deleted."]
@@ -40,11 +41,11 @@ pub enum TransferLinkOutcome {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TransferLinkCursor {
     #[doc = "Identity of the last link on the preceding page."]
-    #[serde(with = "uuid_serde")]
-    pub after_id: Uuid,
+    pub after_id: TransferLinkId,
 }
 
 #[doc = "Whether a transfer link listing returns every link or only inactive ones."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TransferLinkFilter {
     #[doc = "Include both active and inactive retained links."]

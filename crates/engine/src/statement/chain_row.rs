@@ -92,6 +92,7 @@ pub(crate) fn evidence_binding(value: &impl Serialize) -> Result<String, serde_j
 }
 
 #[doc = "Why a mapped Bitcoin or Liquid statement could not be imported."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ChainCsvError {
     #[doc = "The mapping or input could not be decoded."]
@@ -116,6 +117,6 @@ pub enum ChainCsvError {
 
 impl ChainCsvError {
     pub(crate) fn hydrate(error: impl std::error::Error + Send + Sync + 'static) -> Self {
-        Self::Hydration(Box::new(error))
+        Self::Hydration(crate::CauseSource::new(error))
     }
 }

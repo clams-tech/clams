@@ -225,7 +225,7 @@ fn acquire_with(
     custody: &str,
     quantity: i128,
     basis: Basis,
-    holding_start: Option<clams_ledger::DateTime<clams_ledger::Utc>>,
+    holding_start: Option<clams_ledger::Timestamp>,
     loss_basis: Option<Amount>,
 ) -> Result<(), LotError> {
     let mut acquisition = Acquisition::try_new(

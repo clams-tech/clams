@@ -1,7 +1,7 @@
 #![doc = "Observed Lightning payment part fact."]
 use super::{
-    ConnectionId, DateTime, LightningFactsError, Network, PaymentPartId, SettlementAssetLocation,
-    Utc, validate_payment_amounts,
+    ConnectionId, LightningFactsError, Network, PaymentPartId, SettlementAssetLocation, Timestamp,
+    validate_payment_amounts,
 };
 
 #[doc = r" One independently observed successful outgoing Lightning payment part."]
@@ -14,7 +14,7 @@ pub struct ObservedPaymentPart {
     network: Network,
     id: PaymentPartId,
     wallet: ConnectionId,
-    settled_at: DateTime<Utc>,
+    settled_at: Timestamp,
     principal_msats: u64,
     fee_msats: u64,
     asset_location: SettlementAssetLocation,
@@ -36,7 +36,7 @@ impl ObservedPaymentPart {
         network: Network,
         id: PaymentPartId,
         wallet: ConnectionId,
-        settled_at: DateTime<Utc>,
+        settled_at: Timestamp,
         amounts: crate::lightning::PaymentAmountsMsats,
         asset_location: SettlementAssetLocation,
     ) -> Result<Self, LightningFactsError> {
@@ -72,7 +72,7 @@ impl ObservedPaymentPart {
 
     #[doc = r" Returns the source settlement timestamp for this part."]
     #[must_use]
-    pub const fn settled_at(&self) -> DateTime<Utc> {
+    pub const fn settled_at(&self) -> Timestamp {
         self.settled_at
     }
 

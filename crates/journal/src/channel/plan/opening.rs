@@ -78,7 +78,7 @@ fn plan_funding(
     transaction: &ChannelTransaction,
     channels: &[FundingChannel],
     asset: AssetId,
-    node_timestamp: Option<clams_ledger::DateTime<clams_ledger::Utc>>,
+    node_timestamp: Option<clams_ledger::Timestamp>,
 ) -> Result<ChannelPlanOutcome, ChannelPlanError> {
     if channels.is_empty() {
         return Ok(ChannelPlanOutcome::Skipped(ChannelSkipReason::NoChannels));

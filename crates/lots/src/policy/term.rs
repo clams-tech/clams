@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use clams_ledger::{DateTime, Datelike, Utc, Zone};
+use clams_ledger::{LocalDate, Timestamp, Zone};
 
 use super::PolicyError;
 
@@ -11,7 +11,9 @@ use super::PolicyError;
 pub const MAX_THRESHOLD_LENGTH: u32 = 1_200;
 
 #[doc = r" The calendar unit a threshold counts in. A year is twelve months."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PeriodUnit {
     #[doc = r" Local calendar days."]
     Days,
@@ -44,7 +46,9 @@ impl PeriodUnit {
 }
 
 #[doc = r" Whether the disposal date must pass the threshold date or may fall on it."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Boundary {
     #[doc = r" Held more than the threshold: disposed on a local date after the threshold date."]
     MoreThan,
@@ -67,6 +71,7 @@ impl Boundary {
 #[doc = r" form is the boundary, a colon, the length and the unit's suffix, such as `more-than:1y` or"]
 #[doc = r" `at-least:12m`."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Threshold {
     length: u32,
     unit: PeriodUnit,
@@ -121,9 +126,9 @@ impl Threshold {
     #[doc = r" last day of the target month (IRS Rev. Rul. 66-7), and any day missing from the end month"]
     #[doc = r" falls back to that month's last day."]
     #[must_use]
-    pub fn met(&self, acquired: DateTime<Utc>, disposed: DateTime<Utc>, zone: &Zone) -> bool {
-        let acquired = acquired.with_timezone(zone).date_naive();
-        let disposed = disposed.with_timezone(zone).date_naive();
+    pub fn met(&self, acquired: Timestamp, disposed: Timestamp, zone: &Zone) -> bool {
+        let acquired = zone.local_date(acquired);
+        let disposed = zone.local_date(disposed);
         let length = i64::from(self.length);
         let (elapsed, span) = match self.unit {
             PeriodUnit::Days => (
@@ -137,7 +142,7 @@ impl Threshold {
                 } else {
                     length
                 };
-                let elapsed = months(&disposed).saturating_sub(months(&acquired));
+                let elapsed = months(disposed).saturating_sub(months(acquired));
                 if elapsed != span {
                     return elapsed > span;
                 }
@@ -163,7 +168,7 @@ impl Threshold {
 }
 
 #[doc = r" Calendar months from year zero to the month of `date`."]
-fn months(date: &impl Datelike) -> i64 {
+fn months(date: LocalDate) -> i64 {
     i64::from(date.year())
         .saturating_mul(12)
         .saturating_add(i64::from(date.month0()))

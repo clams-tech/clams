@@ -7,7 +7,7 @@ pub(super) use pieces::Deferred;
 
 use std::collections::VecDeque;
 
-use clams_ledger::{Amount, DateTime, Utc};
+use clams_ledger::{Amount, Timestamp};
 
 use super::entry::Entry;
 use super::holdings::Holder;
@@ -235,7 +235,7 @@ fn window_floor(disposal: &EventKey, deferral: LossDeferral) -> Option<EventKey>
         .at()
         .timestamp()
         .checked_sub(days.checked_mul(86_400)?)?;
-    let at = DateTime::<Utc>::from_timestamp(seconds, 0)?;
+    let at = Timestamp::from_timestamp(seconds, 0)?;
     Some(EventKey::new(at, disposal.id().clone()))
 }
 

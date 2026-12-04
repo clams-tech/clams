@@ -2,11 +2,15 @@
 use clams_http::Kind;
 
 #[doc = r" Safe failure categories. Underlying HTTP errors may contain secrets and are not retained."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     #[doc = r" Invalid API root."]
     #[error("invalid Esplora endpoint")]
     InvalidEndpoint,
+    #[doc = r" An onion endpoint requires a configured Tor `SOCKS5h` proxy."]
+    #[error("Esplora onion endpoint requires a Tor proxy")]
+    TorProxyRequired,
     #[doc = r" Invalid resource bounds."]
     #[error("invalid Esplora request limits")]
     InvalidLimits,
@@ -42,7 +46,8 @@ impl From<clams_http::Error> for Error {
             return Self::CertificateRejected;
         }
         match error.kind() {
-            Kind::InvalidEndpoint => Self::InvalidEndpoint,
+            Kind::InvalidEndpoint | Kind::DisallowedAddress => Self::InvalidEndpoint,
+            Kind::TorProxyRequired => Self::TorProxyRequired,
             Kind::InvalidLimits => Self::InvalidLimits,
             Kind::InvalidCertificateAuthority
             | Kind::ClientSetup
@@ -50,9 +55,9 @@ impl From<clams_http::Error> for Error {
             | Kind::InvalidCredential => Self::ClientSetup,
             Kind::DnsResolution => Self::DnsResolution,
             Kind::Busy => Self::Busy,
-            Kind::Transport => Self::Transport,
             Kind::Timeout => Self::Timeout,
             Kind::ResponseTooLarge => Self::ResponseTooLarge,
+            Kind::Transport | Kind::Cancelled | _ => Self::Transport,
         }
     }
 }

@@ -5,6 +5,7 @@ use elements_miniscript::Error as NativeError;
 #[doc = r""]
 #[doc = r" Native errors can quote the supplied descriptor, which may contain private"]
 #[doc = r" material, so only this category crosses the crate boundary."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DescriptorRejection {
     #[doc = r" Malformed text, checksum, nesting, or size."]

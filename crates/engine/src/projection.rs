@@ -16,7 +16,7 @@ use clams_journal::{
     },
     rules::AccountRules,
 };
-use clams_ledger::{AssetId, ConnectionId, DateTime, Utc};
+use clams_ledger::{AssetId, ConnectionId};
 use clams_reports::{
     InputCoverage, ReportCoverage, ReportStatus,
     journal_entries::{CsvError, JournalCsvEvidenceSummary, ReportError},

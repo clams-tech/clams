@@ -2,11 +2,12 @@
 
 use serde::Serialize;
 
-use crate::{ReportCoverage, ReportIssue, ReportIssueKind};
+use crate::{ReportCoverage, ReportIssue};
 
 use super::{CsvError, JournalCsvProvenance};
 
 #[doc = r" Declared and retained application evidence counts recorded in the CSV report record."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct JournalCsvEvidenceSummary {
     declared_issue_count: u64,
@@ -110,15 +111,11 @@ pub(super) fn retained_issue_json(id: &str, kind: &str, bytes: &[u8]) -> Result<
 fn caller_issue(issue: &ReportIssue) -> CallerIssue<'_> {
     CallerIssue {
         source: issue.source(),
-        kind: match issue.kind() {
-            ReportIssueKind::NeedsReview => "needs_review",
-            ReportIssueKind::Failed => "failed",
-            ReportIssueKind::Skipped => "skipped",
-        },
+        kind: issue.kind().as_str(),
         detail: issue.detail(),
     }
 }
 
 fn encode(value: &impl Serialize) -> Result<String, CsvError> {
-    serde_json::to_string(value).map_err(CsvError::EvidenceEncode)
+    serde_json::to_string(value).map_err(|error| CsvError::EvidenceEncode(error.to_string()))
 }

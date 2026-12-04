@@ -77,12 +77,12 @@ fn derive_prefixes<C: Verification>(
                 PrefixError::MultiKey => DefinitionError::Derivation {
                     member_id: member.id,
                     index,
-                    source: ConversionError::MultiKey,
+                    detail: ConversionError::MultiKey.to_string(),
                 },
                 PrefixError::Bip32(source) => DefinitionError::PrefixDerivation {
                     member_id: member.id,
                     index,
-                    source,
+                    detail: source.to_string(),
                 },
             }
         })
@@ -117,7 +117,7 @@ pub(super) fn derive_descriptor(
                 .map_err(|source| DefinitionError::Derivation {
                     member_id: member.id,
                     index,
-                    source,
+                    detail: source.to_string(),
                 })?;
         scripts.push(DerivedScript {
             member_id: member.id,

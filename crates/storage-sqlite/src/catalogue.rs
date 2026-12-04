@@ -9,7 +9,7 @@ use crate::api::catalogue::{
     OnchainSourceRecord, WatchedSources,
 };
 use crate::api::{ConnectionKind, Page, PageLimit, StorageError, next_revision};
-use crate::codec::{connection_blob, map_sql_error};
+use crate::codec::{account_blob, asset_blob, connection_blob, map_sql_error, onchain_source_blob};
 use crate::write::{bump_chart_revision, bump_revision};
 use crate::{SqliteReadView, SqliteStorage};
 use clams_ledger::{AccountId, AssetId, ConnectionId, OnchainSourceId};
@@ -18,27 +18,45 @@ use rusqlite::{
     Connection, OptionalExtension, Transaction, TransactionBehavior, params, params_from_iter,
     types::Value,
 };
-use serde::{Serialize, de::DeserializeOwned};
 
 #[doc = "SQL value marking a catalogue row deleted: the data revision committed by the deleting write."]
-pub(crate) const DELETED_AT: &str =
+pub(crate) const DELETED_REVISION: &str =
     "(SELECT data_revision + 1 FROM root_state WHERE singleton = 1)";
+
+const CONFIGURATION_ENVELOPE_VERSION: u32 = 1;
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct PersistedConfigurationEnvelope {
+    version: u32,
+    record: ConnectionConfigurationRecord,
+}
 
 pub(crate) fn invalid(message: impl Into<String>) -> StorageError {
     StorageError::InvalidInput(message.into())
 }
-pub(super) fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>, StorageError> {
-    serde_json::to_vec(value).map_err(|e| invalid(e.to_string()))
+pub(super) fn encode(value: &ConnectionConfigurationRecord) -> Result<Vec<u8>, StorageError> {
+    serde_json::to_vec(&PersistedConfigurationEnvelope {
+        version: CONFIGURATION_ENVELOPE_VERSION,
+        record: value.clone(),
+    })
+    .map_err(|e| invalid(e.to_string()))
 }
-pub(super) fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, StorageError> {
-    serde_json::from_slice(bytes)
-        .map_err(|e| StorageError::Corruption(format!("catalogue record decoding failed: {e}")))
+pub(super) fn decode(bytes: &[u8]) -> Result<ConnectionConfigurationRecord, StorageError> {
+    let envelope: PersistedConfigurationEnvelope = crate::tolerant_json::from_slice(bytes)
+        .map_err(|e| StorageError::Corruption(format!("catalogue record decoding failed: {e}")))?;
+    if envelope.version != CONFIGURATION_ENVELOPE_VERSION {
+        return Err(StorageError::UnsupportedFormat {
+            component: "connection configuration",
+            version: envelope.version,
+        });
+    }
+    Ok(envelope.record)
 }
-fn read_json<T: DeserializeOwned>(
+fn read_json(
     db: &Connection,
     sql: &str,
     key: impl rusqlite::ToSql,
-) -> Result<Option<T>, StorageError> {
+) -> Result<Option<ConnectionConfigurationRecord>, StorageError> {
     let bytes: Option<Vec<u8>> = db
         .query_row(sql, params![key], |r| r.get(0))
         .optional()
@@ -46,18 +64,18 @@ fn read_json<T: DeserializeOwned>(
     bytes.map(|v| decode(&v)).transpose()
 }
 #[doc = "Row filter selecting the live record with identity `?1`."]
-const LIVE_ID: &str = "id=?1 AND deleted_at IS NULL";
+const LIVE_ID: &str = "id=?1 AND deleted_revision IS NULL";
 fn account(db: &Connection, id: AccountId) -> Result<Option<AccountRecord>, StorageError> {
-    rows::ACCOUNTS.read_one(db, LIVE_ID, params![id.to_string()])
+    rows::ACCOUNTS.read_one(db, LIVE_ID, params![account_blob(id)])
 }
 fn asset(db: &Connection, id: AssetId) -> Result<Option<AssetRecord>, StorageError> {
-    rows::ASSETS.read_one(db, LIVE_ID, params![id.to_string()])
+    rows::ASSETS.read_one(db, LIVE_ID, params![asset_blob(id)])
 }
 pub(super) fn onchain_source(
     db: &Connection,
     id: OnchainSourceId,
 ) -> Result<Option<OnchainSourceRecord>, StorageError> {
-    rows::ONCHAIN_SOURCES.read_one(db, LIVE_ID, params![id.to_string()])
+    rows::ONCHAIN_SOURCES.read_one(db, LIVE_ID, params![onchain_source_blob(id)])
 }
 pub(crate) fn configuration(
     db: &Connection,
@@ -65,7 +83,7 @@ pub(crate) fn configuration(
 ) -> Result<Option<ConnectionConfigurationRecord>, StorageError> {
     let record: Option<ConnectionConfigurationRecord> = read_json(
         db,
-        "SELECT record_json FROM catalogue_connection_configurations WHERE id=?1 AND deleted_at IS NULL",
+        "SELECT record_json FROM catalogue_connection_configurations WHERE id=?1 AND deleted_revision IS NULL",
         connection_blob(id),
     )?;
     record

@@ -23,11 +23,12 @@ impl RateStore for SqliteRateStore<'_> {
             pair.clone(),
             hour(coverage.archive_through)?,
             hour(coverage.latest)?,
-        ))
+        )
+        .with_archive_etag(coverage.archive_etag))
     }
 
     fn persist(&mut self, batch: &RateBatch) -> Result<(), RatesError> {
-        self.0.persist_rate_batch(&batch_record(batch))?;
+        self.0.persist_rate_batch(&batch_record(batch)?)?;
         Ok(())
     }
 }

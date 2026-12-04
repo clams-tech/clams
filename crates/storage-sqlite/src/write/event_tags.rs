@@ -3,23 +3,24 @@
 use rusqlite::{Transaction, params};
 
 use super::{begin_write, finish_journal_metadata_write};
-use crate::api::checked_size_u64;
+use crate::SqliteStorage;
 use crate::api::event_metadata::{EventTag, EventTagEdit, EventTagEditCounts};
+use crate::api::{StorageError, WriteMode, checked_size_u64};
 use crate::codec::map_sql_error;
-use crate::{SqliteStorage, api::StorageError};
 
 impl SqliteStorage {
     #[doc = "Moves or removes every membership of one tag and advances each changed event's revision."]
     #[doc = "Memory and statements are constant in the number of tagged events. An edit that changes no"]
-    #[doc = "membership, including a rename to the same tag, writes nothing. A dry run executes the same"]
-    #[doc = "transaction and rolls it back."]
+    #[doc = "membership, including a rename to the same tag, writes nothing. [`WriteMode::DryRun`] executes"]
+    #[doc = "the same transaction and rolls it back."]
     #[doc = "# Errors"]
     #[doc = "Returns SQLite failures, including an exhausted event revision, without durable changes."]
     pub fn edit_event_tag(
         &mut self,
         edit: &EventTagEdit,
-        dry_run: bool,
+        mode: WriteMode,
     ) -> Result<EventTagEditCounts, StorageError> {
+        let dry_run = matches!(mode, WriteMode::DryRun);
         let (tag, target) = match edit {
             EventTagEdit::Rename { from, to } => (from, Some(to)),
             EventTagEdit::Delete(tag) => (tag, None),

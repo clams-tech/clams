@@ -9,7 +9,8 @@ pub const BITCOIN_ARCHIVE_FORMAT_VERSION: u32 = 1;
 pub const MAX_BITCOIN_ARCHIVE_RECORD_BYTES: usize = 4 * 1024 * 1024;
 
 #[doc = r" Failure to encode or read a bounded current-format record."]
-#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BitcoinArchiveCodecError {
     #[doc = r" The complete encoded record exceeds the configured byte bound."]
     #[error("Bitcoin archive record exceeds byte limit {maximum}")]
@@ -22,7 +23,7 @@ pub enum BitcoinArchiveCodecError {
     UnsupportedVersion(u32),
     #[doc = r" Invalid JSON or record shape."]
     #[error("invalid Bitcoin archive record: {0}")]
-    Encoding(#[from] serde_json::Error),
+    Encoding(String),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -50,17 +51,11 @@ pub fn encode_bitcoin_archive_record(
         Err(error) if error.is_io() => {
             Err(BitcoinArchiveCodecError::LimitExceeded { maximum: max_bytes })
         }
-        Err(error) => Err(BitcoinArchiveCodecError::Encoding(error)),
+        Err(error) => Err(BitcoinArchiveCodecError::Encoding(error.to_string())),
     }
 }
 
-#[doc = r" Serializes JSON once, stopping when the encoded bytes would pass `maximum`."]
-#[doc = r""]
-#[doc = r" A zero maximum is a limit failure. The returned error is an I/O error when the"]
-#[doc = r" bound is exceeded and a JSON error when the value cannot be serialized."]
-#[doc = r" # Errors"]
-#[doc = r" Returns the serializer error, including the bound failure as an I/O error."]
-pub fn encode_json_bounded(
+pub(crate) fn encode_json_bounded(
     value: &impl Serialize,
     maximum: usize,
 ) -> Result<Vec<u8>, serde_json::Error> {
@@ -112,7 +107,8 @@ pub fn decode_bitcoin_archive_record(
     if max_bytes == 0 || bytes.len() > max_bytes {
         return Err(BitcoinArchiveCodecError::LimitExceeded { maximum: max_bytes });
     }
-    let envelope: Envelope<BitcoinArchiveRecord> = serde_json::from_slice(bytes)?;
+    let envelope: Envelope<BitcoinArchiveRecord> = serde_json::from_slice(bytes)
+        .map_err(|error| BitcoinArchiveCodecError::Encoding(error.to_string()))?;
     if envelope.version != BITCOIN_ARCHIVE_FORMAT_VERSION {
         return Err(BitcoinArchiveCodecError::UnsupportedVersion(
             envelope.version,

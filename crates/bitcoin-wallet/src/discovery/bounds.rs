@@ -8,6 +8,7 @@ pub const MAX_GAP_LIMIT: u32 = 1 << 31;
 
 #[doc = r" A validated consecutive-unused-script limit."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GapLimit(u32);
 
 impl GapLimit {
@@ -38,6 +39,7 @@ impl GapLimit {
 }
 
 #[doc = r" Why a gap-limit value is invalid."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
 pub enum GapLimitError {
     #[doc = r" A gap assumption cannot use a zero-length gap."]
@@ -55,12 +57,14 @@ pub enum GapLimitError {
 
 #[doc = r" The bounded policy for one discovery run."]
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DiscoveryTarget {
     range: DerivationRange,
     policy: DiscoveryPolicy,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 enum DiscoveryPolicy {
     Finite,
     GapLimited(GapLimit),

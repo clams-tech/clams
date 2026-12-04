@@ -1,6 +1,6 @@
 #![doc = "Period inventory summary tracking and portfolio market pricing during realized-gains replay."]
 
-use clams_ledger::{Amount, DateTime, Utc};
+use clams_ledger::{Amount, Timestamp};
 use clams_lots::{
     Basis, Disposed, EvidenceRef, FoldEvent, GainsLedger, LedgerSnapshot, Valuation, snapshot_basis,
 };
@@ -9,13 +9,13 @@ use clams_reports::{ReportIssue, ReportIssueKind};
 
 use super::build::Stream;
 use super::types::{DisposalRate, PeriodInventorySummary, RealizedGainsError};
-use crate::lots::LotsError;
+use crate::lots::{LotsError, rate_price};
 use crate::rates::{RateLookup, RatesError};
 
 impl Stream<'_, '_> {
     pub(super) fn capture_boundaries(
         &mut self,
-        at: DateTime<Utc>,
+        at: Timestamp,
         ledger: &GainsLedger,
     ) -> Result<(), RealizedGainsError> {
         if self.opening_snapshot.is_none() && self.range.start().is_some_and(|start| at >= start) {
@@ -29,7 +29,7 @@ impl Stream<'_, '_> {
 
     pub(super) fn record_period_acquisition(
         &mut self,
-        at: DateTime<Utc>,
+        at: Timestamp,
         quantity: Amount,
         basis: &Basis,
     ) -> Result<(), RealizedGainsError> {
@@ -103,17 +103,13 @@ impl Stream<'_, '_> {
     }
 
     #[doc = r" Market price per bitcoin at a disposal, explicitly unknown without a usable rate."]
-    fn market(
-        &self,
-        at: DateTime<Utc>,
-        rate: &DisposalRate,
-    ) -> Result<Valuation, RealizedGainsError> {
+    fn market(&self, at: Timestamp, rate: &DisposalRate) -> Result<Valuation, RealizedGainsError> {
         if let DisposalRate::Applied { rate, .. } = rate {
-            return Ok(Valuation::Price(rate.price()));
+            return Ok(Valuation::Price(rate_price(rate)?));
         }
         let hour = UtcHour::floor_unix_seconds(at.timestamp()).map_err(RatesError::from)?;
         let gap = match self.read.exchange_rate(&self.pair, hour)? {
-            RateLookup::Found(rate) => return Ok(Valuation::Price(rate.price())),
+            RateLookup::Found(rate) => return Ok(Valuation::Price(rate_price(&rate)?)),
             RateLookup::Stale { .. } => "rate-stale",
             RateLookup::Missing => "rate-missing",
         };
@@ -125,7 +121,7 @@ impl Stream<'_, '_> {
     }
 }
 
-pub(super) fn event_time(event: &FoldEvent) -> DateTime<Utc> {
+pub(super) fn event_time(event: &FoldEvent) -> Timestamp {
     match event {
         FoldEvent::Acquired(acquisition) => acquisition.recognized_at(),
         FoldEvent::Disposed(disposed) => disposed.outcome.disposal.recognized_at(),

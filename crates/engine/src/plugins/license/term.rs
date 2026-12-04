@@ -9,6 +9,7 @@ use clams_reports::tax_year::{FIRST_TAX_YEAR, LAST_TAX_YEAR, TaxYearError};
 use super::LicenseFetchError;
 
 #[doc = r" One license of a plugin."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LicenseTerm {
     #[doc = r" The license for the tax year starting in this year."]
@@ -30,33 +31,37 @@ impl LicenseTerm {
         scope: LicenseScope,
         tax_year: Option<i32>,
     ) -> Result<Self, LicenseFetchError> {
-        match (scope, tax_year) {
-            (LicenseScope::TaxYear, Some(year))
-                if (FIRST_TAX_YEAR..=LAST_TAX_YEAR).contains(&year) =>
-            {
-                Ok(Self::TaxYear(year))
-            }
-            (LicenseScope::TaxYear, Some(year)) => {
-                Err(LicenseFetchError::TaxYear(TaxYearError::Year(year)))
-            }
-            (LicenseScope::TaxYear, None) => Err(LicenseFetchError::TaxYearRequired {
-                plugin: plugin.clone(),
-            }),
-            (LicenseScope::Period, Some(year)) => Err(LicenseFetchError::TaxYearRefused {
-                plugin: plugin.clone(),
-                year,
-            }),
-            (LicenseScope::Period, None) => Ok(Self::Period),
+        match scope {
+            LicenseScope::TaxYear => match tax_year {
+                Some(year) if (FIRST_TAX_YEAR..=LAST_TAX_YEAR).contains(&year) => {
+                    Ok(Self::TaxYear(year))
+                }
+                Some(year) => Err(LicenseFetchError::TaxYear(TaxYearError::Year(year))),
+                None => Err(LicenseFetchError::TaxYearRequired {
+                    plugin: plugin.clone(),
+                }),
+            },
+            LicenseScope::Period => match tax_year {
+                Some(year) => Err(LicenseFetchError::TaxYearRefused {
+                    plugin: plugin.clone(),
+                    year,
+                }),
+                None => Ok(Self::Period),
+            },
+            _ => Ok(Self::Period),
         }
     }
 
     #[doc = r" The license a call of the plugin needs: the one for `tax_year` under a `tax-year` scope,"]
     #[doc = r" none when the call has no tax year, else the period license."]
     pub(super) const fn needed(scope: LicenseScope, tax_year: Option<i32>) -> Option<Self> {
-        match (scope, tax_year) {
-            (LicenseScope::TaxYear, Some(year)) => Some(Self::TaxYear(year)),
-            (LicenseScope::TaxYear, None) => None,
-            (LicenseScope::Period, _) => Some(Self::Period),
+        if matches!(scope, LicenseScope::TaxYear) {
+            match tax_year {
+                Some(year) => Some(Self::TaxYear(year)),
+                None => None,
+            }
+        } else {
+            Some(Self::Period)
         }
     }
 

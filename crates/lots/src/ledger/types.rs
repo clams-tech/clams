@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
-use clams_ledger::{Amount, DateTime, Utc};
+use clams_ledger::{Amount, Timestamp};
 use thiserror::Error;
 
 use crate::realized_gains::{DisposalGains, DisposalLeg, GainsError, Proceeds};
@@ -12,7 +12,9 @@ use crate::{
 };
 
 #[doc = r" Tax realization treatment of one disposal event."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DisposalTreatment {
     #[doc = r" Ordinary taxable sale, payment or exchange."]
     #[default]
@@ -96,6 +98,7 @@ pub struct LedgerDisposal {
 }
 
 #[doc = r" Whether a settled disposal's cost can still change."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Settlement {
     #[doc = r" Every window or period the policy looks at closed within the data."]
@@ -116,6 +119,7 @@ impl Settlement {
 }
 
 #[doc = r" What matched one row's units to the disposal."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatchedBy {
     #[doc = r" A matching rule of the policy."]
@@ -172,6 +176,7 @@ pub struct SettledDisposal {
 }
 
 #[doc = r" Why a designation could not be applied when its disposal was processed."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum DesignationProblem {
     #[doc = r" No open lot has the designated identity."]
@@ -204,6 +209,7 @@ pub enum DesignationProblem {
 
 #[doc = r" A user's choice a cutover from pool scope to custody scope could not honor in full; the"]
 #[doc = r" global rule allocated the rest, so the report needs review."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CutoverProblem {
     #[doc = r" A custody allocation named more than the lot had open or the custody held."]
@@ -223,20 +229,22 @@ pub enum CutoverProblem {
 }
 
 #[doc = r" One problem raised at the cutover instant `at`; an accounting issue of the report."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CutoverIssue {
     #[doc = r" When the later policy took effect."]
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     #[doc = r" What could not be allocated."]
     pub problem: CutoverProblem,
 }
 
 #[doc = r" Why the ledger could not settle its input."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LedgerError {
     #[doc = r" A designation was invalid when its disposal was processed; it is never replaced."]
     #[error(
-        "lot designation for disposal {disposal} {leg} is invalid: {problem}; correct it with designation set or remove it with designation remove"
+        "lot designation for disposal {disposal} {leg} is invalid: {problem}; correct it with designation set or remove it with designation delete"
     )]
     Designation {
         #[doc = r" Disposal lot identity."]

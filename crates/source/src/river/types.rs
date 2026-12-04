@@ -228,12 +228,6 @@ impl From<CsvMappingDecodeError> for RiverDecodeError {
     }
 }
 
-impl From<chrono::ParseError> for RiverReviewReason {
-    fn from(_: chrono::ParseError) -> Self {
-        Self::InvalidTimestamp
-    }
-}
-
 impl From<crate::TimestampError> for RiverReviewReason {
     fn from(_: crate::TimestampError) -> Self {
         Self::InvalidTimestamp

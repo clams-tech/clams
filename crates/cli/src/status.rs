@@ -3,11 +3,12 @@
 use std::{fmt::Write as _, num::NonZeroU32};
 
 use clams_engine::{
-    EngineError, EngineRead, JournalGenerationError, LocalEngine, LocalEngineFactory,
-    ProjectionError, RootError, connections::LastSync,
+    Engine, EngineError, EngineRead, JournalGenerationError, LocalEngineFactory, ProjectionError,
+    RootError,
+    api::{ConnectionKind, ConnectionState, PageLimit, event_metadata::EventMetadataCounts},
+    connections::LastSync,
 };
 use clams_rates::{CurrencyPair, FiatCode, UtcHour};
-use clams_storage_sqlite::api::{ConnectionState, PageLimit};
 use clap::Args;
 use serde_json::{Value, json};
 
@@ -54,7 +55,7 @@ struct RatesSummary {
 
 pub(crate) fn run() -> CliResult<Output> {
     let root = crate::args::data_root();
-    let engine = match LocalEngine::open(&root, &LocalEngineFactory::default()) {
+    let engine = match Engine::open(&root, &LocalEngineFactory::default()) {
         Ok(engine) => engine,
         Err(EngineError::Root(RootError::Missing(_))) => return missing_book(&root),
         Err(error) => return Err(error.into()),
@@ -207,11 +208,7 @@ fn record_connection(
     };
     let state = if !kind.has_configure_command()
         || (!configured
-            && matches!(
-                kind,
-                clams_storage_sqlite::api::ConnectionKind::Lnd
-                    | clams_storage_sqlite::api::ConnectionKind::CoreLn
-            )
+            && matches!(kind, ConnectionKind::Lnd | ConnectionKind::CoreLn)
             && read.has_node_archive_records(id)?)
     {
         summary.import_only = summary.import_only.saturating_add(1);
@@ -232,7 +229,7 @@ fn record_connection(
         "label": label,
         "kind": kind.as_str(),
         "state": state,
-        "last_sync": serde_json::to_value(last_sync.time())?,
+        "last_sync": last_sync.time().map(crate::display::source_rfc3339),
         "data_revision": read.connection_data_revision(id)?,
     }));
     Ok(())
@@ -326,7 +323,7 @@ struct BookSummary<'a> {
     connections: &'a ConnectionSummary,
     journals: &'a JournalSummary,
     rates: Option<&'a RatesSummary>,
-    metadata: clams_storage_sqlite::api::event_metadata::EventMetadataCounts,
+    metadata: EventMetadataCounts,
     inactive_transfer_links: u64,
     next: &'a str,
 }

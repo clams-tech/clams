@@ -14,7 +14,7 @@ pub use input::{
 };
 
 use bitcoin::hashes::{Hash, HashEngine, sha256};
-use clams_ledger::{Amount, AssetId, ConnectionId, DateTime, EntrySide, LineId, Utc};
+use clams_ledger::{Amount, AssetId, ConnectionId, EntrySide, LineId, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::{ManagedTransferError, TransferDirection};
@@ -154,7 +154,7 @@ impl LightningTransferEndpoint {
 
     #[doc = r" Source settlement time."]
     #[must_use]
-    pub const fn settled_at(&self) -> DateTime<Utc> {
+    pub const fn settled_at(&self) -> Timestamp {
         self.plan.timestamp()
     }
 

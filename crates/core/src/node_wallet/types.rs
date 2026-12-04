@@ -3,12 +3,13 @@ use super::NodeWalletReceiptRequest;
 use bitcoin::{BlockHash, Network};
 use clams_bitcoin::EvidenceRef;
 use clams_journal::JournalPlan;
-use clams_ledger::{ConnectionId, DateTime, Utc};
+use clams_ledger::{ConnectionId, Timestamp};
 
 #[doc = r" Maximum consensus inputs, outputs, or audit output rows retained per receipt."]
 pub const MAX_NODE_WALLET_WALLET_RECEIPT_ITEMS: usize = 4096;
 
 #[doc = r" A validated node-wallet receipt plan with retained source audit."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct NodeWalletReceipt {
     plan: JournalPlan,
@@ -102,7 +103,7 @@ pub struct NodeWalletReceiptAudit {
     source_evidence: EvidenceRef,
     node_wallet: ConnectionId,
     amount_sats: u64,
-    effective_at: DateTime<Utc>,
+    effective_at: Timestamp,
     inclusion: NodeWalletReceiptInclusion,
     owned_outputs: Vec<NodeWalletReceiptOwnedOutput>,
 }
@@ -111,7 +112,7 @@ impl NodeWalletReceiptAudit {
     pub(super) fn new(
         request: &NodeWalletReceiptRequest<'_>,
         amount_sats: u64,
-        effective_at: DateTime<Utc>,
+        effective_at: Timestamp,
         inclusion: NodeWalletReceiptInclusion,
         owned_outputs: Vec<NodeWalletReceiptOwnedOutput>,
     ) -> Self {
@@ -159,7 +160,7 @@ impl NodeWalletReceiptAudit {
 
     #[doc = r" LND transaction timestamp used as journal effective time."]
     #[must_use]
-    pub const fn effective_at(&self) -> DateTime<Utc> {
+    pub const fn effective_at(&self) -> Timestamp {
         self.effective_at
     }
 

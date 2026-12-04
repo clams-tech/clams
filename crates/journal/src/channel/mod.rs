@@ -8,7 +8,6 @@
 
 mod facts;
 mod identity;
-pub mod movements;
 mod node_wallet;
 mod plan;
 

@@ -55,7 +55,7 @@ pub(super) fn json_object(
     protocol: SourceProtocol,
     dataset: DatasetKind,
 ) -> Result<Map<String, Value>, NormalizeError> {
-    match crate::native_json::exact_value(bytes) {
+    match crate::native_json::unique_value(bytes) {
         Ok(Value::Object(object)) => Ok(object),
         Ok(_) => Err(invalid(protocol, dataset, "expected object")),
         Err(error) => Err(json_object_error(error, bytes, protocol, dataset)),
@@ -69,7 +69,7 @@ fn json_object_error(
     dataset: DatasetKind,
 ) -> NormalizeError {
     match serde_json::from_slice::<Value>(bytes) {
-        Err(error) => NormalizeError::InvalidJson(error),
+        Err(error) => NormalizeError::InvalidJson(Cause::from(error)),
         Ok(_) => invalid_caused(
             protocol,
             dataset,

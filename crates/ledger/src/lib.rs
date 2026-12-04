@@ -2,35 +2,40 @@
 
 mod amount;
 pub mod balances;
+mod cancellation;
 mod counters;
 mod coverage;
 mod currency;
+mod decimal;
 mod exact_ratio;
 mod ids;
 mod instrument;
 mod journal;
+mod rate_source;
 mod time_range;
+mod timestamp;
 mod zone;
 
 pub use amount::{Amount, AmountError, MAX_PRECISION, MSATS_PER_SAT, sats_to_msats};
-pub use chrono::{DateTime, Datelike, FixedOffset, Offset, Utc};
+pub use cancellation::CancellationToken;
 pub use counters::{Generation, MAX_DURABLE_COUNTER, Revision};
 pub use coverage::{
     CoverageError, InputCoverage, MAX_ISSUE_TEXT_BYTES, ReportCoverage, ReportIssue,
     ReportIssueKind, ReportIssueSummary, ReportStatus,
 };
 pub use currency::is_fiat_currency_code;
+pub use decimal::Decimal;
 pub use exact_ratio::{ExactRatio, RatioError};
 pub use ids::{
     AccountId, AccountIdTag, AssetId, AssetIdTag, ConnectionId, ConnectionIdTag, IdError,
     JournalId, JournalIdError, LineId, OnchainSourceId, OnchainSourceIdTag, PostingId, UuidId,
-    UuidIdTag,
+    UuidIdTag, UuidParseError,
 };
 pub use instrument::{Instrument, InstrumentError, InstrumentKind, MAX_INSTRUMENT_KEY_BYTES};
 pub use journal::{
     AssetTotals, EntrySide, JournalError, JournalGroup, Posting, PostingRole, sort_groups,
 };
-pub use rust_decimal::Decimal;
+pub use rate_source::{MAX_RATE_SOURCE_BYTES, RateSource, RateSourceError};
 pub use time_range::{TimeRange, TimeRangeError};
-pub use uuid::Uuid;
-pub use zone::{Zone, ZoneError, ZoneOffset};
+pub use timestamp::{LocalDate, Timestamp, TimestampParseError};
+pub use zone::{MidnightResolution, Zone, ZoneError};

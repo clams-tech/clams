@@ -6,6 +6,7 @@ use clams_ledger::ConnectionId;
 use thiserror::Error;
 
 #[doc = r" A validation error for ownership evidence or its resource limits."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum OwnershipError {
     #[doc = r" A claim belongs to a different Bitcoin network than the index."]

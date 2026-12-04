@@ -1,11 +1,12 @@
 #![doc = "Pure scalar Bitcoin portfolio samples with explicit basis gaps and market prices."]
 
-use clams_ledger::{Amount, DateTime, Utc};
+use clams_ledger::{Amount, Timestamp};
 use clams_lots::{EvidenceRef, LotError, LotTotals, PoolScope, fiat_value};
 
 use crate::{ReportCoverage, ReportStatus};
 
 #[doc = "A cached market quote at the cutoff, retaining its original precision and source."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PortfolioPrice {
     #[doc = "A quote covering the requested hour."]
@@ -32,7 +33,7 @@ pub enum PortfolioPrice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortfolioSampleInput {
     #[doc = "Requested UTC cutoff."]
-    pub as_of: DateTime<Utc>,
+    pub as_of: Timestamp,
     #[doc = "Economic quantity, known basis subtotal and unknown-basis quantity."]
     pub totals: LotTotals,
     #[doc = "Source coverage and accounting gaps at this cutoff."]
@@ -45,7 +46,7 @@ pub struct PortfolioSampleInput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortfolioSample {
     #[doc = "Inclusive UTC cutoff."]
-    pub as_of: DateTime<Utc>,
+    pub as_of: Timestamp,
     #[doc = "Economic inventory and its known and unknown basis components."]
     pub totals: LotTotals,
     #[doc = "Supporting source coverage and accounting gaps."]

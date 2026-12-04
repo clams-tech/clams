@@ -16,14 +16,14 @@ pub(super) enum Preparation<'a> {
 pub(super) struct FundingPreparation<'a> {
     channels: Vec<ValidatedFundingChannel<'a>>,
     inputs: Vec<(&'a InputDisposition, u64)>,
-    timestamp: clams_ledger::DateTime<clams_ledger::Utc>,
+    timestamp: clams_ledger::Timestamp,
     has_claims: bool,
 }
 
 pub(super) fn prepare<'a>(
     transaction: &'a ChannelTransaction,
     channels: &'a [FundingChannel],
-    node_timestamp: Option<clams_ledger::DateTime<clams_ledger::Utc>>,
+    node_timestamp: Option<clams_ledger::Timestamp>,
 ) -> Result<Preparation<'a>, ChannelPlanError> {
     let preflight = match preflight(transaction, node_timestamp.is_none()) {
         Ok(preflight) => preflight,

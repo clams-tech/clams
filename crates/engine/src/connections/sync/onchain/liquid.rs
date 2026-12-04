@@ -200,7 +200,7 @@ fn first_sync_inputs(
         .read()
         .and_then(|read| read.view().liquid_genesis(connection_id))
         .or(Err(ConnectionSyncError::Storage))?;
-    let liquid_bitcoin = clams_ledger::AssetId::try_from(clams_ledger::Uuid::new_v4())
+    let liquid_bitcoin = clams_ledger::AssetId::try_from_bytes(uuid::Uuid::new_v4().into_bytes())
         .or(Err(ConnectionSyncError::Internal))?;
     Ok((genesis, liquid_bitcoin))
 }

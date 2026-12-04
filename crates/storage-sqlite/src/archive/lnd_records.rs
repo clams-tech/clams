@@ -9,30 +9,7 @@ pub const MAX_LND_PROVIDER_ID_BYTES: usize = 128;
 pub const MAX_LND_RECORD_BYTES: usize = 8 * 1024 * 1024;
 
 #[doc = "Wire format of the provider bytes kept in a row's `record` column."]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LndRecordEncoding {
-    #[doc = "One REST JSON object."]
-    Json,
-    #[doc = "One gRPC protobuf message."]
-    Protobuf,
-}
-
-impl LndRecordEncoding {
-    pub(super) const fn tag(self) -> u8 {
-        match self {
-            Self::Json => 1,
-            Self::Protobuf => 2,
-        }
-    }
-
-    pub(super) const fn from_tag(tag: u8) -> Option<Self> {
-        match tag {
-            1 => Some(Self::Json),
-            2 => Some(Self::Protobuf),
-            _ => None,
-        }
-    }
-}
+pub use clams_source::RecordEncoding as LndRecordEncoding;
 
 #[doc = "The provider's own encoding of one record, replaced whenever the source answers again."]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -260,6 +237,8 @@ pub struct LndChannel {
     pub push_sat: Option<u64>,
     #[doc = "Short channel id as the node writes it in HTLC and forward records, when the row reports one."]
     pub channel_id: Option<Vec<u8>>,
+    #[doc = "Remote peer node public key hex when known."]
+    pub remote_node: Option<String>,
     #[doc = "Provider bytes."]
     pub record: LndRecordBytes,
 }
@@ -299,8 +278,8 @@ pub struct LndInputAssertion {
     pub height: u32,
 }
 
-#[doc = "What the node reported about the block and time of one confirmed wallet transaction."]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[doc = "What the node reported about the block, time, and raw payload of one confirmed wallet transaction."]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LndWalletRow {
     #[doc = "Transaction the row describes."]
     pub txid: Txid,
@@ -310,4 +289,6 @@ pub struct LndWalletRow {
     pub block_hash: Option<[u8; 32]>,
     #[doc = "Transaction time in Unix seconds, when the node reported one."]
     pub timestamp: Option<u64>,
+    #[doc = "Provider bytes for the wallet transaction."]
+    pub record: LndRecordBytes,
 }

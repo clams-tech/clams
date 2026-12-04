@@ -31,10 +31,13 @@ pub(super) fn prepare(
         .ok_or(ConnectionSyncError::StaleSource)?;
     let settings = lnd_settings(descriptor)?;
     let mut session = match settings.transport {
-        LndTransport::Lnc => prepare_lnc_session(&read, connection_id, materials)?,
-        LndTransport::Rest | LndTransport::Grpc => {
-            prepare_direct_session(&read, connection_id, materials)?
+        LndTransport::Lnc => {
+            prepare_lnc_session(&read, connection_id, materials, request.tor_proxy.as_ref())?
         }
+        LndTransport::Rest | LndTransport::Grpc => {
+            prepare_direct_session(&read, connection_id, materials, request.tor_proxy.as_ref())?
+        }
+        _ => return Err(ConnectionSyncError::InvalidConfiguration),
     };
     if request.action == ConnectionSyncAction::Full {
         session
@@ -65,7 +68,8 @@ fn lnd_settings(
             | ConnectionSettings::BitcoinXpub(_)
             | ConnectionSettings::BitcoinDescriptor(_)
             | ConnectionSettings::Plugin(_)
-            | ConnectionSettings::Custom(_) => None,
+            | ConnectionSettings::Custom(_)
+            | _ => None,
         })
         .ok_or(ConnectionSyncError::InvalidConfiguration)
 }
@@ -74,6 +78,7 @@ fn prepare_lnc_session(
     read: &EngineRead<'_>,
     connection_id: ConnectionId,
     materials: &mut CapturedRuntimeMaterials,
+    proxy: Option<&clams_source::proxy::TorProxy>,
 ) -> Result<LndSyncSession, ConnectionSyncError> {
     let pairing = super::prepare::decoded_material(
         materials,
@@ -91,13 +96,16 @@ fn prepare_lnc_session(
         ca_pem.as_deref(),
     )
     .map_err(|error| map_error(&error))?;
-    prepared.into_session().map_err(|error| map_error(&error))
+    prepared
+        .into_session(proxy)
+        .map_err(|error| map_error(&error))
 }
 
 fn prepare_direct_session(
     read: &EngineRead<'_>,
     connection_id: ConnectionId,
     materials: &mut CapturedRuntimeMaterials,
+    proxy: Option<&clams_source::proxy::TorProxy>,
 ) -> Result<LndSyncSession, ConnectionSyncError> {
     let macaroon = super::prepare::required_material(
         materials,
@@ -114,7 +122,9 @@ fn prepare_direct_session(
         ca_pem.as_deref(),
     )
     .map_err(|error| map_error(&error))?;
-    prepared.into_session().map_err(|error| map_error(&error))
+    prepared
+        .into_session(proxy)
+        .map_err(|error| map_error(&error))
 }
 
 pub(in crate::connections::sync) fn map_error(error: &LndConnectionError) -> ConnectionSyncError {

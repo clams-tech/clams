@@ -173,6 +173,6 @@ fn price_text(price: &PortfolioPrice) -> String {
         PortfolioPrice::Stale {
             per_btc, age_hours, ..
         } => format!("unpriced: {} is {age_hours} h old", amount(*per_btc)),
-        PortfolioPrice::Missing => "unpriced: no rate".to_owned(),
+        PortfolioPrice::Missing | _ => "unpriced: no rate".to_owned(),
     }
 }

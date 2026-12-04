@@ -21,8 +21,8 @@ pub(super) fn render(
         "schema": "clams.balance-history.v1",
         "selection": catalogue::selection_json(assets),
         "account_selection": match request.options.selection {
-            AccountSelection::All => json!({"kind": "all"}),
             AccountSelection::Subtree(id) => json!({"kind": "subtree", "account_id": id.to_string()}),
+            AccountSelection::All | _ => json!({"kind": "all"}),
         },
         "range": {"from": request.from.to_rfc3339(), "to": request.to.to_rfc3339(), "endpoints_inclusive": true},
         "interval": request.interval.as_str(),

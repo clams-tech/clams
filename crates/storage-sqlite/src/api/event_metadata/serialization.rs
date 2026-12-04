@@ -56,12 +56,12 @@ pub(super) mod account_id_serde {
     }
 }
 
-pub(super) mod datetime_serde {
-    use clams_ledger::{DateTime, Utc};
+pub(super) mod timestamp_serde {
+    use clams_ledger::Timestamp;
     use serde::{Deserialize as _, Deserializer, Serialize as _, Serializer, de};
 
     pub(crate) fn serialize<S: Serializer>(
-        value: &DateTime<Utc>,
+        value: &Timestamp,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         (value.timestamp(), value.timestamp_subsec_nanos()).serialize(serializer)
@@ -69,9 +69,9 @@ pub(super) mod datetime_serde {
 
     pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<DateTime<Utc>, D::Error> {
+    ) -> Result<Timestamp, D::Error> {
         let (seconds, nanos) = <(i64, u32)>::deserialize(deserializer)?;
-        DateTime::from_timestamp(seconds, nanos)
+        Timestamp::from_timestamp(seconds, nanos)
             .ok_or_else(|| de::Error::custom("invalid event metadata timestamp"))
     }
 }

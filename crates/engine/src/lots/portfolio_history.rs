@@ -2,7 +2,7 @@
 
 mod price;
 
-use clams_ledger::{DateTime, Revision, Utc};
+use clams_ledger::{Revision, Timestamp};
 use clams_lots::{EventKey, InventoryOrigin, PolicySchedule};
 use clams_rates::{CurrencyPair, FiatCode, UtcHour};
 use clams_reports::{
@@ -18,6 +18,7 @@ use super::{LotsError, check_cancelled};
 use crate::{CancellationToken, EngineRead, rates::RatesError};
 
 #[doc = "Calendar and pool selection for one network's Bitcoin portfolio history."]
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct PortfolioHistoryRequest {
     #[doc = "Registered currency for acquisition basis and market prices."]
@@ -27,9 +28,9 @@ pub struct PortfolioHistoryRequest {
     #[doc = "Source network, required when more than one is retained."]
     pub network: Option<String>,
     #[doc = "First inclusive sample; earlier supporting history contributes."]
-    pub from: DateTime<Utc>,
+    pub from: Timestamp,
     #[doc = "Final inclusive sample."]
-    pub to: DateTime<Utc>,
+    pub to: Timestamp,
     #[doc = "Fixed offset for calendar boundaries."]
     pub timezone: clams_ledger::Zone,
     #[doc = "Day, Monday week or month boundaries."]
@@ -40,7 +41,48 @@ pub struct PortfolioHistoryRequest {
     pub max_samples: usize,
 }
 
+impl PortfolioHistoryRequest {
+    #[doc = "Builds a portfolio-history request using default per-page journal read limits."]
+    #[must_use]
+    pub fn new(
+        fiat: FiatCode,
+        policy: PolicySchedule,
+        from: Timestamp,
+        to: Timestamp,
+        timezone: clams_ledger::Zone,
+        interval: CalendarInterval,
+        max_samples: usize,
+    ) -> Self {
+        Self {
+            fiat,
+            policy,
+            network: None,
+            from,
+            to,
+            timezone,
+            interval,
+            read_limits: JournalReadLimits::default(),
+            max_samples,
+        }
+    }
+
+    #[doc = "Restricts portfolio history to one exact source network."]
+    #[must_use]
+    pub fn with_network(mut self, network: Option<String>) -> Self {
+        self.network = network;
+        self
+    }
+
+    #[doc = "Overrides the per-page journal read bounds."]
+    #[must_use]
+    pub fn with_read_limits(mut self, read_limits: JournalReadLimits) -> Self {
+        self.read_limits = read_limits;
+        self
+    }
+}
+
 #[doc = "One network's portfolio samples and their shared source boundary."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct PortfolioHistoryReceipt {
     #[doc = "Selected source network."]

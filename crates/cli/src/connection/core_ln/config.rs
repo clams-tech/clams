@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use clams_engine::LocalEngine;
-use clams_storage_sqlite::api::catalogue::{CoreLnConnectionConfiguration, CoreLnTransport};
+use clams_engine::Engine;
+use clams_engine::api::catalogue::{CoreLnConnectionConfiguration, CoreLnTransport};
 use serde::Deserialize;
 
 use crate::storage::CliResult;
@@ -19,7 +19,7 @@ struct SettingsFile {
     network: bitcoin::Network,
 }
 
-pub(super) fn read(engine: &LocalEngine, path: &Path) -> CliResult<CoreLnConnectionConfiguration> {
+pub(super) fn read(engine: &Engine, path: &Path) -> CliResult<CoreLnConnectionConfiguration> {
     let value: SettingsFile = super::super::config_file::read(path, "core-ln", "Core Lightning")?;
     Ok(CoreLnConnectionConfiguration {
         transport: value.transport,

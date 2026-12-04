@@ -4,10 +4,8 @@ mod account;
 
 use clams_chart::ChartOfAccounts;
 use clams_engine::EngineRead;
-use clams_storage_sqlite::api::PageLimit;
-use clams_storage_sqlite::api::catalogue::{
-    AccountDefinition, AccountRecord, MAX_CATALOGUE_ACCOUNTS,
-};
+use clams_engine::api::PageLimit;
+use clams_engine::api::catalogue::{AccountDefinition, AccountRecord, MAX_CATALOGUE_ACCOUNTS};
 
 use crate::{
     args::chart::ChartCommand,

@@ -163,7 +163,7 @@ impl EngineRead<'_> {
 
 fn statement_timestamp(
     disposition: &clams_journal::statement::StatementDisposition,
-) -> Result<Option<clams_ledger::DateTime<clams_ledger::Utc>>, EventAnnotationError> {
+) -> Result<Option<clams_ledger::Timestamp>, EventAnnotationError> {
     use clams_journal::statement::StatementDisposition;
     match disposition {
         StatementDisposition::Trade(trade) => parse_statement_time(&trade.facts().settled_at),
@@ -185,9 +185,9 @@ fn statement_timestamp(
 
 fn parse_statement_time(
     text: &str,
-) -> Result<Option<clams_ledger::DateTime<clams_ledger::Utc>>, EventAnnotationError> {
-    clams_ledger::DateTime::parse_from_rfc3339(text)
-        .map(|at| Some(at.with_timezone(&clams_ledger::Utc)))
+) -> Result<Option<clams_ledger::Timestamp>, EventAnnotationError> {
+    clams_ledger::Timestamp::parse_from_rfc3339(text)
+        .map(Some)
         .map_err(|error| {
             StorageError::Corruption(format!("invalid statement timestamp: {error}")).into()
         })

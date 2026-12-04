@@ -18,6 +18,7 @@ pub struct RiverStatementPolicy {
 }
 
 #[doc = r" One bounded import of an exact Account Activity file, committed once under its content identity."]
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct RiverImportRequest {
     #[doc = r" Caller-supplied import time."]
@@ -30,7 +31,32 @@ pub struct RiverImportRequest {
     pub corrections: Vec<StatementEventCorrection>,
 }
 
+impl RiverImportRequest {
+    #[doc = r" Creates a River statement import request with no corrections."]
+    #[must_use]
+    pub const fn new(
+        imported_at_millis: i64,
+        original: Vec<u8>,
+        policy: RiverStatementPolicy,
+    ) -> Self {
+        Self {
+            imported_at_millis,
+            original,
+            policy,
+            corrections: Vec::new(),
+        }
+    }
+
+    #[doc = r" Authorizes replacing previously imported events matching `corrections`."]
+    #[must_use]
+    pub fn with_corrections(mut self, corrections: Vec<StatementEventCorrection>) -> Self {
+        self.corrections = corrections;
+        self
+    }
+}
+
 #[doc = r" Import failure. A decode failure stores nothing; composition failures occur after raw archival."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum RiverImportError {
     #[doc = r" Persistent state or compare-and-set failure."]

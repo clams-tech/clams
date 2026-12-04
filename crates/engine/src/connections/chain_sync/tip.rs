@@ -66,3 +66,24 @@ pub(crate) fn has_rows_above_tip(
         .max_connection_transaction_height(connection)?
         .is_some_and(|height| height > tip.height))
 }
+
+#[doc = "Relates `current` to `stored_tip`, checking for rows above tip and fetching `stored_tip.height` when needed."]
+pub(crate) fn observe_tip_relation<E: From<StorageError>>(
+    store: &SqliteStorage,
+    connection: ConnectionId,
+    stored_tip: Option<ChainTip>,
+    current: &ChainHeader,
+    fetch_at: impl FnOnce(u32) -> Result<Option<ChainHeader>, E>,
+) -> Result<(TipRelation, bool), E> {
+    if has_rows_above_tip(store, connection, stored_tip)? {
+        return Ok((TipRelation::Reorged, false));
+    }
+    match stored_tip {
+        Some(old) if needs_stored_header(old, current) => {
+            let at_stored = fetch_at(old.height)?;
+            Ok((relate(old, current, at_stored.as_ref()), true))
+        }
+        Some(old) => Ok((relate(old, current, None), false)),
+        None => Ok((TipRelation::Advanced, false)),
+    }
+}

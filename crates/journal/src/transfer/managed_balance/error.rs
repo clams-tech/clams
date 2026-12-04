@@ -4,6 +4,7 @@ use clams_ledger::{Amount, AmountError, ConnectionId, IdError, InstrumentError};
 use thiserror::Error;
 
 #[doc = r" An activity a connector reported that cannot be accepted, or an invalid planning batch."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum ManagedBalanceError {
     #[doc = r" An identifier is empty, too long, or not printable ASCII without spaces."]

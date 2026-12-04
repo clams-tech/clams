@@ -66,12 +66,13 @@ target/release/clams --help
 
 Clams runs connector and report plugins as WebAssembly components in a sandbox:
 
-- **Connector plugins** sync bank and card accounts. They can contact only the
-  HTTPS origins you approve when you install them.
-- **Report plugins** turn a tax year of realized gains into the files a tax
-  authority or tax software wants, and a document Clams renders to PDF. They
-  import nothing, so they cannot contact any host or read anything but the
-  report Clams hands them.
+- **Connector plugins** sync bank, card and exchange accounts. They can contact
+  only the HTTPS origins you approve when you install them (and, when declared,
+  your own configured endpoint).
+- **Report plugins** turn a tax year of realized gains (and any other
+  datasets they declare) into the files a tax authority or tax software wants,
+  and a document Clams renders to PDF. They import nothing, so they cannot
+  contact any host or read anything but the report Clams hands them.
 
 You can also install a data-only [mapping template](docs/custom-import-mappings.md#share-your-mapping) for Custom imports.
 
@@ -124,13 +125,16 @@ limits on every plugin, whoever wrote it:
   attachments.
 - **Network only to the origins you approved.** Every request goes over HTTPS,
   with a publicly trusted certificate, to one of the origins listed when you
-  installed or updated the plugin. Redirects are not followed, and a request to
-  any other host stops the plugin.
+  installed or updated the plugin (or, when `user_endpoint = true`, the
+  endpoint URL you configured for that connection). Redirects are not followed,
+  and a request to any other host stops the plugin.
 - **No access to your book.** A plugin sees only its own connection's
-  credential, its own sync position and records, and the current time. It never
-  sees your other connections, wallets, keys, journals or reports.
-- **Bounded work.** Each call is limited to 5 minutes, 256 MiB of memory and
-  16 MiB per response, and starts fresh with no memory of earlier calls.
+  credential, its own sync position and records, its configured options and
+  endpoint, and the current time. It never sees your other connections,
+  wallets, keys, journals or reports.
+- **Bounded work.** Each call is limited to 5 minutes, 256 MiB of memory,
+  100,000 table elements and 16 MiB per response, and starts fresh with no
+  memory of earlier calls.
 - **Checked output.** Clams validates everything a plugin returns before it
   reaches your book: entries must balance, use assets your book knows and stay
   within the plugin's own connection. Anything invalid is rejected whole.
@@ -184,12 +188,16 @@ of [`crates/plugin-host/wit/report.wit`](crates/plugin-host/wit/report.wit).
 That file states the report contract the same way: the input rows and their
 unknown amounts, holding-period labels, licenses, and the rules for returned
 files and documents. `render` receives the tax year, the cost method of every
-gains policy in force during it (`cost-methods`), the plugin's options and each
-network's rows. A row's `matched-by` says what matched its units: the policy's
-cost `method`, the user's lot `designation` (with `designated-at`, when the
-designation was recorded, which may be after the sale), a matching `rule`, or
-the `pool` of an average cost method. A pooled row has no `acquisition` and no
-holding-period `term`.
+gains policy in force during it (`cost-methods`), the plugin's typed options and
+each requested dataset (such as realized gains, holdings, balance sheet, journal
+entries or Lightning P&L). Plugins targeting `streaming-report-plugin` receive
+realized-gain and journal rows in bounded chunks across `begin-report`,
+`begin-network`, `push-gain-rows`, `push-journal-rows` and `finish-report`. A
+row's `matched-by` says what matched its units: the policy's cost `method`, the
+user's lot `designation` (with `designated-at`, when the designation was
+recorded, which may be after the sale), a matching `rule`, or the `pool` of an
+average cost method. A pooled row has no `acquisition` and no holding-period
+`term`.
 
 A plugin is a WebAssembly component built for `wasm32-unknown-unknown` (a
 `wasm32-wasip2` build imports WASI interfaces the sandbox refuses), with
@@ -203,23 +211,33 @@ wasm-tools component new target/wasm32-unknown-unknown/release/example_bank.wasm
 clams plugin install ./example-bank.wasm
 ```
 
-Each plugin ships with a manifest, `NAME.toml`. A connector plugin's manifest
-has these keys and no others:
+Each plugin ships with a TOML manifest, `NAME.toml`, of at most 64 KiB
+(unrecognized keys are ignored for forward compatibility). A connector plugin's
+manifest declares its identity, world and allowed origins, plus optional flags
+(`user_endpoint`, `credential_file`), `[[options]]`, `[license]` and metadata
+(`name`, `description`, `author`, `homepage`, `credential_help`,
+`component_sha256`, `component_url`):
 
 ```toml
 id = "example-bank"                               # lowercase letters, digits and hyphens
 version = "1.0.0"                                 # MAJOR.MINOR.PATCH; raise it for every release
 world = "clams:connector/connector-plugin@1.0.0"
-origins = ["https://bank.example"]                # 1 to 16 HTTPS origins the plugin may call
+origins = ["https://bank.example"]                # 1 to 16 HTTPS origins (0 to 16 when user_endpoint = true)
 publisher = "RW..."                               # optional: your minisign public key
 ```
 
-A report plugin's manifest names no origins. It lists the lot methods it
-accepts and, optionally, the selection scopes it accepts, whether it accepts
-loss deferral, the holding-period terms Clams labels each disposal with and
-whether it needs a license. Clams refuses an export when any gains policy
-in force during the tax year uses a method, scope or loss deferral the manifest
-does not accept, and names that policy:
+A report plugin's manifest names no origins. It targets
+`clams:report/report-plugin@1.0.0` (or
+`clams:report/streaming-report-plugin@1.0.0` for streaming large books). It
+optionally declares `inputs` (defaulting to `["realized_gains"]`; any subset
+of `realized_gains`, `holdings`, `journal_entries`, `balance_sheet`,
+`lightning_pnl`), `currencies`, `default_time_zone`, `tax_year_start`,
+`[[options]]`, `[license]` and metadata, and—when `inputs` includes
+`realized_gains` or `holdings`—the lot methods it accepts (`lot_methods`),
+optional `selection_scopes`, `loss_deferral` and `[holding_period]` terms.
+Clams refuses an export when any gains policy in force during the tax year uses
+a method, scope or loss deferral the manifest does not accept, and names that
+policy:
 
 ```toml
 id = "example-tax"
@@ -246,6 +264,17 @@ so a plugin that needs a holding period on every row leaves them out of
 `lot_methods`. A plugin that sets `loss_deferral = true` receives rows whose
 `disallowed-loss` it must report as an adjustment, not as a deductible loss.
 
+Both connector and report plugins may declare up to 16 `[[options]]` entries
+(`name`, `description`, `kind`, and optionally `required = true` or `default`).
+Supported `kind` values are `string`, `string-list` (comma-separated items),
+`bool`, `choices` (with `choices = [...]`), `integer`, `decimal` and `date`
+(`YYYY-MM-DD`). Clams validates user-supplied values against the manifest and
+passes them in declaration order as `list<plugin-option>`, each pairing `name`
+with a typed `option-value` (`text`, `text-list`, `flag`, `integer`, `decimal`
+or `date`). Connector plugins receive `endpoint` and `options` in `sync-page`,
+`begin-authorization`, `poll-authorization`, `validate-credential`, `revoke` and
+`remap`.
+
 A paid plugin of either kind adds a `[license]` table naming the license server
 users buy it from and what one license covers. Clams fetches the license with
 the key the user bought, stores it beside the plugin, and refuses to run the
@@ -263,9 +292,11 @@ scope = "tax-year"                                # tax-year (report plugins onl
 
 A report plugin returns up to 16 text files (`text/csv`, `text/plain`, `application/json`
 or `application/xml`, 64 MiB in total, named with letters, digits, `.`, `-` and
-`_`) and an optional document of headings, paragraphs, fields and tables;
-Clams renders the document to `ID-YEAR.pdf` in the standard Helvetica fonts, so
-its text must be Latin-1 letters and common punctuation.
+`_`) and an optional document of headings, paragraphs, fields and tables (at most
+200,000 table rows and 32 MiB of text across up to 256 sections); Clams renders
+the document to `ID-YEAR.pdf` using embedded, subset Noto Sans fonts, supporting
+Latin, Greek and Cyrillic letters, digits, punctuation and currency symbols with
+no control characters.
 
 A connector plugin can reach only its origins, over HTTPS, without redirects,
 and users approve them when they install or update it. To publish either kind,

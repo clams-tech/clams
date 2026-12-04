@@ -1,9 +1,9 @@
 #![doc = "Offline import and preview of raw LND JSON exports."]
 
-use clams_engine::LocalEngine;
+use clams_engine::Engine;
+use clams_engine::api::catalogue::ConnectionSettings;
 use clams_engine::connections::LndJsonImportRequest;
 use clams_ledger::{ConnectionId, OnchainSourceId};
-use clams_storage_sqlite::api::catalogue::ConnectionSettings;
 
 use super::super::import::node_output::{
     NodePreviewSummary, NodeReceiptSummary, confirm_snapshot_replace, preview_output,
@@ -22,13 +22,9 @@ pub(in crate::connection) fn import(args: &ImportArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
     let connection_id = selector::resolve_connection(&engine, &args.connection)?;
     let hydrate = resolve_hydrate(&engine, connection_id, args)?;
-    let request = LndJsonImportRequest {
-        connection_id,
-        dataset,
-        network: args.network,
-        bytes: &bytes,
-        hydrate,
-    };
+    let request = LndJsonImportRequest::new(connection_id, dataset, &bytes)
+        .with_network(args.network.map(Into::into))
+        .with_hydrate(hydrate);
     let preview = engine.preview_lnd_json(&request)?;
     if args.confirm.dry_run {
         return preview_output(&NodePreviewSummary {
@@ -66,7 +62,7 @@ pub(in crate::connection) fn import(args: &ImportArgs) -> CliResult<Output> {
 }
 
 fn resolve_hydrate(
-    engine: &LocalEngine,
+    engine: &Engine,
     connection_id: ConnectionId,
     args: &ImportArgs,
 ) -> CliResult<Option<OnchainSourceId>> {

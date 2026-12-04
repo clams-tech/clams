@@ -13,7 +13,7 @@ use clams_reports::document::Section;
 use serde_json::json;
 
 use crate::{
-    args::report::{ReportFormat, ReportOutputArgs},
+    args::report::{PdfOutputArgs, ReportFormat, ReportOutputArgs},
     pdf::Paper,
     storage::CliResult,
 };
@@ -50,17 +50,15 @@ pub(super) fn destination(args: &ReportOutputArgs) -> CliResult<Option<Destinati
 #[doc = "The requested PDF file for reports without CSV output, defaulting omitted `--format` to PDF."]
 #[doc = ""]
 #[doc = "# Errors"]
-#[doc = "Refuses `--format csv` or an implicit `.csv` extension."]
+#[doc = "Refuses an implicit `.csv` extension."]
 pub(super) fn pdf_destination<'args>(
-    args: &'args ReportOutputArgs,
+    args: &'args PdfOutputArgs,
     report: &str,
 ) -> CliResult<Option<(&'args Path, Paper)>> {
     let Some(path) = args.output.as_deref() else {
         return Ok(None);
     };
-    if matches!(args.format, Some(ReportFormat::Csv))
-        || (args.format.is_none() && has_extension(path, "csv"))
-    {
+    if args.format.is_none() && has_extension(path, "csv") {
         return Err(format!(
             "{report} has no CSV output; write a PDF with a .pdf path or --format pdf"
         )
@@ -131,11 +129,11 @@ fn publish(
 ) -> CliResult<String> {
     let target = crate::presentation::OutputTarget::prepare(output)?;
     let publication = read.publish_report_file(
-        &ReportFileRequest {
-            destination: target.path().to_path_buf(),
-            operation_id: clams_ledger::Uuid::new_v4(),
-            max_file_bytes: crate::limits::MAX_REPORT_FILE_BYTES,
-        },
+        &ReportFileRequest::new(
+            target.path().to_path_buf(),
+            uuid::Uuid::new_v4(),
+            crate::limits::MAX_REPORT_FILE_BYTES,
+        ),
         write,
     )?;
     let shown = target.commit()?;
@@ -156,6 +154,14 @@ fn receipt(
             "preserved_previous": publication.preserved_previous,
             "file_bytes": publication.file_bytes,
         }))?);
+    }
+    if crate::presentation::plain() {
+        return Ok(crate::presentation::plain_record(&json!({
+            "schema": schema,
+            "destination": shown,
+            "preserved_previous": publication.preserved_previous,
+            "file_bytes": publication.file_bytes,
+        })));
     }
     Ok(format!(
         "Exported {} {format} bytes to {}{}",

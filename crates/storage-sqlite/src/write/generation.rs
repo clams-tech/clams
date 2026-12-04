@@ -81,7 +81,7 @@ impl SqliteStorage {
                  SELECT c.id, c.data_revision, COALESCE(p.revision, 0), COALESCE(g.revision, 0), c.state = 1, NULL, 0 \
                  FROM connections c \
                  LEFT JOIN connection_policies p ON p.connection_id = c.id \
-                 LEFT JOIN catalogue_connection_configurations g ON g.id = c.id AND g.deleted_at IS NULL",
+                 LEFT JOIN catalogue_connection_configurations g ON g.id = c.id AND g.deleted_revision IS NULL",
                 [],
             )
             .map_err(|error| map_sql_error("recording generation sources", error))?;

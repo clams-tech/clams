@@ -1,5 +1,9 @@
 #![doc = r" Installed connectors, report plugins and data-only CSV templates: package validation, publisher pinning, updates, licenses and loading."]
 
+use std::net::{IpAddr, SocketAddr};
+
+use clams_http::{ApiRoot, Fetcher, Limits, Tls};
+
 mod error;
 mod files;
 mod installed;
@@ -9,6 +13,48 @@ mod report;
 mod signature;
 mod source;
 mod usage;
+
+pub(super) fn fetcher(url: &str, root: ApiRoot, limits: Limits) -> Fetcher {
+    let client = Fetcher::new(root, limits, Tls::WebPki);
+    if is_explicit_loopback(url) {
+        client.allow_private_loopback()
+    } else {
+        client
+    }
+}
+
+fn is_explicit_loopback(url: &str) -> bool {
+    let Some(rest) = url
+        .split_once("://")
+        .filter(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+        })
+        .map(|(_, after_scheme)| after_scheme)
+    else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or(rest);
+    if authority.is_empty() || authority.contains(['@', '?', '#']) {
+        return false;
+    }
+    if let Ok(socket) = authority.parse::<SocketAddr>() {
+        return socket.ip().is_loopback();
+    }
+    if let Some(inner) = authority
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+    {
+        return matches!(inner.parse::<IpAddr>(), Ok(ip) if ip.is_loopback());
+    }
+    let host = match authority.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') && port.parse::<u16>().is_ok() => host,
+        _ => authority,
+    };
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return ip.is_loopback();
+    }
+    host.trim_end_matches('.').eq_ignore_ascii_case("localhost")
+}
 
 pub use clams_plugin_host::{
     License, LicenseRequirement, LicenseScope, LicenseServer, Manifest, OptionValue, Origin,

@@ -4,7 +4,9 @@ use super::{EvidenceRef, LotError, PoolId};
 use clams_ledger::{Amount, AssetId};
 
 #[doc = r" Explicit economic selection policy, independent of coin location."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SelectionPolicy {
     #[doc = r" Consume the earliest acquisition key first throughout the owner pool."]
     Fifo,
@@ -118,61 +120,5 @@ impl PoolScope {
 
     pub(crate) const fn zero_basis(&self) -> Amount {
         self.basis_zero
-    }
-}
-
-#[doc = r" Positive caller bounds for retained state and one disposal's selections."]
-#[doc = r" Limits do not eagerly allocate capacity."]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InventoryLimits {
-    open_lots: usize,
-    positions: usize,
-    selections: usize,
-    pending_transfers: usize,
-}
-impl InventoryLimits {
-    #[doc = r" Constructs explicit positive inventory limits."]
-    #[doc = r""]
-    #[doc = r" # Errors"]
-    #[doc = r" Returns [`LotError::InvalidLimits`] if any bound is zero."]
-    pub const fn try_new(
-        max_open_lots: usize,
-        max_custody_positions: usize,
-        max_selections: usize,
-        max_pending_transfers: usize,
-    ) -> Result<Self, LotError> {
-        if max_open_lots == 0
-            || max_custody_positions == 0
-            || max_selections == 0
-            || max_pending_transfers == 0
-        {
-            return Err(LotError::InvalidLimits);
-        }
-        Ok(Self {
-            open_lots: max_open_lots,
-            positions: max_custody_positions,
-            selections: max_selections,
-            pending_transfers: max_pending_transfers,
-        })
-    }
-    #[doc = r" Returns the maximum number of active transfers in transit."]
-    #[must_use]
-    pub const fn max_pending_transfers(&self) -> usize {
-        self.pending_transfers
-    }
-    #[doc = r" Returns the maximum number of open acquisition lots."]
-    #[must_use]
-    pub const fn max_open_lots(&self) -> usize {
-        self.open_lots
-    }
-    #[doc = r" Returns the maximum number of positive custody positions."]
-    #[must_use]
-    pub const fn max_custody_positions(&self) -> usize {
-        self.positions
-    }
-    #[doc = r" Returns the maximum number of lot selections in one disposal."]
-    #[must_use]
-    pub const fn max_selections(&self) -> usize {
-        self.selections
     }
 }

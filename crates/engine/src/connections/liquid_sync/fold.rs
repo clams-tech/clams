@@ -9,6 +9,7 @@ use clams_storage_sqlite::WatchedScript;
 use super::error::LiquidSyncError;
 
 #[doc = "One exact script of a Liquid connection's finite scope, with its descriptor position."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LiquidScript {
     #[doc = "Descriptor member ordinal."]
@@ -20,6 +21,16 @@ pub struct LiquidScript {
 }
 
 impl LiquidScript {
+    #[doc = "Builds one scoped Liquid script at `member` and `index`."]
+    #[must_use]
+    pub const fn new(member: u32, index: u32, script: Vec<u8>) -> Self {
+        Self {
+            member,
+            index,
+            script,
+        }
+    }
+
     pub(super) fn script_hash(&self) -> ScriptHash {
         ScriptHash::from_script(bitcoin::Script::from_bytes(&self.script))
     }

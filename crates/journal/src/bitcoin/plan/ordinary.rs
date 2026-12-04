@@ -8,7 +8,7 @@ use super::{
 };
 use crate::BitcoinActivityKind;
 use ::bitcoin::{Network, Txid};
-use clams_ledger::{Amount, DateTime, EntrySide, JournalId, Utc};
+use clams_ledger::{Amount, EntrySide, JournalId, Timestamp};
 
 #[doc = r" Maximum inputs, outputs, sources, or scope members retained in an ordinary flow."]
 pub const MAX_ORDINARY_BITCOIN_FLOW_ITEMS: usize = 4096;
@@ -167,7 +167,7 @@ pub fn plan_node_wallet_external_receipt_at(
     txid: Txid,
     wallet: ConnectionId,
     asset: AssetId,
-    effective_at: DateTime<Utc>,
+    effective_at: Timestamp,
     amount_sats: u64,
 ) -> Result<PlanOutcome, PlanError> {
     if amount_sats == 0 {

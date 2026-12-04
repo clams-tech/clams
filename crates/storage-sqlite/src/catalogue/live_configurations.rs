@@ -12,7 +12,7 @@ fn live_configurations(
 ) -> Result<Vec<ConnectionConfigurationRecord>, StorageError> {
     let mut statement = db
         .prepare_cached(
-            "SELECT record_json FROM catalogue_connection_configurations WHERE deleted_at IS NULL ORDER BY id",
+            "SELECT record_json FROM catalogue_connection_configurations WHERE deleted_revision IS NULL ORDER BY id",
         )
         .map_err(|error| map_sql_error("preparing live connection configurations", error))?;
     let rows = statement

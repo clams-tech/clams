@@ -1,6 +1,6 @@
 #![doc = r" Dated gains policies: the policy in force from the beginning and each later policy from its cutover."]
 
-use clams_ledger::{Amount, DateTime, Utc};
+use clams_ledger::{Amount, Timestamp};
 
 use super::{GainsPolicy, PolicyError};
 use crate::{CustodyId, EventId};
@@ -8,6 +8,7 @@ use crate::{CustodyId, EventId};
 #[doc = r" Satoshis of one acquisition's open lots the user assigns to one custody at a cutover from"]
 #[doc = r" pool scope to custody scope, before the global rule allocates the rest."]
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CustodyAllocation {
     custody: CustodyId,
     lot: EventId,
@@ -57,7 +58,9 @@ impl CustodyAllocation {
 }
 
 #[doc = r" How existing open lots transition into the new policy at a cutover."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CutoverMode {
     #[doc = r" Carry open lots into the new policy's active pools or pooled average position."]
     #[default]
@@ -82,8 +85,9 @@ impl std::str::FromStr for CutoverMode {
 
 #[doc = r" A policy that replaces the one before it at an instant."]
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Cutover {
-    at: DateTime<Utc>,
+    at: Timestamp,
     policy: GainsPolicy,
     mode: CutoverMode,
     allocations: Vec<CustodyAllocation>,
@@ -92,7 +96,7 @@ pub struct Cutover {
 impl Cutover {
     #[doc = r" `policy` applies to every event at or after `at`, carrying lots over with no custody allocations."]
     #[must_use]
-    pub const fn new(at: DateTime<Utc>, policy: GainsPolicy) -> Self {
+    pub const fn new(at: Timestamp, policy: GainsPolicy) -> Self {
         Self {
             at,
             policy,
@@ -117,7 +121,7 @@ impl Cutover {
 
     #[doc = r" The instant from which the policy applies."]
     #[must_use]
-    pub const fn at(&self) -> DateTime<Utc> {
+    pub const fn at(&self) -> Timestamp {
         self.at
     }
 
@@ -194,7 +198,7 @@ impl PolicySchedule {
 
     #[doc = r" The policy in force at `at`: the last whose cutover is at or before it."]
     #[must_use]
-    pub fn at(&self, at: DateTime<Utc>) -> &GainsPolicy {
+    pub fn at(&self, at: Timestamp) -> &GainsPolicy {
         self.later
             .iter()
             .rev()
@@ -212,9 +216,9 @@ impl PolicySchedule {
     #[doc = r" with the instant it takes effect; `None` for the first policy, in force from the beginning."]
     pub fn in_force(
         &self,
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
-    ) -> impl Iterator<Item = (Option<DateTime<Utc>>, &GainsPolicy)> {
+        start: Timestamp,
+        end: Timestamp,
+    ) -> impl Iterator<Item = (Option<Timestamp>, &GainsPolicy)> {
         let opening = self
             .later
             .iter()

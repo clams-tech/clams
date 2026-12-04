@@ -39,11 +39,13 @@ impl Fields<'_> {
     }
 
     fn sale_timestamp(&self) -> Result<Timestamp, RiverReviewReason> {
-        let parsed = rfc3339::parse_english_datetime(
-            self.get("Date Sold")
-                .ok_or(RiverReviewReason::InvalidTimestamp)?,
-        )?
-        .and_utc();
+        let raw = self
+            .get("Date Sold")
+            .ok_or(RiverReviewReason::InvalidTimestamp)?;
+        let Ok(naive) = rfc3339::parse_english_datetime(raw) else {
+            return Err(RiverReviewReason::InvalidTimestamp);
+        };
+        let parsed = naive.and_utc();
         Ok(Timestamp::new(
             parsed.timestamp(),
             parsed.timestamp_subsec_nanos(),

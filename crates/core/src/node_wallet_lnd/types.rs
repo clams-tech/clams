@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bitcoin::{Network, OutPoint, Transaction, Txid};
 use clams_journal::JournalPlan;
-use clams_ledger::{AssetId, ConnectionId, DateTime, Utc};
+use clams_ledger::{AssetId, ConnectionId, Timestamp};
 use clams_source::closing::{ClosingInitiator, NativeCloseType};
 use clams_source::routing::{NativeResolutionOutcome, NativeResolutionType};
 
@@ -63,7 +63,7 @@ pub struct LndCloseFacts<'a> {
     #[doc = r" Consensus closing transaction."]
     pub transaction: &'a Transaction,
     #[doc = r" Block time of the closing transaction."]
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     #[doc = r" Outputs of the closing transaction the node wallet owns."]
     pub wallet_outputs: &'a BTreeSet<OutPoint>,
     #[doc = r" Outputs of the closing transaction that retained node wallet"]
@@ -101,7 +101,7 @@ pub struct LndClaimSpendFacts<'a> {
     #[doc = r" Consensus spending transaction."]
     pub transaction: &'a Transaction,
     #[doc = r" Effective time of the spending transaction."]
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     #[doc = r" Closed channels whose resolutions this transaction may spend."]
     pub channels: &'a [LndClosedChannel],
     #[doc = r" Wallet-owned previous outputs and their exact values."]
@@ -129,6 +129,7 @@ pub enum LndLifecycle {
 }
 
 #[doc = r" Invalid facts or deterministic planning failure."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LndLifecycleError {
     #[doc = r" Exact monetary arithmetic overflowed."]

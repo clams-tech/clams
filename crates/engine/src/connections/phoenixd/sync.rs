@@ -81,7 +81,7 @@ impl PhoenixdSyncSession {
         let stored = engine
             .store
             .phoenixd_cursor(self.state.connection.id, direction)?
-            .map(|cursor| cursor.completed_at);
+            .map(|cursor| cursor.completed_at_ms);
         let history_from = self.state.settings.history_from_millis;
         Ok(PhoenixdTraversal {
             from: stored.map_or(history_from, |cursor| cursor.max(history_from)),

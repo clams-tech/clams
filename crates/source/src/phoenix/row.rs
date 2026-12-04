@@ -4,7 +4,7 @@ use super::{
 };
 use crate::csv_mapping::CsvRow;
 use crate::{native_json, rfc3339};
-use clams_ledger::Uuid;
+use uuid::Uuid;
 
 pub(super) struct Fields<'row>(pub(super) CsvRow<'row>);
 

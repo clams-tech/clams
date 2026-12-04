@@ -29,7 +29,7 @@ impl Converter {
     fn encoding(self) -> LndRecordEncoding {
         match self.transport {
             LndTransport::Rest => LndRecordEncoding::Json,
-            LndTransport::Grpc | LndTransport::Lnc => LndRecordEncoding::Protobuf,
+            LndTransport::Grpc | LndTransport::Lnc | _ => LndRecordEncoding::Protobuf,
         }
     }
 
@@ -183,6 +183,7 @@ impl Converter {
                 &OriginalPayload::new(original.to_vec(), RecordEncoding::Protobuf),
                 max_bytes,
             ),
+            _ => return None,
         };
         decoded
             .into_iter()
@@ -212,6 +213,7 @@ impl Converter {
             closing_txid: None,
             push_sat,
             channel_id,
+            remote_node: None,
             record: self.record(&row.original),
         }
     }

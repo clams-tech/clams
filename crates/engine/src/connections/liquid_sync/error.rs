@@ -3,6 +3,7 @@
 use clams_storage_sqlite::api::StorageError;
 
 #[doc = "Safe failure of a Liquid archive sync; nothing here carries payloads, scripts or secrets."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum LiquidSyncError {
     #[doc = "A configured output could not be opened within its supported descriptor profile."]

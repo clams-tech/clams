@@ -15,7 +15,9 @@ pub const MAX_CATALOGUE_CHANGES: usize = 1_000;
 pub const MAX_CATALOGUE_BYTES: usize = 4 * 1024 * 1024;
 
 #[doc = r" Persisted account classification."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AccountKind {
     #[doc = r" Balance-sheet account classified as an asset."]
     Asset,
@@ -29,7 +31,9 @@ pub enum AccountKind {
     Expense,
 }
 #[doc = r" Normal balance of an account, including contra accounts."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NormalBalance {
     #[doc = r" Debit increases the account's normal balance."]
     Debit,
@@ -52,21 +56,31 @@ impl AccountKind {
     #[doc = r" Returns the chart's conventional normal balance for this classification."]
     #[must_use]
     pub const fn conventional_normal_balance(self) -> NormalBalance {
-        match self.to_chart().conventional_normal_balance() {
-            clams_chart::NormalBalance::Debit => NormalBalance::Debit,
-            clams_chart::NormalBalance::Credit => NormalBalance::Credit,
+        if matches!(
+            self.to_chart().conventional_normal_balance(),
+            clams_chart::NormalBalance::Debit
+        ) {
+            NormalBalance::Debit
+        } else {
+            NormalBalance::Credit
         }
     }
 }
 
-impl From<clams_chart::AccountKind> for AccountKind {
-    fn from(value: clams_chart::AccountKind) -> Self {
+impl TryFrom<clams_chart::AccountKind> for AccountKind {
+    type Error = StorageError;
+
+    fn try_from(value: clams_chart::AccountKind) -> Result<Self, Self::Error> {
         match value {
-            clams_chart::AccountKind::Asset => Self::Asset,
-            clams_chart::AccountKind::Liability => Self::Liability,
-            clams_chart::AccountKind::Equity => Self::Equity,
-            clams_chart::AccountKind::Income => Self::Income,
-            clams_chart::AccountKind::Expense => Self::Expense,
+            clams_chart::AccountKind::Asset => Ok(Self::Asset),
+            clams_chart::AccountKind::Liability => Ok(Self::Liability),
+            clams_chart::AccountKind::Equity => Ok(Self::Equity),
+            clams_chart::AccountKind::Income => Ok(Self::Income),
+            clams_chart::AccountKind::Expense => Ok(Self::Expense),
+            _ => Err(StorageError::InvalidInput(format!(
+                "unsupported chart account kind: {}",
+                value.as_str()
+            ))),
         }
     }
 }
@@ -83,7 +97,9 @@ impl NormalBalance {
 }
 
 #[doc = r" Origin of an account definition, independent of editing policy."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AccountOrigin {
     #[doc = r" Definition supplied as part of the system chart."]
     System,
@@ -134,6 +150,7 @@ impl Serialize for AccountDefinition {
 }
 
 #[doc = "An explicit replacement or removal of an account's description."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum AccountDescriptionEdit {
     #[doc = "Replace the description with the supplied text."]

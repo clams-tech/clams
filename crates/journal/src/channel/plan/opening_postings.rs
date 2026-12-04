@@ -10,7 +10,7 @@ pub(super) fn plan_pushes(
     transaction: &ChannelTransaction,
     channels: &[ValidatedFundingChannel<'_>],
     asset: AssetId,
-    timestamp: clams_ledger::DateTime<clams_ledger::Utc>,
+    timestamp: clams_ledger::Timestamp,
 ) -> Result<Vec<JournalPlan>, ChannelPlanError> {
     let mut plans = Vec::new();
     let mut channels: Vec<_> = channels.iter().collect();

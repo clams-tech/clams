@@ -5,7 +5,7 @@ use super::{
 };
 use crate::BitcoinActivityKind;
 use bitcoin::{Network, Txid};
-use clams_ledger::{Amount, DateTime, Utc};
+use clams_ledger::{Amount, Timestamp};
 
 #[doc = "Posts the confirmed net wallet withdrawal. Only the explicitly allocated miner fee is posted as a fee."]
 #[doc = "# Errors"]
@@ -15,7 +15,7 @@ pub fn plan_node_wallet_withdrawal(
     txid: Txid,
     wallet: ConnectionId,
     asset: AssetId,
-    timestamp: DateTime<Utc>,
+    timestamp: Timestamp,
     withdrawn_sats: u64,
     (payment, fee_sats): (u64, Option<u64>),
 ) -> Result<JournalPlan, PlanError> {

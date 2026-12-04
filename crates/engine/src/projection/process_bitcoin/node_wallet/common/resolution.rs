@@ -8,7 +8,6 @@ use clams_core::bitcoin::{
     processing::{BitcoinSpendCheck, BitcoinSpendIssue, check_transaction_spends},
 };
 use clams_journal::bitcoin::ResolvedBitcoinTransaction;
-use clams_ledger::{DateTime, Utc};
 
 use crate::{
     projection::bitcoin::BitcoinArchiveOptions, projection::process_bitcoin::EvidenceGroup,
@@ -154,7 +153,7 @@ pub(in crate::projection::process_bitcoin::node_wallet) fn resolve_wallet_transa
 pub(in crate::projection::process_bitcoin::node_wallet) fn confirmation_time(
     group: &EvidenceGroup,
     txid: &str,
-) -> Result<DateTime<Utc>, String> {
+) -> Result<clams_ledger::Timestamp, String> {
     let Some(confirmation) = group
         .records
         .iter()
@@ -169,7 +168,7 @@ pub(in crate::projection::process_bitcoin::node_wallet) fn confirmation_time(
     else {
         return Err("the funding transaction has no retained chain confirmation".into());
     };
-    DateTime::from_timestamp(
+    clams_ledger::Timestamp::from_timestamp(
         confirmation.timestamp.seconds(),
         confirmation.timestamp.nanoseconds(),
     )

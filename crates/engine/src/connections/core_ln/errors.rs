@@ -8,6 +8,7 @@ use std::fmt;
 use thiserror::Error;
 
 #[doc = r" Closed safe workflow failures. Source bytes and credentials never enter formatting."]
+#[non_exhaustive]
 #[derive(Error)]
 pub enum CoreLnConnectionError {
     #[doc = r" The selected connection does not exist."]

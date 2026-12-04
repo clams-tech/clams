@@ -1,7 +1,6 @@
 #![doc = "Revisioned source-event annotations, exclusion, manual valuation and per-line account decisions, with orphan detection."]
 
-use clams_ledger::Revision;
-use clams_ledger::{AccountId, DateTime, JournalId, LineId, Utc};
+use clams_ledger::{AccountId, JournalId, LineId, Revision, Timestamp};
 use clams_source::EventId;
 use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::api::event_metadata::{
@@ -25,6 +24,7 @@ pub use orphans::OrphanedEventMetadataPage;
 pub use prune::PruneMode;
 
 #[doc = "One change to an event's annotations, exclusion, valuation or per-line account decisions."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EventAnnotationEdit {
     #[doc = r" Attaches a tag; a tag already attached leaves the record unchanged."]
@@ -59,7 +59,7 @@ pub enum EventAnnotationEdit {
         #[doc = r" Live chart account the line is reported under."]
         account_id: AccountId,
         #[doc = r" Caller-supplied time at which the user made the decision."]
-        changed_at: DateTime<Utc>,
+        changed_at: Timestamp,
     },
     #[doc = r" Removes the override of one posting line; a line without one leaves the record unchanged."]
     ClearAccount {
@@ -98,6 +98,7 @@ impl EventAnnotationEdit {
 }
 
 #[doc = "An edit of one event's annotations, exclusion, manual valuation or account decisions."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct EventAnnotationRequest {
     #[doc = r" Stable retained event identity the annotation belongs to."]
@@ -106,7 +107,16 @@ pub struct EventAnnotationRequest {
     pub edit: EventAnnotationEdit,
 }
 
+impl EventAnnotationRequest {
+    #[doc = "Creates a single event annotation edit request."]
+    #[must_use]
+    pub const fn new(event_id: EventId, edit: EventAnnotationEdit) -> Self {
+        Self { event_id, edit }
+    }
+}
+
 #[doc = "Multiple edits applied atomically to one event's metadata in order."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct EventAnnotationBatchRequest {
     #[doc = r" Stable event identity whose metadata is edited."]
@@ -115,7 +125,16 @@ pub struct EventAnnotationBatchRequest {
     pub edits: Vec<EventAnnotationEdit>,
 }
 
+impl EventAnnotationBatchRequest {
+    #[doc = "Creates an atomic batch event annotation request."]
+    #[must_use]
+    pub const fn new(event_id: EventId, edits: Vec<EventAnnotationEdit>) -> Self {
+        Self { event_id, edits }
+    }
+}
+
 #[doc = "The validated proposed event record and whether applying it would change durable metadata."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct EventAnnotationPlan {
     #[doc = "Whether the proposed record differs from the current record."]
@@ -125,6 +144,7 @@ pub struct EventAnnotationPlan {
 }
 
 #[doc = r" Result of a validated annotation edit."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub enum EventAnnotationOutcome {
     #[doc = r" The record changed; `metadata` is the committed replacement."]
@@ -142,6 +162,7 @@ pub enum EventAnnotationOutcome {
 }
 
 #[doc = r" Failure to read or edit event annotations."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum EventAnnotationError {
     #[doc = r" Storage rejected the read or write, including bound violations."]
@@ -172,9 +193,9 @@ pub enum EventAnnotationError {
     )]
     InvalidCarryoverDate {
         #[doc = r" Supplied carryover acquisition timestamp."]
-        acquired_at: DateTime<Utc>,
+        acquired_at: Timestamp,
         #[doc = r" Timestamp of the annotated event."]
-        event_at: DateTime<Utc>,
+        event_at: Timestamp,
     },
     #[doc = r" The event's state cannot be classified as third-party custody."]
     #[error("event `{event}` cannot be classified as third-party custody: {reason}")]

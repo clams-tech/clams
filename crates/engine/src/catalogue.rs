@@ -69,6 +69,7 @@ impl Engine {
 }
 
 #[doc = r" Whether a single-record catalogue write commits or only previews its change."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CatalogueCommit {
     #[doc = r" Commit the change."]

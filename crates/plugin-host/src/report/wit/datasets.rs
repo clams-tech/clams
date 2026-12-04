@@ -24,8 +24,7 @@ pub(crate) struct HoldingLot {
     pub(crate) acquired_at: i64,
     #[component(name = "acquired-date")]
     pub(crate) acquired_date: String,
-    #[component(name = "quantity-msat")]
-    pub(crate) quantity_msat: u64,
+    pub(crate) quantity: String,
     #[component(name = "cost-basis")]
     pub(crate) cost_basis: Amount,
     #[component(name = "market-value")]
@@ -45,8 +44,7 @@ pub(crate) struct HoldingLot {
 #[component(record)]
 pub(crate) struct ConnectionHolding {
     pub(crate) connection: Connection,
-    #[component(name = "quantity-msat")]
-    pub(crate) quantity_msat: u64,
+    pub(crate) quantity: String,
 }
 
 #[doc = r" `report.holdings-snapshot`."]
@@ -59,12 +57,15 @@ pub(crate) struct HoldingsSnapshot {
     pub(crate) as_of_date: String,
     pub(crate) network: String,
     pub(crate) status: ReportStatus,
-    #[component(name = "total-quantity-msat")]
-    pub(crate) total_quantity_msat: u64,
+    pub(crate) asset: String,
+    #[component(name = "quantity-precision")]
+    pub(crate) quantity_precision: u8,
+    #[component(name = "total-quantity")]
+    pub(crate) total_quantity: String,
     #[component(name = "known-basis")]
     pub(crate) known_basis: String,
-    #[component(name = "unknown-basis-quantity-msat")]
-    pub(crate) unknown_basis_quantity_msat: u64,
+    #[component(name = "unknown-basis-quantity")]
+    pub(crate) unknown_basis_quantity: String,
     #[component(name = "market-value")]
     pub(crate) market_value: Amount,
     #[component(name = "unrealized-gain")]

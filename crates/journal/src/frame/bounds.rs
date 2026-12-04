@@ -8,6 +8,7 @@ fn frame_size_u64(value: usize) -> Result<u64, ArtifactError> {
 }
 
 #[doc = r" Decode and encode limits for one indivisible journal frame."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JournalFrameLimits {
     #[doc = r" Maximum bytes following the frame-length prefix."]
@@ -19,6 +20,15 @@ pub struct JournalFrameLimits {
 }
 
 impl JournalFrameLimits {
+    #[doc = r" Constructs explicit decode and encode limits for one journal frame."]
+    #[must_use]
+    pub const fn new(max_frame_bytes: u64, max_postings: usize, max_string_bytes: usize) -> Self {
+        Self {
+            max_frame_bytes,
+            max_postings,
+            max_string_bytes,
+        }
+    }
     pub(super) const fn validate(self) -> Result<Self, ArtifactError> {
         if self.max_frame_bytes == 0 || self.max_postings == 0 || self.max_string_bytes == 0 {
             return Err(ArtifactError::InvalidLimits);

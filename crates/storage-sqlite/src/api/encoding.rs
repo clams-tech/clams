@@ -1,6 +1,6 @@
 #![doc = r" Encoded-size accounting and unique-collection checks for storage values."]
 
-use super::{BTreeSet, MAX_DURABLE_COUNTER, Serialize, StorageError, Write, io};
+use super::{MAX_DURABLE_COUNTER, Serialize, StorageError, Write, io};
 
 pub(crate) fn checked_size_u64(value: usize, resource: &'static str) -> Result<u64, StorageError> {
     u64::try_from(value).map_err(|source| {
@@ -35,21 +35,6 @@ impl Write for ByteCounter {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
-}
-
-pub(super) fn collect_unique<T: Ord>(
-    values: impl IntoIterator<Item = T>,
-    resource: &'static str,
-) -> Result<BTreeSet<T>, StorageError> {
-    let mut unique = BTreeSet::new();
-    for value in values {
-        if !unique.insert(value) {
-            return Err(StorageError::InvalidInput(format!(
-                "duplicate {resource} in one operation"
-            )));
-        }
-    }
-    Ok(unique)
 }
 
 pub(super) const fn validate_counter(

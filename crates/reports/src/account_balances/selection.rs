@@ -4,6 +4,7 @@ use clams_chart::ChartOfAccounts;
 use clams_ledger::{AccountId, AssetId, ConnectionId, balances::BalanceKey};
 
 #[doc = r" Restricts the postings a balance report accumulates; every absent filter keeps all postings."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PostingSelection {
     #[doc = r" Keep postings to this account or any of its descendants."]
@@ -15,6 +16,37 @@ pub struct PostingSelection {
 }
 
 impl PostingSelection {
+    #[doc = r" Creates an unfiltered posting selection keeping all postings."]
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            account: None,
+            connection: None,
+            asset: None,
+        }
+    }
+
+    #[doc = r" Restricts postings to `account` and its descendants, or clears that filter when `None`."]
+    #[must_use]
+    pub const fn with_account(mut self, account: Option<AccountId>) -> Self {
+        self.account = account;
+        self
+    }
+
+    #[doc = r" Restricts postings to `connection`, or clears that filter when `None`."]
+    #[must_use]
+    pub const fn with_connection(mut self, connection: Option<ConnectionId>) -> Self {
+        self.connection = connection;
+        self
+    }
+
+    #[doc = r" Restricts postings to `asset`, or clears that filter when `None`."]
+    #[must_use]
+    pub const fn with_asset(mut self, asset: Option<AssetId>) -> Self {
+        self.asset = asset;
+        self
+    }
+
     #[doc = r" Whether a posting with this balance key counts under `chart`'s hierarchy."]
     #[must_use]
     pub fn includes(&self, chart: &ChartOfAccounts, key: BalanceKey) -> bool {

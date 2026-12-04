@@ -190,7 +190,7 @@ impl Pool {
         key: &'pool EventKey,
         lot: &'pool OpenLot,
     ) -> Result<(), LotError> {
-        if takes.len() >= self.max_selections {
+        if self.max_selections.is_some_and(|max| takes.len() >= max) {
             return Err(LotError::SelectionLimit);
         }
         let take = if remaining.value() < lot.remaining_quantity().value() {
@@ -253,7 +253,7 @@ impl Pool {
             let take = taken_through.checked_sub(taken_before)?;
             taken_before = taken_through;
             if !take.value().is_zero() {
-                if takes.len() >= self.max_selections {
+                if self.max_selections.is_some_and(|max| takes.len() >= max) {
                     return Err(LotError::SelectionLimit);
                 }
                 takes.push((key, lot, take));

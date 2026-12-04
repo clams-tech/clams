@@ -40,6 +40,7 @@ impl LncAccess {
                 let config = crate::tls::additional_pem_tls(&certificates)?;
                 Some(Arc::new(config))
             }
+            _ => return Err(GrpcError::InvalidCertificateAuthority),
         };
         Ok(Self {
             endpoint,

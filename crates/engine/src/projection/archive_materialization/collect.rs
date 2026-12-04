@@ -32,17 +32,25 @@ pub(in crate::projection) struct Seen {
 #[doc = r" Source authority of each connection and dataset, derived once from the first observation read."]
 pub(in crate::projection) type Authorities = BTreeMap<(ConnectionId, DatasetKind), Option<String>>;
 
-struct Authority<'a>(&'a mut Authorities);
+enum Authority<'a> {
+    Cached(&'a mut Authorities),
+    Fixed(Option<&'a str>),
+}
 
 impl Authority<'_> {
     fn of(&mut self, record: &ArchivedRecord) -> Result<Option<String>, ProjectionError> {
-        let key = (record.connection_id, record.dataset);
-        if let Some(found) = self.0.get(&key) {
-            return Ok(found.clone());
+        match self {
+            Self::Cached(authorities) => {
+                let key = (record.connection_id, record.dataset);
+                if let Some(found) = authorities.get(&key) {
+                    return Ok(found.clone());
+                }
+                let found = super::super::archived_issue::source_authority(record)?;
+                authorities.insert(key, found.clone());
+                Ok(found)
+            }
+            Self::Fixed(authority) => Ok(authority.map(str::to_owned)),
         }
-        let found = super::super::archived_issue::source_authority(record)?;
-        self.0.insert(key, found.clone());
-        Ok(found)
     }
 }
 
@@ -53,6 +61,30 @@ pub(in crate::projection) fn see(
     options: &ArchivedLightningOptions,
     authorities: &mut Authorities,
 ) -> Result<Seen, ProjectionError> {
+    see_inner(
+        record,
+        decoded,
+        options,
+        &mut Authority::Cached(authorities),
+    )
+}
+
+#[doc = r" Classifies one archived record with a pre-resolved source authority, safe for parallel workers."]
+pub(in crate::projection) fn see_with_authority(
+    record: &ArchivedRecord,
+    decoded: Decoded,
+    options: &ArchivedLightningOptions,
+    authority: Option<&str>,
+) -> Result<Seen, ProjectionError> {
+    see_inner(record, decoded, options, &mut Authority::Fixed(authority))
+}
+
+fn see_inner(
+    record: &ArchivedRecord,
+    decoded: Decoded,
+    options: &ArchivedLightningOptions,
+    authority: &mut Authority<'_>,
+) -> Result<Seen, ProjectionError> {
     let decoded = match decoded {
         Ok(decoded) => decoded,
         Err(error) => return Ok(Seen::projected(decode_failure(record, &error))),
@@ -61,10 +93,9 @@ pub(in crate::projection) fn see(
         Ok(origin) => origin,
         Err(projection) => return Ok(Seen::projected(projection)),
     };
-    let mut authority = Authority(authorities);
-    let part = part_of(record, &decoded, &origin, &mut authority)?;
+    let part = part_of(record, &decoded, &origin, authority)?;
     Ok(
-        match classify(record, decoded, &origin, options, &mut authority)? {
+        match classify(record, decoded, &origin, options, authority)? {
             Observed::Settled(settled) => Seen {
                 settled: Some(*settled),
                 part,

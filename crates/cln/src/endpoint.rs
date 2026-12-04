@@ -12,13 +12,13 @@ pub use clams_http::Trust;
 pub struct Endpoint(pub(crate) ApiRoot);
 
 impl Endpoint {
-    #[doc = r" Validate an HTTPS API root or literal loopback HTTP root."]
+    #[doc = r" Validate an HTTPS API root, literal loopback HTTP root, or `.onion` HTTP root."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Rejects credentials, queries, fragments, non-HTTP schemes, and cleartext"]
-    #[doc = r" hosts other than a literal loopback IP address."]
+    #[doc = r" hosts other than a literal loopback IP address or `.onion` service."]
     pub fn parse(value: &str) -> Result<Self, Error> {
-        Ok(Self(ApiRoot::parse(value, Cleartext::LiteralLoopback)?))
+        Ok(Self(ApiRoot::parse(value, Cleartext::LoopbackOrOnion)?))
     }
 }
 

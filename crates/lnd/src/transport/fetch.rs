@@ -8,6 +8,18 @@ use super::request::RequestSpec;
 use super::{Client, Error, Response};
 
 impl Client {
+    #[doc = "Routes onion requests through an explicit `SOCKS5h` proxy; clearnet requests connect directly."]
+    #[doc = "# Errors"]
+    #[doc = "Returns a client-setup error if the HTTP library rejects the validated proxy address."]
+    pub fn with_proxy(
+        mut self,
+        proxy: Option<&clams_source::proxy::TorProxy>,
+    ) -> Result<Self, Error> {
+        let proxy_url = proxy.map(clams_source::proxy::TorProxy::url);
+        self.fetcher.set_socks5h_proxy(proxy_url.as_deref())?;
+        Ok(self)
+    }
+
     #[doc = r" Fetch one closed read-only request without interpreting status or body."]
     #[doc = r""]
     #[doc = r" Non-2xx responses are returned for archival. Over-limit or interrupted"]

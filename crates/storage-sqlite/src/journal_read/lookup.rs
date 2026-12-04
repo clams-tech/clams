@@ -1,7 +1,5 @@
 #![doc = r" Journal lookup by identity, by origin and in batches."]
 
-use std::collections::BTreeMap;
-
 use crate::api::StorageError;
 use crate::api::journal::{JournalBatchItem, JournalEvent};
 use clams_journal::JournalOrigin;
@@ -10,22 +8,50 @@ use rusqlite::params;
 
 use super::SqliteJournalRead;
 use super::errors::{artifact_error, limit};
-use super::{Detail, checked_u64_length};
+use super::{Candidate, checked_u64_length};
 use crate::codec::map_sql_error;
 
 impl SqliteJournalRead<'_> {
-    pub(super) fn groups(
+    pub(super) fn candidate_groups<'a>(
         &self,
+        candidates: impl Iterator<Item = &'a Candidate> + Clone,
         ids: &[JournalId],
-    ) -> Result<Vec<Option<clams_ledger::JournalGroup>>, StorageError> {
-        crate::journal::get_many_envelopes(&self.view.connection, ids)
-            .map(|journals| {
-                journals
-                    .into_iter()
-                    .map(|journal| journal.map(clams_journal::JournalEnvelope::into_journal))
-                    .collect()
+    ) -> Result<Vec<(clams_ledger::JournalGroup, JournalOrigin)>, StorageError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let keys = candidates
+            .clone()
+            .map(|candidate| candidate.key)
+            .collect::<Vec<_>>();
+        let mut postings = crate::journal::load_postings_by_keys(&self.view.connection, &keys)
+            .map_err(artifact_error)?;
+        candidates
+            .zip(ids.iter())
+            .map(|(candidate, id)| {
+                clams_journal::JournalKind::new(candidate.kind.as_str()).map_err(
+                    StorageError::corrupt_because("invalid immutable journal kind"),
+                )?;
+                let origin = JournalOrigin::new(
+                    candidate.event_id.as_str(),
+                    candidate.canonical_kind.as_str(),
+                )
+                .map_err(StorageError::corrupt_because(
+                    "invalid immutable journal origin",
+                ))?;
+                let timestamp =
+                    clams_ledger::Timestamp::from_timestamp(candidate.seconds, candidate.nanos)
+                        .ok_or_else(|| {
+                            StorageError::Corruption("invalid stored journal timestamp".to_owned())
+                        })?;
+                let lines = postings.remove(&candidate.key).ok_or_else(|| {
+                    StorageError::Corruption("selected journal disappeared".to_owned())
+                })?;
+                let journal = clams_ledger::JournalGroup::try_new(id.clone(), timestamp, lines)
+                    .map_err(artifact_error)?;
+                Ok((journal, origin))
             })
-            .map_err(artifact_error)
+            .collect()
     }
 
     #[doc = r" Reads one journal with live metadata from the captured root view."]
@@ -60,7 +86,7 @@ impl SqliteJournalRead<'_> {
         let mut statement = self
             .view
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT journal_id FROM journals WHERE canonical_entity_id=?1 AND canonical_kind=?2 ORDER BY journal_id LIMIT ?3",
             )
             .map_err(|error| map_sql_error("preparing journal origin lookup", error))?;
@@ -140,42 +166,48 @@ impl SqliteJournalRead<'_> {
     }
 
     fn read_many(&self, ids: &[JournalId]) -> Result<Vec<JournalBatchItem>, StorageError> {
-        let details = self.details(ids)?;
-        let metadata = self.metadata_many(&details)?;
-        let journals = self.groups(ids)?;
+        let envelopes = crate::journal::get_many_envelopes(&self.view.connection, ids)
+            .map_err(artifact_error)?;
+        let event_ids = envelopes
+            .iter()
+            .map(|envelope| {
+                envelope
+                    .as_ref()
+                    .map(|envelope| {
+                        clams_source::EventId::new(envelope.origin().canonical_entity_id())
+                            .map_err(StorageError::corrupt_because("invalid journal event ID"))
+                    })
+                    .transpose()
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let present = event_ids.iter().flatten().cloned().collect::<Vec<_>>();
+        let mut metadata =
+            crate::event_metadata::batch_records(&self.view.connection, &present)?.into_iter();
         let mut linked = self.linked_accounts(ids)?;
         let mut custody = self.custody_accounts(ids)?;
         ids.iter()
             .cloned()
-            .zip(journals)
-            .zip(metadata)
-            .zip(details)
-            .map(|(((requested_id, journal), metadata), detail)| {
-                let event = match journal {
-                    None => None,
-                    Some(journal) => {
-                        let detail = detail.ok_or_else(|| {
-                            StorageError::Corruption(
-                                "journal generation lookup lost its header".to_owned(),
-                            )
-                        })?;
-                        let event_id =
-                            clams_source::EventId::new(detail.origin.canonical_entity_id())
-                                .map_err(StorageError::corrupt_because(
-                                    "invalid journal event ID",
-                                ))?;
-                        let metadata = metadata.unwrap_or_else(|| {
+            .zip(envelopes)
+            .zip(event_ids)
+            .map(|((requested_id, envelope), event_id)| {
+                let event = match (envelope, event_id) {
+                    (Some(envelope), Some(event_id)) => {
+                        let metadata = metadata.next().flatten().unwrap_or_else(|| {
                             crate::api::event_metadata::EventMetadata::empty(event_id)
                         });
+                        let kind = envelope.kind().as_str().to_owned();
+                        let origin = envelope.origin().clone();
+                        let journal = envelope.into_journal();
                         Some(JournalEvent {
                             linked_accounts: linked.remove(journal.id()).unwrap_or_default(),
                             custody_accounts: custody.remove(journal.id()).unwrap_or_default(),
                             metadata,
                             journal,
-                            kind: detail.kind,
-                            origin: detail.origin,
+                            kind,
+                            origin,
                         })
                     }
+                    _ => None,
                 };
                 Ok(JournalBatchItem {
                     requested_id,
@@ -183,82 +215,5 @@ impl SqliteJournalRead<'_> {
                 })
             })
             .collect()
-    }
-
-    pub(super) fn details(&self, ids: &[JournalId]) -> Result<Vec<Option<Detail>>, StorageError> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut unique = ids.iter().map(JournalId::as_str).collect::<Vec<_>>();
-        unique.sort_unstable();
-        unique.dedup();
-        let placeholders = (1..=unique.len())
-            .map(|index| ::std::format!("?{index}"))
-            .collect::<Vec<_>>()
-            .join(",");
-        let sql = ::std::format!(
-            "SELECT journal_id,kind,canonical_entity_id,canonical_kind FROM journals WHERE journal_id IN ({placeholders})"
-        );
-        let mut statement = self
-            .view
-            .connection
-            .prepare(&sql)
-            .map_err(|error| map_sql_error("preparing journal header batch", error))?;
-        let rows = statement
-            .query_map(rusqlite::params_from_iter(unique.iter()), |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    Detail {
-                        kind: row.get(1)?,
-                        origin: JournalOrigin::new(
-                            row.get::<_, String>(2)?,
-                            row.get::<_, String>(3)?,
-                        )
-                        .map_err(|error| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                2,
-                                rusqlite::types::Type::Text,
-                                Box::new(error),
-                            )
-                        })?,
-                    },
-                ))
-            })
-            .map_err(|error| map_sql_error("querying journal header batch", error))?;
-        let mut by_id = BTreeMap::new();
-        for row in rows {
-            let (id, detail) =
-                row.map_err(|error| map_sql_error("reading journal header batch", error))?;
-            by_id.insert(id, detail);
-        }
-        Ok(ids
-            .iter()
-            .map(|id| by_id.get(id.as_str()).cloned())
-            .collect())
-    }
-
-    pub(super) fn metadata_many(
-        &self,
-        details: &[Option<Detail>],
-    ) -> Result<Vec<Option<crate::api::event_metadata::EventMetadata>>, StorageError> {
-        let ids = details
-            .iter()
-            .map(|detail| {
-                detail
-                    .as_ref()
-                    .map(|detail| {
-                        clams_source::EventId::new(detail.origin.canonical_entity_id())
-                            .map_err(StorageError::corrupt_because("invalid journal event ID"))
-                    })
-                    .transpose()
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let present = ids.iter().flatten().cloned().collect::<Vec<_>>();
-        let output = crate::event_metadata::batch_records(&self.view.connection, &present)?;
-        let mut output = output.into_iter();
-        Ok(ids
-            .into_iter()
-            .map(|id| id.and_then(|_| output.next().flatten()))
-            .collect())
     }
 }

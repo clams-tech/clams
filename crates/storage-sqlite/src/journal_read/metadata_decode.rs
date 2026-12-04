@@ -1,13 +1,14 @@
 #![doc = r" Decoding of referenced metadata identities and retained catalogue records."]
 
 use super::{
-    AccountId, AssetId, ConnectionConfigurationRecord, ConnectionId, StorageError, Uuid, Value,
-    checked_u64_length, connection_blob, map_sql_error, params_from_iter,
+    AccountId, AssetId, ConnectionConfigurationRecord, ConnectionId, StorageError, Value,
+    account_blob, asset_blob, checked_u64_length, connection_blob, map_sql_error, params_from_iter,
 };
-use crate::catalogue::rows::{CONFIGURATIONS, RecordTable};
+use crate::api::catalogue::{AccountRecord, AssetRecord};
+use crate::catalogue::rows::{ACCOUNTS, ASSETS, CONFIGURATIONS, RecordTable};
 
-pub(super) fn decode_uuid(bytes: &[u8], kind: &'static str) -> Result<Uuid, StorageError> {
-    Uuid::from_slice(bytes).map_err(|source| {
+pub(super) fn decode_bytes16(bytes: &[u8], kind: &'static str) -> Result<[u8; 16], StorageError> {
+    <[u8; 16]>::try_from(bytes).map_err(|source| {
         StorageError::Corruption(format!(
             "invalid {kind} UUID in journal generation: {source}"
         ))
@@ -15,17 +16,17 @@ pub(super) fn decode_uuid(bytes: &[u8], kind: &'static str) -> Result<Uuid, Stor
 }
 
 pub(super) fn decode_account_id(bytes: &[u8]) -> Result<AccountId, StorageError> {
-    AccountId::try_from(decode_uuid(bytes, "account")?)
+    AccountId::try_from_bytes(decode_bytes16(bytes, "account")?)
         .map_err(|error| StorageError::Corruption(format!("invalid account ID: {error}")))
 }
 
 pub(super) fn decode_asset_id(bytes: &[u8]) -> Result<AssetId, StorageError> {
-    AssetId::try_from(decode_uuid(bytes, "asset")?)
+    AssetId::try_from_bytes(decode_bytes16(bytes, "asset")?)
         .map_err(|error| StorageError::Corruption(format!("invalid asset ID: {error}")))
 }
 
 pub(super) fn decode_connection_id(bytes: &[u8]) -> Result<ConnectionId, StorageError> {
-    ConnectionId::try_from(decode_uuid(bytes, "connection")?)
+    ConnectionId::try_from_bytes(decode_bytes16(bytes, "connection")?)
         .map_err(|error| StorageError::Corruption(format!("invalid connection ID: {error}")))
 }
 
@@ -45,18 +46,30 @@ pub(super) fn enforce_metadata_id_bound<T>(
     Ok(ids)
 }
 
-pub(super) fn load_text_catalogue_records<T>(
+pub(super) fn load_account_catalogue_records(
     connection: &rusqlite::Connection,
-    table: &RecordTable<T>,
-    ids: &[String],
-    kind: &'static str,
-) -> Result<Vec<T>, StorageError> {
-    let loaded = load_catalogue_records::<String, T>(
+    ids: &[AccountId],
+) -> Result<Vec<AccountRecord>, StorageError> {
+    let loaded = load_catalogue_records(
         connection,
-        table,
+        &ACCOUNTS,
         ids,
-        |id| Value::Text(id.clone()),
-        kind,
+        |id| Value::Blob(account_blob(*id).to_vec()),
+        "account",
+    )?;
+    Ok(loaded.into_iter().map(|(record, _)| record).collect())
+}
+
+pub(super) fn load_asset_catalogue_records(
+    connection: &rusqlite::Connection,
+    ids: &[AssetId],
+) -> Result<Vec<AssetRecord>, StorageError> {
+    let loaded = load_catalogue_records(
+        connection,
+        &ASSETS,
+        ids,
+        |id| Value::Blob(asset_blob(*id).to_vec()),
+        "asset",
     )?;
     Ok(loaded.into_iter().map(|(record, _)| record).collect())
 }
@@ -90,7 +103,7 @@ fn load_catalogue_records<K: std::fmt::Display, T>(
         let sql = format!(
             "WITH requested(request_ordinal,request_id) AS (VALUES {requested}) \
              SELECT requested.request_ordinal,r.* FROM requested LEFT JOIN \
-             (SELECT {},deleted_at IS NOT NULL AS retired FROM {}) r ON r.id=requested.request_id \
+             (SELECT {},deleted_revision IS NOT NULL AS retired FROM {}) r ON r.id=requested.request_id \
              ORDER BY requested.request_ordinal",
             table.columns, table.table
         );

@@ -9,10 +9,11 @@ use clams_plugin_host::{
 
 use super::LicenseTerm;
 use super::claims::{LicenseClaims, LicenseValidity, parse_license_claims};
-use crate::plugins::files::{plugin_directory, read_bounded, write_replacing};
+use crate::plugins::files::{plugin_directory, read_bounded, write_private_replacing};
 use crate::plugins::{PluginStoreError, SIGNATURE_EXTENSION};
 
 #[doc = r" Summary of one stored license file on disk with unverified parsed claims for status display."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredLicenseInfo {
     #[doc = r" License term (`period` or `tax-year YYYY`)."]
@@ -53,8 +54,8 @@ pub fn store_license(
         std::fs::create_dir_all(folder).map_err(PluginStoreError::io("create", folder))?;
     }
     let replaced = message.is_file();
-    write_replacing(&signature, license.signature())?;
-    write_replacing(&message, license.message())?;
+    write_private_replacing(&signature, license.signature())?;
+    write_private_replacing(&message, license.message())?;
     Ok(replaced)
 }
 

@@ -4,6 +4,7 @@ use super::{
     ConnectionConfigurationRecord, ConnectionId, JournalConnectionMetadata, SqliteJournalRead,
     StorageError, load_connection_catalogue_records,
 };
+use crate::api::RecordLifecycle;
 
 impl SqliteJournalRead<'_> {
     #[doc = r" Reads only connection identities referenced by this generation, including deleted configurations."]
@@ -31,7 +32,11 @@ pub(super) fn rows(
                 network: connection_network(record.configuration.settings.as_ref(), reported),
                 id,
                 label: record.configuration.label,
-                deleted,
+                lifecycle: if deleted {
+                    RecordLifecycle::Deleted
+                } else {
+                    RecordLifecycle::Live
+                },
             })
         })
         .collect()

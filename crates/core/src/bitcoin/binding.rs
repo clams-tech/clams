@@ -195,7 +195,7 @@ impl EvidenceBinding {
         previous_output: OutPoint,
         error: PrevoutError,
     ) -> Result<(), BitcoinNormalizationError> {
-        let (issue, evidence) = prevout_issue(error);
+        let (issue, evidence) = prevout_issue(error)?;
         self.provenance.push(
             BitcoinEvidenceSubject::PreviousOutput(previous_output),
             evidence,

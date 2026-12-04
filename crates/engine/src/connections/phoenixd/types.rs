@@ -9,6 +9,7 @@ use serde::Serialize;
 use std::fmt;
 
 #[doc = r" Exact credential-free replacement of one registered Phoenixd configuration."]
+#[non_exhaustive]
 #[derive(Clone)]
 pub struct ConfigurePhoenixdConnectionRequest {
     #[doc = r" Registered Phoenixd sync connection."]
@@ -17,7 +18,22 @@ pub struct ConfigurePhoenixdConnectionRequest {
     pub configuration: PhoenixdConnectionConfiguration,
 }
 
+impl ConfigurePhoenixdConnectionRequest {
+    #[doc = r" Builds a credential-free configuration replacement request."]
+    #[must_use]
+    pub const fn new(
+        connection_id: ConnectionId,
+        configuration: PhoenixdConnectionConfiguration,
+    ) -> Self {
+        Self {
+            connection_id,
+            configuration,
+        }
+    }
+}
+
 #[doc = r" Native JSON traversal coverage; Phoenixd pages never prove complete history."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PhoenixdHistoryCoverage {
@@ -26,6 +42,7 @@ pub enum PhoenixdHistoryCoverage {
 }
 
 #[doc = r" Safe current state without endpoint, node key, response bytes, or credentials."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct PhoenixdSyncStatus {
     #[doc = r" Current connection generation."]

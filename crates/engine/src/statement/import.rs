@@ -135,24 +135,21 @@ fn commit_plan(
         .iter()
         .map(|change| change.event.id.clone())
         .collect();
-    let request = ImportStatementRequest {
-        network: crate::projection::policy_network(
-            &plan.archive.source,
-            &plan.archive.policy_binding,
-        )
-        .map_err(|error| StorageError::backend("reading statement network", error))?
-        .map(|network| {
-            network
-                .parse::<bitcoin::Network>()
-                .map_err(StorageError::invalid_because("invalid statement network"))
-        })
-        .transpose()?,
-        archive: plan.archive,
-        original: plan.original,
-        rows: plan.rows,
-        events: plan.events,
-        now_millis: plan.now_millis,
-    };
+    let network =
+        crate::projection::policy_network(&plan.archive.source, &plan.archive.policy_binding)
+            .map_err(|error| StorageError::backend("reading statement network", error))?
+            .map(|network| {
+                network
+                    .parse::<bitcoin::Network>()
+                    .map_err(StorageError::invalid_because("invalid statement network"))
+            })
+            .transpose()?;
+    let mut request = ImportStatementRequest::new(plan.archive, plan.original, plan.now_millis)
+        .with_rows(plan.rows)
+        .with_events(plan.events);
+    if let Some(network) = network {
+        request = request.with_network(network);
+    }
     let committed = match chain {
         Some(Native::Bitcoin(checkpoint, expected)) => {
             store.import_onchain_statement(&request, checkpoint, expected)?

@@ -11,6 +11,7 @@ pub const MAX_PLUGIN_MESSAGE_BYTES: usize = 512;
 
 #[doc = r" A plugin that could not be loaded, ran out of a bound, broke the sandbox or"]
 #[doc = r" returned output the host rejects. Nothing it returned has been accepted."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum PluginError {
     #[doc = r" The engine could not be configured or the file is not a WebAssembly component."]
@@ -21,8 +22,8 @@ pub enum PluginError {
         #[doc = r" The runtime's reason."]
         message: String,
     },
-    #[doc = r" The component imports something its world does not allow: a connector anything but"]
-    #[doc = r" `clams:connector/http@1.0.0`, a report plugin anything at all."]
+    #[doc = r" The component imports something its world does not allow: a connector anything other"]
+    #[doc = r" than its declared `clams:connector/http` interface, a report plugin anything at all."]
     #[error("plugin {plugin} imports {}; {rule}", imports.join(", "))]
     ForbiddenImports {
         #[doc = r" The plugin."]
@@ -76,13 +77,23 @@ pub enum PluginError {
         #[doc = r" The wall-time bound."]
         limit: Duration,
     },
-    #[doc = r" The plugin tried to grow its memory or tables past the bound."]
+    #[doc = r" The plugin tried to grow its memory past the bound."]
     #[error("plugin {plugin} tried to use more than {limit_bytes} bytes of memory and was stopped")]
     Memory {
         #[doc = r" The plugin."]
         plugin: PluginId,
         #[doc = r" The memory bound."]
         limit_bytes: usize,
+    },
+    #[doc = r" The plugin tried to grow its tables past the bound."]
+    #[error(
+        "plugin {plugin} tried to allocate more than {limit_elements} table elements and was stopped"
+    )]
+    TableLimit {
+        #[doc = r" The plugin."]
+        plugin: PluginId,
+        #[doc = r" The table element bound."]
+        limit_elements: usize,
     },
     #[doc = r" The plugin trapped."]
     #[error("plugin {plugin} crashed: {message}")]
@@ -119,6 +130,14 @@ pub enum PluginError {
     #[doc = r" The plugin encountered a transient network or upstream error; retrying later is safe."]
     #[error("plugin {plugin} transient failure: {message}")]
     Transient {
+        #[doc = r" The plugin."]
+        plugin: PluginId,
+        #[doc = r" The plugin's redacted message."]
+        message: String,
+    },
+    #[doc = r" The plugin rejected the supplied credential, poll state, or stored record."]
+    #[error("plugin {plugin} rejected input: {message}")]
+    Rejected {
         #[doc = r" The plugin."]
         plugin: PluginId,
         #[doc = r" The plugin's redacted message."]

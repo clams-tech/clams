@@ -1,6 +1,7 @@
 #![doc = r" One root-wide, offline journal build and atomic publication."]
 
 use super::{CancellationToken, DirectJournals, Engine, ProjectionError, dirty};
+use crate::progress::{OperationProgress, ProgressObserver, ProgressStage, notify};
 use clams_ledger::ConnectionId;
 
 mod model;
@@ -53,6 +54,7 @@ impl Engine {
         &mut self,
         request: &ProcessJournalsRequest,
         cancellation: &CancellationToken,
+        mut progress: Option<&mut dyn ProgressObserver>,
     ) -> Result<ProcessJournalsReceipt, ProjectionError> {
         let full = request.full;
         let span = tracing::info_span!("journals_process", full);
@@ -60,10 +62,22 @@ impl Engine {
         if cancellation.is_cancelled() {
             return Err(ProjectionError::Cancelled { artifact: None });
         }
+        notify(
+            &mut progress,
+            OperationProgress::new(ProgressStage::Preparing),
+        );
         if !full && let Some(receipt) = retry::unchanged(self)? {
             log_receipt(&receipt);
+            notify(
+                &mut progress,
+                OperationProgress::new(ProgressStage::Completed),
+            );
             return Ok(receipt);
         }
+        notify(
+            &mut progress,
+            OperationProgress::new(ProgressStage::ProcessingJournals),
+        );
         let attempt = self.process_attempt(full, cancellation)?;
         let receipt = if let Some(receipt) = attempt {
             receipt
@@ -77,6 +91,10 @@ impl Engine {
                 ))?
         };
         log_receipt(&receipt);
+        notify(
+            &mut progress,
+            OperationProgress::new(ProgressStage::Completed),
+        );
         Ok(receipt)
     }
 
@@ -87,9 +105,22 @@ impl Engine {
         full: bool,
         cancellation: &CancellationToken,
     ) -> Result<Option<ProcessJournalsReceipt>, ProjectionError> {
-        self.store
-            .begin_process()
-            .map_err(ProjectionError::SourceStorage)?;
+        let bulk = full
+            || self
+                .read()
+                .map_err(ProjectionError::SourceStorage)?
+                .active_generation()
+                .map_err(ProjectionError::SourceStorage)?
+                .is_none();
+        if bulk {
+            self.store
+                .begin_full_process()
+                .map_err(ProjectionError::SourceStorage)?;
+        } else {
+            self.store
+                .begin_process()
+                .map_err(ProjectionError::SourceStorage)?;
+        }
         match self.process_in_transaction(full, cancellation) {
             Ok(Some(receipt)) => {
                 self.store
@@ -125,6 +156,14 @@ impl Engine {
                 .map_err(ProjectionError::SourceStorage)?;
             super::dirty::scope(self, active.as_ref(), &root, full)?
         };
+        if matches!(scope, dirty::Scope::Full) {
+            self.store
+                .drop_movement_link_key_index()
+                .map_err(ProjectionError::SourceStorage)?;
+            self.store
+                .clear_all_movements()
+                .map_err(ProjectionError::SourceStorage)?;
+        }
         self.prepare_onchain_movements(&scope)?;
         self.prepare_record_movements(&scope)?;
         let read = self.read().map_err(ProjectionError::SourceStorage)?;
@@ -249,7 +288,8 @@ pub(super) fn connection_outcome(
         clams_storage_sqlite::api::ConnectionKind::Plugin => JournalSource::Plugin,
         clams_storage_sqlite::api::ConnectionKind::River
         | clams_storage_sqlite::api::ConnectionKind::Phoenix
-        | clams_storage_sqlite::api::ConnectionKind::Custom => return None,
+        | clams_storage_sqlite::api::ConnectionKind::Custom
+        | _ => return None,
     };
     let status = if configured {
         JournalSourceStatus::NotSynced

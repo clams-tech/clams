@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clams_ledger::{AccountId, AssetId, DateTime, Decimal, Utc};
+use clams_ledger::{AccountId, AssetId, Decimal, Timestamp};
 use clams_lots::SelectionPolicy;
 use clams_rates::FiatCode;
 use clams_storage_sqlite::api::catalogue::ValuationPolicy;
@@ -28,12 +28,13 @@ pub(super) struct LotsRequest {
     #[doc = r" Accounts whose Bitcoin postings are owned; see [`clams_chart::ChartOfAccounts::owned_asset_accounts`]."]
     pub owned_accounts: BTreeSet<AccountId>,
     #[doc = r" Fold only journals at or before this instant; all journals when absent."]
-    pub as_of: Option<DateTime<Utc>>,
+    pub as_of: Option<Timestamp>,
     #[doc = r" Per-page whole-journal bounds."]
     pub read_limits: JournalReadLimits,
 }
 
 #[doc = r" Why the lots of the active journal generation could not be folded."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum LotsError {
     #[doc = "The caller interrupted the operation."]
@@ -51,7 +52,7 @@ pub enum LotsError {
     #[doc = "A stored rate or requested pricing hour is invalid."]
     #[error(transparent)]
     Rates(#[from] RatesError),
-    #[doc = r" The active generation is absent, stale or unreadable; run `journals process`."]
+    #[doc = r" The active generation is absent, stale or unreadable; reprocess journals."]
     #[error(transparent)]
     Projection(#[from] ProjectionError),
     #[doc = r" Reading the generation's journals failed."]
@@ -86,7 +87,7 @@ pub enum LotsError {
     Gains(#[from] clams_reports::realized_gains::GainsError),
     #[doc = r" A lot custody identity does not start with the connection that holds it."]
     #[error(
-        "lot custody {custody} does not name its connection; run journals process --full to rebuild lots"
+        "lot custody {custody} does not name its connection; full journal reprocessing is required"
     )]
     Custody {
         #[doc = r" The custody identity that was read."]
@@ -98,6 +99,7 @@ pub enum LotsError {
 }
 
 #[doc = r" Why an acquisition could not be valued."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ValuationError {
     #[doc = r" A stored exchange rate is unusable."]
@@ -106,6 +108,9 @@ pub enum ValuationError {
     #[doc = r" The rate evidence reference was rejected."]
     #[error(transparent)]
     Lots(#[from] clams_lots::LotError),
+    #[doc = r" Exact rate decimal conversion failed."]
+    #[error(transparent)]
+    Amount(#[from] clams_ledger::AmountError),
 }
 
 impl LotsRequest {
@@ -114,7 +119,7 @@ impl LotsRequest {
         fiat: &FiatCode,
         method: SelectionPolicy,
         network: Option<String>,
-        as_of: Option<DateTime<Utc>>,
+        as_of: Option<Timestamp>,
         read_limits: JournalReadLimits,
     ) -> Result<Self, LotsError> {
         let bitcoin_asset = read
@@ -122,7 +127,8 @@ impl LotsRequest {
             .ok_or(crate::connections::UnregisteredBitcoinAsset)?;
         let basis = read.asset_by_code(fiat.as_str())?.ok_or_else(|| {
             clams_storage_sqlite::api::StorageError::InvalidInput(format!(
-                "fiat asset {} is not registered; add it with asset add using native-fiat valuation", fiat.as_str(),
+                "fiat asset {} is not registered with native-fiat valuation",
+                fiat.as_str(),
             ))
         })?;
         let chart = crate::chart_edit::read_chart(read)?;

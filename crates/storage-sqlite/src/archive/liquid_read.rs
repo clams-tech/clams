@@ -31,6 +31,18 @@ impl SqliteStorage {
         self.scripts_page("liquid_watched_scripts", connection_id, after, limit)
     }
 
+    #[doc = "Looks up Liquid watched scripts matching `scripts` via the `(connection_id, script)` index."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects more scripts than a checkpoint may carry or fails on database errors."]
+    pub fn liquid_watched_scripts_for_scripts(
+        &self,
+        connection_id: ConnectionId,
+        scripts: &[&[u8]],
+    ) -> Result<Vec<WatchedScript>, StorageError> {
+        self.scripts_by_script("liquid_watched_scripts", connection_id, scripts)
+    }
+
     #[doc = "Returns which of `txids` already have stored bytes for the Liquid `network`."]
     #[doc = ""]
     #[doc = "# Errors"]

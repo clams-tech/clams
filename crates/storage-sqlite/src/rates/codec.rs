@@ -17,13 +17,8 @@ pub(super) const fn granularity_code(value: RateGranularityRecord) -> i64 {
     }
 }
 
-pub(super) const fn source_code(value: RateSourceRecord) -> i64 {
-    match value {
-        RateSourceRecord::Bitstamp => 1,
-        RateSourceRecord::CoinCodex => 2,
-        RateSourceRecord::BitstampFred => 3,
-        RateSourceRecord::CoinCodexFred => 4,
-    }
+pub(super) fn source_text(value: &RateSourceRecord) -> &str {
+    value.as_str()
 }
 
 pub(super) const fn is_archive(kind: RateBatchKindRecord) -> bool {
@@ -42,21 +37,19 @@ fn decode_granularity(code: i64) -> Result<RateGranularityRecord, StorageError> 
     }
 }
 
-fn decode_source(code: i64) -> Result<RateSourceRecord, StorageError> {
-    match code {
-        1 => Ok(RateSourceRecord::Bitstamp),
-        2 => Ok(RateSourceRecord::CoinCodex),
-        3 => Ok(RateSourceRecord::BitstampFred),
-        4 => Ok(RateSourceRecord::CoinCodexFred),
-        _ => Err(corrupt("unknown exchange rate source code")),
-    }
+fn decode_source(value: &str) -> Result<RateSourceRecord, StorageError> {
+    RateSourceRecord::parse(value).map_err(|source| {
+        StorageError::Corruption(format!(
+            "unknown or malformed exchange rate source identifier: {source}"
+        ))
+    })
 }
 
 pub(super) fn decode_rate(
     at_unix_seconds: i64,
     price: &str,
     granularity: i64,
-    source: i64,
+    source: &str,
 ) -> Result<ExchangeRateRecord, StorageError> {
     let price = Decimal::from_str(price)
         .map_err(|error| StorageError::backend("decoding stored exchange rate price", error))?;

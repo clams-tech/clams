@@ -1,6 +1,6 @@
 #![doc = r" Arguments of the journal issues commands."]
 
-use clams_storage_sqlite::api::JournalIssueKind;
+use clams_engine::api::JournalIssueKind;
 use clap::ValueEnum;
 
 use super::super::{Args, Subcommand};
@@ -31,10 +31,10 @@ pub(crate) enum IssuesCommand {
 #[command(after_help = "Examples:
   clams journals issues list
   clams journals issues list --limit 50 --json
-  clams journals issues list --cursor '<NEXT_JSON>' --json
+  clams journals issues list --cursor '<next>' --json
   clams journals issues list --connection 'My node' --kind needs-review --json
 
-Lists issues from the fresh published journal generation. Requires an existing book with a fresh generation; a missing book or stale generation fails with exit 1 and names the recovery command. Each row includes its exact ID, kind, a reason summary and its connection label when known. JSON uses schema clams.journals-issues-list.v1 and adds reason, event_id, connection_id and connection_label to each issue; unknown connections or labels are null. A non-null event_id can be used with `clams metadata set`; null means no stable metadata target is exposed. --connection keeps issues whose retained source facts identify that connection (UUID or exact label); --kind keeps one issue kind. Both apply before paging, so every page but the last is full; keep the same filters when continuing. Pass the entire next object as one quoted JSON argument to --cursor to continue. A null next means there are no more issues. Run journals process after changing source data or accounting choices to refresh the issue list.")]
+Lists issues from the fresh published journal generation. Requires an existing book with a fresh generation; a missing book or stale generation fails with exit 1 and names the recovery command. Each row includes its exact ID, kind, a reason summary and its connection label when known. JSON uses schema clams.journals-issues-list.v1 and adds reason, event_id, connection_id and connection_label to each issue; unknown connections or labels are null. A non-null event_id can be used with `clams metadata set`; null means no stable metadata target is exposed. --connection keeps issues whose retained source facts identify that connection (UUID or exact label); --kind keeps one issue kind. Both apply before paging, so every page but the last is full; keep the same filters when continuing. Pass the opaque next token to --cursor to continue. A null next means there are no more issues. Run journals process after changing source data or accounting choices to refresh the issue list.")]
 pub(crate) struct IssueListArgs {
     #[doc = "Keep issues of this connection UUID or case-sensitive exact label."]
     #[arg(long, value_name = "UUID_OR_LABEL")]
@@ -65,6 +65,8 @@ pub(crate) enum IssueKind {
     LiquidAccountReview,
     #[doc = "A Liquid unit needs review."]
     LiquidNeedsReview,
+    #[doc = "A managed-balance source event needs review."]
+    ManagedBalanceReview,
     #[doc = "A source unit failed to journalize."]
     Failed,
 }
@@ -78,6 +80,7 @@ impl From<IssueKind> for JournalIssueKind {
             IssueKind::LiquidNeedsEvidence => Self::LiquidNeedsEvidence,
             IssueKind::LiquidAccountReview => Self::LiquidAccountReview,
             IssueKind::LiquidNeedsReview => Self::LiquidNeedsReview,
+            IssueKind::ManagedBalanceReview => Self::ManagedBalanceReview,
             IssueKind::Failed => Self::Failed,
         }
     }

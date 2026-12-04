@@ -25,11 +25,7 @@ pub(super) struct Written {
 }
 
 fn replace(directory: &Path, file: &Planned) -> io::Result<()> {
-    let partial = directory.join(format!(
-        ".{}.{}.partial",
-        file.name,
-        clams_ledger::Uuid::new_v4()
-    ));
+    let partial = directory.join(format!(".{}.{}.partial", file.name, uuid::Uuid::new_v4()));
     let Err(failure) = fs::write(&partial, &file.bytes)
         .and_then(|()| fs::rename(&partial, directory.join(&file.name)))
     else {

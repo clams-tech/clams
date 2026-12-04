@@ -63,6 +63,7 @@ pub enum BitcoinSpendCheck {
 }
 
 #[doc = r" Invalid, contradictory, or resource-unbounded spend evidence."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum BitcoinSpendError {
     #[doc = r" A configured resource limit is zero."]

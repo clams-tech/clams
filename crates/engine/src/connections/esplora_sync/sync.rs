@@ -14,10 +14,11 @@ use super::{
 use crate::connections::chain_sync::{
     ChainSyncKind, ChainSyncOutcome, DeriveError, MemberProgress, MemberSpec, ScriptEntry,
     SyncStats, TipRelation, chain_tip, checkpoint_fits, has_rows_above_tip, initial_progress,
-    needs_stored_header, relate,
+    observe_tip_relation,
 };
 
 #[doc = "Per-sync bounds."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EsploraSyncLimits {
     #[doc = "Scripts queried per round."]
@@ -32,7 +33,28 @@ pub struct EsploraSyncLimits {
     pub in_flight: usize,
 }
 
+impl EsploraSyncLimits {
+    #[doc = "Builds per-sync bounds for an Esplora archive sync."]
+    #[must_use]
+    pub const fn new(
+        scripts_per_round: u32,
+        scripts_per_checkpoint: u32,
+        max_scripts: u64,
+        max_response_bytes: usize,
+        in_flight: usize,
+    ) -> Self {
+        Self {
+            scripts_per_round,
+            scripts_per_checkpoint,
+            max_scripts,
+            max_response_bytes,
+            in_flight,
+        }
+    }
+}
+
 #[doc = "Everything a sync needs to know about one connection."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug)]
 pub struct EsploraSyncSpec<'a> {
     #[doc = "Connection the archive rows belong to."]
@@ -48,6 +70,34 @@ pub struct EsploraSyncSpec<'a> {
     #[doc = "The root revision a full resync started at: scan from the beginning, restamp every row and keep the"]
     #[doc = "stored position until the scan completes; `None` resumes the stored scan."]
     pub full_resync: Option<clams_ledger::Revision>,
+}
+
+impl<'a> EsploraSyncSpec<'a> {
+    #[doc = "Builds a resuming Esplora archive sync specification."]
+    #[must_use]
+    pub const fn new(
+        connection_id: ConnectionId,
+        network: Network,
+        members: &'a [MemberSpec],
+        limits: EsploraSyncLimits,
+        completed_at: u64,
+    ) -> Self {
+        Self {
+            connection_id,
+            network,
+            members,
+            limits,
+            completed_at,
+            full_resync: None,
+        }
+    }
+
+    #[doc = "Configures an optional full-resync root revision."]
+    #[must_use]
+    pub const fn with_full_resync(mut self, full_resync: Option<clams_ledger::Revision>) -> Self {
+        self.full_resync = full_resync;
+        self
+    }
 }
 
 pub(super) fn finished(
@@ -97,12 +147,10 @@ impl Session<'_> {
             return Ok((coordinates(old.height, old.hash), TipRelation::Unchanged));
         }
         let current = self.rpc.tip()?;
-        let relation = if needs_stored_header(old, &current) {
-            let at_stored = coordinates(old.height, self.rpc.hash_at(old.height)?);
-            relate(old, &current, Some(&at_stored))
-        } else {
-            relate(old, &current, None)
-        };
+        let (relation, _) =
+            observe_tip_relation(self.store, self.connection, Some(old), &current, |height| {
+                Ok::<_, EsploraSyncError>(Some(coordinates(height, self.rpc.hash_at(height)?)))
+            })?;
         Ok((current, relation))
     }
 }

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use clams_storage_sqlite::api::catalogue::PhoenixdConnectionConfiguration;
+use clams_engine::api::catalogue::PhoenixdConnectionConfiguration;
 
 use crate::storage::CliResult;
 

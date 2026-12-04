@@ -1,10 +1,10 @@
-#![doc = "Deadline-bound relay dialing with SOCKS5 for onion targets and direct DNS for clearnet."]
+#![doc = "Deadline-bound relay dialing with `SOCKS5h` for onion targets and direct DNS for clearnet."]
 
-use super::stopped_connect;
+use super::{connect_failure, stopped_connect};
 use crate::relay::{
     config::RelayConnectRequest,
-    dns,
-    error::{RelayConnectFailure, RelayConnectFailureKind},
+    dns::{self, DnsError, is_onion_host},
+    error::{RelayConnectFailure, RelayConnectFailureKind, StopReason},
     wire::wait,
 };
 use clams_source::nwc::RelayEndpoint;
@@ -19,36 +19,62 @@ pub(super) async fn connect(
     request: &RelayConnectRequest<'_>,
     started: Instant,
 ) -> Result<TcpStream, RelayConnectFailure> {
-    if let Some(proxy) = request
-        .proxy
-        .filter(|_| clams_source::proxy::is_onion(endpoint.host()))
-    {
-        let host = proxy.host();
+    if is_onion_host(endpoint.host()) {
+        let Some(proxy) = request.proxy else {
+            return Err(connect_failure(RelayConnectFailureKind::TorProxyRequired));
+        };
+        let proxy_host = proxy.host();
+        let proxy_addresses = resolve_for_dial(&proxy_host, proxy.port(), started, request).await?;
+        let tcp = stopped_connect(
+            wait(request.deadline, request.cancel, dial(&proxy_addresses)).await,
+            RelayConnectFailureKind::Tcp,
+        )?;
         let stream = stopped_connect(
             wait(
                 request.deadline,
                 request.cancel,
-                Socks5Stream::connect(
-                    (host.as_str(), proxy.port()),
-                    (endpoint.host(), endpoint.port()),
-                ),
+                Socks5Stream::connect_with_socket(tcp, (endpoint.host(), endpoint.port())),
             )
             .await,
             RelayConnectFailureKind::Tcp,
         )?;
         return Ok(stream.into_inner());
     }
-    let dns_deadline = started
-        .checked_add(Duration::from_secs(DNS_SECONDS))
-        .map_or(request.deadline, |bounded| bounded.min(request.deadline));
-    let addresses = stopped_connect(
-        wait(dns_deadline, request.cancel, dns::resolve(endpoint)).await,
-        RelayConnectFailureKind::Dns,
-    )?;
+    let addresses = resolve_for_dial(endpoint.host(), endpoint.port(), started, request).await?;
     stopped_connect(
         wait(request.deadline, request.cancel, dial(&addresses)).await,
         RelayConnectFailureKind::Tcp,
     )
+}
+
+async fn resolve_for_dial(
+    host: &str,
+    port: u16,
+    started: Instant,
+    request: &RelayConnectRequest<'_>,
+) -> Result<Vec<SocketAddr>, RelayConnectFailure> {
+    let dns_deadline = started
+        .checked_add(Duration::from_secs(DNS_SECONDS))
+        .map_or(request.deadline, |bounded| bounded.min(request.deadline));
+    match wait(
+        dns_deadline,
+        request.cancel,
+        dns::resolve_host(host, port, dns_deadline),
+    )
+    .await
+    {
+        Ok(Ok(addresses)) => Ok(addresses),
+        Ok(Err(DnsError::OnionAddressBlocked)) => {
+            Err(connect_failure(RelayConnectFailureKind::TorProxyRequired))
+        }
+        Ok(Err(DnsError::Expired)) | Err(StopReason::Deadline) => {
+            Err(connect_failure(RelayConnectFailureKind::Deadline))
+        }
+        Ok(Err(error)) => {
+            Err(connect_failure(RelayConnectFailureKind::Dns).caused_by(Some(Box::new(error))))
+        }
+        Err(StopReason::Canceled) => Err(connect_failure(RelayConnectFailureKind::Canceled)),
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

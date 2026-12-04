@@ -4,12 +4,13 @@ use super::Sink;
 use crate::Engine;
 use crate::connections::archived_record::{ArchivedRecord, Decoded, Rows};
 use crate::connections::lightning_csv::archive as csv;
-use crate::projection::archive_materialization::{Authorities, Seen, see};
+use crate::projection::archive_materialization::{Authorities, Seen, see, see_with_authority};
 use crate::projection::process::{ArchivedRecords, ProcessArchivedPlan};
 use crate::projection::{CancellationToken, ProjectionError, observation_included};
 use clams_source::DatasetKind;
 use clams_storage_sqlite::{LN_INVOICE_ORIGIN, LN_PAYMENT_ORIGIN};
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 fn lnd_source<'a>(
     engine: &'a Engine,
@@ -35,58 +36,125 @@ fn core_source<'a>(
     }
 }
 
-#[doc = r" Calls `visit` once per archived record of `rows` of `dataset`, in provider-id order."]
-fn visit(
+#[doc = r" Calls `visit` with each classified archived observation of `rows` of `dataset`, in provider-id order."]
+fn visit_seen(
     engine: &Engine,
     plan: &ProcessArchivedPlan,
     dataset: DatasetKind,
     rows: Rows,
-    visit: impl FnMut(ArchivedRecord, Decoded) -> Result<(), ProjectionError>,
+    authorities: &mut Authorities,
+    mut visit: impl FnMut(Seen) -> Result<(), ProjectionError>,
 ) -> Result<(), ProjectionError> {
     let decoder_version = plan.options.decoder_version;
-    match &plan.archive {
-        ArchivedRecords::LightningCsv => csv::visit(engine, plan, dataset, rows, visit),
-        ArchivedRecords::Lnd(input) => crate::connections::lnd::archive::visit_archived_records(
-            &lnd_source(engine, plan, input),
-            dataset,
-            decoder_version,
-            rows,
-            visit,
-        ),
+    let key = (plan.connection_id, dataset);
+    let cached = authorities.get(&key).cloned();
+    let computed = OnceLock::<Option<String>>::new();
+    let classify = |record: ArchivedRecord, decoded: Decoded| -> Result<Seen, ProjectionError> {
+        if !observation_included(&record, &plan.options)? {
+            return Ok(Seen::none());
+        }
+        let authority = resolve_authority(&record, cached.as_ref(), &computed)?;
+        see_with_authority(&record, decoded, &plan.options, authority)
+    };
+    let result = match &plan.archive {
+        ArchivedRecords::LightningCsv => csv::visit(engine, plan, dataset, rows, |record, dec| {
+            let seen = observe(plan, &record, dec, authorities)?;
+            visit(seen)
+        }),
+        ArchivedRecords::Lnd(input) => {
+            crate::connections::lnd::archive::visit_archived_records_map(
+                &lnd_source(engine, plan, input),
+                dataset,
+                decoder_version,
+                rows,
+                classify,
+                visit,
+            )
+        }
         ArchivedRecords::CoreLn(input) => {
-            crate::connections::core_ln::archive::visit_archived_records(
+            crate::connections::core_ln::archive::visit_archived_records_map(
                 &core_source(engine, plan, input),
                 dataset,
                 decoder_version,
                 rows,
+                classify,
                 visit,
             )
         }
+    };
+    if let Some(found) = computed.into_inner() {
+        authorities.insert(key, found);
     }
+    result
 }
 
-fn archived_many(
+fn resolve_authority<'a>(
+    record: &ArchivedRecord,
+    cached: Option<&'a Option<String>>,
+    computed: &'a OnceLock<Option<String>>,
+) -> Result<Option<&'a str>, ProjectionError> {
+    if let Some(found) = cached {
+        return Ok(found.as_deref());
+    }
+    if let Some(found) = computed.get() {
+        return Ok(found.as_deref());
+    }
+    let found = crate::projection::archived_issue::source_authority(record)?;
+    Ok(computed.get_or_init(|| found).as_deref())
+}
+
+fn seen_archived_many(
     engine: &Engine,
     plan: &ProcessArchivedPlan,
     dataset: DatasetKind,
     provider_ids: &[Vec<u8>],
-) -> Result<Vec<Option<(ArchivedRecord, Decoded)>>, ProjectionError> {
+    authorities: &mut Authorities,
+) -> Result<Vec<Seen>, ProjectionError> {
     let decoder_version = plan.options.decoder_version;
-    match &plan.archive {
-        ArchivedRecords::LightningCsv => csv::records(engine, plan, dataset, provider_ids),
-        ArchivedRecords::Lnd(input) => crate::connections::lnd::archive::archived_records(
+    let key = (plan.connection_id, dataset);
+    let cached = authorities.get(&key).cloned();
+    let computed = OnceLock::<Option<String>>::new();
+    let classify = |record: ArchivedRecord, decoded: Decoded| -> Result<Seen, ProjectionError> {
+        if !observation_included(&record, &plan.options)? {
+            return Ok(Seen::none());
+        }
+        let authority = resolve_authority(&record, cached.as_ref(), &computed)?;
+        see_with_authority(&record, decoded, &plan.options, authority)
+    };
+    let items = match &plan.archive {
+        ArchivedRecords::LightningCsv => {
+            return csv::records(engine, plan, dataset, provider_ids)?
+                .into_iter()
+                .map(|found| match found {
+                    Some((record, decoded)) => observe(plan, &record, decoded, authorities),
+                    None => Ok(Seen::none()),
+                })
+                .collect();
+        }
+        ArchivedRecords::Lnd(input) => crate::connections::lnd::archive::archived_records_map(
             &lnd_source(engine, plan, input),
             dataset,
             provider_ids,
             decoder_version,
-        ),
-        ArchivedRecords::CoreLn(input) => crate::connections::core_ln::archive::archived_records(
-            &core_source(engine, plan, input),
-            dataset,
-            provider_ids,
-            decoder_version,
-        ),
+            classify,
+        )?,
+        ArchivedRecords::CoreLn(input) => {
+            crate::connections::core_ln::archive::archived_records_map(
+                &core_source(engine, plan, input),
+                dataset,
+                provider_ids,
+                decoder_version,
+                classify,
+            )?
+        }
+    };
+    if let Some(found) = computed.into_inner() {
+        authorities.insert(key, found);
     }
+    Ok(items
+        .into_iter()
+        .map(|found| found.unwrap_or_else(Seen::none))
+        .collect())
 }
 
 fn dataset_count(
@@ -172,15 +240,21 @@ pub(super) fn project_alone(
         if !is_owned(*dataset) {
             continue;
         }
-        visit(engine, plan, *dataset, Rows::Unlinked, |record, decoded| {
-            if cancellation.is_cancelled() {
-                return Err(ProjectionError::Cancelled { artifact: None });
-            }
-            let seen = observe(plan, &record, decoded, authorities)?;
-            seen.projection.map_or(Ok(()), |projection| {
-                sink.projection(plan.connection_id, projection)
-            })
-        })?;
+        visit_seen(
+            engine,
+            plan,
+            *dataset,
+            Rows::Unlinked,
+            authorities,
+            |seen| {
+                if cancellation.is_cancelled() {
+                    return Err(ProjectionError::Cancelled { artifact: None });
+                }
+                seen.projection.map_or(Ok(()), |projection| {
+                    sink.projection(plan.connection_id, projection)
+                })
+            },
+        )?;
     }
     Ok(())
 }
@@ -236,11 +310,5 @@ pub(super) fn seen_many(
     provider_ids: &[Vec<u8>],
     authorities: &mut Authorities,
 ) -> Result<Vec<Seen>, ProjectionError> {
-    archived_many(engine, plan, dataset, provider_ids)?
-        .into_iter()
-        .map(|found| match found {
-            Some((record, decoded)) => observe(plan, &record, decoded, authorities),
-            None => Ok(Seen::none()),
-        })
-        .collect()
+    seen_archived_many(engine, plan, dataset, provider_ids, authorities)
 }

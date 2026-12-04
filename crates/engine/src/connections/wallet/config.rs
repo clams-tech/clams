@@ -81,7 +81,8 @@ pub(super) fn normalize_settings(
         | ConnectionSettings::LiquidDescriptor(_)
         | ConnectionSettings::BitcoinAddress(_)
         | ConnectionSettings::Plugin(_)
-        | ConnectionSettings::Custom(_) => Err(WalletConnectionError::WrongConnectionKind),
+        | ConnectionSettings::Custom(_)
+        | _ => Err(WalletConnectionError::WrongConnectionKind),
     }
 }
 
@@ -142,8 +143,8 @@ pub(super) fn normalize_xpub(
             xpub,
             origin.clone(),
             suffix.clone(),
-            script_type(raw_definition.script_type),
-            wildcard(raw_definition.wildcard),
+            script_type(raw_definition.script_type)?,
+            wildcard(raw_definition.wildcard)?,
         );
         let spec = spec.map_err(ConfigurationRejection::caused(
             ConfigurationRule::UnsupportedXpubDerivation,
@@ -279,6 +280,7 @@ fn normalize_target(
                 "a positive unhardened index count",
             )))?,
         ),
+        _ => return Err(WalletConnectionError::InvalidConfiguration),
     };
     Ok((value.clone(), target))
 }
@@ -308,17 +310,19 @@ fn parse_origin(
     ))
 }
 
-const fn script_type(value: WalletScriptType) -> ScriptType {
+fn script_type(value: WalletScriptType) -> Result<ScriptType, WalletConnectionError> {
     match value {
-        WalletScriptType::Pkh => ScriptType::Pkh,
-        WalletScriptType::ShWpkh => ScriptType::ShWpkh,
-        WalletScriptType::Wpkh => ScriptType::Wpkh,
-        WalletScriptType::Tr => ScriptType::Tr,
+        WalletScriptType::Pkh => Ok(ScriptType::Pkh),
+        WalletScriptType::ShWpkh => Ok(ScriptType::ShWpkh),
+        WalletScriptType::Wpkh => Ok(ScriptType::Wpkh),
+        WalletScriptType::Tr => Ok(ScriptType::Tr),
+        _ => Err(WalletConnectionError::InvalidConfiguration),
     }
 }
-const fn wildcard(value: XpubWildcard) -> CoreWildcard {
+fn wildcard(value: XpubWildcard) -> Result<CoreWildcard, WalletConnectionError> {
     match value {
-        XpubWildcard::None => CoreWildcard::None,
-        XpubWildcard::Unhardened => CoreWildcard::Unhardened,
+        XpubWildcard::None => Ok(CoreWildcard::None),
+        XpubWildcard::Unhardened => Ok(CoreWildcard::Unhardened),
+        _ => Err(WalletConnectionError::InvalidConfiguration),
     }
 }

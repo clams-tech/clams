@@ -171,17 +171,21 @@ fn preview_directory(
         }
         json_files.push(value);
     }
-    let message = format!(
-        "{}\n\nPreview of {} rows across {} files, {reviews_total} needing review; nothing was imported. --json lists every mapped fact.{}",
-        crate::table::listing(
-            &["FILE", "ROW", "RESULT", "DETAIL"],
-            &table_rows,
-            "The files have no data rows."
-        ),
-        table_rows.len(),
-        json_files.len(),
-        skipped_warnings(&skipped),
+    let table = crate::table::listing(
+        &["FILE", "ROW", "RESULT", "DETAIL"],
+        &table_rows,
+        "The files have no data rows.",
     );
+    let message = if crate::presentation::plain() {
+        table
+    } else {
+        format!(
+            "{table}\n\nPreview of {} rows across {} files, {reviews_total} needing review; nothing was imported. --json lists every mapped fact.{}",
+            table_rows.len(),
+            json_files.len(),
+            skipped_warnings(&skipped),
+        )
+    };
     record_output(
         message,
         json!({
@@ -252,22 +256,24 @@ fn render_import(
         &table_rows,
         "No files imported.",
     );
-    if any_imported {
-        write!(
-            message,
-            "\n\nImported {files_imported} of {} {family} files ({files_unchanged} unchanged), {event_count} events with {review_rows} review rows; history coverage is {coverage}\n--json lists each file's archive_id and each event's current revision",
-            files.len()
-        )?;
-    } else if !files.is_empty() {
-        write!(
-            message,
-            "\n\nAll {} {family} files were already imported; nothing changed",
-            files.len()
-        )?;
-    }
-    message.push_str(&skipped_warnings(skipped));
-    if let Some(command) = next {
-        write!(message, "\nNext: {command}")?;
+    if !crate::presentation::plain() {
+        if any_imported {
+            write!(
+                message,
+                "\n\nImported {files_imported} of {} {family} files ({files_unchanged} unchanged), {event_count} events with {review_rows} review rows; history coverage is {coverage}\n--json lists each file's archive_id and each event's current revision",
+                files.len()
+            )?;
+        } else if !files.is_empty() {
+            write!(
+                message,
+                "\n\nAll {} {family} files were already imported; nothing changed",
+                files.len()
+            )?;
+        }
+        message.push_str(&skipped_warnings(skipped));
+        if let Some(command) = next {
+            write!(message, "\nNext: {command}")?;
+        }
     }
     record_output(
         message,

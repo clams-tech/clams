@@ -11,7 +11,10 @@ use crate::ConnectionId;
 pub const MAX_INSTRUMENT_KEY_BYTES: usize = 48;
 
 #[doc = r" What kind of position within a connection an instrument is."]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum InstrumentKind {
     #[doc = r" The onchain wallet of a standalone wallet connection."]
     Wallet,
@@ -78,6 +81,7 @@ impl InstrumentKind {
 }
 
 #[doc = r" A provider key that does not fit its instrument kind."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum InstrumentError {
     #[doc = r" A one-per-connection kind was given a provider key."]

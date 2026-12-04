@@ -1,36 +1,25 @@
-#![doc = "`LocalEngine` and its factory: the concrete SQLite engine adapter, with its database file name."]
+#![doc = "Concrete SQLite engine adapter factory and database initialization checks."]
 
 use std::path::Path;
 
 use clams_storage_sqlite::api::{RootInfo, StorageError};
-use clams_storage_sqlite::scratch::backend_file::BackendFile;
 use clams_storage_sqlite::{SqliteConfig, SqliteStore};
 use thiserror::Error;
 
-use crate::Engine;
 use crate::seams::Seams;
 
 pub(crate) const DATABASE_FILE: &str = "storage.sqlite3";
 
-#[doc = r" Concrete `SQLite` runtime engine used by the CLI and native host."]
-pub type LocalEngine = Engine;
-
-#[doc = r" Adapter configuration used by [`LocalEngine`]."]
+#[doc = r" Adapter configuration used by [`crate::Engine`]."]
 #[derive(Debug, Clone, Default)]
 pub struct LocalEngineFactory {
     sqlite: SqliteConfig,
-    seams: Seams,
+    pub(crate) seams: Seams,
 }
 
 impl LocalEngineFactory {
-    #[doc = r" Replaces `SQLite` tuning without changing logical semantics."]
-    #[must_use]
-    pub fn with_sqlite_config(self, config: SqliteConfig) -> Self {
-        Self::new(config, self.seams)
-    }
-
-    pub(crate) const fn new(sqlite: SqliteConfig, seams: Seams) -> Self {
-        Self { sqlite, seams }
+    pub(crate) const fn sqlite_config(&self) -> SqliteConfig {
+        self.sqlite
     }
 
     pub(crate) fn inspect_backup(&self, path: &Path) -> Result<RootInfo, LocalFactoryError> {
@@ -75,22 +64,8 @@ impl LocalEngineFactory {
                 )
                 .into());
             }
-            let file = BackendFile::open_read_only(&database)
-                .map_err(|error| StorageError::backend("inspect SQLite initialization", error))?;
-            let empty = file
-                .is_pristine()
-                .map_err(|error| StorageError::backend("classify SQLite initialization", error))?;
-            if !empty {
+            if !clams_storage_sqlite::is_pristine_sqlite_file(&database)? {
                 return Ok(false);
-            }
-            let intact = file
-                .passes_quick_check()
-                .map_err(|error| StorageError::backend("verify empty SQLite backend", error))?;
-            if !intact {
-                return Err(StorageError::Corruption(
-                    "uninitialized SQLite backend failed integrity verification".to_owned(),
-                )
-                .into());
             }
         }
 
@@ -139,6 +114,7 @@ impl LocalEngineFactory {
 }
 
 #[doc = r" Concrete adapter creation/opening failure."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum LocalFactoryError {
     #[doc = r" An existing root selected a backend file which is absent."]

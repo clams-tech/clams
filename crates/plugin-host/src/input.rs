@@ -3,6 +3,7 @@
 use std::fmt;
 
 use crate::license::License;
+use crate::manifest::PluginOption;
 use crate::wit;
 
 #[doc = r" Maximum bytes of ephemeral in-memory `session-state` carried between sync pages."]
@@ -64,6 +65,7 @@ impl fmt::Debug for Credential {
 }
 
 #[doc = r" Whether the plugin resumes from its cursor or starts over."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncMode {
     #[doc = r" Fetch the provider's full history."]
@@ -73,6 +75,7 @@ pub enum SyncMode {
 }
 
 #[doc = r" The complete input of one sync-page call."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageRequest {
     #[doc = r" The connection's credential."]
@@ -85,16 +88,56 @@ pub struct PageRequest {
     pub mode: SyncMode,
     #[doc = r" The current time in Unix milliseconds; plugins have no clock of their own."]
     pub now_millis: i64,
-    #[doc = r" The connection's endpoint, exactly when the manifest sets `user_endpoint = true`."]
-    pub endpoint: Option<String>,
     #[doc = r" The connection's options as [`crate::ConnectorInput`] resolves them."]
-    pub options: Vec<(String, String)>,
+    pub options: Vec<PluginOption>,
     #[doc = r" The stored license, exactly when the plugin's manifest declares `[license]`."]
     pub license: Option<License>,
 }
 
 impl PageRequest {
-    pub(crate) fn lower(&self) -> wit::PageInput {
+    #[doc = r" Constructs a sync-page request with required credential, mode, and millisecond clock."]
+    #[must_use]
+    pub const fn new(credential: Credential, mode: SyncMode, now_millis: i64) -> Self {
+        Self {
+            credential,
+            cursor: None,
+            session_state: None,
+            mode,
+            now_millis,
+            options: Vec::new(),
+            license: None,
+        }
+    }
+
+    #[doc = r" Sets the stored cursor to resume from."]
+    #[must_use]
+    pub fn with_cursor(mut self, cursor: Option<Vec<u8>>) -> Self {
+        self.cursor = cursor;
+        self
+    }
+
+    #[doc = r" Sets ephemeral in-memory state from the previous page of this sync."]
+    #[must_use]
+    pub fn with_session_state(mut self, session_state: Option<Vec<u8>>) -> Self {
+        self.session_state = session_state;
+        self
+    }
+
+    #[doc = r" Sets the resolved connection options."]
+    #[must_use]
+    pub fn with_options(mut self, options: Vec<PluginOption>) -> Self {
+        self.options = options;
+        self
+    }
+
+    #[doc = r" Sets the stored plugin license."]
+    #[must_use]
+    pub fn with_license(mut self, license: Option<License>) -> Self {
+        self.license = license;
+        self
+    }
+
+    pub(crate) fn lower(&self, endpoint: Option<&str>) -> wit::PageInput {
         wit::PageInput {
             credential: self.credential.lower(),
             cursor: self.cursor.clone(),
@@ -104,8 +147,8 @@ impl PageRequest {
                 SyncMode::Incremental => wit::Mode::Incremental,
             },
             now_millis: self.now_millis,
-            endpoint: self.endpoint.clone(),
-            options: self.options.clone(),
+            endpoint: endpoint.map(str::to_owned),
+            options: wit::lower_options(&self.options),
             license: self
                 .license
                 .as_ref()

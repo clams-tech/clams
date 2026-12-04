@@ -1,11 +1,11 @@
 #![doc = r" Xpub and descriptor wallet connection update and status."]
 
-use clams_engine::{LocalEngine, connections::ConnectionSetup};
-use clams_ledger::ConnectionId;
-use clams_storage_sqlite::api::ConnectionKind;
-use clams_storage_sqlite::api::catalogue::{
-    OnchainChain, SuppliedDescriptorConfiguration, SuppliedXpubConfiguration,
+use clams_engine::api::{
+    ConnectionKind,
+    catalogue::{OnchainChain, SuppliedDescriptorConfiguration, SuppliedXpubConfiguration},
 };
+use clams_engine::{Engine, connections::ConnectionSetup};
+use clams_ledger::ConnectionId;
 
 use super::configure::{
     Configured, ConfiguredStatus, configured_status_json, read_configured_status,
@@ -33,7 +33,7 @@ impl WalletKind {
 
 pub(super) fn setup(
     kind: WalletKind,
-    engine: &LocalEngine,
+    engine: &Engine,
     config: &std::path::Path,
 ) -> CliResult<ConnectionSetup> {
     Ok(match kind {
@@ -62,7 +62,7 @@ pub(super) fn setup(
 
 pub(super) fn configured(
     kind: WalletKind,
-    engine: &LocalEngine,
+    engine: &Engine,
     connection: ConnectionId,
 ) -> CliResult<Configured> {
     let status = read_status(engine, connection, kind)?;
@@ -79,7 +79,7 @@ pub(super) fn configured(
 }
 
 fn read_status(
-    engine: &LocalEngine,
+    engine: &Engine,
     connection: ConnectionId,
     kind: WalletKind,
 ) -> CliResult<ConfiguredStatus> {

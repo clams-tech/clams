@@ -21,7 +21,7 @@ pub(crate) enum DesignationCommand {
   clams designation list
   clams designation list --json
 
-Lists saved designations by disposal lot ID and leg, each with its acquisition lots in consumption order, satoshis, timestamp and attachment status (active, orphaned when a referenced journal is missing from the published generation, or unchecked before journals are published). JSON uses schema clams.designation-list.v1 with designations[].disposal_lot_id, leg, designated_at (RFC 3339), lots[], status, missing_disposal and missing_acquisitions.
+Lists saved designations by disposal lot ID and leg, each with its acquisition lots in consumption order, satoshis, timestamp and attachment status (active, orphaned when a referenced journal is missing from the published generation, or unchecked before journals are published). JSON uses schema clams.designation-list.v1 with items[].disposal_lot_id, leg, designated_at (RFC 3339), lots[], status, missing_disposal and missing_acquisitions.
 
 Requires an existing book and writes nothing. Results go to stdout and errors to stderr. Exit 0 includes an empty list, exit 1 means a missing book or storage failure, and exit 2 means invalid flags."#)]
     List(ListDesignationArgs),
@@ -47,7 +47,7 @@ pub(crate) enum LegArg {
 
 Lot IDs are the disposal_lot_id and acquisition_lot_id values of report realized-gains rows. The designation records the current time as designated_at; setting it again, even with the same lots, records the new time. Realized-gains rows matched by a designation carry that designated_at. Each --lot names one acquisition lot and the satoshis, with up to three decimals, the disposal takes from it; lots are consumed in the order given and each lot appears once. The quantities must add up to the leg's whole disposal.
 
-Designations apply only to report realized-gains --method specific-identification, where disposals without one use --undesignated. A report checks each designation when it reaches the disposal: a lot that is not open, is held by another custody under --scope custody, holds fewer satoshis than designated, or quantities that do not add up to the disposal stop the report with an error naming the designation. It is never replaced by another choice; correct it with designation set or remove it with designation remove. Designations are stored in the book, so backups include them.
+Designations apply only to report realized-gains --method specific-identification, where disposals without one use --undesignated. A report checks each designation when it reaches the disposal: a lot that is not open, is held by another custody under --scope custody, holds fewer satoshis than designated, or quantities that do not add up to the disposal stop the report with an error naming the designation. It is never replaced by another choice; correct it with designation set or remove it with designation delete. Designations are stored in the book, so backups include them.
 
 JSON uses schema clams.designation-set.v1 with status (applied or dry_run), designation and replaced, the designation it replaced or null; each designation includes designated_at. --dry-run validates and reports the same result with dry_run=true and would_change, and writes nothing.
 

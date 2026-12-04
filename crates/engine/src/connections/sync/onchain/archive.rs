@@ -76,7 +76,8 @@ pub(in crate::connections::sync) fn plan(
         | ConnectionKind::Custom
         | ConnectionKind::River
         | ConnectionKind::LiquidDescriptor
-        | ConnectionKind::Plugin => Ok(None),
+        | ConnectionKind::Plugin
+        | _ => Ok(None),
     }
 }
 

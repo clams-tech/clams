@@ -87,6 +87,7 @@ impl ArtifactDescriptor {
 }
 
 #[doc = r" Explicit resource bounds for one immutable generation operation."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArtifactLimits {
     #[doc = r" Maximum journals in the generation."]
@@ -106,6 +107,27 @@ pub struct ArtifactLimits {
 }
 
 impl ArtifactLimits {
+    #[doc = r" Constructs explicit resource bounds for one immutable generation operation."]
+    #[must_use]
+    pub const fn new(
+        max_journals: u64,
+        max_rows: u64,
+        max_postings_per_journal: usize,
+        batch_rows: usize,
+        max_encoded_bytes_per_journal: usize,
+        max_batch_bytes: usize,
+        max_file_bytes: u64,
+    ) -> Self {
+        Self {
+            max_journals,
+            max_rows,
+            max_postings_per_journal,
+            batch_rows,
+            max_encoded_bytes_per_journal,
+            max_batch_bytes,
+            max_file_bytes,
+        }
+    }
     #[doc = r" Validates non-zero bounds and whole-journal batching compatibility."]
     #[doc = r""]
     #[doc = r" # Errors"]

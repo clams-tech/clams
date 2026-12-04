@@ -1,8 +1,8 @@
 #![doc = "Projects settled NWC payments and invoices into journals."]
 
 use super::{
-    ArchivedLightningOptions, ConnectionId, DateTime, InvoiceId, PaymentHash, PaymentId,
-    SettledInvoice, SettledPayment, SettlementCorrelation, SettlementRail,
+    ArchivedLightningOptions, ConnectionId, InvoiceId, PaymentHash, PaymentId, SettledInvoice,
+    SettledPayment, SettlementCorrelation, SettlementRail,
 };
 
 use bitcoin::hashes::Hash as _;
@@ -123,10 +123,10 @@ pub(crate) fn settled_nwc_invoice_network(
 fn nwc_settled_at(
     fact: &clams_source::NwcPaymentFact,
     unsupported: &str,
-) -> Result<DateTime<chrono::Utc>, String> {
+) -> Result<clams_ledger::Timestamp, String> {
     let seconds = fact.settled_at.ok_or_else(|| unsupported.to_owned())?;
     let seconds = i64::try_from(seconds).map_err(|error| format!("{unsupported}: {error}"))?;
-    DateTime::from_timestamp(seconds, 0).ok_or_else(|| unsupported.to_owned())
+    clams_ledger::Timestamp::from_timestamp(seconds, 0).ok_or_else(|| unsupported.to_owned())
 }
 
 pub(crate) fn nwc_correlation_key(fact: &clams_source::NwcPaymentFact) -> Option<String> {

@@ -1,6 +1,6 @@
 #![doc = "Arguments for classifying source events as third-party custody under `clams metadata custody`."]
 
-use clams_storage_sqlite::api::event_metadata::CustodialFeePayer;
+use clams_engine::api::event_metadata::CustodialFeePayer;
 use clap::ValueEnum;
 
 use super::super::{Args, Subcommand, removal};

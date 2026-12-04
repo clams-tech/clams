@@ -19,7 +19,7 @@ const fn disposition_label(disposition: StatementEventDisposition) -> &'static s
         StatementEventDisposition::Trade => "trade",
         StatementEventDisposition::Movement => "movement",
         StatementEventDisposition::Review => "review",
-        StatementEventDisposition::Unavailable => "unavailable",
+        StatementEventDisposition::Unavailable | _ => "unavailable",
     }
 }
 
@@ -96,7 +96,7 @@ pub(super) fn import_output(
     record_output(
         message,
         json!({
-            "schema": "clams.connection-import.v1",
+            "schema": "clams.connection-import-statement.v1",
             "source": source,
             "history_coverage": coverage,
             "archive_id": receipt.archive_id,
@@ -120,8 +120,7 @@ pub(super) fn usd_trade(
         .asset_by_code("USD")?
         .map(|asset| asset.definition)
         .filter(|asset| {
-            asset.class == clams_storage_sqlite::api::catalogue::AssetClass::Fiat
-                && asset.precision == 2
+            asset.class == clams_engine::api::catalogue::AssetClass::Fiat && asset.precision == 2
         })
         .map(|asset| clams_core::river::RiverTradeContext {
             usd_asset: asset.id,
@@ -154,10 +153,7 @@ pub(super) fn correction(value: &str) -> CliResult<StatementEventCorrection> {
     if revision == 0 {
         return Err("--correction revision must be greater than zero".into());
     }
-    Ok(StatementEventCorrection {
-        event_id: event_id.to_owned(),
-        expected_revision: Revision(revision),
-    })
+    Ok(StatementEventCorrection::new(event_id, Revision(revision)))
 }
 
 pub(super) fn read_bounded(path: &std::path::Path) -> CliResult<Vec<u8>> {

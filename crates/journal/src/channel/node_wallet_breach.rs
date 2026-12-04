@@ -2,7 +2,7 @@
 use super::node_wallet_close::{NodeWalletClose, close_plan, owned_close_legs, sum_msats};
 use crate::{AccountRole, ActivityKind, ChannelActivityKind, JournalPlan};
 use bitcoin::{Network, OutPoint, Txid};
-use clams_ledger::{AssetId, DateTime, EntrySide, Utc};
+use clams_ledger::{AssetId, EntrySide, Timestamp};
 
 #[doc = r" Which side published the revoked commitment a breach close confirms."]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +44,7 @@ pub struct NodeWalletBreachOutcome {
 pub fn plan_node_wallet_breach_close(
     network: Network,
     txid: Txid,
-    timestamp: DateTime<Utc>,
+    timestamp: Timestamp,
     asset: AssetId,
     close: &NodeWalletClose,
     breach: &NodeWalletBreach,

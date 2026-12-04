@@ -6,6 +6,7 @@ use clams_storage_sqlite::api::StorageError;
 use crate::connections::chain_sync::DeriveError;
 
 #[doc = "Safe failure of an Esplora archive sync; nothing here carries payloads, scripts or secrets."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum EsploraSyncError {
     #[doc = "The HTTP request failed."]

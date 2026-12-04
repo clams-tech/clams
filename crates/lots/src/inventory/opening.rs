@@ -2,8 +2,8 @@
 
 use super::Inventory;
 use crate::{
-    CustodyBalance, EventKey, InventoryLimits, InventoryOrigin, LotError, OpenLot,
-    OpeningInventory, PendingTransfer, PoolScope, SelectionPolicy,
+    CustodyBalance, EventKey, InventoryOrigin, LotError, OpenLot, OpeningInventory,
+    PendingTransfer, PoolScope, SelectionPolicy,
 };
 use clams_ledger::Amount;
 
@@ -19,10 +19,9 @@ impl Inventory {
         scope: PoolScope,
         policy: SelectionPolicy,
         opening: OpeningInventory,
-        limits: InventoryLimits,
     ) -> Result<Self, LotError> {
-        validate_opening_bounds(&opening, &scope, policy, &limits)?;
-        let mut inventory = Self::new(scope, policy, opening.reference.clone(), limits);
+        validate_opening_context(&opening, &scope, policy)?;
+        let mut inventory = Self::new(scope, policy, opening.reference.clone());
         inventory.restore_opening_lots(opening.lots, &opening.through)?;
         let mut position_total = inventory.restore_opening_positions(opening.positions)?;
         for pending in opening.pending {
@@ -110,23 +109,13 @@ impl Inventory {
     }
 }
 
-fn validate_opening_bounds(
+fn validate_opening_context(
     opening: &OpeningInventory,
     scope: &PoolScope,
     policy: SelectionPolicy,
-    limits: &InventoryLimits,
 ) -> Result<(), LotError> {
     if &opening.scope != scope || opening.policy != policy {
         return Err(LotError::OpeningContextMismatch);
-    }
-    if opening.lots.len() > limits.max_open_lots() {
-        return Err(LotError::OpenLotLimit);
-    }
-    if opening.positions.len() > limits.max_custody_positions() {
-        return Err(LotError::CustodyLimit);
-    }
-    if opening.pending.len() > limits.max_pending_transfers() {
-        return Err(LotError::PendingTransferLimit);
     }
     Ok(())
 }

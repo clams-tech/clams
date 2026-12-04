@@ -8,7 +8,9 @@ fn row(acquisition: Option<Acquisition>, matched_by: MatchedBy) -> GainRow {
         disposal_id: "disposal-1".to_owned(),
         term: acquisition.as_ref().map(|_| "long".to_owned()),
         acquisition,
-        quantity_msat: 50_000_000_000,
+        asset: "BTC".to_owned(),
+        quantity: "50000000.000".to_owned(),
+        quantity_precision: 3,
         disposed_at: 1_741_996_800,
         disposed_date: "2025-03-15".to_owned(),
         leg: Leg::Principal,
@@ -36,6 +38,9 @@ fn row(acquisition: Option<Acquisition>, matched_by: MatchedBy) -> GainRow {
         rate_price: None,
         rate_source: None,
         portfolio: None,
+        cost_method: "fifo".to_owned(),
+        disposal_evidence: "journal:sell-1".to_owned(),
+        tags: Vec::new(),
     }
 }
 
@@ -62,18 +67,25 @@ fn input(rows: Vec<GainRow>) -> ReportInput {
             rate_gap_disposals: 0,
             provisional_disposals: 0,
             history_gaps: 0,
-            opening_quantity_msat: 50_000_000_000,
+            asset: "BTC".to_owned(),
+            quantity_precision: 3,
+            opening_quantity: "50000000.000".to_owned(),
             opening_basis: Amount::Known("15000.00".to_owned()),
-            acquired_quantity_msat: 0,
+            acquired_quantity: "0.000".to_owned(),
             acquired_basis: Amount::Known("0.00".to_owned()),
-            closing_quantity_msat: 0,
+            closing_quantity: "0.000".to_owned(),
             closing_basis: Amount::Known("0.00".to_owned()),
+            unused_designations: Vec::new(),
         }],
         license: None,
+        holdings: None,
+        balance_sheet: None,
+        journal_entries: None,
+        lightning_pnl: None,
     }
 }
 
-const HEADER_LINE: &str = "network,disposal_id,disposed_date,leg,quantity_msat,acquisition_id,acquired_date,holding_period,matched_by,designated_at,proceeds,cost_basis,gain,status,settlement,connections\r\n";
+const HEADER_LINE: &str = "network,disposal_id,disposed_date,leg,asset,quantity,acquisition_id,acquired_date,holding_period,matched_by,designated_at,proceeds,cost_basis,gain,status,settlement,connections\r\n";
 
 #[test]
 fn a_lot_row_is_written_with_its_acquisition_and_holding_period() {
@@ -81,6 +93,7 @@ fn a_lot_row_is_written_with_its_acquisition_and_holding_period() {
         id: "lot-7".to_owned(),
         acquired_at: 1_672_531_200,
         acquired_date: "2023-01-01".to_owned(),
+        evidence: "journal:buy-1".to_owned(),
     };
     let designated = GainRow {
         designated_at: Some(1_741_910_400),
@@ -89,7 +102,7 @@ fn a_lot_row_is_written_with_its_acquisition_and_holding_period() {
     assert_eq!(
         render(&input(vec![designated])),
         format!(
-            "{HEADER_LINE}bitcoin,disposal-1,2025-03-15,principal,50000000000,lot-7,2023-01-01,long,designation,1741910400,41000.00,15000.00,26000.00,complete,final,\"Cold storage, \"\"vault\"\"\"\r\n"
+            "{HEADER_LINE}bitcoin,disposal-1,2025-03-15,principal,BTC,50000000.000,lot-7,2023-01-01,long,designation,1741910400,41000.00,15000.00,26000.00,complete,final,\"Cold storage, \"\"vault\"\"\"\r\n"
         )
     );
 }
@@ -108,7 +121,7 @@ fn a_pooled_row_has_no_acquisition_or_holding_period_and_an_unknown_amount_is_em
     assert_eq!(
         render(&input(vec![pooled])),
         format!(
-            "{HEADER_LINE}bitcoin,disposal-1,2025-03-15,fee,50000000000,,,,pool,,,15000.00,,missing_rate,provisional,\r\n"
+            "{HEADER_LINE}bitcoin,disposal-1,2025-03-15,fee,BTC,50000000.000,,,,pool,,,15000.00,,missing_rate,provisional,\r\n"
         )
     );
 }

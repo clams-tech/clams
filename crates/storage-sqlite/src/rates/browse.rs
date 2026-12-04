@@ -20,11 +20,12 @@ fn pair(row: &rusqlite::Row<'_>) -> Result<String, StorageError> {
 }
 
 fn rate(row: &rusqlite::Row<'_>) -> Result<ExchangeRateRecord, StorageError> {
+    let source: String = row.get(3).map_err(sql)?;
     decode_rate(
         row.get(0).map_err(sql)?,
         &row.get::<_, String>(1).map_err(sql)?,
         row.get(2).map_err(sql)?,
-        row.get(3).map_err(sql)?,
+        &source,
     )
 }
 

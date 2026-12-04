@@ -2,23 +2,25 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use clams_ledger::{AssetId, ConnectionId, DateTime, EntrySide, JournalId, Utc};
-use clams_lots::{
-    CarryoverBasis, EvidenceRef, FoldEvent, Gap, InventoryLimits, LotFold, PoolScope, Valuation,
-};
+use clams_ledger::{AssetId, ConnectionId, EntrySide, JournalId, Timestamp};
+use clams_lots::{CarryoverBasis, EvidenceRef, FoldEvent, Gap, LotFold, PoolScope, Valuation};
 use clams_rates::{CurrencyPair, UtcHour};
+use clams_reports::realized_gains::GainsRange;
 use clams_storage_sqlite::api::PublishedGeneration;
 use clams_storage_sqlite::api::journal::{JournalEvent, JournalReportQuery};
 
 use super::super::manual::ManualTransfers;
 use super::super::network::NetworkSelection;
 use super::super::pegs::PegValues;
+use super::super::rate_cache::RateCache;
 use super::{
     Folded, JournalSourceFacts, LotsError, LotsRequest, coverage, reference, scope, snapshot,
 };
 use crate::effective_journal::effective_journal_cow;
-use crate::rates::{RateLookup, RatesError};
+use crate::rates::RatesError;
 use crate::{CancellationToken, EngineJournalRead, EngineRead};
+
+const MAX_CACHED_PROVENANCE: usize = 16_384;
 
 #[doc = r" A fold in progress: what it reads, the lots so far and the journals it could not pair."]
 pub(in crate::lots) struct FoldRun<'run, 'engine> {
@@ -27,19 +29,19 @@ pub(in crate::lots) struct FoldRun<'run, 'engine> {
     cancellation: &'run CancellationToken,
     reader: EngineJournalRead<'run>,
     query: JournalReportQuery,
-    slot_time: Option<DateTime<Utc>>,
+    slot_time: Option<Timestamp>,
     slots: BTreeMap<JournalId, JournalId>,
     manual: ManualTransfers,
     pegs: PegValues,
     pair: CurrencyPair,
-    cached_rate: Option<(UtcHour, RateLookup)>,
+    cached_rates: RateCache,
     network: NetworkSelection,
     fold: LotFold,
-    gap_events: Vec<(DateTime<Utc>, Gap)>,
+    gap_events: Vec<(Timestamp, Gap)>,
     unpaired: BTreeSet<JournalId>,
-    first_unpaired_at: Option<DateTime<Utc>>,
+    first_unpaired_at: Option<Timestamp>,
     carryover_shares: HashMap<JournalId, CarryoverBasis>,
-    collect_provenance: bool,
+    provenance_range: Option<GainsRange>,
     provenance: HashMap<JournalId, JournalSourceFacts>,
     finished: bool,
     pub(in crate::lots) generation: PublishedGeneration,
@@ -52,7 +54,7 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
         read: &'run EngineRead<'engine>,
         request: &'run LotsRequest,
         cancellation: &'run CancellationToken,
-        collect_provenance: bool,
+        provenance_range: Option<GainsRange>,
     ) -> Result<Self, LotsError> {
         let generation =
             crate::Engine::select_active_generation_from_read(read.view(), cancellation)?;
@@ -60,12 +62,9 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
         let scope = scope(network.asset, request.basis_asset, &network.label)?;
         let reference =
             EvidenceRef::try_new(&snapshot(&generation, request.method, &network.label))?;
-        let limits = InventoryLimits::try_new(usize::MAX, usize::MAX, usize::MAX, usize::MAX)?;
-        let fold = LotFold::events_only(scope.clone(), request.method, reference, limits);
+        let fold = LotFold::events_only(scope.clone(), request.method, reference);
         let query = JournalReportQuery {
-            time_to: request
-                .as_of
-                .and_then(|cutoff| cutoff.checked_add_signed(chrono::TimeDelta::nanoseconds(1))),
+            time_to: request.as_of.and_then(|cutoff| cutoff.checked_add_nanos(1)),
             asset_ids: network.assets.iter().copied().collect(),
             ..Default::default()
         };
@@ -74,7 +73,7 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
             reader: EngineJournalRead::open(read, request.read_limits)?,
             pegs: PegValues::load(read, request)?,
             pair: CurrencyPair::btc_to(request.fiat.clone()),
-            cached_rate: None,
+            cached_rates: RateCache::new(),
             read,
             request,
             cancellation,
@@ -88,7 +87,7 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
             unpaired: BTreeSet::new(),
             first_unpaired_at: None,
             carryover_shares: HashMap::new(),
-            collect_provenance,
+            provenance_range,
             provenance: HashMap::new(),
             finished: false,
             generation,
@@ -169,31 +168,24 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
             }
             let before_events = self.fold.recorded_len();
             let before_gaps = self.fold.gaps().len();
-            let (read, pair, cached_rate) = (self.read, &self.pair, &mut self.cached_rate);
+            let (read, pair, cached_rates) = (self.read, &self.pair, &mut self.cached_rates);
             self.fold.apply_in_slot(&input, slot.as_str(), || {
                 if unknown {
                     return Ok(Valuation::Unknown(reference("unresolved-transfer")?));
                 }
                 let hour =
                     UtcHour::floor_unix_seconds(input.at.timestamp()).map_err(RatesError::from)?;
-                let lookup = if let Some((cached_hour, cached_lookup)) = cached_rate.as_ref()
-                    && *cached_hour == hour
-                {
-                    cached_lookup.clone()
-                } else {
-                    let fetched = read
-                        .exchange_rate(pair, hour)
-                        .map_err(super::super::types::ValuationError::from)?;
-                    *cached_rate = Some((hour, fetched.clone()));
-                    fetched
-                };
+                let lookup = cached_rates.get_or_fetch(hour, |hour| {
+                    read.exchange_rate(pair, hour)
+                        .map_err(super::super::types::ValuationError::from)
+                })?;
                 super::valuation_from_lookup(pair, hour, lookup)
             })?;
             for gap in self.fold.gaps().iter().skip(before_gaps) {
                 self.gap_events
                     .push((event.journal.timestamp(), gap.clone()));
             }
-            if self.collect_provenance && self.fold.recorded_len() > before_events {
+            if self.fold.recorded_len() > before_events {
                 self.capture_provenance(event)?;
             }
         }
@@ -203,6 +195,14 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
     }
 
     fn capture_provenance(&mut self, event: &JournalEvent) -> Result<(), LotsError> {
+        let Some(range) = self.provenance_range else {
+            return Ok(());
+        };
+        if !range.contains(event.journal.timestamp())
+            || self.provenance.len() >= MAX_CACHED_PROVENANCE
+        {
+            return Ok(());
+        }
         let id = event.journal.id();
         if self.provenance.contains_key(id) {
             return Ok(());
@@ -277,7 +277,7 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
     #[doc = r" Coverage state of the fold through `cutoff` (inclusive), independent of journal page size."]
     pub(in crate::lots) fn coverage_through(
         &self,
-        cutoff: DateTime<Utc>,
+        cutoff: Timestamp,
         extra_issues: &[clams_reports::ReportIssue],
     ) -> Result<clams_reports::ReportCoverage, LotsError> {
         let gaps: Vec<Gap> = self

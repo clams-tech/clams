@@ -19,11 +19,12 @@ mod time;
 
 
 pub use batch::{BatchKind, RateBatch, RateStore};
+pub use clams_ledger::CancellationToken;
 pub use csv::{MAX_ARCHIVE_ROWS, parse_archive, parse_recent, render_rates};
 pub use daily::{DailyAverage, daily_averages};
 pub use endpoint::{CLAMS_RATES_ROOT, EndpointError, Endpoints};
 pub use error::{ModelError, ParseError, RowError};
-pub use http::{Cancel, Client, FetchError, Limits};
+pub use http::{Client, FetchError, FetchResult, Limits};
 pub use lookup::{Lookup, lookup};
 pub use pair::{CurrencyPair, FiatCode, SUPPORTED_FIAT_CODES};
 pub use plan::{ArchiveRequest, MAX_RECENT_RATES, PairState, Plan, RecentRequest, Request, plan};

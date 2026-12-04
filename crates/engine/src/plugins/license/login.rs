@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use clams_http::{ApiRoot, Ceiling, Cleartext, Fetcher, Limits, Tls};
+use clams_http::{ApiRoot, Ceiling, Cleartext, Fetcher, Limits};
 use clams_journal::plugin::PluginId;
 use clams_plugin_host::{License, LicenseRequirement, LicenseScope};
 use serde::Deserialize;
@@ -25,6 +25,7 @@ const MAX_URL_BYTES: usize = 2048;
 const MAX_POLL_TOKEN_BYTES: usize = 1024;
 
 #[doc = r" An in-progress browser license login session returned by the manifest's license server."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct LicenseLoginStart {
     #[doc = r" The manifest's approved license server origin."]
@@ -71,7 +72,7 @@ fn fetcher(server: &str, url: &str) -> Result<Fetcher, LicenseFetchError> {
         },
     )
     .map_err(failed)?;
-    Ok(Fetcher::new(root, limits, Tls::WebPki))
+    Ok(crate::plugins::fetcher(server, root, limits))
 }
 
 fn validate_login_url(server: &str, url: &str) -> bool {

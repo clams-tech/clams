@@ -8,7 +8,9 @@ use rusqlite::types::Value;
 
 use super::Candidate;
 use super::SqliteJournalRead;
-use super::candidate_decode::{read_candidates, sort_and_deduplicate_candidates};
+use super::candidate_decode::{
+    CANDIDATE_COLUMNS, read_candidates, sort_and_deduplicate_candidates,
+};
 use super::query_identity::{
     add_account_clause, add_asset_membership_clause, add_time_window_clauses,
 };
@@ -126,7 +128,7 @@ fn page_sql(
         PAGE_KEY_COLUMNS.replace(',', &format!(" {order},"))
     );
     let sql = format!(
-        "SELECT j.journal_id,j.timestamp_seconds,j.timestamp_nanos,j.kind,j.row_count,j.canonical_entity_id
+        "SELECT {CANDIDATE_COLUMNS}
          FROM {driver}
          WHERE {}
          ORDER BY {}

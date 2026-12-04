@@ -77,6 +77,7 @@ pub enum ActiveChainSpendOutcome {
 }
 
 #[doc = r" Invalid source evidence or an assertion that cannot select this transaction."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ActiveChainSpendError {
     #[doc = r" Underlying observed spend evidence is malformed or exceeds bounds."]

@@ -1,6 +1,6 @@
 #![doc = "Lists, renames and deletes tags across every event in the book."]
 
-use clams_storage_sqlite::api::event_metadata::{EventTag, EventTagEdit};
+use clams_engine::api::event_metadata::{EventTag, EventTagEdit};
 use serde_json::json;
 
 use super::cursor::{Cursor, Query};
@@ -34,7 +34,12 @@ pub(super) fn run(command: TagCommand) -> CliResult<Output> {
 
 fn edit_everywhere(edit: &EventTagEdit, dry_run: bool) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
-    let counts = engine.edit_event_tag(edit, dry_run)?;
+    let mode = if dry_run {
+        clams_engine::api::WriteMode::DryRun
+    } else {
+        clams_engine::api::WriteMode::Apply
+    };
+    let counts = engine.edit_event_tag(edit, mode)?;
     let changed = counts.events > 0;
     let status = if dry_run {
         WriteStatus::DryRun {
@@ -71,6 +76,7 @@ fn edit_everywhere(edit: &EventTagEdit, dry_run: bool) -> CliResult<Output> {
                 "events": counts.events,
             }),
         ),
+        _ => return Err("unsupported event tag edit".into()),
     };
     record_output(message, status.with(value))
 }
@@ -102,7 +108,7 @@ fn list(args: &TagPageArgs) -> CliResult<Output> {
         super::cursor::message(message, next.as_deref()),
         json!({
             "schema": "clams.metadata-tag-list.v1",
-            "tags": page.items.iter().map(|usage| json!({
+            "items": page.items.iter().map(|usage| json!({
                 "tag": usage.tag,
                 "record_count": usage.record_count,
                 "orphaned_count": usage.orphaned_count,

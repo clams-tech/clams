@@ -6,6 +6,7 @@ use super::{
 use serde::{Deserialize, Serialize};
 
 #[doc = r" Offline archive decoding failure."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum OfflineDecodeError {
     #[doc = r" The requested archive network contradicts the retained source context."]

@@ -65,13 +65,14 @@ pub(super) fn validate_settings(
                 )))
                 .map_err(because(CoreLnConnectionError::InvalidConfiguration))?;
             if parsed.node_id() != settings.node_id {
-                return Err(
-                    CoreLnConnectionError::InvalidConfiguration.with_cause(Box::new(
-                        ConfigurationReason::from(ConfigurationRule::CommandoNodeIdMismatch),
+                return Err(CoreLnConnectionError::InvalidConfiguration.with_cause(
+                    crate::cause::CauseSource::new(ConfigurationReason::from(
+                        ConfigurationRule::CommandoNodeIdMismatch,
                     )),
-                );
+                ));
             }
         }
+        _ => return Err(CoreLnConnectionError::InvalidConfiguration),
     }
     Ok(())
 }

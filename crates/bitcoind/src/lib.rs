@@ -47,11 +47,8 @@ impl Client {
         mut self,
         proxy: Option<&clams_source::proxy::TorProxy>,
     ) -> Result<Self, Error> {
-        let proxy = proxy
-            .map(clams_source::proxy::TorProxy::url)
-            .transpose()
-            .map_err(clams_http::Error::Url)?;
-        self.fetcher = Box::new(self.fetcher.with_proxy(proxy)?);
+        let proxy = proxy.map(clams_source::proxy::TorProxy::url);
+        self.fetcher.set_socks5h_proxy(proxy.as_deref())?;
         Ok(self)
     }
 
@@ -79,7 +76,7 @@ impl Client {
     ) -> Result<Self, Error> {
         let root = ApiRoot::parse(endpoint.as_str(), Cleartext::LoopbackOrOnion)?;
         Ok(Self {
-            fetcher: Box::new(Fetcher::new(root, limits.0, Tls::WebPki)),
+            fetcher: Box::new(Fetcher::new(root, limits.0, Tls::WebPki).allow_private_loopback()),
             authorization: cookie.into_authorization(),
         })
     }

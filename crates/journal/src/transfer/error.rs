@@ -3,6 +3,7 @@
 use thiserror::Error;
 
 #[doc = r" Unsupported, contradictory, or incomplete managed transfer facts."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum ManagedTransferError {
     #[doc = r" A source identity, revision, timestamp, amount, or bound is invalid."]

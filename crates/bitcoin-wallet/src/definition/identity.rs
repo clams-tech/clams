@@ -11,6 +11,7 @@ pub(super) const MEMBER_ID_VERSION: u8 = 1;
 
 #[doc = r" Stable SHA-256 identity of one canonical, single-path wallet member."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MemberId(pub(super) sha256::Hash);
 
 impl MemberId {
@@ -29,6 +30,7 @@ impl fmt::Display for MemberId {
 
 #[doc = r" One script derived from a validated wallet member."]
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DerivedScript {
     pub(super) member_id: MemberId,
     pub(super) index: u32,

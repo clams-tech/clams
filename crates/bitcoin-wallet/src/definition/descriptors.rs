@@ -61,8 +61,8 @@ fn validate_descriptor_key(
     if actual != expected {
         return Err(DefinitionError::XpubNetworkMismatch {
             position,
-            expected,
-            actual,
+            expected: expected.into(),
+            actual: actual.into(),
         });
     }
     if hardened {
@@ -95,7 +95,7 @@ pub(super) fn descriptor_expansion_count(
     if !all_match {
         return Err(DefinitionError::DescriptorExpansion {
             position,
-            source: miniscript::Error::MultipathDescLenMismatch,
+            detail: miniscript::Error::MultipathDescLenMismatch.to_string(),
         });
     }
     Ok(path_count.unwrap_or(1))
@@ -141,7 +141,7 @@ pub(super) fn expand_descriptor(
             .translate_pk(&mut PathSelector(path_index))
             .map_err(|source| DefinitionError::DescriptorExpansion {
                 position,
-                source: source.flatten(),
+                detail: source.flatten().to_string(),
             })?;
         expanded.push(single);
     }

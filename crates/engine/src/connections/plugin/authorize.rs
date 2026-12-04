@@ -1,11 +1,11 @@
 #![doc = r" Authorizes a plugin connection through its plugin, polling until the user answers and saving the issued credential, and revokes that credential."]
 
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use clams_journal::plugin::PluginId;
-use clams_ledger::{ConnectionId, DateTime, Utc};
-use clams_plugin_host::{AuthorizationStatus, Credential, PollState};
+use clams_ledger::{ConnectionId, Timestamp};
+use clams_plugin_host::{AuthorizationStatus, Credential, PluginError, PollState};
 
 use super::credential::PluginConnectionError;
 use super::settings::PluginSetupError;
@@ -19,6 +19,7 @@ const AUTHORIZATION_CANCEL_SLICE: Duration = Duration::from_millis(100);
 
 #[doc = r" Why authorizing or revoking a plugin connection failed. Messages never contain the license"]
 #[doc = r" or the connection's credential."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum PluginAuthorizationError {
     #[doc = r" The connection is missing, inactive or not a plugin connection, or storage failed."]
@@ -40,8 +41,8 @@ pub enum PluginAuthorizationError {
         method: &'static str,
     },
     #[doc = r" The plugin failed, broke the sandbox or returned an invalid answer; secrets are redacted."]
-    #[error("{0}")]
-    Failed(String),
+    #[error(transparent)]
+    Failed(#[from] PluginError),
     #[doc = r" The user denied the authorization or the account server refused it."]
     #[error("plugin {plugin} reports the authorization was denied: {reason}")]
     Denied {
@@ -90,6 +91,7 @@ impl PendingAuthorization {
 }
 
 #[doc = r" What happened to the previous saved credential after a replacement authorization succeeded."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PreviousRevocation {
     #[doc = r" No previous credential existed, or the provider returned the same credential."]
@@ -101,6 +103,7 @@ pub enum PreviousRevocation {
 }
 
 #[doc = r" Outcome of a completed browser authorization."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuthorizationOutcome {
     #[doc = r" Whether an earlier saved credential was revoked after the replacement was persisted."]
@@ -108,6 +111,7 @@ pub struct AuthorizationOutcome {
 }
 
 #[doc = r" What revoking a plugin connection's credential did."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Revocation {
     #[doc = r" No credential was saved, so nothing was revoked or changed."]
@@ -132,21 +136,25 @@ impl Engine {
         &mut self,
         connection_id: ConnectionId,
         plugins: &mut InstalledPlugins,
+        now: Timestamp,
     ) -> Result<PendingAuthorization, PluginAuthorizationError> {
         let connection = self.plugin_connection(connection_id)?;
         let (loaded, license) = plugins.licensed(&connection.plugin)?;
-        connection.admit(loaded)?;
+        let (input, endpoint) = connection.admit(loaded)?;
         if loaded.manifest().credential_file() {
             return Err(PluginAuthorizationError::CredentialMethod {
                 plugin: connection.plugin,
-                method: "connection authorize UUID_OR_LABEL --credential-file FILE",
+                method: "credential-file authorization",
             });
         }
-        let now = DateTime::<Utc>::from(SystemTime::now()).timestamp();
         let existing = connection.credential.map(Credential::new);
-        let started = loaded
-            .begin_authorization(license.as_ref(), existing.as_ref(), now)
-            .map_err(|error| PluginAuthorizationError::Failed(error.to_string()))?;
+        let started = loaded.begin_authorization(
+            license.as_ref(),
+            existing.as_ref(),
+            endpoint.as_ref(),
+            &input.options,
+            now.timestamp(),
+        )?;
         Ok(PendingAuthorization {
             connection_id,
             label: connection.configuration.label,
@@ -167,14 +175,15 @@ impl Engine {
         connection_id: ConnectionId,
         plugins: &mut InstalledPlugins,
         credential: &[u8],
+        now: Timestamp,
     ) -> Result<(), PluginAuthorizationError> {
         let connection = self.plugin_connection(connection_id)?;
         let (loaded, license) = plugins.licensed(&connection.plugin)?;
-        connection.admit(loaded)?;
+        let (input, endpoint) = connection.admit(loaded)?;
         if !loaded.manifest().credential_file() {
             return Err(PluginAuthorizationError::CredentialMethod {
                 plugin: connection.plugin,
-                method: "browser authorization via connection authorize without --credential-file",
+                method: "interactive browser authorization",
             });
         }
         let cleaned = super::credential::printable_credential(
@@ -182,10 +191,13 @@ impl Engine {
             super::credential::MAX_PLUGIN_SECRET_BYTES,
         )
         .ok_or(PluginConnectionError::InvalidSecret)?;
-        let now = DateTime::<Utc>::from(SystemTime::now()).timestamp();
-        loaded
-            .validate_credential(&Credential::new(cleaned.clone()), license.as_ref(), now)
-            .map_err(|error| PluginAuthorizationError::Failed(error.to_string()))?;
+        loaded.validate_credential(
+            &Credential::new(cleaned.clone()),
+            license.as_ref(),
+            endpoint.as_ref(),
+            &input.options,
+            now.timestamp(),
+        )?;
         Ok(self.save_plugin_credential(connection_id, &cleaned)?)
     }
 
@@ -201,11 +213,11 @@ impl Engine {
         plugins: &mut InstalledPlugins,
     ) -> Result<Option<AuthorizationOutcome>, PluginAuthorizationError> {
         let plugin = plugins.plugin(&pending.plugin)?;
-        self.plugin_connection(pending.connection_id)?
+        let (input, endpoint) = self
+            .plugin_connection(pending.connection_id)?
             .admit(plugin)?;
-        let status = plugin
-            .poll_authorization(&pending.poll_state)
-            .map_err(|error| PluginAuthorizationError::Failed(error.to_string()))?;
+        let status =
+            plugin.poll_authorization(&pending.poll_state, endpoint.as_ref(), &input.options)?;
         match status {
             AuthorizationStatus::Pending => Ok(None),
             AuthorizationStatus::Authorized(credential) => {
@@ -213,7 +225,7 @@ impl Engine {
                 self.save_plugin_credential(pending.connection_id, &bytes)?;
                 let previous_revocation = match pending.previous_credential.as_ref() {
                     Some(previous) if previous.clone().into_bytes() != bytes => {
-                        match plugin.revoke(previous) {
+                        match plugin.revoke(previous, endpoint.as_ref(), &input.options) {
                             Ok(()) => PreviousRevocation::Revoked,
                             Err(error) => PreviousRevocation::Failed(error.to_string()),
                         }
@@ -227,6 +239,10 @@ impl Engine {
             AuthorizationStatus::Denied(reason) => Err(PluginAuthorizationError::Denied {
                 plugin: pending.plugin.clone(),
                 reason,
+            }),
+            _ => Err(PluginAuthorizationError::Denied {
+                plugin: pending.plugin.clone(),
+                reason: "unsupported authorization status".to_owned(),
             }),
         }
     }
@@ -305,10 +321,13 @@ impl Engine {
         if plugin.manifest().credential_file() {
             return Ok(Revocation::ProviderManaged);
         }
-        super::settings::admit(plugin, &connection.settings, connection.ca.as_deref())?;
-        plugin
-            .revoke(&Credential::new(credential))
-            .map_err(|error| PluginAuthorizationError::Failed(error.to_string()))?;
+        let (input, endpoint) =
+            super::settings::admit(plugin, &connection.settings, connection.ca.as_deref())?;
+        plugin.revoke(
+            &Credential::new(credential),
+            endpoint.as_ref(),
+            &input.options,
+        )?;
         Ok(Revocation::Revoked)
     }
 

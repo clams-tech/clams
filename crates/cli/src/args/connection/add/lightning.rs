@@ -12,8 +12,8 @@ pub(crate) struct NodeArgs {
     #[arg(long, requires = "endpoint", value_name = "PUBLIC_KEY")]
     pub node_id: Option<String>,
     #[doc = "Bitcoin network for --endpoint: bitcoin (default), testnet, testnet4, signet or regtest. Match the network reported by your node."]
-    #[arg(long, requires = "endpoint", value_name = "NETWORK")]
-    pub network: Option<bitcoin::Network>,
+    #[arg(long, value_enum, requires = "endpoint", value_name = "NETWORK")]
+    pub network: Option<crate::args::NetworkArg>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]

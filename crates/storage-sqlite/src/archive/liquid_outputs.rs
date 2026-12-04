@@ -21,7 +21,7 @@ pub(super) fn write(
                 network,
                 output.txid.to_byte_array(),
                 output.vout,
-                output.value.to_be_bytes(),
+                crate::write::to_sql_u64(output.value, "opened Liquid output value")?,
                 output.asset,
                 output.script,
                 output.wallet_opened
@@ -36,18 +36,35 @@ pub(super) fn read(
     txid: Txid,
     vout: u32,
 ) -> Result<Option<LiquidOpenedOutput>, StorageError> {
-    connection.query_row(
-        "SELECT native_asset,value,script,wallet_opened FROM chain_prevouts WHERE network=?1 AND txid=?2 AND vout=?3 AND native_asset IS NOT NULL",
-        params![network,txid.to_byte_array(),vout],
-        |row| Ok(LiquidOpenedOutput {
+    let row = connection
+        .query_row(
+            "SELECT native_asset,value,script,wallet_opened FROM chain_prevouts WHERE network=?1 AND txid=?2 AND vout=?3 AND native_asset IS NOT NULL",
+            params![network, txid.to_byte_array(), vout],
+            |row| {
+                Ok((
+                    row.get::<_, [u8; 32]>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Vec<u8>>(2)?,
+                    row.get::<_, bool>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|error| map_sql_error("reading opened Liquid output", error))?;
+    row.map(|(asset, value, script, wallet_opened)| {
+        let value = u64::try_from(value).map_err(StorageError::corrupt_because(
+            "stored Liquid output value is negative",
+        ))?;
+        Ok(LiquidOpenedOutput {
             txid,
             vout,
-            wallet_opened: row.get(3)?,
-            asset: row.get(0)?,
-            value: u64::from_be_bytes(row.get(1)?),
-            script: row.get(2)?,
-        }),
-    ).optional().map_err(|error| map_sql_error("reading opened Liquid output",error))
+            wallet_opened,
+            asset,
+            value,
+            script,
+        })
+    })
+    .transpose()
 }
 
 impl SqliteReadView {

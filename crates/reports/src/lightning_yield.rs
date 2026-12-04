@@ -3,7 +3,7 @@
 use crate::ReportStatus;
 use crate::lightning_profitability::{OperatingResult, ProfitError, ProfitProjector, ProfitReport};
 use crate::time_weighted::{BalanceError, TimeWeightedProjector, TimeWeightedReport};
-use clams_ledger::{ExactRatio, RatioError};
+use clams_ledger::{Decimal, ExactRatio, RatioError};
 use thiserror::Error;
 
 #[doc = r" Explicit positive annualization duration, bounded by `u64` nanoseconds."]
@@ -22,6 +22,7 @@ impl Annualization {
 }
 
 #[doc = r" Exact signed ratio; zero is normalized to `Nonnegative`."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignedYield {
     #[doc = r" Zero or positive return."]
@@ -50,6 +51,7 @@ impl SignedYield {
 }
 
 #[doc = r" Why no defensible annualized return can be reported."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum YieldUnavailable {
     #[doc = r" Operating history or cost attribution is incomplete or unknown."]
@@ -62,6 +64,7 @@ pub enum YieldUnavailable {
     ZeroCapital,
 }
 #[doc = r" Exact return availability; both supporting reports remain inspectable."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum YieldOutcome {
     #[doc = r" Annualized signed return on time-weighted capital."]
@@ -70,6 +73,7 @@ pub enum YieldOutcome {
     Unavailable(YieldUnavailable),
 }
 #[doc = r" Invalid composition, distinct from a valid but unavailable result."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum YieldError {
     #[doc = r" Exact ratio arithmetic exceeded its representation."]
@@ -167,4 +171,50 @@ fn calculate(
             SignedYield::Nonnegative(magnitude)
         },
     ))
+}
+
+#[doc = r" Rounds an exact ratio to `precision` decimal places using banker's (half-to-even) rounding."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Returns [`RatioError::Overflow`] if scaling or decimal conversion overflows."]
+pub fn rounded(value: ExactRatio, precision: u8) -> Result<Decimal, RatioError> {
+    let scale = 10_u128
+        .checked_pow(u32::from(precision))
+        .ok_or(RatioError::Overflow)?;
+    let scaled = value.checked_mul(ExactRatio::new(scale, 1)?)?;
+    let integer = scaled
+        .numerator()
+        .checked_div(scaled.denominator())
+        .ok_or(RatioError::Overflow)?;
+    let remainder = scaled
+        .numerator()
+        .checked_rem(scaled.denominator())
+        .ok_or(RatioError::Overflow)?;
+    let complement = scaled
+        .denominator()
+        .checked_sub(remainder)
+        .ok_or(RatioError::Overflow)?;
+    let round_up = remainder > complement || (remainder == complement && integer % 2 != 0);
+    let rounded = integer
+        .checked_add(u128::from(round_up))
+        .ok_or(RatioError::Overflow)?;
+    let Ok(mantissa) = i128::try_from(rounded) else {
+        return Err(RatioError::Overflow);
+    };
+    let Ok(decimal) = Decimal::try_from_i128_with_scale(mantissa, u32::from(precision)) else {
+        return Err(RatioError::Overflow);
+    };
+    Ok(decimal)
+}
+
+#[doc = r" Converts a signed yield ratio to a normalized decimal rounded to 8 decimal places with half-to-even rounding."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Returns [`RatioError::Overflow`] if scaling or decimal conversion overflows."]
+pub fn signed_ratio_decimal(value: SignedYield) -> Result<Decimal, RatioError> {
+    let mut rounded = rounded(value.magnitude(), 8)?;
+    if matches!(value, SignedYield::Negative(_)) && !rounded.is_zero() {
+        rounded.set_sign_negative(true);
+    }
+    Ok(rounded.normalize())
 }

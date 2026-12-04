@@ -1,6 +1,6 @@
 #![doc = r" Disposal legs, proceeds and realized gain rows."]
 
-use clams_ledger::{Amount, AmountError, AssetId, DateTime, Utc};
+use clams_ledger::{Amount, AmountError, AssetId, Timestamp};
 use thiserror::Error;
 
 use super::{ProceedsValue, SignedAmount};
@@ -9,7 +9,9 @@ use crate::{
 };
 
 #[doc = r" Distinct ordered dispositions sharing one inventory event key."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DisposalLeg {
     #[doc = r" External economic principal."]
     Principal,
@@ -243,19 +245,18 @@ impl DisposalGains {
 }
 
 #[doc = r" Presentation period, independent of supporting inventory history."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GainsRange {
-    pub(super) start: Option<DateTime<Utc>>,
-    pub(super) end: Option<DateTime<Utc>>,
+    pub(super) start: Option<Timestamp>,
+    pub(super) end: Option<Timestamp>,
 }
 impl GainsRange {
     #[doc = r" Constructs an inclusive-start, exclusive-end period; equal bounds are empty."]
     #[doc = r" # Errors"]
     #[doc = r" Rejects a start after the end."]
-    pub fn try_new(
-        start: Option<DateTime<Utc>>,
-        end: Option<DateTime<Utc>>,
-    ) -> Result<Self, GainsError> {
+    pub fn try_new(start: Option<Timestamp>, end: Option<Timestamp>) -> Result<Self, GainsError> {
         if matches!((start, end), (Some(a), Some(b)) if a > b) {
             return Err(GainsError::Range);
         }
@@ -271,23 +272,25 @@ impl GainsRange {
     }
     #[doc = r" Inclusive start."]
     #[must_use]
-    pub const fn start(&self) -> Option<DateTime<Utc>> {
+    pub const fn start(&self) -> Option<Timestamp> {
         self.start
     }
     #[doc = r" Exclusive end."]
     #[must_use]
-    pub const fn end(&self) -> Option<DateTime<Utc>> {
+    pub const fn end(&self) -> Option<Timestamp> {
         self.end
     }
     #[doc = r" Reports whether `at` lies within this half-open presentation period."]
     #[must_use]
-    pub fn contains(self, at: DateTime<Utc>) -> bool {
+    pub fn contains(self, at: Timestamp) -> bool {
         self.start.is_none_or(|start| at >= start) && self.end.is_none_or(|end| at < end)
     }
 }
 
 #[doc = r" Explicit per-disposal and retained coverage bounds; no lifetime row buffer."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GainsLimits {
     pub(super) rows: usize,
     pub(super) issues: usize,
@@ -345,6 +348,7 @@ impl GainsLimits {
 }
 
 #[doc = r" Invalid calculation input or permanently invalid stream."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum GainsError {
     #[doc = r" Scope or precision differs."]

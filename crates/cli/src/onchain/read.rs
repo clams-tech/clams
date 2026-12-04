@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU32;
 
-use clams_storage_sqlite::api::catalogue::{OnchainSourceRecord, OnchainSourceSettings};
+use clams_engine::api::catalogue::{OnchainSourceRecord, OnchainSourceSettings};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -18,7 +18,7 @@ pub(super) fn get(args: &GetArgs) -> CliResult<Output> {
     let settings = &definition.settings;
     let cookie_path = match settings {
         OnchainSourceSettings::BitcoinRpc(settings) => Some(settings.cookie_path.as_str()),
-        OnchainSourceSettings::Electrum(_) | OnchainSourceSettings::Esplora(_) => None,
+        OnchainSourceSettings::Electrum(_) | OnchainSourceSettings::Esplora(_) | _ => None,
     };
     let mut message = format!(
         "{} onchain source {}\nLabel: {}\nChain: {}\nURL: {}\nTimeout: {} s\nRevision: {}",
@@ -53,10 +53,7 @@ pub(super) fn list(args: &ListArgs) -> CliResult<Output> {
     let cursor = crate::presentation::decode_optional_cursor(args.cursor.as_deref(), "onchain")?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
-    let page = read.onchain_sources(
-        cursor.as_ref(),
-        clams_storage_sqlite::api::PageLimit::new(rows)?,
-    )?;
+    let page = read.onchain_sources(cursor.as_ref(), clams_engine::api::PageLimit::new(rows)?)?;
     let next = crate::presentation::encode_optional_cursor(page.next.as_ref())?;
     let message = if page.items.is_empty() {
         "No onchain sources; add one with clams onchain add --kind KIND".to_owned()

@@ -83,7 +83,6 @@ impl Inventory {
         let mut fee = principal.clone();
         let mut through = Amount::from_msats(0);
         let mut principal_through = Amount::from_msats(0);
-        let mut records = 0_usize;
         for selection in selections {
             through = through.checked_add(selection.quantity)?;
             let next_principal = match allocation {
@@ -122,10 +121,6 @@ impl Inventory {
                 (&mut fee, fee_quantity, fee_basis),
             ] {
                 if !quantity.value().is_zero() {
-                    records = records.saturating_add(1);
-                    if records > self.limits.max_selections() {
-                        return Err(LotError::SelectionLimit);
-                    }
                     leg.totals = add_totals(&leg.totals, quantity, &basis)?;
                     leg.selections.push(LotSelection {
                         acquisition: selection.acquisition.clone(),

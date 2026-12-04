@@ -1,7 +1,12 @@
 #![doc = "Errors for reading and validating journal artifacts."]
 use super::{ArtifactCoverage, Error, IdError, JournalError, fmt};
 
+use std::num::TryFromIntError;
+
+use clams_ledger::AmountError;
+
 #[doc = r" Artifact validation or caller staging failure."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub enum ArtifactReadError<VisitError> {
     #[doc = r" The immutable artifact was corrupt, unsupported, or outside its limits."]
@@ -31,7 +36,26 @@ where
     }
 }
 
+#[doc = r" A typed failure decoding or constructing an exact persisted artifact amount."]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ArtifactAmountError {
+    #[doc = r" Persisted decimal precision did not fit in `u8`."]
+    #[error("persisted amount precision out of range")]
+    Precision(#[from] TryFromIntError),
+    #[doc = r" Exact ledger amount validation failed."]
+    #[error(transparent)]
+    Amount(#[from] AmountError),
+}
+
+#[doc = r" A typed failure wrapping a non-amount persisted artifact conversion error."]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{0}")]
+pub struct ArtifactDataError(String);
+
 #[doc = r" A journal generation validation, encoding, adapter, or filesystem failure."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum ArtifactError {
     #[doc = r" Descriptor field was unsafe, empty, or too long."]
@@ -58,7 +82,7 @@ pub enum ArtifactError {
         message: &'static str,
         #[doc = r" The conversion failure."]
         #[source]
-        source: Box<dyn std::error::Error + Send + Sync>,
+        source: ArtifactDataError,
     },
     #[doc = r" Concrete adapter operation failed."]
     #[error("artifact adapter failed while {operation}: {message}")]
@@ -76,7 +100,7 @@ pub enum ArtifactError {
     Journal(#[from] JournalError),
     #[doc = r" An exact persisted amount was invalid."]
     #[error("invalid exact artifact amount")]
-    Amount(#[source] Box<dyn std::error::Error + Send + Sync>),
+    Amount(#[source] ArtifactAmountError),
     #[doc = r" A query, cursor, metadata record, or live overlay was invalid."]
     #[error("invalid journal query or metadata: {0}")]
     InvalidQuery(&'static str),
@@ -84,19 +108,17 @@ pub enum ArtifactError {
 
 impl ArtifactError {
     #[doc = r" Builds a `map_err` constructor for invalid stored content that keeps the conversion failure as the source."]
-    pub fn invalid_data_because<E: std::error::Error + Send + Sync + 'static>(
-        message: &'static str,
-    ) -> impl FnOnce(E) -> Self {
+    pub fn invalid_data_because<E: fmt::Display>(message: &'static str) -> impl FnOnce(E) -> Self {
         move |source| Self::InvalidDataSource {
             message,
-            source: Box::new(source),
+            source: ArtifactDataError(source.to_string()),
         }
     }
 
     #[doc = r" Wraps the failure which rejected an exact amount."]
     #[must_use]
-    pub fn amount(source: impl std::error::Error + Send + Sync + 'static) -> Self {
-        Self::Amount(Box::new(source))
+    pub fn amount(source: impl Into<ArtifactAmountError>) -> Self {
+        Self::Amount(source.into())
     }
 
     #[doc = r" Wraps a concrete adapter failure without coupling this contract to that adapter."]

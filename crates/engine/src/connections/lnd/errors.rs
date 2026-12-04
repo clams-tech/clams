@@ -8,6 +8,7 @@ use std::fmt;
 use thiserror::Error;
 
 #[doc = r" Closed safe workflow failures. Source bytes and credentials never enter formatting."]
+#[non_exhaustive]
 #[derive(Error)]
 pub enum LndConnectionError {
     #[doc = r" The selected connection is not an active, configured Lnd connection."]
@@ -81,6 +82,7 @@ pub enum LndConnectionError {
 }
 
 #[doc = r" Why the selected connection cannot serve as an active, configured Lnd connection."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LndSelectionError {
     #[doc = r" The selected connection does not exist."]

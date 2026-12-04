@@ -2,6 +2,7 @@
 use crate::{error::ModelError, pair::CurrencyPair, plan::PairState, rate::Rate, time::UtcHour};
 
 #[doc = "Which fetch path produced a batch."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BatchKind {
     #[doc = "A complete bulk archive for the pair. Never empty."]
@@ -11,11 +12,13 @@ pub enum BatchKind {
 }
 
 #[doc = "Validated rates for one pair, strictly ascending by timestamp, ready to persist."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RateBatch {
     pair: CurrencyPair,
     kind: BatchKind,
     rates: Vec<Rate>,
+    etag: Option<String>,
 }
 
 impl RateBatch {
@@ -30,7 +33,25 @@ impl RateBatch {
         }) {
             return Err(ModelError::NotAscending);
         }
-        Ok(Self { pair, kind, rates })
+        Ok(Self {
+            pair,
+            kind,
+            rates,
+            etag: None,
+        })
+    }
+
+    #[doc = "Attach the server `ETag` returned with this batch."]
+    #[must_use]
+    pub fn with_etag(mut self, etag: Option<String>) -> Self {
+        self.etag = etag;
+        self
+    }
+
+    #[doc = "The server `ETag` returned with this batch, if any."]
+    #[must_use]
+    pub fn etag(&self) -> Option<&str> {
+        self.etag.as_deref()
     }
 
     #[doc = "The pair every rate belongs to."]

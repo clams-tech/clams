@@ -28,3 +28,11 @@ pub use transport::{Client, Error, Response, RestAccess};
 pub const MAX_LND_MACAROON_BYTES: usize = 16 * 1024;
 #[doc = r" Maximum accepted explicit PEM trust bundle length."]
 pub const MAX_LND_TLS_PEM_BYTES: usize = 64 * 1024;
+
+pub(crate) fn is_onion_host(host: &str) -> bool {
+    let unbracketed = host
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(host);
+    clams_source::proxy::is_onion(unbracketed.trim_end_matches('.'))
+}

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clams_ledger::{ConnectionId, DateTime, EntrySide, JournalId, Utc};
+use clams_ledger::{ConnectionId, EntrySide, JournalId, Timestamp};
 use thiserror::Error;
 
 use crate::ManagedActivityKind;
@@ -42,7 +42,7 @@ impl ManagedKind {
 pub struct ManagedEvent {
     source_id: JournalId,
     wallet: ConnectionId,
-    settled_at: DateTime<Utc>,
+    settled_at: Timestamp,
     kind: ManagedKind,
     principal: Quantity,
     charges: Vec<Charge>,
@@ -61,6 +61,7 @@ pub enum ManagedPlanOutcome {
 }
 
 #[doc = r" Invalid managed-statement facts or ambiguous batch input."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum ManagedError {
     #[doc = r" A quantity, source identity, or charge is invalid."]
@@ -94,7 +95,7 @@ impl ManagedEvent {
     pub fn try_new(
         source_id: JournalId,
         wallet: ConnectionId,
-        settled_at: DateTime<Utc>,
+        settled_at: Timestamp,
         kind: ManagedKind,
         principal: Quantity,
         mut charges: Vec<Charge>,
@@ -139,7 +140,7 @@ impl ManagedEvent {
 
     #[doc = r" Returns the statement settlement timestamp."]
     #[must_use]
-    pub const fn settled_at(&self) -> DateTime<Utc> {
+    pub const fn settled_at(&self) -> Timestamp {
         self.settled_at
     }
 

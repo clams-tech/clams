@@ -50,7 +50,7 @@ pub(super) fn append_blocks(
     }
     let opening = match balances.origin() {
         BalanceOrigin::Inception => Opening::Hidden,
-        BalanceOrigin::Opening { .. } | BalanceOrigin::Unknown => Opening::Shown,
+        BalanceOrigin::Opening { .. } | BalanceOrigin::Unknown | _ => Opening::Shown,
     };
     let headings = DETAIL_HEADINGS
         .into_iter()

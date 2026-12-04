@@ -19,3 +19,4 @@ github-attestations = true
 source-tarball = true
 pr-run-mode = "skip"
 github-build-setup = "setup-protoc.steps"
+include = ["licenses/NotoSans-OFL.txt"]

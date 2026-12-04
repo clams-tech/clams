@@ -3,7 +3,7 @@
 mod config;
 
 use clams_engine::{
-    LocalEngine,
+    Engine,
     connections::{ConnectionSetup, PhoenixdSyncStatus},
 };
 use clams_ledger::ConnectionId;
@@ -16,7 +16,7 @@ pub(super) fn setup(config: &std::path::Path) -> CliResult<ConnectionSetup> {
     Ok(ConnectionSetup::Phoenixd(config::read(config)?))
 }
 
-pub(super) fn configured(engine: &LocalEngine, connection: ConnectionId) -> CliResult<Configured> {
+pub(super) fn configured(engine: &Engine, connection: ConnectionId) -> CliResult<Configured> {
     let status = read_status(engine, connection)?;
     Ok(Configured {
         message: format!(
@@ -28,7 +28,7 @@ pub(super) fn configured(engine: &LocalEngine, connection: ConnectionId) -> CliR
     })
 }
 
-fn read_status(engine: &LocalEngine, connection: ConnectionId) -> CliResult<PhoenixdSyncStatus> {
+fn read_status(engine: &Engine, connection: ConnectionId) -> CliResult<PhoenixdSyncStatus> {
     engine
         .read()?
         .phoenixd_sync_status(connection)?

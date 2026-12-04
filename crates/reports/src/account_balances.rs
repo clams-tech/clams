@@ -23,6 +23,7 @@ pub use selection::PostingSelection;
 pub(crate) use selection::in_subtree;
 
 #[doc = r" Which direct alternatives to consolidated account totals a report carries."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionBreakdown {
     #[doc = r" Omit breakdown rows and do not require connection display metadata."]
@@ -34,8 +35,19 @@ pub enum ConnectionBreakdown {
 }
 
 #[doc = r" Explicit presentation choices for a report build."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AccountBalanceOptions {
     #[doc = r" Which direct connection or instrument alternatives to retain."]
     pub connection_breakdown: ConnectionBreakdown,
+}
+
+impl AccountBalanceOptions {
+    #[doc = r" Creates explicit account-balance presentation options."]
+    #[must_use]
+    pub const fn new(connection_breakdown: ConnectionBreakdown) -> Self {
+        Self {
+            connection_breakdown,
+        }
+    }
 }

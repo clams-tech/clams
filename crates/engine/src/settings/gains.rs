@@ -1,6 +1,6 @@
 #![doc = "The saved realized-gains policies, each with the instant it takes effect, as text fields of the settings record."]
 
-use clams_ledger::{DateTime, Utc, Zone};
+use clams_ledger::{Timestamp, Zone};
 use clams_lots::{
     AveragePeriod, CostMethod, Cutover, CutoverMode, FeePolicy, GainsPolicy, HoldingPeriod,
     LongTermTax, LossDeferral, MatchingRule, PolicyError, PolicySchedule, ReplacementHeld,
@@ -10,20 +10,17 @@ use clams_storage_sqlite::api::StorageError;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default)]
 pub(super) struct StoredGains {
     #[doc = "RFC 3339 instant the policy takes effect; absent only for the first policy."]
     effective_from: Option<String>,
     #[doc = "Cutover transition mode for a later policy; absent on the first policy."]
-    #[serde(default)]
     cutover_mode: Option<String>,
     method: String,
     undesignated: Option<String>,
     period: Option<String>,
     long_term: Option<String>,
-    #[serde(default)]
     long_term_tax: Option<String>,
-    #[serde(default)]
     fee_policy: Option<String>,
     scope: String,
     matching: Vec<String>,
@@ -31,8 +28,27 @@ pub(super) struct StoredGains {
     time_zone: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+impl Default for StoredGains {
+    fn default() -> Self {
+        Self {
+            effective_from: None,
+            cutover_mode: None,
+            method: String::new(),
+            undesignated: None,
+            period: None,
+            long_term: None,
+            long_term_tax: None,
+            fee_policy: None,
+            scope: String::new(),
+            matching: Vec::new(),
+            loss_deferral: None,
+            time_zone: "UTC".to_owned(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
 struct StoredDeferral {
     days_before: u16,
     days_after: u16,
@@ -69,11 +85,9 @@ pub(super) fn decode(stored: &[StoredGains]) -> Result<Option<PolicySchedule>, S
                 .effective_from
                 .as_deref()
                 .ok_or_else(|| corrupt("a later policy has no effective instant"))?;
-            let at = DateTime::parse_from_rfc3339(text)
-                .map_err(StorageError::corrupt_because(
-                    "invalid stored effective instant",
-                ))?
-                .with_timezone(&Utc);
+            let at = Timestamp::parse_from_rfc3339(text).map_err(StorageError::corrupt_because(
+                "invalid stored effective instant",
+            ))?;
             let mode = entry
                 .cutover_mode
                 .as_deref()
@@ -91,13 +105,13 @@ pub(super) fn decode(stored: &[StoredGains]) -> Result<Option<PolicySchedule>, S
 
 impl StoredGains {
     fn encode(
-        effective_from: Option<DateTime<Utc>>,
+        effective_from: Option<Timestamp>,
         cutover_mode: Option<CutoverMode>,
         policy: &GainsPolicy,
     ) -> Self {
         let method = policy.method();
         Self {
-            effective_from: effective_from.map(|at| at.to_rfc3339()),
+            effective_from: effective_from.map(Timestamp::to_rfc3339),
             cutover_mode: cutover_mode.map(|mode| mode.as_str().to_owned()),
             method: method.as_str().to_owned(),
             undesignated: match method {
@@ -107,21 +121,24 @@ impl StoredGains {
                 CostMethod::Select(_)
                 | CostMethod::PeriodicAverage(_)
                 | CostMethod::PortfolioProportional
-                | CostMethod::TaxOptimized { .. } => None,
+                | CostMethod::TaxOptimized { .. }
+                | _ => None,
             },
             period: match method {
                 CostMethod::PeriodicAverage(period) => Some(period.as_str().to_owned()),
                 CostMethod::Select(_)
                 | CostMethod::SpecificIdentification { .. }
                 | CostMethod::PortfolioProportional
-                | CostMethod::TaxOptimized { .. } => None,
+                | CostMethod::TaxOptimized { .. }
+                | _ => None,
             },
             long_term: match method {
                 CostMethod::TaxOptimized { long_term, .. } => Some(long_term.to_string()),
                 CostMethod::Select(_)
                 | CostMethod::SpecificIdentification { .. }
                 | CostMethod::PeriodicAverage(_)
-                | CostMethod::PortfolioProportional => None,
+                | CostMethod::PortfolioProportional
+                | _ => None,
             },
             long_term_tax: match method {
                 CostMethod::TaxOptimized { long_term_tax, .. } => {
@@ -130,7 +147,8 @@ impl StoredGains {
                 CostMethod::Select(_)
                 | CostMethod::SpecificIdentification { .. }
                 | CostMethod::PeriodicAverage(_)
-                | CostMethod::PortfolioProportional => None,
+                | CostMethod::PortfolioProportional
+                | _ => None,
             },
             fee_policy: Some(policy.fee_policy().as_str().to_owned()),
             scope: policy.scope().as_str().to_owned(),

@@ -6,7 +6,9 @@ use miniscript::Descriptor;
 use miniscript::descriptor::{DescriptorPublicKey, DescriptorXKey, Wildcard};
 
 #[doc = r" Script form used to turn an explicitly configured extended public key into a descriptor."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ScriptType {
     #[doc = r" Legacy pay-to-public-key-hash (`pkh`)."]
     Pkh,
@@ -19,7 +21,9 @@ pub enum ScriptType {
 }
 
 #[doc = r" Whether an [`XpubSpec`] describes one fixed script or an unhardened series."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum XpubWildcard {
     #[doc = r" Do not append a wildcard."]
     None,
@@ -43,6 +47,7 @@ pub(super) fn derivation_exceeds_bip32_depth(
 #[doc = r" The suffix is interpreted from the supplied xpub, while the optional key source records the"]
 #[doc = r" master fingerprint and complete origin path. No origin or script policy is inferred."]
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct XpubSpec {
     pub(super) xpub: Xpub,
     pub(super) origin: Option<KeySource>,
@@ -140,6 +145,8 @@ impl XpubSpec {
             ScriptType::Wpkh => Descriptor::new_wpkh(key),
             ScriptType::Tr => Descriptor::new_tr(key, None),
         }
-        .map_err(|source| DefinitionError::DescriptorConstruction { source })
+        .map_err(|source| DefinitionError::DescriptorConstruction {
+            detail: source.to_string(),
+        })
     }
 }

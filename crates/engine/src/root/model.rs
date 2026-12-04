@@ -3,6 +3,7 @@
 use super::{Deserialize, Error, PathBuf, Serialize, Uuid, fmt, io};
 
 #[doc = r" A physical persistence engine supported by a local root."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum EngineKind {
@@ -27,6 +28,7 @@ impl fmt::Display for EngineKind {
 }
 
 #[doc = r" Access requested when opening an existing root."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RootMode {
     #[doc = r" Normal application access, compatible with other readers and writers."]
@@ -36,6 +38,7 @@ pub enum RootMode {
 }
 
 #[doc = r" Durable selector for one verified physical backend generation."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RootManifest {
@@ -79,6 +82,7 @@ impl RootManifest {
 }
 
 #[doc = r" Root creation, inspection, lease, or manifest failure."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum RootError {
     #[doc = r" The supplied root does not exist or is not a directory."]
@@ -111,13 +115,12 @@ pub enum RootError {
     #[error("invalid backend directory in root manifest: {0}")]
     InvalidBackendDirectory(String),
     #[doc = r" The manifest could not be decoded."]
-    #[error("invalid root manifest at {path}: {source}")]
+    #[error("invalid root manifest at {path}: {reason}")]
     Manifest {
         #[doc = r" Manifest path."]
         path: PathBuf,
         #[doc = r" TOML decoding failure."]
-        #[source]
-        source: toml::de::Error,
+        reason: String,
     },
     #[doc = r" A selector exceeded the bounded control-file size."]
     #[error("root manifest at {path} is {actual} bytes; maximum is {maximum}")]
@@ -150,5 +153,5 @@ pub enum RootError {
     },
     #[doc = r" The manifest could not be encoded."]
     #[error("failed to encode root manifest: {0}")]
-    Encode(#[from] toml::ser::Error),
+    Encode(String),
 }

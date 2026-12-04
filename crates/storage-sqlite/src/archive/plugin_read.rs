@@ -29,11 +29,16 @@ pub struct StoredPluginRecord {
 pub(super) fn record(row: &Row<'_>) -> Result<StoredPluginRecord, StorageError> {
     let read_error = |error| map_sql_error("reading plugin records", error);
     let provider_id: Vec<u8> = row.get(0).map_err(read_error)?;
+    let raw_record: Vec<u8> = row.get(1).map_err(read_error)?;
+    let (_, record_bytes) =
+        clams_source::RecordEncoding::decode_tagged(&raw_record).ok_or_else(|| {
+            StorageError::Corruption("stored plugin record encoding is unknown".to_owned())
+        })?;
     Ok(StoredPluginRecord {
         provider_id: String::from_utf8(provider_id).map_err(StorageError::corrupt_because(
             "stored plugin record provider id is not UTF-8",
         ))?,
-        record: row.get(1).map_err(read_error)?,
+        record: record_bytes.to_vec(),
         mapping_version: row.get(2).map_err(read_error)?,
     })
 }

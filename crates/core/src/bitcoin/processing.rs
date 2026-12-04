@@ -40,6 +40,7 @@ use super::{
 #[doc = r" retain the scope's entire source-to-wallet mapping. Missing claims are never"]
 #[doc = r" authoritative negative ownership evidence. The previous-transaction inventory"]
 #[doc = r" likewise needs only this group's previous transactions and their observations."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy)]
 pub struct BitcoinGroupRequest<'a> {
     txid: Txid,

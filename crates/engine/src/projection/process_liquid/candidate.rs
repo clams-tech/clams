@@ -8,7 +8,7 @@ use clams_journal::liquid::{
     plan_liquid_transaction,
 };
 use clams_journal::{JournalEnvelope, JournalOrigin, apply_account_rules, rules::AccountRules};
-use clams_ledger::{ConnectionId, DateTime};
+use clams_ledger::ConnectionId;
 use clams_storage_sqlite::{
     ISSUE_CODE_LIQUID_ACCOUNT_REVIEW, ISSUE_CODE_LIQUID_NEEDS_REVIEW,
     api::archive::LiquidHistoryRow,
@@ -60,7 +60,7 @@ impl Accounting<'_> {
             .map_err(ProjectionError::SourceStorage)?
             .remove(&row.txid)
             .ok_or(invalid("Liquid transaction confirmation is missing"))?;
-        let time = DateTime::from_timestamp(i64::from(header.time), 0)
+        let time = clams_ledger::Timestamp::from_timestamp(i64::from(header.time), 0)
             .ok_or(invalid("Liquid confirmation time is out of range"))?;
         let facts = LiquidPlanningFacts {
             network: self.network,

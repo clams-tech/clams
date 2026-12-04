@@ -38,7 +38,7 @@ pub(crate) fn decode_lnd_native_transaction(
         RecordEncoding::Protobuf => {
             clams_source::transactions::decode_lnd_grpc_native_transaction(&payload.bytes, limits)
         }
-        RecordEncoding::BitcoinConsensus | RecordEncoding::OpaqueBytes => {
+        RecordEncoding::BitcoinConsensus | RecordEncoding::OpaqueBytes | _ => {
             Err(clams_source::transactions::TransactionDecodeError::UnsupportedEncoding)
         }
     }

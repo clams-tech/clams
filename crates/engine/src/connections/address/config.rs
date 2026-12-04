@@ -40,7 +40,8 @@ pub(super) const fn address_settings(
             | ConnectionSettings::BitcoinXpub(_)
             | ConnectionSettings::BitcoinDescriptor(_)
             | ConnectionSettings::Plugin(_)
-            | ConnectionSettings::Custom(_),
+            | ConnectionSettings::Custom(_)
+            | _,
         ) => Err(AddressConnectionError::WrongConnectionKind),
         None => Err(AddressConnectionError::MissingConfiguration),
     }

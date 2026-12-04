@@ -18,11 +18,20 @@ pub struct RecordKeyOverride {
     pub key: Vec<u8>,
 }
 
+#[doc = "How a 32-byte payment hash becomes a movement link key."]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PaymentHashKeyFormat<'a> {
+    #[doc = "UTF-8 bytes of the prefix followed by the lowercase hex of the 32-byte payment hash."]
+    PrefixedLowerHex(&'a str),
+    #[doc = "The raw 32-byte payment hash."]
+    RawBytes,
+}
+
 #[doc = "How payment-hash link keys are written: the caller owns the key format."]
 #[derive(Clone, Copy, Debug)]
 pub struct PaymentHashKeys<'a> {
-    #[doc = "Key of a record that names only a payment hash."]
-    pub from_hash: fn(&[u8; 32]) -> Vec<u8>,
+    #[doc = "Format of the default link key for a record that names only a payment hash."]
+    pub format: PaymentHashKeyFormat<'a>,
     #[doc = "Records whose key is not their payment hash, such as invoices settled by an AMP set."]
     pub overrides: &'a [RecordKeyOverride],
 }
@@ -33,18 +42,48 @@ pub(super) fn write_hash_keys(
     stamp: &Stamp,
     hashes: PaymentHashKeys<'_>,
 ) -> Result<(), StorageError> {
+    validate_hash_lengths(transaction, part, stamp)?;
+    let had_overrides = write_hash_overrides(transaction, part, stamp, hashes.overrides)?;
+    write_default_hash_keys(transaction, part, stamp, hashes.format, had_overrides)
+}
+
+fn validate_hash_lengths(
+    transaction: &rusqlite::Connection,
+    part: &Part,
+    stamp: &Stamp,
+) -> Result<(), StorageError> {
+    let bad_hash = transaction
+        .prepare_cached(&format!(
+            "SELECT 1 FROM {} \
+             WHERE connection_id = ?1 AND revision > ?2 \
+             AND payment_hash IS NOT NULL AND length(payment_hash) != 32 \
+             LIMIT 1",
+            part.table
+        ))
+        .and_then(|mut statement| statement.exists(params![stamp.connection, stamp.after]))
+        .map_err(|error| map_sql_error("validating stored payment hash lengths", error))?;
+    if bad_hash {
+        return Err(StorageError::Corruption(
+            "stored payment hash is not 32 bytes".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn write_hash_overrides(
+    transaction: &rusqlite::Connection,
+    part: &Part,
+    stamp: &Stamp,
+    overrides: &[RecordKeyOverride],
+) -> Result<bool, StorageError> {
     let mut insert = transaction
         .prepare_cached(
             "INSERT OR IGNORE INTO movement_link_keys(movement_key, key_kind, key) \
              VALUES(?3, ?1, ?2)",
         )
         .map_err(|error| map_sql_error("preparing record hash keys", error))?;
-    let mut overridden = std::collections::BTreeSet::new();
-    for item in hashes
-        .overrides
-        .iter()
-        .filter(|item| item.origin == part.origin)
-    {
+    let mut had_overrides = false;
+    for item in overrides.iter().filter(|item| item.origin == part.origin) {
         let id = hash_movement_id(part.origin, &item.provider_id);
         let movement_key = transaction
             .prepare_cached(
@@ -60,45 +99,61 @@ pub(super) fn write_hash_keys(
             insert
                 .execute(params![PAYMENT_HASH, item.key, movement_key])
                 .map_err(|error| map_sql_error("storing record hash keys", error))?;
-            overridden.insert(item.provider_id.as_slice());
+            had_overrides = true;
         }
     }
-    let mut select = transaction
-        .prepare_cached(&format!(
-            "SELECT s.provider_id, s.payment_hash, m.movement_key FROM {} s \
-             JOIN movements m ON m.connection_id = s.connection_id \
-             AND m.movement_id = CAST(char({}) || s.provider_id AS BLOB) \
-             WHERE s.connection_id = ?1 AND s.revision > ?2 AND s.payment_hash IS NOT NULL",
-            part.table, part.origin
-        ))
-        .map_err(|error| map_sql_error("reading record payment hashes", error))?;
-    let mut rows = select
-        .query(params![stamp.connection, stamp.after])
-        .map_err(|error| map_sql_error("reading record payment hashes", error))?;
-    while let Some(row) = rows
-        .next()
-        .map_err(|error| map_sql_error("reading record payment hashes", error))?
-    {
-        let provider: Vec<u8> = row
-            .get(0)
-            .map_err(|error| map_sql_error("reading record payment hashes", error))?;
-        if overridden.contains(provider.as_slice()) {
-            continue;
+    Ok(had_overrides)
+}
+
+fn write_default_hash_keys(
+    transaction: &rusqlite::Connection,
+    part: &Part,
+    stamp: &Stamp,
+    format: PaymentHashKeyFormat<'_>,
+    had_overrides: bool,
+) -> Result<(), StorageError> {
+    let origin = u8::try_from(part.origin).map_err(StorageError::corrupt_because(
+        "movement origin code is out of byte range",
+    ))?;
+    let skip_overridden = if had_overrides {
+        " AND NOT EXISTS (SELECT 1 FROM movement_link_keys k \
+          WHERE k.movement_key = m.movement_key AND k.key_kind = ?3)"
+    } else {
+        ""
+    };
+    match format {
+        PaymentHashKeyFormat::PrefixedLowerHex(prefix) => {
+            let mut bulk = transaction
+                .prepare_cached(&format!(
+                    "INSERT OR IGNORE INTO movement_link_keys(movement_key, key_kind, key) \
+                     SELECT m.movement_key, ?3, CAST(?4 || lower(hex(s.payment_hash)) AS BLOB) \
+                     FROM {} s \
+                     JOIN movements m ON m.connection_id = s.connection_id \
+                     AND m.movement_id = CAST(x'{origin:02x}' || s.provider_id AS BLOB) \
+                     WHERE s.connection_id = ?1 AND s.revision > ?2 \
+                     AND s.payment_hash IS NOT NULL{skip_overridden}",
+                    part.table
+                ))
+                .map_err(|error| map_sql_error("preparing record hash key insert", error))?;
+            bulk.execute(params![stamp.connection, stamp.after, PAYMENT_HASH, prefix])
+                .map_err(|error| map_sql_error("storing record hash keys", error))?;
         }
-        let hash: Vec<u8> = row
-            .get(1)
-            .map_err(|error| map_sql_error("reading record payment hashes", error))?;
-        let hash = <[u8; 32]>::try_from(hash.as_slice()).map_err(StorageError::corrupt_because(
-            "stored payment hash is not 32 bytes",
-        ))?;
-        insert
-            .execute(params![
-                PAYMENT_HASH,
-                (hashes.from_hash)(&hash),
-                row.get::<_, i64>(2)
-                    .map_err(|error| map_sql_error("reading a record movement key", error))?
-            ])
-            .map_err(|error| map_sql_error("storing record hash keys", error))?;
+        PaymentHashKeyFormat::RawBytes => {
+            let mut bulk = transaction
+                .prepare_cached(&format!(
+                    "INSERT OR IGNORE INTO movement_link_keys(movement_key, key_kind, key) \
+                     SELECT m.movement_key, ?3, s.payment_hash \
+                     FROM {} s \
+                     JOIN movements m ON m.connection_id = s.connection_id \
+                     AND m.movement_id = CAST(x'{origin:02x}' || s.provider_id AS BLOB) \
+                     WHERE s.connection_id = ?1 AND s.revision > ?2 \
+                     AND s.payment_hash IS NOT NULL{skip_overridden}",
+                    part.table
+                ))
+                .map_err(|error| map_sql_error("preparing record hash key insert", error))?;
+            bulk.execute(params![stamp.connection, stamp.after, PAYMENT_HASH])
+                .map_err(|error| map_sql_error("storing record hash keys", error))?;
+        }
     }
     Ok(())
 }

@@ -3,21 +3,22 @@
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use clams_journal::plugin::{PluginId, PluginOutcome};
+use clams_journal::plugin::PluginId;
 use clams_ledger::ConnectionId;
 use clams_plugin_host::{
     CallControl, CatalogueAsset, ConnectorInput, Credential, License, PageRequest, Plugin,
-    PluginError, SyncMode,
+    PluginError, RemapBatch, SyncMode, UserEndpoint,
 };
 use clams_storage_sqlite::api::catalogue::AssetCursor;
 use clams_storage_sqlite::api::{PageLimit, StorageError};
-use clams_storage_sqlite::{PLUGIN_STREAM, StoredPluginRecord};
+use clams_storage_sqlite::{PLUGIN_STREAM, RemapAction, StoredPluginRecord};
 
 use crate::Engine;
 use crate::connections::SyncStop;
 use crate::connections::full_resync::FullResync;
 
 #[doc = r" What one plugin connection's sync did, kept as it goes so a stopped or failed sync reports it."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PluginSyncStats {
     #[doc = r" Pages the plugin returned and the sync committed."]
@@ -58,9 +59,10 @@ pub(crate) enum PluginSyncError {
 #[doc = r" manifest needs, and the catalogue assets the plugin's output is priced against."]
 pub(crate) struct PluginSession<'p> {
     connection_id: ConnectionId,
-    plugin: &'p mut Plugin,
+    plugin: &'p Plugin,
     credential: Credential,
     input: ConnectorInput,
+    endpoint: Option<UserEndpoint>,
     license: Option<License>,
     assets: BTreeMap<String, CatalogueAsset>,
 }
@@ -72,10 +74,7 @@ fn catalogue_assets(engine: &Engine) -> Result<BTreeMap<String, CatalogueAsset>,
     loop {
         let page = read.assets(cursor.as_ref(), PageLimit::default())?;
         for record in page.items {
-            let asset = CatalogueAsset {
-                id: record.definition.id,
-                precision: record.definition.precision,
-            };
+            let asset = CatalogueAsset::new(record.definition.id, record.definition.precision);
             assets.insert(record.definition.code, asset);
         }
         let Some(next) = page.next else {
@@ -101,38 +100,50 @@ impl<'p> PluginSession<'p> {
     pub(crate) fn open(
         engine: &Engine,
         connection_id: ConnectionId,
-        (plugin, license): (&'p mut Plugin, Option<License>),
+        (plugin, license): (&'p Plugin, Option<License>),
         secret: Vec<u8>,
-        input: ConnectorInput,
+        (input, endpoint): (ConnectorInput, Option<UserEndpoint>),
     ) -> Result<Self, PluginSyncError> {
         Ok(Self {
             connection_id,
             plugin,
             credential: Credential::new(secret),
             input,
+            endpoint,
             license,
             assets: catalogue_assets(engine)?,
         })
     }
 
     fn remap_page(
-        &mut self,
+        &self,
         page: &[StoredPluginRecord],
         mapping_version: u32,
         control: &CallControl,
-    ) -> Result<Vec<PluginOutcome>, PluginSyncError> {
+    ) -> Result<Vec<RemapAction>, PluginSyncError> {
         let assets = &self.assets;
         let records: Vec<(&str, &[u8])> = page
             .iter()
             .map(|stored| (stored.provider_id.as_str(), stored.record.as_slice()))
             .collect();
-        Ok(self.plugin.remap_batch_with(
-            &records,
-            mapping_version,
-            self.connection_id,
+        let batch = RemapBatch::new(&records, mapping_version, self.connection_id)
+            .with_endpoint(self.input.endpoint.as_deref())
+            .with_options(&self.input.options);
+        let outcomes = self.plugin.remap_batch_with(
+            &batch,
             &|code: &str| assets.get(code).copied(),
             control,
-        )?)
+        )?;
+        Ok(outcomes
+            .into_iter()
+            .map(|outcome| {
+                outcome
+                    .into_plugin_outcome()
+                    .map_or(RemapAction::Delete, |plugin_outcome| {
+                        RemapAction::Outcome(Box::new(plugin_outcome))
+                    })
+            })
+            .collect())
     }
 
     #[doc = r" Re-maps, one bounded page transaction at a time, every stored record whose mapping"]
@@ -197,23 +208,20 @@ impl<'p> PluginSession<'p> {
             if let Some(reason) = stop() {
                 return Ok(Some(reason));
             }
-            let request = PageRequest {
-                credential: self.credential.clone(),
-                cursor: cursor.take(),
-                session_state: session_state.take(),
-                mode: if pass.is_some() {
-                    SyncMode::Full
-                } else {
-                    SyncMode::Incremental
-                },
-                now_millis: now_millis()?,
-                endpoint: self.input.endpoint.clone(),
-                options: self.input.options.clone(),
-                license: self.license.clone(),
+            let mode = if pass.is_some() {
+                SyncMode::Full
+            } else {
+                SyncMode::Incremental
             };
+            let request = PageRequest::new(self.credential.clone(), mode, now_millis()?)
+                .with_cursor(cursor.take())
+                .with_session_state(session_state.take())
+                .with_options(self.input.options.clone())
+                .with_license(self.license.clone());
             let assets = &self.assets;
             let page = match self.plugin.sync_page_with(
                 &request,
+                self.endpoint.as_ref(),
                 self.connection_id,
                 &|code: &str| assets.get(code).copied(),
                 control,
@@ -237,6 +245,7 @@ impl<'p> PluginSession<'p> {
             let checkpoint = page.checkpoint;
             engine.store.write_plugin_checkpoint_with_secret(
                 &checkpoint,
+                &page.deleted,
                 pass.as_ref().map(|pass| pass.pass(page.done)),
                 page.updated_credential.as_ref().map(Credential::as_bytes),
             )?;
@@ -245,7 +254,9 @@ impl<'p> PluginSession<'p> {
             }
             session_state = page.session_state;
             stats.pages = stats.pages.saturating_add(1);
-            stats.records = stats.records.saturating_add(checkpoint.records.len());
+            stats.records = stats
+                .records
+                .saturating_add(checkpoint.records.len().saturating_add(page.deleted.len()));
             if page.done {
                 stats.completed = true;
                 return Ok(None);

@@ -4,9 +4,11 @@ use clams_engine::lightning_pnl::{ChannelBreakdown, LightningPnlReport};
 use clams_ledger::ExactRatio;
 use clams_reports::document::{Block, MAX_SECTION_BLOCKS, Section};
 use clams_reports::lightning_profitability::OperatingResult;
-use clams_reports::lightning_yield::{NodeYieldReport, YieldOutcome};
+use clams_reports::lightning_yield::{
+    NodeYieldReport, YieldOutcome, rounded, signed_ratio_decimal,
+};
 
-use super::{rounded, signed_ratio_decimal, state, unavailable_reason};
+use super::{state, unavailable_reason};
 use crate::args::report::BtcDisplayUnit;
 use crate::display::{btc_unit_label, decimal, sat_amount, sat_negative};
 use crate::report::document::{fields, section, table};
@@ -97,6 +99,7 @@ fn append_channels(
         let yield_text = match row.report.outcome() {
             YieldOutcome::Available(value) => decimal(signed_ratio_decimal(value.percentage()?)?),
             YieldOutcome::Unavailable(reason) => unavailable_reason(reason).to_owned(),
+            _ => "unknown".to_owned(),
         };
         rows.push(vec![
             row.funding.to_string(),
@@ -237,6 +240,9 @@ fn node_rows(
                 unavailable_reason(reason).to_owned(),
             ));
         }
+        _ => {
+            rows.push(row("Annualized yield %", "unknown".to_owned()));
+        }
     }
     Ok(rows)
 }
@@ -259,6 +265,7 @@ fn signed_sat(value: OperatingResult, btc_unit: BtcDisplayUnit) -> String {
     match value {
         OperatingResult::Surplus(amount) => sat_amount(amount, btc_unit),
         OperatingResult::Deficit(amount) => sat_negative(amount, btc_unit),
+        _ => "unknown".to_owned(),
     }
 }
 

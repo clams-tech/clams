@@ -73,6 +73,7 @@ pub enum JournalizeOutcome {
     NeedsReview(ReviewReason),
 }
 #[doc = r" A failure to interpret facts, resolve configured accounts, or validate postings."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum JournalizeError {
     #[doc = r" A transaction could not be represented as a posting plan."]

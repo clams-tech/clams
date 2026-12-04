@@ -16,7 +16,7 @@ pub(super) fn read(
     layouts: &[CsvLayout],
     bounds: &CsvBounds,
 ) -> Result<(CsvDocument, StringRecord), Error> {
-    let document = native_json::exact_value(bytes).map_err(invalid)?;
+    let document = native_json::unique_value(bytes).map_err(invalid)?;
     let selected = document
         .pointer(path)
         .ok_or(Error::Json("json_records path is absent", Cause::Rejected))?;
@@ -48,18 +48,14 @@ pub(super) fn read(
     if headers.len() > bounds.columns {
         return Err(Error::Limit("selected JSON fields", Cause::Rejected));
     }
-    let records = rows
+    let records = slices
         .iter()
-        .zip(slices)
         .enumerate()
-        .map(|(index, (row, raw))| {
+        .map(|(index, raw)| {
             let mut record = StringRecord::new();
             for name in &headers {
-                let text = match field(row, name) {
-                    None | Some(Value::Null) => std::borrow::Cow::Borrowed(""),
-                    Some(Value::String(text)) => std::borrow::Cow::Borrowed(text.as_str()),
-                    Some(other) => std::borrow::Cow::Owned(other.to_string()),
-                };
+                let cell = raw_field(raw, name)?;
+                let text = raw_scalar_text(cell)?;
                 if text.len() > bounds.field_bytes {
                     return Err(Error::Limit("JSON field bytes", Cause::Rejected));
                 }
@@ -126,6 +122,63 @@ fn field<'a>(record: &'a Value, path: &str) -> Option<&'a Value> {
     } else {
         record.get(path)
     }
+}
+
+fn raw_field<'a>(raw: &'a RawValue, path: &str) -> Result<Option<&'a RawValue>, Error> {
+    if path.starts_with('/') {
+        raw_pointer_opt(raw, path)
+    } else {
+        let fields: BTreeMap<String, &RawValue> =
+            serde_json::from_str(raw.get()).map_err(invalid)?;
+        Ok(fields.get(path).copied())
+    }
+}
+
+fn raw_pointer_opt<'a>(mut raw: &'a RawValue, path: &str) -> Result<Option<&'a RawValue>, Error> {
+    for token in path.split('/').skip(1) {
+        let part = token.replace("~1", "/").replace("~0", "~");
+        let trimmed = raw.get().trim_start();
+        let selected = if trimmed.starts_with('[') {
+            let items: Vec<&RawValue> = serde_json::from_str(trimmed).map_err(invalid)?;
+            match part.parse::<usize>() {
+                Ok(index) => items.get(index).copied(),
+                Err(error) => {
+                    let _: std::num::ParseIntError = error;
+                    None
+                }
+            }
+        } else if trimmed.starts_with('{') {
+            let fields: BTreeMap<String, &RawValue> =
+                serde_json::from_str(trimmed).map_err(invalid)?;
+            fields.get(&part).copied()
+        } else {
+            None
+        };
+        let Some(next) = selected else {
+            return Ok(None);
+        };
+        raw = next;
+    }
+    Ok(Some(raw))
+}
+
+fn raw_scalar_text(cell: Option<&RawValue>) -> Result<std::borrow::Cow<'_, str>, Error> {
+    let Some(raw) = cell else {
+        return Ok(std::borrow::Cow::Borrowed(""));
+    };
+    let text = raw.get().trim();
+    if text == "null" {
+        return Ok(std::borrow::Cow::Borrowed(""));
+    }
+    if text.starts_with('"') {
+        let decoded: String = serde_json::from_str(text).map_err(invalid)?;
+        return Ok(std::borrow::Cow::Owned(decoded));
+    }
+    if text.starts_with('{') || text.starts_with('[') {
+        let compact: Value = serde_json::from_str(text).map_err(invalid)?;
+        return Ok(std::borrow::Cow::Owned(compact.to_string()));
+    }
+    Ok(std::borrow::Cow::Borrowed(text))
 }
 
 fn selectors(layouts: &[CsvLayout]) -> BTreeSet<&str> {

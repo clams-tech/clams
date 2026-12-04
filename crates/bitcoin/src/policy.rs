@@ -13,6 +13,8 @@ pub use resolution::PolicyResolution;
 mod allocation;
 pub use allocation::{Allocation, AllocationShare, AllocationTransfer};
 
+mod persisted;
+
 #[doc = "Choices the archive applies to one wallet connection's archived transactions."]
 #[doc = ""]
 #[doc = "Evidence references inside `closing` that name records the policy itself supplies use the"]
@@ -86,4 +88,36 @@ pub struct ClosingPolicy {
     #[doc = "Non-transaction evidence the application references."]
     #[serde(default)]
     pub support: Vec<SupportInput>,
+}
+
+impl BitcoinWalletPolicy {
+    #[doc = "Deserializes a persisted Bitcoin wallet policy, ignoring unknown fields for forward compatibility."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns a serde deserialization error when known fields have invalid shapes or types."]
+    pub fn deserialize_persisted<'de, D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        persisted::deserialize_persisted(deserializer)
+    }
+
+    #[doc = "Deserializes an optional persisted Bitcoin wallet policy, ignoring unknown fields for forward compatibility."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns a serde deserialization error when known fields have invalid shapes or types."]
+    pub fn deserialize_persisted_option<'de, D>(deserializer: D) -> Result<Option<Self>, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        persisted::deserialize_persisted_option(deserializer)
+    }
+
+    #[doc = "Parses a persisted Bitcoin wallet policy from JSON bytes, ignoring unknown fields."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns a JSON error when the bytes are malformed or known fields have invalid types."]
+    pub fn from_persisted_json(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        persisted::from_persisted_json(bytes)
+    }
 }

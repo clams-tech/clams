@@ -1,6 +1,5 @@
 #![doc = "Plugin adapter of generic connection sync: loads the connection's plugin once per invocation, re-maps, then pages."]
 
-use std::sync::Arc;
 use std::time::Instant;
 
 use clams_journal::plugin::PluginId;
@@ -95,13 +94,14 @@ const fn plugin_failure(error: &PluginError) -> PluginSyncFailure {
         | PluginError::Cancelled { .. }
         | PluginError::WallTime { .. }
         | PluginError::Memory { .. }
+        | PluginError::TableLimit { .. }
         | PluginError::Trap { .. } => PluginSyncFailure::Sandbox,
         PluginError::ReauthorizationRequired { .. } => PluginSyncFailure::ReauthorizationRequired,
         PluginError::LicenseInvalid { .. } => PluginSyncFailure::LicenseRequired,
         PluginError::RateLimited { .. } => PluginSyncFailure::RateLimited,
         PluginError::Transient { .. } => PluginSyncFailure::Transient,
-        PluginError::Failed { .. } => PluginSyncFailure::Failed,
         PluginError::InvalidOutput { .. } => PluginSyncFailure::InvalidOutput,
+        PluginError::Rejected { .. } | PluginError::Failed { .. } | _ => PluginSyncFailure::Failed,
     }
 }
 
@@ -196,7 +196,7 @@ fn run(
         return Ending::failed(
             ConnectionSyncError::AuthorizationRequired,
             format!(
-                "\"{}\" is not authorized; run `clams connection authorize {connection_id}`",
+                "\"{}\" is not authorized; authorize the connection before syncing",
                 prepared.label
             ),
         );
@@ -220,8 +220,8 @@ fn run(
         }
     };
     let (loaded, license) = licensed;
-    let input = match admit(loaded, &prepared.settings, prepared.ca.as_deref()) {
-        Ok(input) => input,
+    let admitted = match admit(loaded, &prepared.settings, prepared.ca.as_deref()) {
+        Ok(admitted) => admitted,
         Err(error) => {
             crate::logging::sync_failure(
                 ConnectionSyncError::InvalidConfiguration.code(),
@@ -229,22 +229,19 @@ fn run(
             );
             return Ending::failed(
                 ConnectionSyncError::InvalidConfiguration,
-                format!(
-                    "{error}; update the settings with `clams connection update {connection_id}`"
-                ),
+                format!("{error}; update the connection settings and retry"),
             );
         }
     };
     tracing::debug!(plugin = %prepared.plugin, full = prepared.full, "plugin session opening");
     let mut session =
-        match PluginSession::open(engine, connection_id, (loaded, license), secret, input) {
+        match PluginSession::open(engine, connection_id, (loaded, license), secret, admitted) {
             Ok(session) => session,
             Err(error) => return Ending::failed_with(sync_code(&error), &error),
         };
-    let token = observer.cancellation_token().clone();
     let control = CallControl::new(
         Some(observer.deadline()),
-        Some(Arc::new(move || token.is_cancelled())),
+        observer.cancellation_token().clone(),
     );
     let synced = session
         .remap(engine, &stop, &control)

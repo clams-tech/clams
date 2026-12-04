@@ -2,7 +2,7 @@
 
 use crate::api::StorageError;
 use clams_ledger::ConnectionId;
-use rusqlite::{OptionalExtension as _, params};
+use rusqlite::params;
 
 use super::{
     chain_checkpoint::SourceCursor,
@@ -104,17 +104,47 @@ impl SqliteStorage {
         &self,
         connection_id: ConnectionId,
     ) -> Result<Vec<u64>, StorageError> {
+        self.read_state_indexes(
+            connection_id,
+            "ln_invoices",
+            LndInvoiceState::OPEN_CODES,
+            "reading open LND invoices",
+        )
+    }
+
+    #[doc = "Provider indexes of the stored payments still in flight, ascending."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Fails on database errors."]
+    pub fn read_lnd_in_flight_payment_indexes(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<Vec<u64>, StorageError> {
+        self.read_state_indexes(
+            connection_id,
+            "ln_payments",
+            LndPaymentState::IN_FLIGHT_CODES,
+            "reading in-flight LND payments",
+        )
+    }
+
+    fn read_state_indexes(
+        &self,
+        connection_id: ConnectionId,
+        table: &'static str,
+        state_codes: &str,
+        operation: &'static str,
+    ) -> Result<Vec<u64>, StorageError> {
         let mut statement = self
             .connection
-            .prepare(&format!(
-                "SELECT provider_index FROM ln_invoices WHERE connection_id = ?1 AND state IN ({}) AND provider_index IS NOT NULL ORDER BY provider_index",
-                LndInvoiceState::OPEN_CODES
+            .prepare_cached(&format!(
+                "SELECT provider_index FROM {table} WHERE connection_id = ?1 AND state IN ({state_codes}) AND provider_index IS NOT NULL ORDER BY provider_index"
             ))
-            .map_err(|error| map_sql_error("reading open LND invoices", error))?;
+            .map_err(|error| map_sql_error(operation, error))?;
         statement
             .query_map(params![connection_blob(connection_id)], |row| row.get(0))
             .and_then(Iterator::collect)
-            .map_err(|error| map_sql_error("reading open LND invoices", error))
+            .map_err(|error| map_sql_error(operation, error))
     }
 
     pub(super) fn stream_cursor(
@@ -122,14 +152,7 @@ impl SqliteStorage {
         connection_id: ConnectionId,
         stream: &str,
     ) -> Result<Option<Vec<u8>>, StorageError> {
-        self.connection
-            .query_row(
-                "SELECT cursor FROM source_cursors WHERE connection_id = ?1 AND stream = ?2",
-                params![connection_blob(connection_id), stream],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|error| map_sql_error("reading source cursor", error))
+        self.source_cursor(connection_id, stream)
     }
 
     fn lowest_index(

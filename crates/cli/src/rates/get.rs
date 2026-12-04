@@ -33,6 +33,7 @@ pub(super) fn run(args: &GetRatesArgs) -> CliResult<Output> {
         RateLookup::Found(rate) => ("found", Some(rate), None),
         RateLookup::Stale { rate, age_hours } => ("stale", Some(rate), Some(*age_hours)),
         RateLookup::Missing => ("missing", None, None),
+        _ => ("unknown", None, None),
     };
     let summary = match (&lookup, rate) {
         (RateLookup::Found(_), Some(rate)) => format!("Found {}", rate_text(rate)),
@@ -69,7 +70,7 @@ pub(super) fn run(args: &GetRatesArgs) -> CliResult<Output> {
 fn rate_text(rate: &Rate) -> String {
     format!(
         "price {} at {} (source {}, granularity {})",
-        crate::display::decimal(rate.price()),
+        crate::display::decimal_text(&rate.price().to_string()),
         super::hour_time(rate.at()),
         rate.source().as_str(),
         rate.granularity().as_str(),

@@ -11,12 +11,13 @@ use bitcoin::{
 use clams_ledger::ConnectionId;
 use clams_source::RecordEncoding;
 use clams_storage_sqlite::{
-    LndOutputAssertion, LndRecordEncoding,
+    LndOutputAssertion,
     api::{Page, StorageError},
 };
 use selection::Reader;
 
 #[doc = "The retained source record collection selected by a caller."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConnectionRecordKind {
     #[doc = "Node invoices."]
@@ -60,6 +61,7 @@ impl std::str::FromStr for ConnectionRecordKind {
 }
 
 #[doc = "One retained provider record or typed wallet-output fact."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConnectionSourceRecord {
     #[doc = "The provider's retained record bytes and their encoding."]
@@ -175,15 +177,9 @@ impl Engine {
             Reader::Lightning(kind) => Ok(self
                 .store
                 .lnd_record(connection, kind, &hex_id(id)?)?
-                .map(|row| {
-                    let encoding = match row.record.encoding {
-                        LndRecordEncoding::Json => RecordEncoding::Json,
-                        LndRecordEncoding::Protobuf => RecordEncoding::Protobuf,
-                    };
-                    ConnectionSourceRecord::Bytes {
-                        encoding,
-                        bytes: row.record.bytes,
-                    }
+                .map(|row| ConnectionSourceRecord::Bytes {
+                    encoding: row.record.encoding,
+                    bytes: row.record.bytes,
                 })),
             Reader::Nwc => Ok(self
                 .store
@@ -245,9 +241,7 @@ impl Engine {
             .read()?
             .connection_descriptor(connection)?
             .ok_or_else(|| {
-                StorageError::MissingDependency(
-                    "connection is not registered; run connection list".into(),
-                )
+                StorageError::MissingDependency("connection is not registered".into())
             })?;
         Reader::select(&descriptor, kind)
     }

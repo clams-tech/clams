@@ -66,7 +66,7 @@ impl CapturedOutput {
             path: std::env::temp_dir().join(format!(
                 "clams-{}-{}.out",
                 std::process::id(),
-                clams_ledger::Uuid::new_v4()
+                uuid::Uuid::new_v4()
             )),
             finished: false,
         }

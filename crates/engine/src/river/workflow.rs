@@ -9,6 +9,7 @@ use clams_journal::statement::{MAX_STATEMENT_EVENT_ID_BYTES, MAX_STATEMENT_ORIGI
 use clams_storage_sqlite::api::{ConnectionKind, ConnectionState};
 
 #[doc = r" One fresh import attempt under the connection policy's account rules."]
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct StandardRiverImportRequest {
     #[doc = r" Caller-supplied audit time; source rows determine accounting time."]
@@ -19,6 +20,30 @@ pub struct StandardRiverImportRequest {
     pub context: RiverStatementContext,
     #[doc = r" Exact previous event revisions whose replacement the caller accepts."]
     pub corrections: Vec<StatementEventCorrection>,
+}
+
+impl StandardRiverImportRequest {
+    #[doc = r" Creates a standard River statement import request with no corrections."]
+    #[must_use]
+    pub const fn new(
+        imported_at_millis: i64,
+        original: Vec<u8>,
+        context: RiverStatementContext,
+    ) -> Self {
+        Self {
+            imported_at_millis,
+            original,
+            context,
+            corrections: Vec::new(),
+        }
+    }
+
+    #[doc = r" Authorizes replacing previously imported events matching `corrections`."]
+    #[must_use]
+    pub fn with_corrections(mut self, corrections: Vec<StatementEventCorrection>) -> Self {
+        self.corrections = corrections;
+        self
+    }
 }
 
 impl Engine {

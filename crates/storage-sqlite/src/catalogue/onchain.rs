@@ -1,8 +1,8 @@
 #![doc = r" Writes of on-chain source definitions."]
 
 use super::{
-    Connection, DELETED_AT, OptionalExtension, StorageError, Transaction, invalid, map_sql_error,
-    next_revision, onchain_source, rows::write_onchain_source,
+    Connection, DELETED_REVISION, OptionalExtension, StorageError, Transaction, invalid,
+    map_sql_error, next_revision, onchain_source, onchain_source_blob, rows::write_onchain_source,
 };
 use crate::api::catalogue::{OnchainSourceDefinition, OnchainSourceRecord};
 use clams_ledger::OnchainSourceId;
@@ -29,9 +29,9 @@ pub(super) fn delete(tx: &Transaction<'_>, id: OnchainSourceId) -> Result<(), St
     let removed = tx
         .execute(
             &format!(
-                "UPDATE catalogue_onchain_sources SET deleted_at={DELETED_AT} WHERE id=?1 AND deleted_at IS NULL"
+                "UPDATE catalogue_onchain_sources SET deleted_revision={DELETED_REVISION} WHERE id=?1 AND deleted_revision IS NULL"
             ),
-            params![id.to_string()],
+            params![onchain_source_blob(id)],
         )
         .map_err(|e| map_sql_error("deleting onchain source", e))?;
     if removed == 0 {
@@ -56,8 +56,8 @@ fn write(tx: &Transaction<'_>, record: &OnchainSourceRecord) -> Result<(), Stora
 
 pub(super) fn retired(db: &Connection, id: OnchainSourceId) -> Result<bool, StorageError> {
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM catalogue_onchain_sources WHERE id=?1 AND deleted_at IS NOT NULL)",
-        params![id.to_string()],
+        "SELECT EXISTS(SELECT 1 FROM catalogue_onchain_sources WHERE id=?1 AND deleted_revision IS NOT NULL)",
+        params![onchain_source_blob(id)],
         |row| row.get(0),
     )
     .map_err(|e| map_sql_error("checking retired onchain source identity", e))
@@ -74,10 +74,10 @@ fn reject_duplicate(
     tx: &Transaction<'_>,
     definition: &OnchainSourceDefinition,
 ) -> Result<(), StorageError> {
-    let id = definition.id.to_string();
+    let id = onchain_source_blob(definition.id);
     let label_taken: bool = tx
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM catalogue_onchain_sources WHERE label=?1 AND id!=?2 AND deleted_at IS NULL)",
+            "SELECT EXISTS(SELECT 1 FROM catalogue_onchain_sources WHERE label=?1 AND id!=?2 AND deleted_revision IS NULL)",
             params![definition.label, id],
             |row| row.get(0),
         )
@@ -89,7 +89,7 @@ fn reject_duplicate(
     }
     let target_taken: bool = tx
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM catalogue_onchain_sources WHERE kind=?1 AND target=?2 AND id!=?3 AND deleted_at IS NULL)",
+            "SELECT EXISTS(SELECT 1 FROM catalogue_onchain_sources WHERE kind=?1 AND target=?2 AND id!=?3 AND deleted_revision IS NULL)",
             params![
                 definition.settings.kind().as_str(),
                 definition.settings.target(),

@@ -53,20 +53,26 @@ impl LndClientAccess {
                 .map_err(because(LndConnectionError::InvalidTransportConfiguration))?;
                 LndTransportAccess::Grpc(access)
             }
-            LndTransport::Lnc => {
+            LndTransport::Lnc | _ => {
                 return Err(LndConnectionError::InvalidTransportConfiguration);
             }
         };
         Ok(Self { transport })
     }
 
-    pub(super) fn into_client(self) -> Result<LndSyncClient, LndConnectionError> {
+    pub(super) fn into_client(
+        self,
+        proxy: Option<&clams_source::proxy::TorProxy>,
+    ) -> Result<LndSyncClient, LndConnectionError> {
         match self.transport {
             LndTransportAccess::Rest(access) => {
-                Ok(LndSyncClient::Rest(clams_lnd::Client::from_access(access)))
+                let client = clams_lnd::Client::from_access(access)
+                    .with_proxy(proxy)
+                    .map_err(because(LndConnectionError::InvalidTransportConfiguration))?;
+                Ok(LndSyncClient::Rest(client))
             }
             LndTransportAccess::Grpc(access) => {
-                let client = clams_lnd::grpc::GrpcClient::from_access(access);
+                let client = clams_lnd::grpc::GrpcClient::from_access(access).with_proxy(proxy);
                 Ok(LndSyncClient::Grpc {
                     client,
                     runtime: sync_runtime()?,
@@ -103,7 +109,10 @@ impl LncClientAccess {
         Ok(Self { access })
     }
 
-    pub(super) fn into_client(self) -> Result<LndSyncClient, LndConnectionError> {
+    pub(super) fn into_client(
+        self,
+        _proxy: Option<&clams_source::proxy::TorProxy>,
+    ) -> Result<LndSyncClient, LndConnectionError> {
         let client = clams_lnd::grpc::LncGrpcClient::from_access(self.access);
         Ok(LndSyncClient::Lnc {
             client: Box::new(client),

@@ -38,7 +38,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 pub(crate) struct Cli {
     #[doc = r" Local data-root directory."]
     #[doc = r""]
-    #[doc = r" Defaults to `$CLAMS_ROOT`, then `$HOME/.clams/data`, then `./.clams/data`."]
+    #[doc = r" Defaults to `$CLAMS_ROOT`, then `$CLAMS_HOME/data` (`$HOME/.clams/data` by default), then `./.clams/data`."]
     #[arg(long, global = true, value_name = "DIR")]
     pub root: Option<PathBuf>,
     #[command(flatten)]
@@ -226,8 +226,11 @@ fn default_root() -> PathBuf {
     clams_home().join("data")
 }
 
-#[doc = r" The machine-level Clams directory: `$HOME/.clams`, else `./.clams`."]
+#[doc = r" The machine-level Clams directory: `CLAMS_HOME` when nonempty, else `$HOME/.clams`, else `./.clams`."]
 pub(crate) fn clams_home() -> PathBuf {
+    if let Some(home) = std::env::var_os("CLAMS_HOME").filter(|value| !value.is_empty()) {
+        return PathBuf::from(home);
+    }
     home_dir().map_or_else(|| PathBuf::from(".clams"), |dir| dir.join(".clams"))
 }
 
@@ -256,11 +259,24 @@ pub(crate) enum Protocol {
     Lnd,
 }
 
+#[doc = r" Supported Bitcoin networks accepted by `--network`."]
 #[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum Network {
+pub(crate) enum NetworkArg {
     Bitcoin,
     Testnet,
     Testnet4,
     Signet,
     Regtest,
+}
+
+impl From<NetworkArg> for bitcoin::Network {
+    fn from(network: NetworkArg) -> Self {
+        match network {
+            NetworkArg::Bitcoin => Self::Bitcoin,
+            NetworkArg::Testnet => Self::Testnet,
+            NetworkArg::Testnet4 => Self::Testnet4,
+            NetworkArg::Signet => Self::Signet,
+            NetworkArg::Regtest => Self::Regtest,
+        }
+    }
 }

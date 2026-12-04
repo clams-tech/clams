@@ -3,10 +3,10 @@
 use std::fmt::Write as _;
 
 use clams_engine::EngineRead;
-use clams_ledger::AccountId;
-use clams_storage_sqlite::api::event_metadata::{
+use clams_engine::api::event_metadata::{
     EventBtcFiatOverride, EventCustody, EventMetadata, EventMetadataEntry, EventTaxTreatment,
 };
+use clams_ledger::AccountId;
 use serde_json::{Map, Value, json};
 
 use crate::{storage::CliResult, table};
@@ -224,6 +224,7 @@ pub(crate) fn tax_treatment_text(value: Option<&EventTaxTreatment>) -> String {
                 crate::display::utc(*acquired_at)
             ),
         },
+        Some(_) => "unknown".to_owned(),
     }
 }
 
@@ -234,6 +235,7 @@ fn tax_treatment_short(value: &EventTaxTreatment) -> String {
         EventTaxTreatment::CarryoverBasis { basis, pair, .. } => {
             format!("carryover-basis {pair} {basis}")
         }
+        _ => "unknown".to_owned(),
     }
 }
 
@@ -260,6 +262,7 @@ fn tax_treatment_json(value: Option<&EventTaxTreatment>) -> Value {
             "acquired_at": acquired_at.to_rfc3339(),
             "loss_basis": loss_basis.map(|amount| amount.to_string()),
         }),
+        Some(_) => json!({"kind": "unknown"}),
     }
 }
 

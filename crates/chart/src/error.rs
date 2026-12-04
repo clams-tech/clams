@@ -6,6 +6,7 @@ use thiserror::Error;
 use crate::{AccountKind, NormalBalance, SemanticKey};
 
 #[doc = r" An error returned while validating a semantic account key."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum SemanticKeyError {
     #[doc = r" The key is empty."]
@@ -30,6 +31,7 @@ pub enum SemanticKeyError {
 }
 
 #[doc = r" An error returned while validating a human-readable account label."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum DisplayLabelError {
     #[doc = r" The label is empty or consists only of whitespace."]
@@ -52,6 +54,7 @@ pub enum DisplayLabelError {
 }
 
 #[doc = r" An error returned when account definitions do not form a valid chart."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ChartError {
     #[doc = r" Two account definitions use the same ledger identifier."]
@@ -109,6 +112,7 @@ pub enum ChartError {
 }
 
 #[doc = r" A required fixed account is absent from a supplied chart snapshot."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error("required standard account {account_id} ({expected_key}) is absent from the chart")]
 pub struct MissingStandardAccountError {
@@ -127,6 +131,7 @@ fn parent_label(parent: Option<&AccountId>) -> String {
 #[doc = r" Display labels and provenance are intentionally absent: applications may"]
 #[doc = r" localize labels or retain their own provenance without changing the"]
 #[doc = r" account's stable accounting meaning."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error(
     "standard account {account_id} is defined as key '{actual_key}', kind {}, normal balance {}, parent {}; expected key '{expected_key}', kind {}, normal balance {}, parent {}",
@@ -159,6 +164,7 @@ pub struct StandardAccountDefinitionError {
 }
 
 #[doc = r" A supplied chart does not contain a required standard account definition."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum StandardAccountError {
     #[doc = r" A required fixed account is absent."]

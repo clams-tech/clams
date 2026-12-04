@@ -3,20 +3,17 @@
 use super::{config, read_status, status_json};
 use crate::connection::configure::Configured;
 use crate::storage::CliResult;
-use clams_engine::LocalEngine;
+use clams_engine::Engine;
 use clams_engine::connections::ConnectionSetup;
 use clams_ledger::ConnectionId;
 use std::path::Path;
 
-pub(in crate::connection) fn setup(
-    engine: &LocalEngine,
-    config: &Path,
-) -> CliResult<ConnectionSetup> {
+pub(in crate::connection) fn setup(engine: &Engine, config: &Path) -> CliResult<ConnectionSetup> {
     Ok(ConnectionSetup::CoreLn(config::read(engine, config)?))
 }
 
 pub(in crate::connection) fn configured(
-    engine: &LocalEngine,
+    engine: &Engine,
     connection: ConnectionId,
 ) -> CliResult<Configured> {
     let status = read_status(engine, connection)?;

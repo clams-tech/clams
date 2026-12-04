@@ -1,13 +1,16 @@
-#![doc = r" Host-side WIT mirror of the optional `clams:report/streaming@1.0.0` interface."]
+#![doc = r" Host-side WIT mirror of the `clams:report/streaming` interface."]
 
 use wasmtime::component::{ComponentType, Lower};
 
 use super::datasets::{BalanceSheetData, HoldingsSnapshot, LightningNodePnl, UnusedDesignation};
 use super::input::{PluginOption, TaxYear};
 use super::{Amount, License, ReportStatus};
+use crate::manifest::PluginVersion;
 
-#[doc = r" The optional streaming export interface a `clams:report@1.x` plugin may provide."]
-pub(crate) const INTERFACE: &str = "clams:report/streaming@1.0.0";
+#[doc = r" The streaming export interface a `clams:report/streaming-report-plugin` plugin provides for `version`."]
+pub(crate) fn interface(version: PluginVersion) -> String {
+    format!("clams:report/streaming@{version}")
+}
 
 #[doc = r" `streaming.report-header`."]
 #[derive(ComponentType, Lower)]
@@ -44,16 +47,19 @@ pub(crate) struct NetworkSummary {
     pub(crate) provisional_disposals: u64,
     #[component(name = "history-gaps")]
     pub(crate) history_gaps: u64,
-    #[component(name = "opening-quantity-msat")]
-    pub(crate) opening_quantity_msat: u64,
+    pub(crate) asset: String,
+    #[component(name = "quantity-precision")]
+    pub(crate) quantity_precision: u8,
+    #[component(name = "opening-quantity")]
+    pub(crate) opening_quantity: String,
     #[component(name = "opening-basis")]
     pub(crate) opening_basis: Amount,
-    #[component(name = "acquired-quantity-msat")]
-    pub(crate) acquired_quantity_msat: u64,
+    #[component(name = "acquired-quantity")]
+    pub(crate) acquired_quantity: String,
     #[component(name = "acquired-basis")]
     pub(crate) acquired_basis: Amount,
-    #[component(name = "closing-quantity-msat")]
-    pub(crate) closing_quantity_msat: u64,
+    #[component(name = "closing-quantity")]
+    pub(crate) closing_quantity: String,
     #[component(name = "closing-basis")]
     pub(crate) closing_basis: Amount,
     #[component(name = "unused-designations")]

@@ -14,30 +14,32 @@ use clams_source::{
     Timestamp,
 };
 use clams_storage_sqlite::{
-    KeyedRows, PHOENIXD_PAYMENT_ORIGIN, PhoenixdDirection, PhoenixdPayment,
+    KeyedRows, MAX_PHOENIXD_PAGE_ROWS, PHOENIXD_PAYMENT_ORIGIN, PhoenixdDirection, PhoenixdPayment,
 };
 use std::collections::BTreeSet;
 
 const UNSUPPORTED: &str = "unsupported Phoenixd record";
 const PAGE: usize = 1_000;
-const MSAT_PER_SAT: u64 = 1_000;
+const MILLIS_PER_SECOND: u64 = 1_000;
 
 enum Built {
     Record(Box<ArchivedSettlementRecord>),
     Review(String),
 }
 
-fn msat(sat: u64) -> Result<ExactAmount, String> {
-    sat.checked_mul(MSAT_PER_SAT)
-        .map(|value| ExactAmount::new(Amount::from_msats(value)))
-        .ok_or_else(|| "Phoenixd amount overflows millisatoshis".to_owned())
+fn msat(msats: u64) -> ExactAmount {
+    ExactAmount::new(Amount::from_msats(msats))
 }
 
 fn timestamp(millis: u64) -> Result<Timestamp, String> {
     let seconds =
-        i64::try_from(millis.div_euclid(MSAT_PER_SAT)).map_err(|error| error.to_string())?;
-    let nanos = u32::try_from(millis.rem_euclid(MSAT_PER_SAT).saturating_mul(1_000_000))
-        .map_err(|error| error.to_string())?;
+        i64::try_from(millis.div_euclid(MILLIS_PER_SECOND)).map_err(|error| error.to_string())?;
+    let nanos = u32::try_from(
+        millis
+            .rem_euclid(MILLIS_PER_SECOND)
+            .saturating_mul(1_000_000),
+    )
+    .map_err(|error| error.to_string())?;
     Timestamp::new(seconds, nanos).map_err(|error| error.to_string())
 }
 
@@ -51,7 +53,7 @@ fn build(connection: ConnectionId, payment: &PhoenixdPayment) -> Result<Built, S
     }
     let (Some(hash), Some(completed), "lightning") = (
         payment.payment_hash,
-        payment.completed_at,
+        payment.completed_at_ms,
         payment.subtype.as_str(),
     ) else {
         return Ok(Built::Review(format!(
@@ -59,13 +61,13 @@ fn build(connection: ConnectionId, payment: &PhoenixdPayment) -> Result<Built, S
         )));
     };
     let completed = timestamp(completed)?;
-    let created = timestamp(payment.created_at)?;
+    let created = timestamp(payment.created_at_ms)?;
     let (kind, fact) = if incoming {
         let fact = InvoiceFact {
             payment_hash: hash,
             payment_address: None,
             amount: None,
-            amount_received: msat(payment.amount_sat)?,
+            amount_received: msat(payment.amount_msat),
             created_at: Some(created),
             settled_at: Some(completed),
             status: EntityStatus::Complete,
@@ -78,12 +80,12 @@ fn build(connection: ConnectionId, payment: &PhoenixdPayment) -> Result<Built, S
             ArchivedSettlementFact::Invoice(fact),
         )
     } else {
-        let Some(fee) = payment.fees_sat else {
+        let Some(fee) = payment.fees_msat else {
             return Ok(Built::Review(format!(
                 "Phoenixd outgoing payment {id} reports no fee"
             )));
         };
-        let Some(principal) = payment.amount_sat.checked_sub(fee) else {
+        let Some(principal) = payment.amount_msat.checked_sub(fee) else {
             return Ok(Built::Review(format!(
                 "Phoenixd outgoing payment {id} reports fees above the amount sent"
             )));
@@ -93,9 +95,9 @@ fn build(connection: ConnectionId, payment: &PhoenixdPayment) -> Result<Built, S
             payment_hash: hash,
             payment_address: None,
             group_id: None,
-            principal: msat(principal)?,
-            fee: msat(fee)?,
-            gross: msat(payment.amount_sat)?,
+            principal: msat(principal),
+            fee: msat(fee),
+            gross: msat(payment.amount_msat),
             created_at: created,
             completed_at: Some(completed),
             status: EntityStatus::Complete,
@@ -201,30 +203,29 @@ pub(super) fn project_record(
         .map_or(Ok(()), |payment| raise_unkeyed(sink, connection, &payment))
 }
 
-#[doc = r" What one archived payment yields in its payment-hash group: its settlement record when it settles,"]
-#[doc = r" otherwise the review issue that says why it cannot."]
-pub(super) fn seen(
+#[doc = r" What archived payments yield in their payment-hash groups: settlement records when they"]
+#[doc = r" settle, otherwise the review issue explaining why they cannot, ordered 1:1 with `provider_ids`."]
+pub(super) fn seen_many(
     engine: &Engine,
     connection: ConnectionId,
-    provider_id: &[u8],
-) -> Result<Seen, ProjectionError> {
-    let Some(payment) = engine
-        .store
-        .phoenixd_payment(connection, provider_id)
-        .map_err(ProjectionError::SourceStorage)?
-    else {
-        return Ok(Seen::none());
-    };
-    Ok(match build(connection, &payment).map_err(invalid)? {
-        Built::Record(record) => Seen {
-            settled: Some(*record),
-            ..Seen::none()
+    provider_ids: &[Vec<u8>],
+) -> Result<Vec<Seen>, ProjectionError> {
+    super::seen_by_ids(
+        provider_ids,
+        MAX_PHOENIXD_PAGE_ROWS,
+        |chunk| engine.store.phoenixd_payments_by_ids(connection, chunk),
+        |payment| &payment.provider_id,
+        |payment| match build(connection, payment).map_err(invalid)? {
+            Built::Record(record) => Ok(Seen {
+                settled: Some(*record),
+                ..Seen::none()
+            }),
+            Built::Review(detail) => Ok(Seen::projected(ArchivedLightningProjection {
+                journals: Vec::new(),
+                issues: vec![review(connection, payment, detail)],
+            })),
         },
-        Built::Review(detail) => Seen::projected(ArchivedLightningProjection {
-            journals: Vec::new(),
-            issues: vec![review(connection, &payment, detail)],
-        }),
-    })
+    )
 }
 
 fn event_id(connection: ConnectionId, payment: &PhoenixdPayment) -> String {

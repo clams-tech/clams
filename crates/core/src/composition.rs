@@ -20,6 +20,7 @@ pub struct AccountReferenceError {
 
 #[doc = r" Failure to compose standard account policy with user account rules."]
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum StandardRulesError {
     #[doc = r" The generated defaults, user rules, or known wallet collection is invalid."]
     #[error(transparent)]
@@ -33,6 +34,9 @@ pub enum StandardRulesError {
     #[doc = r" A fixed standard account has been assigned different semantics."]
     #[error(transparent)]
     StandardAccountDefinition(#[from] StandardAccountDefinitionError),
+    #[doc = r" Another standard account policy failure."]
+    #[error(transparent)]
+    StandardAccount(StandardAccountError),
 }
 
 impl From<StandardAccountError> for StandardRulesError {
@@ -40,6 +44,7 @@ impl From<StandardAccountError> for StandardRulesError {
         match error {
             StandardAccountError::Missing(error) => Self::MissingStandardAccount(error),
             StandardAccountError::Definition(error) => Self::StandardAccountDefinition(error),
+            other => Self::StandardAccount(other),
         }
     }
 }

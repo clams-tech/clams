@@ -19,11 +19,11 @@ pub(crate) struct ArchiveSource<'a> {
 
 #[doc = r" Decode limits for this kind's retained source records."]
 pub(crate) fn source_limits() -> SourceLimits {
-    SourceLimits {
-        max_payload_bytes: u64::try_from(super::super::MAX_RESPONSE_BYTES).unwrap_or(u64::MAX),
-        max_fact_bytes: clams_storage_sqlite::api::MAX_PAGE_BYTES,
-        max_edges: 1000,
-    }
+    SourceLimits::new(
+        u64::try_from(super::super::MAX_RESPONSE_BYTES).unwrap_or(u64::MAX),
+        clams_storage_sqlite::api::MAX_PAGE_BYTES,
+        1000,
+    )
 }
 
 fn record_kind(dataset: DatasetKind) -> Option<LndRecordKind> {
@@ -79,13 +79,14 @@ fn kind_of(dataset: DatasetKind) -> Result<LndRecordKind, ProjectionError> {
     ))
 }
 
-#[doc = r" Visits the archived `rows` of `dataset` as records decoded under `decoder_version`."]
-pub(crate) fn visit_archived_records(
+#[doc = r" Visits the archived `rows` of `dataset`, decoding and transforming each row in parallel in provider-id order."]
+pub(crate) fn visit_archived_records_map<T: Send>(
     source: &ArchiveSource<'_>,
     dataset: DatasetKind,
     decoder_version: u32,
     rows: Rows,
-    mut visit: impl FnMut(ArchivedRecord, Decoded) -> Result<(), ProjectionError>,
+    map: impl Fn(ArchivedRecord, Decoded) -> Result<T, ProjectionError> + Sync,
+    mut visit: impl FnMut(T) -> Result<(), ProjectionError>,
 ) -> Result<(), ProjectionError> {
     let kind = kind_of(dataset)?;
     let scope = scope(source)?;
@@ -94,26 +95,32 @@ pub(crate) fn visit_archived_records(
         source.connection_id,
         kind,
         rows,
-        |stored| record(&scope, dataset, stored, decoder_version),
-        |(record, decoded)| visit(record, decoded),
+        |stored| {
+            let (rec, decoded) = record(&scope, dataset, stored, decoder_version)?;
+            map(rec, decoded)
+        },
+        &mut visit,
     )
 }
 
-#[doc = r" Reads the archived records with these provider ids, each decoded once under `decoder_version`, in"]
-#[doc = r" input order; a provider id the archive lacks yields `None`."]
-pub(crate) fn archived_records(
+#[doc = r" Reads the archived records with these provider ids, decoding and transforming each in parallel in input order."]
+pub(crate) fn archived_records_map<T: Send>(
     source: &ArchiveSource<'_>,
     dataset: DatasetKind,
     provider_ids: &[Vec<u8>],
     decoder_version: u32,
-) -> Result<Vec<Option<(ArchivedRecord, Decoded)>>, ProjectionError> {
+    map: impl Fn(ArchivedRecord, Decoded) -> Result<T, ProjectionError> + Sync,
+) -> Result<Vec<Option<T>>, ProjectionError> {
     let scope = scope(source)?;
     read_records(
         source.store,
         source.connection_id,
         kind_of(dataset)?,
         provider_ids,
-        |stored| record(&scope, dataset, stored, decoder_version),
+        |stored| {
+            let (rec, decoded) = record(&scope, dataset, stored, decoder_version)?;
+            map(rec, decoded)
+        },
     )
 }
 

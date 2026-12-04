@@ -24,9 +24,6 @@ impl Inventory {
         if self.pending.contains_key(plan.id()) {
             return Err(LotError::DuplicateTransfer);
         }
-        if self.pending.len() >= self.limits.max_pending_transfers() {
-            return Err(LotError::PendingTransferLimit);
-        }
         if self.active_event_ids.contains(plan.arrival().key().id()) {
             return Err(LotError::DuplicateTransfer);
         }
@@ -96,12 +93,6 @@ impl Inventory {
             return Err(LotError::InsufficientCustodyBalance);
         }
         let balance = balance.checked_sub(endpoint.fee())?;
-        if !balance.value().is_zero()
-            && !self.positions.contains_key(endpoint.custody_id())
-            && self.positions.len() >= self.limits.max_custody_positions()
-        {
-            return Err(LotError::CustodyLimit);
-        }
         let prepared = self.prepare_fee(&plan, TransferPhase::Arrival)?;
         let fee = self.commit_fee(prepared);
         self.set_custody(endpoint.custody_id().clone(), balance);

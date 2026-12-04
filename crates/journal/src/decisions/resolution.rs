@@ -1,8 +1,6 @@
 #![doc = "Resolves user-asserted transfer decisions against current source posting facts."]
 
-use clams_ledger::{
-    AccountId, Amount, AssetId, ConnectionId, DateTime, EntrySide, PostingRole, Utc,
-};
+use clams_ledger::{AccountId, Amount, AssetId, ConnectionId, EntrySide, PostingRole, Timestamp};
 
 use super::{JournalLine, TransferDirection};
 
@@ -31,7 +29,7 @@ pub struct TransferEndpointFacts {
     #[doc = "Distinct owned account and connection pairs on the opposite side of this asset."]
     pub custodies: Vec<(ConnectionId, AccountId)>,
     #[doc = "The journal's accounting time."]
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     #[doc = "Retained source network, or absent for unscoped sources."]
     pub network: Option<String>,
     #[doc = "Original posting side."]
@@ -66,9 +64,9 @@ pub struct TransferTerms {
     #[doc = "The arrival's single owned custody."]
     pub arrival_custody: (ConnectionId, AccountId),
     #[doc = "Departure accounting time; equal-time endpoints are ordered departure first."]
-    pub departure_at: DateTime<Utc>,
+    pub departure_at: Timestamp,
     #[doc = "Arrival accounting time."]
-    pub arrival_at: DateTime<Utc>,
+    pub arrival_at: Timestamp,
 }
 
 #[doc = "Why a retained transfer assertion cannot currently change accounting."]
@@ -199,10 +197,14 @@ fn allowed_skew(from: &TransferEndpointFacts, to: &TransferEndpointFacts) -> boo
     if !cross_chain {
         return false;
     }
-    let delta = from.at.signed_duration_since(to.at);
-    let seconds = delta.num_seconds();
-    seconds < MAX_STATEMENT_ONCHAIN_SKEW_SECONDS
-        || (seconds == MAX_STATEMENT_ONCHAIN_SKEW_SECONDS && delta.subsec_nanos() == 0)
+    let Some(nanos) = from.at.signed_nanoseconds_since(to.at) else {
+        return false;
+    };
+    let Some(max_nanos) = i128::from(MAX_STATEMENT_ONCHAIN_SKEW_SECONDS).checked_mul(1_000_000_000)
+    else {
+        return false;
+    };
+    nanos <= max_nanos
 }
 
 fn conflict(

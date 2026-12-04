@@ -10,6 +10,7 @@ use rustls::{
 use crate::Error;
 
 #[doc = r" TLS trust configuration for a selected endpoint."]
+#[non_exhaustive]
 #[derive(Clone, Copy)]
 pub enum Trust<'a> {
     #[doc = r" Use the platform-independent public roots bundled by reqwest."]
@@ -33,6 +34,7 @@ impl fmt::Debug for Trust<'_> {
 }
 
 #[doc = r" Validated TLS material applied when the HTTP client is built."]
+#[non_exhaustive]
 #[derive(Clone)]
 pub enum Tls {
     #[doc = r" The bundled public roots only."]

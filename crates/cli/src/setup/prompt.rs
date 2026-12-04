@@ -2,7 +2,7 @@
 
 use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
 
-use clams_storage_sqlite::api::MAX_DURABLE_IDENTITY_BYTES;
+use clams_engine::api::MAX_DURABLE_IDENTITY_BYTES;
 
 use crate::storage::CliResult;
 

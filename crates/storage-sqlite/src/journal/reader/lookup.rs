@@ -1,8 +1,11 @@
 #![doc = r" Batched lookup of journal envelopes by identity."]
 
+use std::collections::HashMap;
+
 use super::{
     ArtifactError, BTreeMap, BTreeSet, Connection, JournalEnvelope, JournalGroup, JournalId,
-    SQLITE_VARIABLE_CHUNK, adapter, params_from_iter, placeholders,
+    Posting, SQLITE_VARIABLE_CHUNK, adapter, in_list_bucket, pad_in_list, params_from_iter,
+    placeholders,
 };
 
 #[doc = r" Loads a selected set with immutable kind and origin from the current journals, preserving"]
@@ -24,55 +27,77 @@ pub(crate) fn get_many_envelopes(
         .collect())
 }
 
+#[doc = r" Loads the postings for each requested journal storage key without re-reading the"]
+#[doc = r" `journals` header table. Callers canonicalize posting order via [`JournalGroup::try_new`]."]
+pub(crate) fn load_postings_by_keys(
+    connection: &Connection,
+    keys: &[i64],
+) -> Result<HashMap<i64, Vec<Posting>>, ArtifactError> {
+    let mut by_key: HashMap<i64, Vec<Posting>> = HashMap::with_capacity(keys.len());
+    for chunk in keys.chunks(SQLITE_VARIABLE_CHUNK) {
+        let bucket = in_list_bucket(chunk.len(), SQLITE_VARIABLE_CHUNK);
+        let placeholders = placeholders(bucket);
+        let sql = format!(
+            "SELECT p.journal_key,l.line_id,p.account_id,i.connection_id,i.kind,i.provider_key,p.asset_id,p.side,p.amount_mantissa,p.precision,p.role FROM postings p CROSS JOIN instruments i ON i.instrument_key=p.instrument_key CROSS JOIN posting_lines l ON l.line_key=p.line_key WHERE p.journal_key IN ({placeholders})"
+        );
+        let mut statement = connection.prepare_cached(&sql).map_err(adapter)?;
+        let mut rows = statement
+            .query(params_from_iter(pad_in_list(chunk, bucket)))
+            .map_err(adapter)?;
+        while let Some(row) = rows.next().map_err(adapter)? {
+            let key: i64 = row.get(0).map_err(adapter)?;
+            by_key
+                .entry(key)
+                .or_insert_with(|| Vec::with_capacity(4))
+                .push(super::decode_posting(row, 1)?);
+        }
+    }
+    Ok(by_key)
+}
+
 pub(super) fn load_envelope_keys(
     connection: &Connection,
     keys: &[i64],
 ) -> Result<Vec<JournalEnvelope>, ArtifactError> {
-    let mut by_key = BTreeMap::new();
+    let mut pending: HashMap<i64, PendingEnvelope> = HashMap::with_capacity(keys.len());
     for chunk in keys.chunks(SQLITE_VARIABLE_CHUNK) {
-        let placeholders = placeholders(chunk.len());
+        let bucket = in_list_bucket(chunk.len(), SQLITE_VARIABLE_CHUNK);
+        let placeholders = placeholders(bucket);
         let sql = format!(
-            "SELECT j.journal_key,j.journal_id,j.timestamp_seconds,j.timestamp_nanos,j.kind,j.canonical_entity_id,j.canonical_kind,l.line_id,p.account_id,i.connection_id,i.kind,i.provider_key,p.asset_id,p.side,p.amount_mantissa,p.precision,p.role FROM journals j JOIN postings p ON p.journal_key=j.journal_key JOIN instruments i ON i.instrument_key=p.instrument_key JOIN posting_lines l ON l.line_key=p.line_key WHERE j.journal_key IN ({placeholders}) ORDER BY j.journal_key,l.line_id"
+            "SELECT j.journal_key,j.journal_id,j.timestamp_seconds,j.timestamp_nanos,j.kind,j.canonical_entity_id,j.canonical_kind,l.line_id,p.account_id,i.connection_id,i.kind,i.provider_key,p.asset_id,p.side,p.amount_mantissa,p.precision,p.role FROM journals j CROSS JOIN postings p ON p.journal_key=j.journal_key CROSS JOIN instruments i ON i.instrument_key=p.instrument_key CROSS JOIN posting_lines l ON l.line_key=p.line_key WHERE j.journal_key IN ({placeholders})"
         );
-        let mut statement = connection.prepare(&sql).map_err(adapter)?;
+        let mut statement = connection.prepare_cached(&sql).map_err(adapter)?;
         let mut rows = statement
-            .query(params_from_iter(chunk.iter()))
+            .query(params_from_iter(pad_in_list(chunk, bucket)))
             .map_err(adapter)?;
-        let mut current: Option<PendingEnvelope> = None;
         while let Some(row) = rows.next().map_err(adapter)? {
             let key: i64 = row.get(0).map_err(adapter)?;
-            if current.as_ref().is_some_and(|pending| pending.key != key) {
-                let completed = current
-                    .take()
-                    .ok_or(ArtifactError::InvalidData("missing journal accumulator"))?;
-                by_key.insert(completed.key, completed.finish()?);
+            let posting = super::decode_posting(row, 7)?;
+            match pending.entry(key) {
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    entry.get_mut().postings.push(posting);
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let mut envelope = PendingEnvelope::from_row(row)?;
+                    envelope.postings.push(posting);
+                    entry.insert(envelope);
+                }
             }
-            if current.is_none() {
-                current = Some(PendingEnvelope::from_row(row)?);
-            }
-            current
-                .as_mut()
-                .ok_or(ArtifactError::InvalidData("missing journal accumulator"))?
-                .postings
-                .push(super::decode_posting(row, 7)?);
-        }
-        if let Some(completed) = current {
-            by_key.insert(completed.key, completed.finish()?);
         }
     }
     keys.iter()
         .map(|key| {
-            by_key
+            pending
                 .remove(key)
-                .ok_or(ArtifactError::InvalidData("selected journal disappeared"))
+                .ok_or(ArtifactError::InvalidData("selected journal disappeared"))?
+                .finish()
         })
         .collect()
 }
 
 struct PendingEnvelope {
-    key: i64,
     id: JournalId,
-    timestamp: clams_ledger::DateTime<clams_ledger::Utc>,
+    timestamp: clams_ledger::Timestamp,
     kind: clams_journal::JournalKind,
     origin: clams_journal::JournalOrigin,
     postings: Vec<clams_ledger::Posting>,
@@ -81,7 +106,6 @@ struct PendingEnvelope {
 impl PendingEnvelope {
     fn from_row(row: &rusqlite::Row<'_>) -> Result<Self, ArtifactError> {
         Ok(Self {
-            key: row.get(0).map_err(adapter)?,
             id: JournalId::new(&row.get::<_, String>(1).map_err(adapter)?)?,
             timestamp: super::decode_timestamp(
                 row.get(2).map_err(adapter)?,
@@ -112,14 +136,15 @@ fn select_journals(
     let mut selected = BTreeMap::new();
     let values = unique.into_iter().collect::<Vec<_>>();
     for chunk in values.chunks(SQLITE_VARIABLE_CHUNK) {
-        let placeholders = placeholders(chunk.len());
+        let bucket = in_list_bucket(chunk.len(), SQLITE_VARIABLE_CHUNK);
+        let placeholders = placeholders(bucket);
         let mut statement = connection
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "SELECT journal_key,journal_id FROM journals WHERE journal_id IN ({placeholders})"
             ))
             .map_err(adapter)?;
         let pairs = statement
-            .query_map(params_from_iter(chunk.iter()), |row| {
+            .query_map(params_from_iter(pad_in_list(chunk, bucket)), |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
             })
             .map_err(adapter)?

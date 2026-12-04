@@ -71,6 +71,7 @@ impl Limits {
 }
 
 #[doc = r" Closed failures omit response and request contents."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum DecodeError {
     #[doc = r" Caller limits are outside the supported range."]

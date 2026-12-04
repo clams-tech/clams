@@ -11,11 +11,12 @@ pub struct TorProxy {
 }
 
 #[doc = "An invalid proxy URL or an unsupported proxy address shape."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum TorProxyError {
     #[doc = "The address is not a URL authority."]
     #[error("Tor proxy URL is invalid: {0}; use HOST:PORT or socks5h://HOST:PORT")]
-    Url(#[from] url::ParseError),
+    Url(String),
     #[doc = "Only a host, nonzero port and remote-DNS SOCKS5 scheme are supported."]
     #[error(
         "Tor proxy must be HOST:PORT or socks5h://HOST:PORT, with a nonzero port and no credentials, path, query or fragment"
@@ -24,11 +25,10 @@ pub enum TorProxyError {
 }
 
 impl TorProxy {
-    #[doc = "Returns the validated remote-DNS SOCKS URL for HTTP transport adapters."]
-    #[doc = "# Errors"]
-    #[doc = "Returns an encoding error if the URL parser rejects the address."]
-    pub fn url(&self) -> Result<Url, url::ParseError> {
-        Url::parse(&self.to_string())
+    #[doc = "Returns the validated remote-DNS SOCKS URL string for HTTP transport adapters."]
+    #[must_use]
+    pub fn url(&self) -> String {
+        self.to_string()
     }
 
     #[doc = "Returns the proxy host without URI brackets around an IPv6 address."]
@@ -56,7 +56,7 @@ impl TorProxy {
         } else {
             format!("socks5h://{input}")
         };
-        let url = Url::parse(&value)?;
+        let url = Url::parse(&value).map_err(|error| TorProxyError::Url(error.to_string()))?;
         if url.scheme() != "socks5h"
             || !url.username().is_empty()
             || url.password().is_some()
@@ -78,8 +78,9 @@ impl TorProxy {
 #[doc = "Whether a hostname belongs to the onion namespace and requires Tor routing."]
 #[must_use]
 pub fn is_onion(host: &str) -> bool {
-    host.rsplit_once('.')
-        .is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case("onion"))
+    host.trim_end_matches('.')
+        .rsplit_once('.')
+        .is_some_and(|(label, suffix)| !label.is_empty() && suffix.eq_ignore_ascii_case("onion"))
 }
 
 impl fmt::Display for TorProxy {
@@ -87,3 +88,4 @@ impl fmt::Display for TorProxy {
         write!(formatter, "socks5h://{}:{}", self.host, self.port)
     }
 }
+

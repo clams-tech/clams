@@ -44,6 +44,7 @@ pub struct FundingFeeBinding {
     pub evidence: EvidenceRef,
 }
 #[doc = r" One raw funding transaction and caller-owned bounded evidence."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy)]
 pub struct FundingRequest<'a> {
     #[doc = r" Explicit Bitcoin network."]
@@ -74,6 +75,102 @@ pub struct FundingRequest<'a> {
     pub prevouts: &'a PrevoutInventory<'a>,
     #[doc = r" Complete input spend sets from the named snapshot."]
     pub spends: &'a BitcoinSpendEvidence,
+}
+
+impl<'a> FundingRequest<'a> {
+    #[doc = r" Creates a funding request with empty purpose, protocol, channel and fee slices."]
+    #[must_use]
+    pub const fn new(
+        network: Network,
+        snapshot: &'a EvidenceRef,
+        transaction: &'a Transaction,
+        observed: &'a EvidenceRef,
+        ownership: &'a OwnershipIndex,
+        prevouts: &'a PrevoutInventory<'a>,
+        spends: &'a BitcoinSpendEvidence,
+    ) -> Self {
+        Self {
+            network,
+            snapshot,
+            transaction,
+            observed,
+            confirmation: None,
+            input_purposes: &[],
+            output_purposes: &[],
+            protocol: &[],
+            channels: &[],
+            fees: &[],
+            active_spend: None,
+            ownership,
+            prevouts,
+            spends,
+        }
+    }
+
+    #[doc = r" Attaches the caller-asserted active-chain confirmation."]
+    #[must_use]
+    pub const fn with_confirmation(mut self, confirmation: Option<ChainConfirmation>) -> Self {
+        self.confirmation = confirmation;
+        self
+    }
+
+    #[doc = r" Attaches explicit input purpose assertions."]
+    #[must_use]
+    pub const fn with_input_purposes(
+        mut self,
+        input_purposes: &'a [crate::bitcoin::InputPurposeClaim],
+    ) -> Self {
+        self.input_purposes = input_purposes;
+        self
+    }
+
+    #[doc = r" Attaches explicit output purpose assertions."]
+    #[must_use]
+    pub const fn with_output_purposes(
+        mut self,
+        output_purposes: &'a [crate::bitcoin::OutputPurposeClaim],
+    ) -> Self {
+        self.output_purposes = output_purposes;
+        self
+    }
+
+    #[doc = r" Attaches complete protocol funding observations."]
+    #[must_use]
+    pub const fn with_protocol(mut self, protocol: &'a [FundingObservation]) -> Self {
+        self.protocol = protocol;
+        self
+    }
+
+    #[doc = r" Attaches exact per-output channel accounting bindings."]
+    #[must_use]
+    pub const fn with_channels(mut self, channels: &'a [FundingChannelBinding]) -> Self {
+        self.channels = channels;
+        self
+    }
+
+    #[doc = r" Attaches explicit funding fee bindings."]
+    #[must_use]
+    pub const fn with_fees(mut self, fees: &'a [FundingFeeBinding]) -> Self {
+        self.fees = fees;
+        self
+    }
+
+    #[doc = r" Attaches an explicit active-chain spend selection."]
+    #[must_use]
+    pub const fn with_active_spend(
+        mut self,
+        active_spend: Option<&'a crate::bitcoin::processing::ActiveChainSpendAssertion>,
+    ) -> Self {
+        self.active_spend = active_spend;
+        self
+    }
+
+    #[doc = r" Replaces the input spend-set evidence."]
+    #[must_use]
+    pub const fn with_spends(mut self, spends: &'a BitcoinSpendEvidence) -> Self {
+        self.spends = spends;
+        self
+    }
 }
 #[doc = r" Per-call bounds, applied before retained input copies."]
 #[derive(Debug, Clone, Copy, Default)]

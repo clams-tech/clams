@@ -5,6 +5,7 @@ use clams_ledger::{AccountId, AssetId, ConnectionId};
 use thiserror::Error;
 
 #[doc = r" Metadata validation or collection construction failure."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum MetadataError {
     #[doc = r" A metadata text field is empty."]

@@ -57,6 +57,7 @@ impl fmt::Display for ConnectionRegistrationConflict {
 impl std::error::Error for ConnectionRegistrationConflict {}
 
 #[doc = r" Why a connection registration was rejected."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionRegistrationError {
     #[doc = r" The identity already belongs to a connection."]

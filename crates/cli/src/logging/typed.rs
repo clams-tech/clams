@@ -126,7 +126,7 @@ fn is_private(value: &str) -> bool {
         && !value
             .chars()
             .all(|character| character.is_ascii_digit() || character == '.')
-        && clams_ledger::Uuid::parse_str(value).is_err()
+        && uuid::Uuid::parse_str(value).is_err()
 }
 
 #[doc = r" Replaces occurrences of `value` that are not part of a longer word."]

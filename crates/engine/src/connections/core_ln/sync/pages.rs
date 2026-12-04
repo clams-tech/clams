@@ -2,7 +2,7 @@
 
 use super::decode::{DecodeFailure, Decoded, Page, decode};
 use super::fetch::Fetched;
-use super::{Flow, Stage, after};
+use super::{Flow, SnapshotStage, Stage, after};
 use crate::Engine;
 use crate::cause::because;
 use crate::connections::SyncExecution;
@@ -63,7 +63,7 @@ impl CoreLnSyncSession {
         match self.answer(execution, &Request::GetInfo)? {
             Answer::Decoded(Decoded::Info { blockheight }) => {
                 self.progress.tip = blockheight;
-                self.progress.stage = Stage::Snapshots;
+                self.progress.stage = Stage::Snapshots(SnapshotStage::WalletOutputs);
                 Ok(Flow::Return(CoreLnSyncProgress::Advanced))
             }
             Answer::TooLarge => Err(CoreLnConnectionError::ResponseTooLarge {
@@ -75,19 +75,45 @@ impl CoreLnSyncSession {
         }
     }
 
-    fn absorb(checkpoint: &mut ClnCheckpoint, stream: ClnStream, page: &Page) {
+    fn absorb(checkpoint: &mut ClnCheckpoint, stream: ClnStream, page: Page) {
         let converter = Self::converter();
-        for row in &page.rows {
-            match stream {
-                ClnStream::Invoices => checkpoint.invoices.extend(converter.invoice(row)),
-                ClnStream::Payments => checkpoint.payments.extend(converter.payment(row)),
-                ClnStream::Forwards => checkpoint.forwards.push(converter.forward(row)),
-                ClnStream::ChannelMoves => checkpoint
-                    .channel_moves
-                    .push(converter.movement(MovementKind::Channel, row)),
-                ClnStream::ChainMoves => checkpoint
-                    .chain_moves
-                    .push(converter.movement(MovementKind::Chain, row)),
+        let rows = page.rows;
+        match stream {
+            ClnStream::Invoices => {
+                for invoice in crate::connections::archived_record::par_map_in_order(rows, |row| {
+                    converter.invoice(&row)
+                }) {
+                    checkpoint.invoices.extend(invoice);
+                }
+            }
+            ClnStream::Payments => {
+                for payment in crate::connections::archived_record::par_map_in_order(rows, |row| {
+                    converter.payment(&row)
+                }) {
+                    checkpoint.payments.extend(payment);
+                }
+            }
+            ClnStream::Forwards => {
+                checkpoint
+                    .forwards
+                    .extend(crate::connections::archived_record::par_map_in_order(
+                        rows,
+                        |row| converter.forward(&row),
+                    ));
+            }
+            ClnStream::ChannelMoves => {
+                checkpoint.channel_moves.extend(
+                    crate::connections::archived_record::par_map_in_order(rows, |row| {
+                        converter.movement(MovementKind::Channel, &row)
+                    }),
+                );
+            }
+            ClnStream::ChainMoves => {
+                checkpoint.chain_moves.extend(
+                    crate::connections::archived_record::par_map_in_order(rows, |row| {
+                        converter.movement(MovementKind::Chain, &row)
+                    }),
+                );
             }
         }
     }
@@ -138,10 +164,12 @@ impl CoreLnSyncSession {
                 break;
             }
             records = records.saturating_add(page.rows.len());
-            Self::absorb(&mut checkpoint, stream, &page);
+            let next_start = page.next_start;
+            let full = page.full;
+            Self::absorb(&mut checkpoint, stream, page);
             wrote = true;
-            start = page.next_start;
-            if !page.full {
+            start = next_start;
+            if !full {
                 ended = true;
                 break;
             }

@@ -23,8 +23,8 @@ pub(super) fn first_user(
     }
     let dependent = ASSETS.read_one(
         db,
-        "deleted_at IS NULL AND valuation_asset=?1 AND id<>?1 ORDER BY code,id LIMIT 1",
-        params![id.to_string()],
+        "deleted_revision IS NULL AND valuation_asset=?1 AND id<>?1 ORDER BY code,id LIMIT 1",
+        params![asset_blob(id)],
     )?;
     if let Some(dependent) = dependent {
         return Ok(Some(AssetUser::Valuation {

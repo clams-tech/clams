@@ -1,9 +1,9 @@
 #![doc = r" Daemon run loop that publishes snapshots and serves requests until shutdown."]
-use std::{sync::Arc, time::Duration};
+use std::{io::Write, sync::Arc, time::Duration};
 
 use crate::{
     clock::{day_start, wall_hour},
-    log::report,
+    log::ErrorLog,
     refresh::Refresher,
     server::AppState,
     snapshot::{Snapshot, SnapshotError},
@@ -24,18 +24,19 @@ pub(crate) enum PublishError {
     Cutoff(#[from] clams_rates::ModelError),
 }
 
-#[doc = "Keep the served snapshot current until the system clock or the log fails."]
+#[doc = "Keep the served snapshot current until the system clock fails."]
 #[doc = ""]
 #[doc = "Each pass refreshes the sources and publishes a snapshot. Nothing is published until every"]
 #[doc = "Bitstamp market has caught up once, so clients never download an archive with a hole in its"]
 #[doc = "history. Passes repeat immediately while a backfill has pages left and otherwise wait for"]
-#[doc = "`interval`. Source failures are reported and retried on the next pass."]
+#[doc = "`interval`. Source failures and log write errors never stop the daemon."]
 pub(crate) async fn run(
     state: Arc<AppState>,
     mut refresher: Refresher,
     interval: Duration,
 ) -> StartupError {
-    match pass_loop(&state, &mut refresher, interval).await {
+    let log = ErrorLog::new();
+    match pass_loop(&state, &mut refresher, &log, interval).await {
         Ok(never) => match never {},
         Err(error) => error,
     }
@@ -44,22 +45,40 @@ pub(crate) async fn run(
 async fn pass_loop(
     state: &AppState,
     refresher: &mut Refresher,
+    log: &ErrorLog,
     interval: Duration,
 ) -> Result<std::convert::Infallible, StartupError> {
     loop {
         let now = wall_hour()?;
-        let outcome = refresher.refresh(now).await;
-        for error in &outcome.errors {
-            report("refresh failed", error).map_err(StartupError::LogUnavailable)?;
-        }
-        let publishable = outcome.caught_up || state.snapshot().is_some();
-        if publishable && let Err(error) = publish(state, refresher, now).await {
-            report("publishing rates failed", &error).map_err(StartupError::LogUnavailable)?;
-        }
-        if outcome.caught_up || !outcome.errors.is_empty() {
+        let should_sleep = run_pass(state, refresher, log, None, now).await;
+        if should_sleep {
             tokio::time::sleep(interval).await;
         }
     }
+}
+
+pub(crate) async fn run_pass(
+    state: &AppState,
+    refresher: &mut Refresher,
+    log: &ErrorLog,
+    mut writer: Option<&mut (dyn Write + Send)>,
+    now: clams_rates::UtcHour,
+) -> bool {
+    let outcome = refresher.refresh(now).await;
+    for error in &outcome.errors {
+        match writer.as_deref_mut() {
+            Some(sink) => log.report_to(sink, "refresh failed", error),
+            None => log.report("refresh failed", error),
+        }
+    }
+    let publishable = outcome.caught_up || state.snapshot().is_some();
+    if publishable && let Err(error) = publish(state, refresher, now).await {
+        match writer {
+            Some(sink) => log.report_to(sink, "publishing rates failed", &error),
+            None => log.report("publishing rates failed", &error),
+        }
+    }
+    outcome.caught_up || !outcome.errors.is_empty()
 }
 
 async fn publish(

@@ -5,7 +5,7 @@ pub use managed::*;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clams_ledger::{ConnectionId, DateTime, EntrySide, JournalId, Utc};
+use clams_ledger::{ConnectionId, EntrySide, JournalId, Timestamp};
 use thiserror::Error;
 
 use crate::movement::{self, Charge, Holding, MovementError};
@@ -21,7 +21,7 @@ pub struct TradeFill {
 pub(super) struct TradeExecution {
     source_id: JournalId,
     source_wallet: ConnectionId,
-    settled_at: DateTime<Utc>,
+    settled_at: Timestamp,
     sold: Holding,
     bought: Holding,
     charges: Vec<Charge>,
@@ -40,6 +40,7 @@ pub enum TradePlanOutcome {
 }
 
 #[doc = r" Invalid exchange-fill facts or ambiguous batch input."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum TradeError {
     #[doc = r" Quantities, source identity, or charges could not be validated."]
@@ -75,7 +76,7 @@ impl TradeFill {
     pub fn try_new(
         source_id: JournalId,
         source_wallet: ConnectionId,
-        settled_at: DateTime<Utc>,
+        settled_at: Timestamp,
         sold: Holding,
         bought: Holding,
         charges: Vec<Charge>,
@@ -97,7 +98,7 @@ impl TradeExecution {
     pub(super) fn try_new(
         source_id: JournalId,
         source_wallet: ConnectionId,
-        settled_at: DateTime<Utc>,
+        settled_at: Timestamp,
         sold: Holding,
         bought: Holding,
         mut charges: Vec<Charge>,
@@ -148,7 +149,7 @@ impl TradeFill {
 
     #[doc = r" Returns the source settlement timestamp."]
     #[must_use]
-    pub const fn settled_at(&self) -> DateTime<Utc> {
+    pub const fn settled_at(&self) -> Timestamp {
         self.execution.settled_at
     }
 

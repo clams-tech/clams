@@ -7,7 +7,7 @@ pub(crate) use native::{
     native_archive, native_records, native_transaction, reported_tip, row_txid,
 };
 pub(crate) use observations::{
-    ArchiveSource, archived_records, record_count, visit_archived_records,
+    ArchiveSource, archived_records_map, record_count, visit_archived_records_map,
 };
 
 use bitcoin::Network;

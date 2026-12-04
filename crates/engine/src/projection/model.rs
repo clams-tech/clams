@@ -3,6 +3,7 @@
 use super::{PathBuf, ReportStatus};
 
 #[doc = r" Result of a durable CSV publication."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JournalCsvReceipt {
     #[doc = r" Published destination."]

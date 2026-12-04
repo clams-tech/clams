@@ -32,6 +32,7 @@ pub(in crate::write) fn delete_units(
     dirty: &DirtyUnits,
 ) -> Result<(), StorageError> {
     journal::dirty_set::mark(transaction, dirty)?;
+    journal::rollups::subtract_dirty_journals(transaction)?;
     transaction
         .execute_batch(
             "DELETE FROM postings WHERE journal_key IN (SELECT journal_key FROM dirty_journals); \

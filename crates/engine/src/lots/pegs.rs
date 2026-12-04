@@ -276,7 +276,7 @@ fn price_for(
     let hour = UtcHour::floor_unix_seconds(liquid.journal.timestamp().timestamp())
         .map_err(crate::rates::RatesError::from)?;
     Ok(match read.exchange_rate(&pair, hour)? {
-        RateLookup::Found(rate) => Some(rate.price()),
+        RateLookup::Found(rate) => Some(super::rate_price(&rate).map_err(LotsError::from)?),
         RateLookup::Missing | RateLookup::Stale { .. } => None,
     })
 }

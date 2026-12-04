@@ -29,7 +29,7 @@ pub use types::{
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use clams_ledger::{Amount, DateTime, Utc};
+use clams_ledger::{Amount, Timestamp};
 
 use cutover::Holders;
 
@@ -48,7 +48,7 @@ pub struct GainsLedger {
     #[doc = r" Later policies not yet in force, in time order."]
     upcoming: VecDeque<Cutover>,
     #[doc = r" When the policy in force took effect; absent for the first."]
-    since: Option<DateTime<Utc>>,
+    since: Option<Timestamp>,
     #[doc = r" Holdings by custody, kept only while a later cutover needs them."]
     holders: Option<Holders>,
     cutover_issues: Vec<CutoverIssue>,
@@ -277,7 +277,7 @@ impl GainsLedger {
     }
 
     #[doc = r" The day or period that holds `at`, or none when every event settles at once."]
-    fn bucket_index(&self, at: DateTime<Utc>) -> Option<i64> {
+    fn bucket_index(&self, at: Timestamp) -> Option<i64> {
         if let CostMethod::PeriodicAverage(period) = self.policy.method() {
             return Some(self.policy.period(at, period));
         }

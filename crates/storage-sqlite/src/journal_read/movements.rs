@@ -1,6 +1,7 @@
 #![doc = r" Exact posting movements and journal counts of a time window, summed in one scan without decoding journals."]
 
 mod buckets;
+mod rollups;
 
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 
@@ -74,12 +75,17 @@ impl SqliteJournalRead<'_> {
         let excluded = self.excluded_journal_keys()?;
         let adjustments = self.adjusted_accounts()?;
         if self.window_holds_every_journal(window)? {
-            return self.scan_all_postings(&excluded, &adjustments);
+            return self.rollup_all_postings(&excluded, &adjustments);
         }
-        if window.time_from.is_none() {
-            let mut single = self.window_buckets(&[window.time_to])?;
-            return Ok(single.pop().unwrap_or_default());
-        }
+        self.rollup_window(window, &excluded, &adjustments)
+    }
+
+    fn scan_window_direct(
+        &self,
+        window: &JournalWindow,
+        excluded: &HashSet<i64>,
+        adjustments: &Adjustments,
+    ) -> Result<Vec<JournalMovement>, StorageError> {
         let (clause, values) = window_clause(window);
         let sql = format!(
             "SELECT p.journal_key,p.line_key,p.account_id,p.asset_id,p.instrument_key,p.side,p.precision,p.amount_mantissa \
@@ -105,39 +111,6 @@ impl SqliteJournalRead<'_> {
             if excluded.contains(&journal_key) {
                 continue;
             }
-            let (key, mantissa) = decode_posting_row(row, journal_key, &adjustments)?;
-            add(&mut sums, key, mantissa)?;
-        }
-        movements(sums, &self.instruments()?)
-    }
-
-    fn scan_all_postings(
-        &self,
-        excluded: &HashSet<i64>,
-        adjustments: &Adjustments,
-    ) -> Result<Vec<JournalMovement>, StorageError> {
-        let operation = "summing the postings of a window";
-        let mut statement = self
-            .view
-            .connection
-            .prepare_cached(
-                "SELECT p.journal_key,p.line_key,p.account_id,p.asset_id,p.instrument_key,p.side,p.precision,p.amount_mantissa FROM postings p",
-            )
-            .map_err(|error| map_sql_error(operation, error))?;
-        let mut rows = statement
-            .query([])
-            .map_err(|error| map_sql_error(operation, error))?;
-        let mut sums = HashMap::<Key, i128>::new();
-        while let Some(row) = rows
-            .next()
-            .map_err(|error| map_sql_error(operation, error))?
-        {
-            let journal_key: i64 = row
-                .get(0)
-                .map_err(|error| map_sql_error(operation, error))?;
-            if !excluded.is_empty() && excluded.contains(&journal_key) {
-                continue;
-            }
             let (key, mantissa) = decode_posting_row(row, journal_key, adjustments)?;
             add(&mut sums, key, mantissa)?;
         }
@@ -159,7 +132,7 @@ impl SqliteJournalRead<'_> {
         let (Some(first), Some(last)) = (edge("ASC")?, edge("DESC")?) else {
             return Ok(true);
         };
-        let bound = |time: clams_ledger::DateTime<clams_ledger::Utc>| {
+        let bound = |time: clams_ledger::Timestamp| {
             (time.timestamp(), i64::from(time.timestamp_subsec_nanos()))
         };
         Ok(bound(window.time_to) >= last
@@ -186,7 +159,7 @@ impl SqliteJournalRead<'_> {
             .view
             .connection
             .prepare(&format!(
-                "WITH RECURSIVE {} SELECT j.journal_key,l.line_key,a.account_id FROM effective_adjustments a JOIN journals j ON j.journal_id=a.journal_id AND j.canonical_entity_id=a.event_id JOIN posting_lines l ON l.line_id=a.line_id",
+                "WITH RECURSIVE {} SELECT j.journal_key,l.line_key,a.account_id FROM effective_adjustments a CROSS JOIN journals j ON j.journal_id=a.journal_id AND j.canonical_entity_id=a.event_id CROSS JOIN posting_lines l ON l.line_id=a.line_id",
                 crate::read::transfer_links::adjustments_cte(
                     self.view.transfer_links()?,
                     self.view.custody_overlays()?

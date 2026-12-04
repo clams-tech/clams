@@ -61,6 +61,7 @@ impl Access {
                 let verifier: Arc<dyn ServerCertVerifier> = pinned_verifier(&certificates)?;
                 GrpcTrust::Pinned(verifier)
             }
+            _ => return Err(GrpcError::InvalidCertificateAuthority),
         };
         Ok(Self {
             address: endpoint.address().to_owned(),
@@ -76,6 +77,7 @@ impl Access {
             trust: self.trust,
             macaroon: self.macaroon,
             limits: self.limits,
+            proxy: None,
             authority: Arc::new(()),
             channel: std::sync::Mutex::new(None),
         }

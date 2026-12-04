@@ -226,7 +226,7 @@ fn write_chain_facts(
                 network,
                 item.txid.to_byte_array(),
                 item.vout,
-                item.value.to_be_bytes(),
+                to_sql_u64(item.value, "chain prevout value")?,
                 item.script
             ],
         )

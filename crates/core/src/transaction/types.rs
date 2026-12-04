@@ -50,6 +50,7 @@ pub enum ChannelIndexCoverage {
 }
 
 #[doc = r" One transaction group and the API evidence needed to select its accounting route."]
+#[non_exhaustive]
 pub struct TransactionRequest<'a> {
     #[doc = r" Immutable source and network scope."]
     pub scope: &'a BitcoinProcessingScope,
@@ -67,6 +68,38 @@ pub struct TransactionRequest<'a> {
     pub channels: &'a [NativeChannelObservation<'a>],
     #[doc = r" Channel enumeration coverage, independent of ownership coverage."]
     pub channel_index: ChannelIndexCoverage,
+}
+
+impl<'a> TransactionRequest<'a> {
+    #[doc = r" Creates a transaction routing request with no native channel objects."]
+    #[must_use]
+    pub const fn new(
+        scope: &'a BitcoinProcessingScope,
+        txid: Txid,
+        observations: &'a [BitcoinNormalizationRequest<'a>],
+        ownership: &'a OwnershipIndex,
+        prevouts: &'a PrevoutInventory<'a>,
+        spends: &'a BitcoinSpendEvidence,
+        channel_index: ChannelIndexCoverage,
+    ) -> Self {
+        Self {
+            scope,
+            txid,
+            observations,
+            ownership,
+            prevouts,
+            spends,
+            channels: &[],
+            channel_index,
+        }
+    }
+
+    #[doc = r" Attaches native channel objects for the asserted channel index."]
+    #[must_use]
+    pub const fn with_channels(mut self, channels: &'a [NativeChannelObservation<'a>]) -> Self {
+        self.channels = channels;
+        self
+    }
 }
 
 #[doc = r" Bounds checked before transaction hashing, native decoding, or input cloning."]

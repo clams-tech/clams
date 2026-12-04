@@ -23,6 +23,7 @@ pub struct JournalIssue {
 }
 
 #[doc = r" The machine-readable kinds a stored journal issue can have."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum JournalIssueKind {
     #[doc = r" An imported statement event needs review."]

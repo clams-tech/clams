@@ -1,7 +1,6 @@
 #![doc = "Realized gains row and its status: why a row is or is not a complete gain or loss."]
 
-use chrono::{DateTime, Utc};
-use clams_ledger::{Amount, AmountError, JournalId};
+use clams_ledger::{Amount, AmountError, JournalId, Timestamp};
 use clams_lots::{
     Basis, CostMethod, DisposalTreatment, MatchedBy, PortfolioTerms, RowTerms, Settlement,
 };
@@ -14,6 +13,7 @@ use clams_storage_sqlite::api::journal::JournalConnectionMetadata;
 use super::types::{DisposalRate, RealizedGainsReceipt, ValuedDisposal};
 
 #[doc = r" Why a row is, or is not, a complete gain or loss."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RowStatus {
     #[doc = r" Principal or fee row with known basis and proceeds; the gain is exact."]
@@ -139,6 +139,7 @@ impl RealizedGainsSource {
 }
 
 #[doc = r" The acquisition lot one row disposes of."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct RealizedGainsAcquisition {
     #[doc = r" Generated economic acquisition identity, distinct from its retained source event."]
@@ -146,15 +147,16 @@ pub struct RealizedGainsAcquisition {
     #[doc = "Observed acquisition source, absent when earlier funding is unknown."]
     pub source: Option<RealizedGainsSource>,
     #[doc = r" Economic recognition time of the acquisition."]
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     #[doc = r" Effective holding-period start time when different from `at` (wash-sale tacking or"]
     #[doc = r" carryover basis)."]
-    pub holding_period_start: Option<DateTime<Utc>>,
+    pub holding_period_start: Option<Timestamp>,
     #[doc = r" Evidence reference of the acquisition."]
     pub evidence: String,
 }
 
 #[doc = r" One selected acquisition or pooled position within a disposal, flattened for display and export."]
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct RealizedGainsRow {
     #[doc = r" Generated economic disposal identity, distinct from its retained source event."]
@@ -162,7 +164,7 @@ pub struct RealizedGainsRow {
     #[doc = "Retained disposal source and current annotations."]
     pub disposal_source: RealizedGainsSource,
     #[doc = r" Economic recognition time of the disposal."]
-    pub disposal_at: DateTime<Utc>,
+    pub disposal_at: Timestamp,
     #[doc = r" Evidence reference of the disposal."]
     pub disposal_evidence: String,
     #[doc = r" Principal or fee leg."]
@@ -199,7 +201,7 @@ pub struct RealizedGainsRow {
     pub disallowed_loss: Option<Amount>,
     #[doc = r" When the user recorded the designation that matched this row; absent unless"]
     #[doc = r" `matched_by` is a designation."]
-    pub designated_at: Option<DateTime<Utc>>,
+    pub designated_at: Option<Timestamp>,
     #[doc = r" Tax realization treatment applied to this disposal leg."]
     pub treatment: DisposalTreatment,
     #[doc = r" Whether this row drew from a pre-cutover grandfathered pool."]
@@ -215,7 +217,7 @@ impl ValuedDisposal {
         method: CostMethod,
         disposal_source: RealizedGainsSource,
         acquisition_source: Option<RealizedGainsSource>,
-        designated_at: Option<DateTime<Utc>>,
+        designated_at: Option<Timestamp>,
         selling_expense: Option<Amount>,
     ) -> Result<RealizedGainsRow, AmountError> {
         let disposal = self.gains.disposal();

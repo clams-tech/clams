@@ -87,6 +87,7 @@ pub enum ClosingSideInput {
 }
 
 #[doc = r" Post-serde bounds for one retained closing application."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy)]
 pub struct ClosingApplicationLimits {
     #[doc = r" Maximum count: one application, active spend, protocol and two parties."]
@@ -99,18 +100,32 @@ pub struct ClosingApplicationLimits {
     pub max_script_bytes: usize,
 }
 
-impl Default for ClosingApplicationLimits {
-    fn default() -> Self {
+impl ClosingApplicationLimits {
+    #[doc = r" Constructs explicit closing application validation limits."]
+    #[must_use]
+    pub const fn new(
+        max_items: usize,
+        max_payload_bytes: usize,
+        max_nested_bytes: usize,
+        max_script_bytes: usize,
+    ) -> Self {
         Self {
-            max_items: 4_096,
-            max_payload_bytes: 4 * 1024 * 1024,
-            max_nested_bytes: 4 * 1024 * 1024,
-            max_script_bytes: 4 * 1024 * 1024,
+            max_items,
+            max_payload_bytes,
+            max_nested_bytes,
+            max_script_bytes,
         }
     }
 }
 
+impl Default for ClosingApplicationLimits {
+    fn default() -> Self {
+        Self::new(4_096, 4 * 1024 * 1024, 4 * 1024 * 1024, 4 * 1024 * 1024)
+    }
+}
+
 #[doc = r" Semantic failure found after a closing application decoded successfully."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ClosingApplicationError {
     #[doc = r" A bounded collection or payload aggregate exceeded policy."]

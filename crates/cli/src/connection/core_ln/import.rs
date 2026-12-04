@@ -18,12 +18,8 @@ pub(in crate::connection) fn import(args: &ImportArgs) -> CliResult<Output> {
     let bytes = statement::read_bounded(&args.input)?;
     let mut engine = crate::book::open()?;
     let connection_id = selector::resolve_connection(&engine, &args.connection)?;
-    let request = CoreLnJsonImportRequest {
-        connection_id,
-        dataset,
-        network: args.network,
-        bytes: &bytes,
-    };
+    let request = CoreLnJsonImportRequest::new(connection_id, dataset, &bytes)
+        .with_network(args.network.map(Into::into));
     let preview = engine.preview_core_ln_json(&request)?;
     if args.confirm.dry_run {
         return preview_output(&NodePreviewSummary {

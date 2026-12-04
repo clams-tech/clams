@@ -6,6 +6,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 #[doc = "Source rows in CSV order, with the facts selected by the mapper before storage conflict resolution."]
+#[non_exhaustive]
 #[derive(Debug, Serialize)]
 pub struct StatementPreview {
     #[doc = "Zero-based layout selected by the header."]
@@ -17,6 +18,7 @@ pub struct StatementPreview {
 }
 
 #[doc = "The source facts and prospective event attributed to a CSV row."]
+#[non_exhaustive]
 #[derive(Debug, Serialize)]
 pub struct StatementPreviewRow {
     #[doc = "One-based data row, excluding headers."]
@@ -28,6 +30,7 @@ pub struct StatementPreviewRow {
 }
 
 #[doc = "An event as composed before existing archived events are considered."]
+#[non_exhaustive]
 #[derive(Debug, Serialize)]
 pub struct PreviewEvent {
     #[doc = "Stable event identity or archive-local review identity."]

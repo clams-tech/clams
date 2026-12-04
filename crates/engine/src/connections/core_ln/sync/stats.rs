@@ -5,6 +5,7 @@ use clams_storage_sqlite::ClnCheckpoint;
 use std::collections::BTreeSet;
 
 #[doc = "One Core Lightning stream that wrote records into the archive."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum CoreLnStream {
     #[doc = "Invoices."]
@@ -43,6 +44,7 @@ impl CoreLnStream {
 }
 
 #[doc = "What one Core Lightning sync committed into the archive."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CoreLnSyncStats {
     #[doc = "Checkpoints committed by this sync."]

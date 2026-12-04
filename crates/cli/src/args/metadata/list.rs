@@ -1,6 +1,6 @@
 #![doc = "Arguments for filtered listing of saved event metadata."]
 
-use clams_storage_sqlite::api::event_metadata::EventMetadataField;
+use clams_engine::api::event_metadata::EventMetadataField;
 use clap::ValueEnum;
 
 use super::Args;
@@ -59,9 +59,9 @@ pub(crate) struct ListArgs {
     #[arg(long, value_name = "UUID_OR_LABEL")]
     pub connection: Option<String>,
     #[doc = "Maximum matching records returned in this page; 1 through 1000."]
-    #[arg(long, default_value_t = 100)]
+    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N")]
     pub limit: u32,
-    #[doc = "Entire next object from the preceding JSON page, quoted as one argument."]
+    #[doc = "Opaque continuation token returned as next by the preceding JSON page."]
     #[arg(long)]
     pub cursor: Option<String>,
 }

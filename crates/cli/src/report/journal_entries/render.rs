@@ -24,8 +24,9 @@ pub(super) fn json_receipt(receipt: &JournalEntriesReceipt) -> CliResult<String>
             })),
         },
         "range": {
-            "from_inclusive": receipt.report.range().start().map(|value| value.to_rfc3339()),
-            "to_exclusive": receipt.report.range().end().map(|value| value.to_rfc3339()),
+            "from": receipt.report.range().start().map(clams_ledger::Timestamp::to_rfc3339),
+            "to": receipt.report.range().end().map(clams_ledger::Timestamp::to_rfc3339),
+            "endpoints_inclusive": false,
         },
         "journal_count": receipt.report.journal_count(),
         "row_count": receipt.report.rows().len(),
@@ -48,7 +49,7 @@ pub(super) fn json_receipt(receipt: &JournalEntriesReceipt) -> CliResult<String>
         write_json(&mut output, &ReportRow(row))?;
     }
     write_display_bytes(&mut output, b"],\"issues\":")?;
-    write_json(&mut output, &receipt.issues)?;
+    write_json(&mut output, &crate::report::issues_json(&receipt.issues)?)?;
     write_display_bytes(&mut output, b"}")?;
     Ok(String::from_utf8(output.into_inner())?)
 }
@@ -104,7 +105,10 @@ impl Serialize for ReportRow<'_> {
         record.serialize_field("asset_code", row.asset_code())?;
         record.serialize_field("unit", row.unit())?;
         record.serialize_field("side", row.side().as_str())?;
-        record.serialize_field("amount", &row.amount().to_string())?;
+        record.serialize_field(
+            "amount",
+            &crate::report::lots::json::amount_json(row.amount()),
+        )?;
         record.serialize_field("posting_role", row.role().as_str())?;
         record.serialize_field("tags", row.tags())?;
         record.serialize_field("note", &row.note())?;
@@ -157,6 +161,6 @@ pub(super) const fn coverage_name(coverage: clams_reports::InputCoverage) -> &'s
     match coverage {
         clams_reports::InputCoverage::Complete => "complete",
         clams_reports::InputCoverage::Partial => "partial",
-        clams_reports::InputCoverage::Unknown => "unknown",
+        clams_reports::InputCoverage::Unknown | _ => "unknown",
     }
 }

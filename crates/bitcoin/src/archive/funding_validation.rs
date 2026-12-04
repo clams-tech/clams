@@ -12,6 +12,7 @@ mod lifecycle;
 pub use application::validate_funding_application;
 
 #[doc = r" Post-serde bounds for one funding application."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy)]
 pub struct FundingApplicationLimits {
     #[doc = r" Maximum count across typed items and native bindings."]
@@ -22,17 +23,26 @@ pub struct FundingApplicationLimits {
     pub max_nested_bytes: usize,
 }
 
-impl Default for FundingApplicationLimits {
-    fn default() -> Self {
+impl FundingApplicationLimits {
+    #[doc = r" Constructs explicit funding application validation limits."]
+    #[must_use]
+    pub const fn new(max_items: usize, max_payload_bytes: usize, max_nested_bytes: usize) -> Self {
         Self {
-            max_items: 4_096,
-            max_payload_bytes: 4 * 1024 * 1024,
-            max_nested_bytes: 4 * 1024 * 1024,
+            max_items,
+            max_payload_bytes,
+            max_nested_bytes,
         }
     }
 }
 
+impl Default for FundingApplicationLimits {
+    fn default() -> Self {
+        Self::new(4_096, 4 * 1024 * 1024, 4 * 1024 * 1024)
+    }
+}
+
 #[doc = r" Semantic failure found after a funding application decoded successfully."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FundingApplicationError {
     #[doc = r" A bounded collection or payload aggregate exceeded policy."]

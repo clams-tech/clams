@@ -1,13 +1,16 @@
 #![doc = "Safe connection identity and last-sync presentation shared by listing and inspection."]
 
 use crate::storage::CliResult;
+use clams_engine::api::{
+    ConnectionState,
+    catalogue::{ConnectionConfigurationRecord, ConnectionSettings},
+};
 use clams_engine::{
     EngineRead,
     connections::{ConnectionDescriptor, LastSync},
 };
-use clams_ledger::{DateTime, Utc};
-use clams_storage_sqlite::api::catalogue::ConnectionSettings;
-use serde_json::Value;
+use clams_ledger::Timestamp;
+use serde_json::{Map, Value, json};
 
 #[doc = "Column headings of a connection's identity, in listing order."]
 pub(super) const HEADINGS: [&str; 5] = ["Label", "Kind", "State", "Last sync", "ID"];
@@ -19,18 +22,18 @@ pub(super) fn human_row(descriptor: &ConnectionDescriptor, last_sync: LastSync) 
         .as_ref()
         .map_or("(no label)", |record| record.configuration.label.as_str());
     let state = match descriptor.connection.state {
-        clams_storage_sqlite::api::ConnectionState::Active => "active",
-        clams_storage_sqlite::api::ConnectionState::Deleted => "deleted",
+        ConnectionState::Active => "active",
+        ConnectionState::Deleted => "deleted",
+        _ => "unknown",
     };
     let last_sync = match last_sync {
         LastSync::Never => "never".to_owned(),
         LastSync::NotRecorded => "not recorded".to_owned(),
-        LastSync::At(time) => {
-            match DateTime::<Utc>::from_timestamp(time.seconds(), time.nanoseconds()) {
-                Some(date) => crate::display::utc(date),
-                None => format!("Unix {}.{:09}", time.seconds(), time.nanoseconds()),
-            }
-        }
+        LastSync::At(time) => match Timestamp::from_timestamp(time.seconds(), time.nanoseconds()) {
+            Some(timestamp) => crate::display::utc(timestamp),
+            None => format!("Unix {}.{:09}", time.seconds(), time.nanoseconds()),
+        },
+        _ => "unknown".to_owned(),
     };
     vec![
         label.to_owned(),
@@ -41,70 +44,92 @@ pub(super) fn human_row(descriptor: &ConnectionDescriptor, last_sync: LastSync) 
     ]
 }
 
+const fn settings_kind_name(settings: &ConnectionSettings) -> &'static str {
+    match settings {
+        ConnectionSettings::BitcoinAddress(_) => "bitcoin_address",
+        ConnectionSettings::BitcoinXpub(_) => "bitcoin_xpub",
+        ConnectionSettings::BitcoinDescriptor(_) => "bitcoin_descriptor",
+        ConnectionSettings::Nwc(_) => "nwc",
+        ConnectionSettings::CoreLn(_) => "core_ln",
+        ConnectionSettings::Lnd(_) => "lnd",
+        ConnectionSettings::Phoenixd(_) => "phoenixd",
+        ConnectionSettings::LiquidDescriptor(_) => "liquid_descriptor",
+        ConnectionSettings::Plugin(_) => "plugin",
+        ConnectionSettings::Custom(_) => "custom",
+        _ => "other",
+    }
+}
+
 pub(super) fn display_descriptor(
     read: &EngineRead<'_>,
     descriptor: &ConnectionDescriptor,
 ) -> CliResult<(Value, LastSync)> {
-    let mut synced_at = LastSync::NotRecorded;
-    let configuration = match descriptor.configuration.as_ref() {
-        None => None,
-        Some(record) => {
-            let settings_kind = match record.configuration.settings.as_ref() {
-                None => None,
-                Some(settings) => Some(match settings {
-                    ConnectionSettings::BitcoinAddress(_) => "bitcoin_address",
-                    ConnectionSettings::BitcoinXpub(_) => "bitcoin_xpub",
-                    ConnectionSettings::BitcoinDescriptor(_) => "bitcoin_descriptor",
-                    ConnectionSettings::Nwc(_) => "nwc",
-                    ConnectionSettings::CoreLn(_) => "core_ln",
-                    ConnectionSettings::Lnd(_) => "lnd",
-                    ConnectionSettings::Phoenixd(_) => "phoenixd",
-                    ConnectionSettings::LiquidDescriptor(_) => "liquid_descriptor",
-                    ConnectionSettings::Plugin(_) => "plugin",
-                    ConnectionSettings::Custom(_) => "custom",
-                }),
-            };
-            let mut configuration = ::serde_json::json!({
-                "configuration": {
-                    "connection_id": record.configuration.connection_id.to_string(),
-                    "label": record.configuration.label,
-                    "config_reference": record.configuration.config_reference,
-                    "source_override": record.configuration.source_override,
-                    "settings_kind": settings_kind,
-                },
-                "revision": record.revision,
-                "data_revision": read.connection_data_revision(descriptor.connection.id)?,
-            });
-            synced_at = last_sync(read, descriptor.connection.id, record)?;
-            configuration
-                .as_object_mut()
-                .ok_or("invalid connection display configuration")?
-                .insert("last_sync".into(), serde_json::to_value(synced_at.time())?);
-            if matches!(
-                record.configuration.settings.as_ref(),
-                Some(ConnectionSettings::Nwc(_))
-            ) {
-                let status = read
-                    .nwc_sync_status(descriptor.connection.id)?
-                    .ok_or("configured NWC status is unavailable")?;
-                configuration
-                    .as_object_mut()
-                    .ok_or("invalid connection display configuration")?
-                    .insert("nwc_sync_status".into(), serde_json::to_value(status)?);
-            }
-            Some(configuration)
+    let mut item = Map::from_iter([
+        ("id".to_owned(), json!(descriptor.connection.id.to_string())),
+        ("kind".to_owned(), json!(descriptor.connection.kind)),
+        ("state".to_owned(), json!(descriptor.connection.state)),
+        (
+            "generation".to_owned(),
+            json!(descriptor.connection.generation),
+        ),
+    ]);
+    let synced_at = if let Some(record) = descriptor.configuration.as_ref() {
+        let settings_kind = record
+            .configuration
+            .settings
+            .as_ref()
+            .map(settings_kind_name);
+        let synced_at = last_sync(read, descriptor.connection.id, record)?;
+        item.insert("label".into(), json!(record.configuration.label));
+        item.insert(
+            "config_reference".into(),
+            json!(record.configuration.config_reference),
+        );
+        item.insert(
+            "source_override".into(),
+            json!(record.configuration.source_override),
+        );
+        item.insert("settings_kind".into(), json!(settings_kind));
+        item.insert("revision".into(), json!(record.revision));
+        item.insert(
+            "data_revision".into(),
+            json!(read.connection_data_revision(descriptor.connection.id)?),
+        );
+        item.insert(
+            "last_sync".into(),
+            json!(synced_at.time().map(crate::display::source_rfc3339)),
+        );
+        if matches!(
+            record.configuration.settings.as_ref(),
+            Some(ConnectionSettings::Nwc(_))
+        ) {
+            let status = read
+                .nwc_sync_status(descriptor.connection.id)?
+                .ok_or("configured NWC status is unavailable")?;
+            item.insert("nwc_sync_status".into(), serde_json::to_value(status)?);
         }
+        synced_at
+    } else {
+        let synced_at = read.connection_last_sync(descriptor.connection.id)?;
+        item.insert("label".into(), Value::Null);
+        item.insert("config_reference".into(), Value::Null);
+        item.insert("source_override".into(), Value::Null);
+        item.insert("settings_kind".into(), Value::Null);
+        item.insert("revision".into(), Value::Null);
+        item.insert("data_revision".into(), Value::Null);
+        item.insert(
+            "last_sync".into(),
+            json!(synced_at.time().map(crate::display::source_rfc3339)),
+        );
+        synced_at
     };
-    Ok((
-        ::serde_json::json!({ "connection": descriptor.connection, "configuration": configuration }),
-        synced_at,
-    ))
+    Ok((Value::Object(item), synced_at))
 }
 
 pub(crate) fn last_sync(
     read: &EngineRead<'_>,
     connection: clams_ledger::ConnectionId,
-    record: &clams_storage_sqlite::api::catalogue::ConnectionConfigurationRecord,
+    record: &ConnectionConfigurationRecord,
 ) -> CliResult<LastSync> {
     let recorded = match record.configuration.settings.as_ref() {
         Some(ConnectionSettings::CoreLn(_)) => {

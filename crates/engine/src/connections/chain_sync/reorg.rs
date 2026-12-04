@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use bitcoin::{Network, Txid, hashes::Hash as _};
 use clams_ledger::ConnectionId;
-use clams_storage_sqlite::{MAX_PAGE_ROWS, SqliteStorage, api::StorageError};
+use clams_storage_sqlite::{MAX_PAGE_ROWS, SqliteStorage, WatchedScript, api::StorageError};
 
 #[doc = "Stored headers compared with the provider per round trip when searching for a fork."]
 const FORK_PROBE: usize = 256;
@@ -72,5 +72,41 @@ pub(crate) fn vanished(
                 .map(|row| row.txid)
                 .filter(|txid| !seen.contains_key(txid)),
         );
+    }
+}
+
+#[doc = "Cursor-driven pagination across `connection`'s stored watched scripts."]
+pub(crate) struct WatchedPages {
+    connection: ConnectionId,
+    after: Option<(u32, u32)>,
+    done: bool,
+}
+
+impl WatchedPages {
+    #[doc = "Starts paging watched scripts of `connection` from the beginning."]
+    #[must_use]
+    pub(crate) const fn new(connection: ConnectionId) -> Self {
+        Self {
+            connection,
+            after: None,
+            done: false,
+        }
+    }
+
+    #[doc = "Fetches the next bounded page of watched scripts, or `None` when exhausted."]
+    pub(crate) fn next_page(
+        &mut self,
+        store: &SqliteStorage,
+    ) -> Result<Option<Vec<WatchedScript>>, StorageError> {
+        if self.done {
+            return Ok(None);
+        }
+        let page = store.watched_scripts_page(self.connection, self.after, MAX_PAGE_ROWS)?;
+        let Some(last) = page.last() else {
+            self.done = true;
+            return Ok(None);
+        };
+        self.after = Some((last.member, last.index));
+        Ok(Some(page))
     }
 }

@@ -164,7 +164,8 @@ fn posts_statements(descriptor: &crate::connections::ConnectionDescriptor) -> bo
         | ConnectionKind::CoreLn
         | ConnectionKind::Lnd
         | ConnectionKind::Nwc
-        | ConnectionKind::Plugin => false,
+        | ConnectionKind::Plugin
+        | _ => false,
     }
 }
 
@@ -193,7 +194,8 @@ fn eligible(
         | ConnectionKind::Phoenix
         | ConnectionKind::Custom
         | ConnectionKind::River
-        | ConnectionKind::LiquidDescriptor => Ok(None),
+        | ConnectionKind::LiquidDescriptor
+        | _ => Ok(None),
     }
 }
 

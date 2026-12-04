@@ -92,7 +92,7 @@ pub(in crate::projection::process_bitcoin::node_wallet) fn decode_channel(
         }
         (
             ChannelRow::Open | ChannelRow::Closed,
-            RecordEncoding::BitcoinConsensus | RecordEncoding::OpaqueBytes,
+            RecordEncoding::BitcoinConsensus | RecordEncoding::OpaqueBytes | _,
         ) => {
             return Err("retained LND channel row has an unsupported encoding".into());
         }

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use clams_ledger::Amount;
+use clams_ledger::{Amount, Timestamp};
 use clams_lots::realized_gains::DisposalLeg;
 use clams_lots::{
     CostMethod, DisposalTreatment, Disposed, EventId, EventKey, FeePolicy, FoldEvent, GainsLedger,
@@ -167,11 +167,7 @@ impl Stream<'_, '_> {
         Ok(settled)
     }
 
-    fn needs_valuation(
-        &self,
-        policy: &GainsPolicy,
-        at: clams_ledger::DateTime<clams_ledger::Utc>,
-    ) -> bool {
+    fn needs_valuation(&self, policy: &GainsPolicy, at: Timestamp) -> bool {
         if policy.costs_depend_on_proceeds() {
             return true;
         }
@@ -215,7 +211,7 @@ impl Stream<'_, '_> {
 
     fn record_lone_fee(
         &mut self,
-        at: clams_ledger::DateTime<clams_ledger::Utc>,
+        at: Timestamp,
         disposed: &Disposed,
         cross: &CrossCustodyFees,
         fee_cost: Option<Amount>,
@@ -242,7 +238,8 @@ impl Stream<'_, '_> {
             CostMethod::Select(_)
             | CostMethod::SpecificIdentification { .. }
             | CostMethod::PeriodicAverage(_)
-            | CostMethod::TaxOptimized { .. } => Ok(None),
+            | CostMethod::TaxOptimized { .. }
+            | _ => Ok(None),
         }
     }
 
@@ -258,7 +255,7 @@ impl Stream<'_, '_> {
         let valuation = match disposed.treatment {
             DisposalTreatment::NonRealization => non_realization_valuation(&disposed.outcome)?,
             DisposalTreatment::WriteOff => write_off_valuation(&disposed.outcome)?,
-            DisposalTreatment::Taxable => return Err(RealizedGainsError::Inconsistent),
+            DisposalTreatment::Taxable | _ => return Err(RealizedGainsError::Inconsistent),
         };
         let mut settled = Self::push_leg(
             ledger,
@@ -382,7 +379,7 @@ const fn fee_mode(policy: &GainsPolicy) -> FeeMode {
 fn range_overlaps_day(
     range: clams_reports::realized_gains::GainsRange,
     policy: &GainsPolicy,
-    at: clams_ledger::DateTime<clams_ledger::Utc>,
+    at: Timestamp,
 ) -> bool {
     if let (Some(start), Some(end)) = (range.start(), range.end())
         && start >= end
@@ -392,7 +389,7 @@ fn range_overlaps_day(
     let day = policy.day(at);
     let after_start = range.start().is_none_or(|start| day >= policy.day(start));
     let before_end = range.end().is_none_or(|end| {
-        end.checked_sub_signed(chrono::TimeDelta::nanoseconds(1))
+        end.checked_add_nanos(-1)
             .is_some_and(|last| day <= policy.day(last))
     });
     after_start && before_end

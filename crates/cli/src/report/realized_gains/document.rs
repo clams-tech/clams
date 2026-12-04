@@ -39,9 +39,8 @@ pub(super) fn sections(
 
 fn network_section(receipt: &RealizedGainsReceipt, btc_unit: BtcDisplayUnit) -> CliResult<Section> {
     let range = receipt.report.range();
-    let bound = |time: Option<clams_ledger::DateTime<clams_ledger::Utc>>| {
-        time.map_or_else(|| "unbounded".to_owned(), utc)
-    };
+    let bound =
+        |time: Option<clams_ledger::Timestamp>| time.map_or_else(|| "unbounded".to_owned(), utc);
     let reasons = incomplete_reasons(receipt);
     let status = if reasons.is_empty() {
         receipt.status.as_str().to_owned()

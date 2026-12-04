@@ -61,7 +61,8 @@ impl Wallet {
             | ConnectionSettings::Phoenixd(_)
             | ConnectionSettings::LiquidDescriptor(_)
             | ConnectionSettings::Plugin(_)
-            | ConnectionSettings::Custom(_) => {
+            | ConnectionSettings::Custom(_)
+            | _ => {
                 return Err(OnchainCsvError::Invalid(
                     "select an Address, xpub or descriptor connection for onchain CSV",
                 ));

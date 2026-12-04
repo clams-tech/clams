@@ -30,8 +30,8 @@ mod wallet;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use clams_engine::api::ConnectionKind;
 use clams_source::Timestamp;
-use clams_storage_sqlite::api::ConnectionKind;
 
 use crate::{
     args::connection::ConnectionCommand,

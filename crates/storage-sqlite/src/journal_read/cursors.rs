@@ -6,7 +6,7 @@ use super::{
 };
 
 struct CursorBinding<'a> {
-    root_id: clams_ledger::Uuid,
+    root_id: crate::api::RootId,
     instance_epoch: clams_ledger::Generation,
     generation: clams_ledger::Generation,
     metadata_revision: clams_ledger::Revision,

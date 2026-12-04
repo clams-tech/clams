@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use clams_ledger::{Amount, DateTime, Offset, Utc, Zone};
+use clams_ledger::{Amount, Timestamp, Zone};
 
 use super::{Candidate, Disallowed, Pairing, Source};
 use crate::ledger::entry::Entry;
@@ -154,22 +154,18 @@ impl Deferred {
     }
 }
 
-fn local_day(at: DateTime<Utc>, zone: Zone) -> i64 {
-    i64::from(at.with_timezone(&zone).date_naive().to_epoch_days())
+fn local_day(at: Timestamp, zone: Zone) -> i64 {
+    i64::from(zone.local_date(at).to_epoch_days())
 }
 
-fn shift_local_days(at: DateTime<Utc>, days: i64, zone: Zone) -> Option<DateTime<Utc>> {
-    let original_offset = at.with_timezone(&zone).offset().fix().local_minus_utc();
+fn shift_local_days(at: Timestamp, days: i64, zone: Zone) -> Option<Timestamp> {
+    let original_offset = zone.utc_offset_seconds(at);
     let naive_seconds = at.timestamp().checked_sub(days.checked_mul(86_400)?)?;
     let nanos = at.timestamp_subsec_nanos();
-    let shifted = DateTime::<Utc>::from_timestamp(naive_seconds, nanos)?;
-    let shifted_offset = shifted
-        .with_timezone(&zone)
-        .offset()
-        .fix()
-        .local_minus_utc();
+    let shifted = Timestamp::from_timestamp(naive_seconds, nanos)?;
+    let shifted_offset = zone.utc_offset_seconds(shifted);
     let offset_delta = i64::from(original_offset).checked_sub(i64::from(shifted_offset))?;
-    DateTime::<Utc>::from_timestamp(naive_seconds.checked_add(offset_delta)?, nanos)
+    Timestamp::from_timestamp(naive_seconds.checked_add(offset_delta)?, nanos)
 }
 
 impl GainsLedger {

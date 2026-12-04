@@ -34,12 +34,12 @@ fn issue_kind_sql() -> String {
     )
 }
 
-#[doc = r" Filter clause binding the kind as ?4, the connection blob as ?5 and its text as ?6."]
+#[doc = r" Filter clause binding the kind as ?4 and the connection blob as ?5."]
 fn filter_sql() -> String {
     format!(
         "(?4 IS NULL OR ({kind})=?4) AND (?5 IS NULL OR connection_id=?5 OR (connection_id IS NULL AND unit_kind={statement} \
          AND EXISTS(SELECT 1 FROM statement_heads h JOIN statement_events e ON e.id=h.id AND e.revision=h.revision \
-         JOIN statement_files f ON f.id=e.archive_id WHERE h.id=CAST(unit_key AS TEXT) AND f.wallet_id=?6)))",
+         JOIN statement_files f ON f.id=e.archive_id WHERE h.id=CAST(unit_key AS TEXT) AND f.wallet_id=?5)))",
         kind = issue_kind_sql(),
         statement = crate::UNIT_KIND_STATEMENT_EVENT,
     )
@@ -78,7 +78,7 @@ fn issue_source(
         return Ok((native, None));
     }
     let key: Vec<u8> = row.get(5).map_err(sql)?;
-    let metadata: Option<(String, String)> = connection.query_row(
+    let metadata: Option<(Vec<u8>, String)> = connection.query_row(
         "SELECT f.wallet_id,f.source FROM statement_heads h JOIN statement_events e ON e.id=h.id AND e.revision=h.revision JOIN statement_files f ON f.id=e.archive_id WHERE h.id=CAST(?1 AS TEXT)",
         [key], |row| Ok((row.get(0)?, row.get(1)?)),
     ).optional().map_err(sql)?;
@@ -87,9 +87,7 @@ fn issue_source(
     };
     let connection = match native {
         Some(id) => id,
-        None => wallet.parse().map_err(StorageError::corrupt_because(
-            "statement issue connection identity is invalid",
-        ))?,
+        None => crate::codec::decode_connection(&wallet)?,
     };
     Ok((Some(connection), Some(source)))
 }
@@ -159,7 +157,6 @@ impl SqliteReadView {
                 filter
                     .connection
                     .map(|connection| crate::codec::connection_blob(connection).to_vec()),
-                filter.connection.map(|connection| connection.to_string()),
             ])
             .map_err(sql)?;
         page(self, "journal_issues", limit, &mut rows, |row| {

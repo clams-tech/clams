@@ -17,7 +17,7 @@ pub(crate) enum CutoverCommand {
   clams designation cutover list
   clams designation cutover list --json
 
-Lists saved allocations by policy change instant and custody, each with its acquisition lots in application order and their satoshis. JSON uses schema clams.designation-cutover-list.v1 with allocations[].effective_from (RFC 3339), custody_id and lots[].acquisition_lot_id and lots[].quantity_sats.
+Lists saved allocations by policy change instant and custody, each with its acquisition lots in application order and their satoshis. JSON uses schema clams.designation-cutover-list.v1 with items[].effective_from (RFC 3339), custody_id and lots[].acquisition_lot_id and lots[].quantity_sats.
 
 Requires an existing book and writes nothing. Results go to stdout and errors to stderr. Exit 0 includes an empty list, exit 1 means a missing book or storage failure, and exit 2 means invalid flags."#)]
     List(ListCutoverArgs),

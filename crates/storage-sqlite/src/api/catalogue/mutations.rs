@@ -12,6 +12,7 @@ mod configuration;
 use configuration::configuration_identity;
 
 #[doc = r" Delete behavior is explicit; reparenting and deletion commit atomically."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum AccountChildren {
     #[doc = r" Reject account deletion while it has child definitions."]
@@ -20,6 +21,7 @@ pub enum AccountChildren {
     ReparentToParent,
 }
 #[doc = r" One typed catalogue mutation. A put creates the entity or replaces it; a delete requires it to exist."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum CatalogueMutation {
     #[doc = "Selects a live native-fiat asset as the reporting default without changing journal classification."]

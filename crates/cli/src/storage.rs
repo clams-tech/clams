@@ -11,9 +11,9 @@ use crate::args::storage::{BackupArgs, RestoreArgs};
 
 pub(crate) type CliResult<T> = Result<T, Box<dyn Error>>;
 
-pub(crate) fn page_limit(rows: u32) -> CliResult<clams_storage_sqlite::api::PageLimit> {
+pub(crate) fn page_limit(rows: u32) -> CliResult<clams_engine::api::PageLimit> {
     let rows = NonZeroU32::new(rows).ok_or("page limit must be greater than zero")?;
-    Ok(clams_storage_sqlite::api::PageLimit::new(rows)?)
+    Ok(clams_engine::api::PageLimit::new(rows)?)
 }
 
 pub(crate) struct Output {
@@ -84,10 +84,16 @@ pub(crate) fn record_output(
     Ok(result)
 }
 
-pub(crate) fn backup(args: BackupArgs) -> CliResult<Output> {
-    root::backup(args)
+pub(crate) fn backup(
+    args: BackupArgs,
+    cancellation: &clams_engine::CancellationToken,
+) -> CliResult<Output> {
+    root::backup(args, cancellation)
 }
 
-pub(crate) fn restore(args: RestoreArgs) -> CliResult<Output> {
-    root::restore(args)
+pub(crate) fn restore(
+    args: RestoreArgs,
+    cancellation: &clams_engine::CancellationToken,
+) -> CliResult<Output> {
+    root::restore(args, cancellation)
 }

@@ -5,6 +5,7 @@ use clams_ledger::{AccountId, balances::BalanceError};
 use thiserror::Error;
 
 #[doc = r" A failure permanently invalidates the history projector and earlier samples."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum BalanceHistoryError {
     #[doc = r" The requested subtree root is absent from the chart."]

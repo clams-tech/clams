@@ -1,10 +1,10 @@
 #![doc = "Reads exported Liquid watch-only members into the normal atomic registration path."]
 
-use clams_engine::{LocalEngine, connections::ConnectionSetup};
-use clams_storage_sqlite::api::catalogue::{
+use clams_engine::api::catalogue::{
     LiquidDescriptorConnectionConfiguration, LiquidDescriptorMember, MAX_CONNECTION_SETTINGS_BYTES,
     MAX_LIQUID_DESCRIPTOR_MEMBERS, OnchainChain,
 };
+use clams_engine::{Engine, connections::ConnectionSetup};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
@@ -12,7 +12,7 @@ use crate::{
     args::connection::add::liquid::MemberArgs, connection::config_file, storage::CliResult,
 };
 
-pub(super) fn setup(engine: &LocalEngine, args: MemberArgs) -> CliResult<ConnectionSetup> {
+pub(super) fn setup(engine: &Engine, args: MemberArgs) -> CliResult<ConnectionSetup> {
     let end_exclusive = args
         .end_exclusive
         .ok_or("pass --end-exclusive with --descriptor-file")?;

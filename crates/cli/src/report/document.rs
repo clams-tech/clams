@@ -1,7 +1,7 @@
 #![doc = "Report documents shown on the terminal and drawn as PDFs, and the blocks they share: label/value fields, tables and the retained issues table."]
 
+use clams_engine::api::JournalIssue;
 use clams_reports::document::{Block, Document, DocumentError, Field, Section, Table};
-use clams_storage_sqlite::api::JournalIssue;
 
 use crate::storage::CliResult;
 
@@ -39,6 +39,7 @@ pub(super) fn checked(title: &str, sections: Vec<Section>, recovery: &str) -> Cl
                 "clams built a malformed report document; this is a bug, please report it"
                     .to_owned()
             }
+            _ => format!("the report could not be formatted; {recovery}"),
         };
         crate::failure::context(message)(error)
     })

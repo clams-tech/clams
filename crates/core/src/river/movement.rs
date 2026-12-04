@@ -5,7 +5,7 @@ use super::{
     RiverStatementContext, review, source_id,
 };
 use clams_journal::transfer::{ManagedMovement, ManagedMovementInput, ManagedMovementKind};
-use clams_ledger::{DateTime, Utc};
+use clams_ledger::Timestamp;
 use clams_source::river::{RiverMovement, RiverMovementKind, RiverRow};
 
 pub(super) fn compose(
@@ -21,7 +21,7 @@ pub(super) fn compose(
     let Some(quantity) = quantity(movement.amount, context) else {
         return Ok(review(Review::InvalidTradeBinding));
     };
-    let Some(timestamp) = DateTime::<Utc>::from_timestamp(
+    let Some(timestamp) = Timestamp::from_timestamp(
         movement.timestamp.seconds(),
         movement.timestamp.nanoseconds(),
     ) else {

@@ -11,6 +11,7 @@ mod network;
 mod pegs;
 mod portfolio_history;
 mod postings;
+mod rate_cache;
 mod realized_gains;
 mod types;
 
@@ -29,6 +30,13 @@ use types::LotsRequest;
 
 #[doc = "Minor-unit precision of fiat cost basis, proceeds and valuations in every lot report."]
 const BASIS_PRECISION: u8 = 2;
+
+pub(super) fn rate_price(
+    rate: &clams_rates::Rate,
+) -> Result<clams_ledger::Decimal, clams_ledger::AmountError> {
+    let price = rate.price();
+    clams_ledger::Decimal::try_from_i128_with_scale(price.mantissa(), price.scale())
+}
 
 #[doc = "Retained identity of a locally stored rate used for exact valuation."]
 fn rate_reference(

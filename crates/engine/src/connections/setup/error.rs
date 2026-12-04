@@ -11,6 +11,7 @@ use crate::connections::{
 
 #[doc = "Why adding or configuring a connection from settings and credentials was rejected."]
 #[doc = "Nothing is written when any of these is returned."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionSetupError {
     #[doc = "The registration was rejected."]

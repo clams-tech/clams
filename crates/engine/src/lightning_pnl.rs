@@ -6,11 +6,12 @@ const LND_CAPITAL_TOLERANCE_MSAT: u64 = 999;
 mod activity;
 mod channels;
 pub use channels::{ChannelBreakdown, ChannelPnl};
+pub use clams_storage_sqlite::LndChannelState;
 
 use crate::effective_journal::effective_journal_cow;
 use crate::{CancellationToken, Engine, EngineRead, JournalReadError};
 use clams_core::lightning_capital::prepare_capital;
-use clams_ledger::{Amount, ConnectionId, DateTime, Utc};
+use clams_ledger::{Amount, ConnectionId, Timestamp};
 use clams_reports::lightning_profitability::{ProfitPeriod, ProfitProjector, ProfitScope};
 use clams_reports::lightning_yield::{Annualization, NodeYieldReport};
 use clams_reports::time_weighted::{BalancePeriod, TimeWeightedProjector};
@@ -19,26 +20,62 @@ use clams_storage_sqlite::api::journal::{JournalReadLimits, JournalReportQuery};
 use clams_storage_sqlite::api::{ConnectionKind, StorageError};
 
 #[doc = "A selected node and exact inclusive-start, exclusive-end period."]
+#[non_exhaustive]
 #[derive(Clone, Copy)]
 pub struct LightningPnlRequest {
     #[doc = "Registered Lightning connection."]
     pub connection: ConnectionId,
     #[doc = "Inclusive start; earlier journals still establish capital."]
     #[doc = "Absent, the period starts at the connection's first journal."]
-    pub from: Option<DateTime<Utc>>,
+    pub from: Option<Timestamp>,
     #[doc = "Exclusive end. Absent, the period ends one nanosecond after the connection's last"]
     #[doc = "journal, so every journal is included."]
-    pub to: Option<DateTime<Utc>>,
+    pub to: Option<Timestamp>,
     #[doc = "Include native channel attribution and its unattributed remainder."]
     pub channels: bool,
 }
 
+impl LightningPnlRequest {
+    #[doc = "Creates a Lightning P&L request over the connection's full journal span."]
+    #[must_use]
+    pub const fn new(connection: ConnectionId) -> Self {
+        Self {
+            connection,
+            from: None,
+            to: None,
+            channels: false,
+        }
+    }
+
+    #[doc = "Sets the inclusive start timestamp."]
+    #[must_use]
+    pub const fn with_from(mut self, from: Option<Timestamp>) -> Self {
+        self.from = from;
+        self
+    }
+
+    #[doc = "Sets the exclusive end timestamp."]
+    #[must_use]
+    pub const fn with_to(mut self, to: Option<Timestamp>) -> Self {
+        self.to = to;
+        self
+    }
+
+    #[doc = "Sets whether native channel attribution is included."]
+    #[must_use]
+    pub const fn with_channels(mut self, channels: bool) -> Self {
+        self.channels = channels;
+        self
+    }
+}
+
 #[doc = "Node operating result with optional channel attribution from retained source facts."]
+#[non_exhaustive]
 pub struct LightningPnlReport {
     #[doc = "Inclusive period start, as requested or the connection's first journal."]
-    pub from: DateTime<Utc>,
+    pub from: Timestamp,
     #[doc = "Exclusive period end, as requested or just after the connection's last journal."]
-    pub to: DateTime<Utc>,
+    pub to: Timestamp,
     #[doc = "Selected node's exact profit, capital and yield."]
     pub node: NodeYieldReport,
     #[doc = "Requested native channel results and explicit unattributed amounts."]
@@ -62,7 +99,7 @@ impl EngineRead<'_> {
             node: request.connection,
             bitcoin_asset: self
                 .native_bitcoin_asset()?
-                .ok_or_else(|| invalid("Bitcoin is not registered; run setup"))?,
+                .ok_or_else(|| invalid("Bitcoin is not registered"))?,
         };
         let policy = self.connection_policy(request.connection)?;
         let choices = policy
@@ -153,8 +190,8 @@ impl EngineRead<'_> {
 
 #[doc = "Starts the period's operating-profit and time-weighted capital projections."]
 fn projections(
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
+    from: Timestamp,
+    to: Timestamp,
     coverage: ReportCoverage,
     tolerance: u64,
 ) -> Result<(ProfitProjector, TimeWeightedProjector), JournalReadError> {
@@ -184,17 +221,17 @@ fn projections(
 fn period(
     reader: &clams_storage_sqlite::SqliteJournalRead<'_>,
     request: LightningPnlRequest,
-) -> Result<(DateTime<Utc>, DateTime<Utc>), JournalReadError> {
+) -> Result<(Timestamp, Timestamp), JournalReadError> {
     if let (Some(from), Some(to)) = (request.from, request.to) {
         return Ok((from, to));
     }
     let clams_storage_sqlite::ActivitySpan { first, last } = reader
         .connection_activity_span(request.connection)?
         .ok_or_else(|| {
-            invalid("the connection has no journals to bound the period; pass --from and --to")
+            invalid("the connection has no journals to bound the period; specify an explicit range")
         })?;
     let after_last = last
-        .checked_add_signed(chrono::TimeDelta::nanoseconds(1))
+        .checked_add_nanos(1)
         .ok_or_else(|| invalid("the connection's last journal has no representable successor"))?;
     Ok((
         request.from.unwrap_or(first),
@@ -245,8 +282,8 @@ fn capital_tolerance_msat(
 fn report_coverage(
     read: &EngineRead<'_>,
     scope: ProfitScope,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
+    from: Timestamp,
+    to: Timestamp,
 ) -> Result<ReportCoverage, JournalReadError> {
     let mut input = match crate::projection::process::connection_coverage(read, scope.node)? {
         crate::JournalSourceCoverage::Complete => InputCoverage::Complete,

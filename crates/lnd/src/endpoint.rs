@@ -12,13 +12,18 @@ pub use clams_http::Trust;
 pub struct Endpoint(pub(crate) ApiRoot);
 
 impl Endpoint {
-    #[doc = r" Validate an HTTPS API root."]
+    #[doc = r" Validate an HTTPS API root, or a cleartext HTTP root for a `.onion` service."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Rejects credentials, queries, fragments, missing hosts, and every"]
-    #[doc = r" scheme other than HTTPS."]
+    #[doc = r" scheme other than HTTPS (or HTTP for `.onion` hosts)."]
     pub fn parse(value: &str) -> Result<Self, Error> {
-        Ok(Self(ApiRoot::parse(value, Cleartext::Never)?))
+        let root = ApiRoot::parse(value, Cleartext::LoopbackOrOnion)?;
+        let url = root.join("")?;
+        if url.scheme() == "http" && !url.host_str().is_some_and(crate::is_onion_host) {
+            return Err(Error::InvalidEndpoint);
+        }
+        Ok(Self(root))
     }
 }
 

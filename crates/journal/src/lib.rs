@@ -26,6 +26,9 @@ pub mod statement;
 pub mod trade;
 pub mod transfer;
 
+#[cfg(feature = "liquid")]
+pub use elements;
+
 pub use activity::{
     AccountRole, ActivityKind, ActivityKindError, BitcoinActivityKind, ChannelActivityKind,
     JournalPlan, LightningActivityKind, LiquidActivityKind, ManagedActivityKind, ManagedHolding,

@@ -56,6 +56,7 @@ fn shared(receipt: &HoldingsReceipt, record_type: &str) -> Vec<String> {
         RateLookup::Found(rate) => ("found", rate.price().to_string()),
         RateLookup::Stale { rate, .. } => ("stale", rate.price().to_string()),
         RateLookup::Missing => ("missing", String::new()),
+        _ => ("unknown", String::new()),
     };
     vec![
         record_type.to_owned(),
@@ -122,6 +123,6 @@ fn gain(gain: Option<HoldingGain>) -> String {
     match gain {
         Some(HoldingGain::Gain(amount)) => amount.to_string(),
         Some(HoldingGain::Loss(amount)) => format!("-{amount}"),
-        None => String::new(),
+        None | Some(_) => String::new(),
     }
 }

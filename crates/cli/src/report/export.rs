@@ -63,7 +63,11 @@ fn planned(
     Ok(planned)
 }
 
-pub(super) fn run(args: &ExportArgs, json_output: bool) -> CliResult<String> {
+pub(super) fn run(
+    args: &ExportArgs,
+    json_output: bool,
+    cancellation: &clams_engine::CancellationToken,
+) -> CliResult<String> {
     let plugin_id: PluginId = args.plugin.parse()?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
@@ -104,22 +108,23 @@ pub(super) fn run(args: &ExportArgs, json_output: bool) -> CliResult<String> {
         license: license.is_some(),
         output: &args.output,
     };
-    let ExportedReport { output, networks } = read.export_report(
+    let limits = GainsLimits::try_new(
+        MAX_ROWS_PER_DISPOSAL,
+        MAX_COVERAGE_ISSUES,
+        MAX_DISPOSALS,
+        MAX_TOTAL_ROWS,
+    )?;
+    let request = ReportExportRequest::new(fiat, policy, tax_year, limits)
+        .with_network(args.network.clone())
+        .with_options(options)
+        .with_license(license);
+    let ExportedReport {
+        output, networks, ..
+    } = read.export_report(
         &plugin,
-        &ReportExportRequest {
-            fiat,
-            policy,
-            network: args.network.clone(),
-            tax_year,
-            options,
-            limits: GainsLimits::try_new(
-                MAX_ROWS_PER_DISPOSAL,
-                MAX_COVERAGE_ISSUES,
-                MAX_DISPOSALS,
-                MAX_TOTAL_ROWS,
-            )?,
-            license,
-        },
+        &request,
+        crate::display::now_timestamp(),
+        cancellation,
     )?;
     let planned = planned(output, args, &plugin_id)?;
     let (status, written) = files::write(&directory, &planned, args.confirm)?;
@@ -127,6 +132,10 @@ pub(super) fn run(args: &ExportArgs, json_output: bool) -> CliResult<String> {
         Ok(crate::presentation::format_json(
             &status.with(json_value(&summary, &networks, &written)),
         )?)
+    } else if crate::presentation::plain() {
+        Ok(crate::presentation::plain_record(
+            &status.with(json_value(&summary, &networks, &written)),
+        ))
     } else {
         Ok(human(&summary, &networks, &written, status))
     }

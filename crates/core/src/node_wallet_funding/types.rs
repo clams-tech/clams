@@ -4,7 +4,7 @@ use clams_journal::{
     JournalPlan,
     channel::{ChannelId, ChannelPlanOutcome, ChannelReviewReason, ChannelSkipReason},
 };
-use clams_ledger::{ConnectionId, DateTime, Utc};
+use clams_ledger::{ConnectionId, Timestamp};
 
 #[doc = r" A channel peer's explicit accounting-scope classification."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +36,7 @@ pub struct NodeReportedConfirmation {
     #[doc = r" Block hash when the node's API reports one; Core Lightning does not."]
     pub block_hash: Option<BlockHash>,
     #[doc = r" Transaction timestamp reported by the node."]
-    pub transaction_timestamp: DateTime<Utc>,
+    pub transaction_timestamp: Timestamp,
 }
 
 #[doc = r" Inputs bound to one retained LND channel and funding transaction."]
@@ -232,6 +232,7 @@ pub struct NodeWalletFundingResult {
 }
 
 #[doc = r" Failure while preparing node-wallet funding facts or exact journals."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum NodeWalletFundingError {
     #[doc = r" Exact channel lifecycle fact construction failed."]

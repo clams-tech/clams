@@ -5,6 +5,7 @@ use std::fmt;
 use clams_ledger::ConnectionId;
 
 #[doc = r" What still uses an asset, so it cannot be deleted."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AssetUser {
     #[doc = r" The asset is the built-in Bitcoin identity every Bitcoin source needs."]

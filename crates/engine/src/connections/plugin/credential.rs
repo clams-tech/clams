@@ -14,6 +14,7 @@ use crate::Engine;
 pub const MAX_PLUGIN_SECRET_BYTES: usize = 16 * 1024;
 
 #[doc = r" Why a plugin connection's credential could not be read or saved. Messages never contain it."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum PluginConnectionError {
     #[doc = r" The connection does not exist."]

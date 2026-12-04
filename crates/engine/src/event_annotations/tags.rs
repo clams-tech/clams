@@ -3,7 +3,7 @@
 use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::api::event_metadata::{EventTagEdit, EventTagEditCounts};
 
-use crate::Engine;
+use crate::{Engine, WriteMode};
 
 impl Engine {
     #[doc = "Applies one book-wide tag edit in one transaction; dry runs roll it back."]
@@ -13,8 +13,8 @@ impl Engine {
     pub fn edit_event_tag(
         &mut self,
         edit: &EventTagEdit,
-        dry_run: bool,
+        mode: WriteMode,
     ) -> Result<EventTagEditCounts, StorageError> {
-        self.store.edit_event_tag(edit, dry_run)
+        self.store.edit_event_tag(edit, mode)
     }
 }

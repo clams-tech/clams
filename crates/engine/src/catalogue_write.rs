@@ -8,6 +8,7 @@ use clams_storage_sqlite::api::catalogue::OnchainSourceRecord;
 use std::fmt;
 
 #[doc = r" One catalogue record addressed by a single-record write."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CatalogueRecord {
     #[doc = r" A ledger asset definition."]
@@ -26,6 +27,7 @@ impl fmt::Display for CatalogueRecord {
 }
 
 #[doc = r" Why a single-record catalogue write was rejected."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogueWriteError {
     #[doc = r" The record does not exist."]

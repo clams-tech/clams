@@ -5,12 +5,13 @@ use crate::bindings::exports::clams::report::report::{
 };
 
 #[doc = r" The CSV header; every line has one cell per column."]
-const HEADER: [&str; 16] = [
+const HEADER: [&str; 17] = [
     "network",
     "disposal_id",
     "disposed_date",
     "leg",
-    "quantity_msat",
+    "asset",
+    "quantity",
     "acquisition_id",
     "acquired_date",
     "holding_period",
@@ -38,7 +39,7 @@ pub(crate) fn render(input: &ReportInput) -> String {
 }
 
 #[doc = r" One row's cells, in [`HEADER`] order."]
-fn cells(network: &str, row: &GainRow) -> [String; 16] {
+fn cells(network: &str, row: &GainRow) -> [String; 17] {
     let acquisition = row.acquisition.as_ref();
     [
         network.to_owned(),
@@ -49,7 +50,8 @@ fn cells(network: &str, row: &GainRow) -> [String; 16] {
             Leg::Fee => "fee",
         }
         .to_owned(),
-        row.quantity_msat.to_string(),
+        row.asset.clone(),
+        row.quantity.clone(),
         acquisition.map_or_else(String::new, |lot| lot.id.clone()),
         acquisition.map_or_else(String::new, |lot| lot.acquired_date.clone()),
         row.term.clone().unwrap_or_default(),
@@ -87,7 +89,7 @@ fn amount(amount: &Amount) -> String {
 }
 
 #[doc = r" One CSV line ending in CRLF, quoting each cell that holds a comma, a quote or a line break."]
-fn line(cells: [String; 16]) -> String {
+fn line(cells: [String; 17]) -> String {
     let quoted: Vec<String> = cells
         .into_iter()
         .map(|cell| {

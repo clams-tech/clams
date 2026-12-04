@@ -4,8 +4,7 @@ use super::{
     BalanceArithmetic, BalanceError, BalanceKey, NetBalance, RunningTotals, add_amount,
     running_totals,
 };
-use crate::{AssetId, EntrySide, JournalId};
-use chrono::{DateTime, Utc};
+use crate::{AssetId, EntrySide, JournalId, Timestamp};
 use std::collections::BTreeMap;
 
 #[doc = r" One sparse, non-zero balance in an opening snapshot."]
@@ -51,7 +50,7 @@ impl OpeningBalanceEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpeningBalances {
     pub(super) reference: JournalId,
-    pub(super) as_of: DateTime<Utc>,
+    pub(super) as_of: Timestamp,
     pub(super) entries: Vec<OpeningBalanceEntry>,
 }
 
@@ -71,7 +70,7 @@ impl OpeningBalances {
     #[doc = r" assets, or arithmetic overflow."]
     pub fn try_new(
         reference: JournalId,
-        as_of: DateTime<Utc>,
+        as_of: Timestamp,
         mut entries: Vec<OpeningBalanceEntry>,
     ) -> Result<Self, BalanceError> {
         sort_and_validate_unique_keys(&mut entries)?;
@@ -93,7 +92,7 @@ impl OpeningBalances {
 
     #[doc = r" Returns the inclusive timestamp represented by the snapshot."]
     #[must_use]
-    pub const fn as_of(&self) -> DateTime<Utc> {
+    pub const fn as_of(&self) -> Timestamp {
         self.as_of
     }
 
@@ -158,6 +157,7 @@ fn validate_balanced_assets(totals: BTreeMap<AssetId, RunningTotals>) -> Result<
 }
 
 #[doc = r" The caller's assertion about the starting position."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy)]
 pub enum BalanceBasis<'a> {
     #[doc = r" The supplied history begins before any balance existed."]
@@ -169,6 +169,7 @@ pub enum BalanceBasis<'a> {
 }
 
 #[doc = r" The caller's assertion about journal coverage after the starting position."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JournalCoverage {
     #[doc = r" All journals in scope through the query timestamp are supplied."]
@@ -179,7 +180,20 @@ pub enum JournalCoverage {
     Unknown,
 }
 
+impl JournalCoverage {
+    #[doc = r" Returns the stable lowercase label for this journal coverage."]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Partial => "partial",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 #[doc = r" The owned starting-position provenance retained in a projection."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BalanceOrigin {
     #[doc = r" The caller asserted that history starts at inception."]
@@ -189,13 +203,14 @@ pub enum BalanceOrigin {
         #[doc = r" Stable caller-supplied snapshot reference."]
         reference: JournalId,
         #[doc = r" Inclusive timestamp represented by the snapshot."]
-        as_of: DateTime<Utc>,
+        as_of: Timestamp,
     },
     #[doc = r" The starting position is unknown."]
     Unknown,
 }
 
 #[doc = r" Whether observed net amounts establish absolute closing balances."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BalanceStatus {
     #[doc = r" Starting position and subsequent journal coverage are both complete."]

@@ -2,8 +2,11 @@
 
 use std::time::Duration;
 
-use clams_engine::rates::{RateSyncReceipt, RateSyncRequest};
-use clams_rates::{Cancel, Endpoints, Limits, Outcome, Request};
+use clams_engine::{
+    CancellationToken,
+    rates::{RateSyncReceipt, RateSyncRequest},
+};
+use clams_rates::{Endpoints, Limits, Outcome, Request};
 use serde_json::{Value, json};
 
 use super::{coverage_json, coverage_text, now_unix_seconds, pair_for};
@@ -16,7 +19,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_RECENT_BYTES: usize = 1024 * 1024;
 
-pub(super) fn run(args: &SyncRatesArgs) -> CliResult<Output> {
+pub(super) fn run(args: &SyncRatesArgs, cancellation: &CancellationToken) -> CliResult<Output> {
     let endpoints = Endpoints::new(&args.server)?;
     let mut pairs = args
         .fiat
@@ -30,16 +33,16 @@ pub(super) fn run(args: &SyncRatesArgs) -> CliResult<Output> {
         ));
     }
     let server = args.server.as_str();
-    let request = RateSyncRequest {
+    let request = RateSyncRequest::new(
         endpoints,
-        limits: Limits::new(REQUEST_TIMEOUT, MAX_ARCHIVE_BYTES, MAX_RECENT_BYTES)?,
+        Limits::new(REQUEST_TIMEOUT, MAX_ARCHIVE_BYTES, MAX_RECENT_BYTES)?,
         pairs,
-        now_unix_seconds: now_unix_seconds()?,
-    };
+        now_unix_seconds()?,
+    );
     request.validate()?;
     crate::presentation::notice(&format!("Syncing rates from {server}."))?;
     let mut engine = crate::book::open()?;
-    let receipt = engine.sync_rates(&request, &Cancel::new())?;
+    let receipt = engine.sync_rates(&request, cancellation, None)?;
     render(server, &receipt)
 }
 
@@ -91,7 +94,9 @@ fn request_json(request: &Request, outcome: &Outcome) -> Value {
     let (kind, pair, window) = describe(request);
     let result = match outcome {
         Outcome::Stored(count) => json!({"outcome": "stored", "rates": count}),
+        Outcome::NotModified => json!({"outcome": "not_modified", "rates": 0}),
         Outcome::Failed(error) => json!({"outcome": "failed", "error": error.to_string()}),
+        _ => json!({"outcome": "unknown"}),
     };
     json!({
         "kind": kind,
@@ -105,16 +110,18 @@ fn request_json(request: &Request, outcome: &Outcome) -> Value {
 fn request_text(request: &Request, outcome: &Outcome) -> String {
     let (kind, pair, _window) = describe(request);
     let span = match request {
-        Request::Archive(_) => String::new(),
         Request::Recent(recent) => format!(
             " {} to {}",
             super::hour_time(recent.start()),
             super::hour_time(recent.end())
         ),
+        Request::Archive(_) | _ => String::new(),
     };
     let result = match outcome {
         Outcome::Stored(count) => format!("stored {count} rates"),
+        Outcome::NotModified => "up to date (not modified)".to_owned(),
         Outcome::Failed(error) => format!("failed ({error})"),
+        _ => "unknown outcome".to_owned(),
     };
     format!("  {kind} {pair}{span}: {result}")
 }
@@ -127,5 +134,6 @@ fn describe(request: &Request) -> (&'static str, String, Option<(i64, i64)>) {
             recent.pair().to_string(),
             Some((recent.start().unix_seconds(), recent.end().unix_seconds())),
         ),
+        _ => ("unknown", String::new(), None),
     }
 }

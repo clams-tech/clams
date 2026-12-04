@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use clams_engine::{HoldingsReceipt, rates::RateLookup};
-use clams_ledger::{Amount, ConnectionId, DateTime, Utc};
+use clams_ledger::{Amount, ConnectionId, Timestamp};
 use clams_lots::Basis;
 use clams_reports::{
     document::{Block, Section},
@@ -166,11 +166,11 @@ fn price_text(lookup: &RateLookup, fiat: &clams_rates::FiatCode) -> String {
     match lookup {
         RateLookup::Found(rate) => {
             let seconds = rate.at().unix_seconds();
-            let hour = DateTime::<Utc>::from_timestamp(seconds, 0)
+            let hour = Timestamp::from_timestamp(seconds, 0)
                 .map_or_else(|| format!("UTC hour {seconds}"), utc);
+            let price = crate::display::decimal_text(&rate.price().to_string());
             format!(
-                "{} {}/BTC at {hour} ({}, {})",
-                decimal(rate.price()),
+                "{price} {}/BTC at {hour} ({}, {})",
                 fiat.as_str(),
                 rate.source().as_str(),
                 rate.granularity().as_str()
@@ -186,6 +186,10 @@ fn price_text(lookup: &RateLookup, fiat: &clams_rates::FiatCode) -> String {
                 crate::rates::sync_command(fiat)
             )
         }
+        _ => format!(
+            "unpriced: unknown cached rate; run {}",
+            crate::rates::sync_command(fiat)
+        ),
     }
 }
 
@@ -258,5 +262,6 @@ fn signed(gain: HoldingGain) -> String {
     match gain {
         HoldingGain::Gain(value) => amount(value),
         HoldingGain::Loss(value) => negative(value),
+        _ => "unknown".to_owned(),
     }
 }

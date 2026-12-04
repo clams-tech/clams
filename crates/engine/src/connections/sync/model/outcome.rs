@@ -14,6 +14,7 @@ use thiserror::Error;
 
 #[doc = "Per-source operational outcome after one generic connection-sync invocation.\n"]
 #[doc = "Source coverage belongs to `journals process`, not to sync.\n"]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionSyncStatus {
@@ -36,6 +37,7 @@ pub enum ConnectionSyncStatus {
 }
 
 #[doc = "What a full resync's pass did to one connection's archive.\n"]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FullPassOutcome {
@@ -48,6 +50,7 @@ pub enum FullPassOutcome {
 }
 
 #[doc = "Aggregate disposition for all selected connection rows.\n"]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionSyncDisposition {
@@ -64,6 +67,7 @@ pub enum ConnectionSyncDisposition {
 }
 
 #[doc = "One canonical, bounded, secret-free row from a generic sync invocation.\n"]
+#[non_exhaustive]
 pub struct ConnectionSyncRow {
     #[doc = "Selected connection identity.\n"]
     pub connection_id: ConnectionId,
@@ -113,6 +117,7 @@ impl Serialize for ConnectionSyncRow {
 }
 
 #[doc = "Ordered outcomes for one invocation.\n"]
+#[non_exhaustive]
 #[derive(Serialize)]
 pub struct ConnectionSyncSummary {
     #[doc = "Number of active connections selected by this request.\n"]
@@ -124,6 +129,7 @@ pub struct ConnectionSyncSummary {
 }
 
 #[doc = "A sanitized read-only credential rejection from one Lightning provider.\n"]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Error)]
 pub enum SyncCredentialAuthorityError {
     #[doc = "LND permissions are write-capable or do not cover the selected profile.\n"]
@@ -136,6 +142,7 @@ pub enum SyncCredentialAuthorityError {
 
 #[doc = "Closed, secret-free generic sync error code shared by Engine and CLI output.\n"]
 #[doc = "It serializes as its stable `snake_case` code; a request rejection's reason has its own code.\n"]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConnectionSyncError {
     #[doc = "The selection, action, expected kind, or invocation bounds are invalid.\n"]
@@ -283,17 +290,15 @@ impl ConnectionSyncError {
             Self::InvalidMaterial => Some("connection sync material is invalid"),
             Self::InvalidConfiguration => Some("connection sync configuration is invalid"),
             Self::StaleSource => Some("connection sync source changed"),
-            Self::RuntimeAccessRequired => Some(
-                "connection sync has no saved credentials; save the connection's credential files with connection update",
-            ),
-            Self::AuthorizationRequired => {
-                Some("plugin connection is not authorized; run clams connection authorize for it")
+            Self::RuntimeAccessRequired => {
+                Some("connection sync has no saved credentials; save its credential files")
             }
+            Self::AuthorizationRequired => Some("plugin connection is not authorized"),
             Self::ProviderFailure(_) => Some("connection sync provider operation failed"),
             Self::OnchainSourceFailure => Some("connection sync on-chain source request failed"),
-            Self::ChainChanged => Some(
-                "provider chain changed since this run began; run connection sync again with --full",
-            ),
+            Self::ChainChanged => {
+                Some("provider chain changed since this run began; perform a full resync")
+            }
             Self::Storage => Some("connection sync storage operation failed"),
             Self::Internal => Some("connection sync could not complete"),
             Self::InvalidRequest(_)

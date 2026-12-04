@@ -1,24 +1,25 @@
 #![doc = r" Validates what a plugin returns into managed-balance activities, trades, transfers, session state, rotated credentials and a plugin checkpoint, or rejects all of it."]
 
+mod activity;
 mod transfer;
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use clams_journal::plugin::{
-    ManagedAccount, PluginCheckpoint, PluginId, PluginOutcome, PluginRecord,
+    MAX_PLUGIN_CHECKPOINT_RECORDS, MAX_PLUGIN_RECORD_BYTES, ManagedAccount, PluginCheckpoint,
+    PluginId, PluginOutcome, PluginRecord,
 };
-use clams_journal::trade::{
-    ManagedTrade, ManagedTradeInput, TradeCharge, TradeChargeKind, TradeGranularity, TradeQuantity,
-};
-use clams_journal::transfer::managed_balance::{
-    BalanceEffect, ManagedAccountKind, ManagedBalanceActivity, ManagedBalanceActivityInput,
-    ManagedBalanceLeg, ManagedLegTarget,
-};
-use clams_ledger::{Amount, AssetId, ConnectionId, DateTime, EntrySide, Utc};
+use clams_journal::trade::ManagedTrade;
+use clams_journal::transfer::managed_balance::{MAX_SOURCE_ID_BYTES, ManagedBalanceActivity};
+use clams_ledger::{AssetId, ConnectionId, Timestamp};
 
 use crate::error::{PluginError, plugin_text, redacted};
 use crate::input::{Credential, MAX_ROTATED_CREDENTIAL_BYTES, MAX_SESSION_STATE_BYTES};
 use crate::wit;
+use activity::account_kind;
 
 #[doc = r" A catalogue asset a plugin may name by code: its identity and precision in the book."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CatalogueAsset {
     #[doc = r" The book's asset."]
@@ -27,11 +28,75 @@ pub struct CatalogueAsset {
     pub precision: u8,
 }
 
-#[doc = r" One validated page: the checkpoint to commit, ephemeral session state, optional rotated credential, and whether the plugin is done or needs a full resync."]
+impl CatalogueAsset {
+    #[doc = r" Constructs a catalogue asset descriptor from its identity and decimal precision."]
+    #[must_use]
+    pub const fn new(id: AssetId, precision: u8) -> Self {
+        Self { id, precision }
+    }
+}
+
+#[doc = r" A validated connector record outcome, preserving `Delete` and sub-second activity timestamps."]
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    #[doc = r" The record has no current accounting facts."]
+    ArchiveOnly,
+    #[doc = r" The provider cancelled, reversed, or deleted the event."]
+    Delete,
+    #[doc = r" A balanced managed-account activity with its full millisecond timestamp."]
+    Activity {
+        #[doc = r" The validated managed-balance activity (stored at whole-second journal precision)."]
+        activity: ManagedBalanceActivity,
+        #[doc = r" The exact activity timestamp preserving sub-second milliseconds."]
+        occurred_at: Timestamp,
+    },
+    #[doc = r" One settled exchange fill with optional network and managed-account context."]
+    Trade {
+        #[doc = r" The validated managed trade."]
+        trade: ManagedTrade,
+        #[doc = r" Optional settlement network context."]
+        network: Option<String>,
+        #[doc = r" Optional provider account key for the trade."]
+        managed_account: Option<String>,
+    },
+    #[doc = r" One settled deposit or withdrawal with optional managed-account context."]
+    Transfer {
+        #[doc = r" The validated managed transfer endpoint."]
+        transfer: clams_journal::transfer::ManagedTransferEndpoint,
+        #[doc = r" Optional provider account key for the transfer."]
+        managed_account: Option<String>,
+    },
+}
+
+impl Outcome {
+    #[doc = r" Converts non-deleted outcomes into [`PluginOutcome`], returning `None` for [`Outcome::Delete`]."]
+    #[must_use]
+    pub fn into_plugin_outcome(self) -> Option<PluginOutcome> {
+        match self {
+            Self::ArchiveOnly => Some(PluginOutcome::ArchiveOnly),
+            Self::Delete => None,
+            Self::Activity { activity, .. } => Some(PluginOutcome::Activity(activity)),
+            Self::Trade { trade, .. } => Some(PluginOutcome::Trade(trade)),
+            Self::Transfer { transfer, .. } => Some(PluginOutcome::Transfer(transfer)),
+        }
+    }
+}
+
+#[doc = r" One validated page: the checkpoint to commit, deleted record ids, sub-second activity times, ephemeral session state, optional rotated credential, and whether the plugin is done or needs a full resync."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page {
-    #[doc = r" Accounts, records with their activities, and the cursor, ready to commit in one transaction."]
+    #[doc = r" Accounts, retained records with their facts, and the cursor, ready to commit in one transaction."]
     pub checkpoint: PluginCheckpoint,
+    #[doc = r" Provider record identifiers whose outcome was [`Outcome::Delete`]."]
+    pub deleted: Vec<String>,
+    #[doc = r" Exact millisecond timestamps for [`Outcome::Activity`] records keyed by `provider_id`."]
+    pub activity_times: BTreeMap<String, Timestamp>,
+    #[doc = r" Optional settlement network context for [`Outcome::Trade`] records keyed by `provider_id`."]
+    pub trade_networks: BTreeMap<String, String>,
+    #[doc = r" Optional provider managed-account keys for trade or transfer records keyed by `provider_id`."]
+    pub managed_accounts: BTreeMap<String, String>,
     #[doc = r" The plugin has no further page for this sync."]
     pub done: bool,
     #[doc = r" The plugin's cursor is no longer usable and the connection must resync in full."]
@@ -40,6 +105,26 @@ pub struct Page {
     pub session_state: Option<Vec<u8>>,
     #[doc = r" Optional rotated credential to persist atomically with this checkpoint."]
     pub updated_credential: Option<Credential>,
+}
+
+impl Page {
+    #[doc = r" Returns the exact millisecond activity timestamp for `provider_id`, when present."]
+    #[must_use]
+    pub fn activity_occurred_at(&self, provider_id: &str) -> Option<Timestamp> {
+        self.activity_times.get(provider_id).copied()
+    }
+
+    #[doc = r" Returns the optional managed-account provider key for `provider_id`, when present."]
+    #[must_use]
+    pub fn managed_account(&self, provider_id: &str) -> Option<&str> {
+        self.managed_accounts.get(provider_id).map(String::as_str)
+    }
+
+    #[doc = r" Returns the optional trade settlement network for `provider_id`, when present."]
+    #[must_use]
+    pub fn trade_network(&self, provider_id: &str) -> Option<&str> {
+        self.trade_networks.get(provider_id).map(String::as_str)
+    }
 }
 
 #[doc = r" What the host needs to turn plugin output into book facts; none of it reaches the plugin."]
@@ -89,11 +174,13 @@ impl Validation<'_> {
             .map(validate_rotated_credential)
             .transpose()
             .map_err(|reason| self.invalid(None, &reason))?;
-        let records = output
-            .items
-            .into_iter()
-            .map(|item| self.record(item))
-            .collect::<Result<Vec<_>, _>>()?;
+        if output.items.len() > MAX_PLUGIN_CHECKPOINT_RECORDS {
+            return Err(self.invalid(
+                None,
+                &format!("items exceed {MAX_PLUGIN_CHECKPOINT_RECORDS} records"),
+            ));
+        }
+        let items = self.collect_items(output.items)?;
         let accounts = output
             .accounts
             .into_iter()
@@ -106,7 +193,7 @@ impl Validation<'_> {
         let checkpoint = PluginCheckpoint {
             connection_id: self.connection,
             accounts,
-            records,
+            records: items.records,
             cursor: output.cursor,
         };
         checkpoint
@@ -114,6 +201,10 @@ impl Validation<'_> {
             .map_err(|error| self.invalid(None, &error.to_string()))?;
         Ok(Page {
             checkpoint,
+            deleted: items.deleted,
+            activity_times: items.activity_times,
+            trade_networks: items.trade_networks,
+            managed_accounts: items.managed_accounts,
             done: output.done,
             full_resync_required: output.full_resync_required,
             session_state: output.session_state,
@@ -121,32 +212,83 @@ impl Validation<'_> {
         })
     }
 
-    fn record(&self, item: wit::Item) -> Result<PluginRecord, PluginError> {
-        let outcome = self.outcome(&item.provider_id, item.outcome)?;
-        Ok(PluginRecord {
-            provider_id: item.provider_id,
-            record: item.record,
-            mapping_version: self.mapping_version,
-            outcome,
-        })
+    fn collect_items(&self, items: Vec<wit::Item>) -> Result<ValidatedItems, PluginError> {
+        let mut seen_ids = BTreeSet::new();
+        let mut out = ValidatedItems::with_capacity(items.len());
+        for item in items {
+            self.validate_item_bounds(&item, &mut seen_ids)?;
+            let outcome = self.outcome(&item.provider_id, item.outcome)?;
+            out.push(item.provider_id, item.record, self.mapping_version, outcome);
+        }
+        Ok(out)
+    }
+
+    fn validate_item_bounds(
+        &self,
+        item: &wit::Item,
+        seen_ids: &mut BTreeSet<String>,
+    ) -> Result<(), PluginError> {
+        if item.provider_id.is_empty()
+            || item.provider_id.len() > MAX_SOURCE_ID_BYTES
+            || !item.provider_id.bytes().all(|byte| byte.is_ascii_graphic())
+        {
+            return Err(self.invalid(
+                Some(&item.provider_id),
+                "provider-id must be 1 to 256 printable ASCII bytes without spaces",
+            ));
+        }
+        if item.record.len() > MAX_PLUGIN_RECORD_BYTES {
+            return Err(self.invalid(
+                Some(&item.provider_id),
+                &format!("record exceeds {MAX_PLUGIN_RECORD_BYTES} bytes"),
+            ));
+        }
+        if !seen_ids.insert(item.provider_id.clone()) {
+            return Err(self.invalid(Some(&item.provider_id), "duplicate provider-id in page"));
+        }
+        Ok(())
     }
 
     pub(crate) fn outcome(
         &self,
         provider_id: &str,
         outcome: wit::Outcome,
-    ) -> Result<PluginOutcome, PluginError> {
+    ) -> Result<Outcome, PluginError> {
         match outcome {
-            wit::Outcome::Activity(activity) => self
-                .activity(provider_id, activity)
-                .map(PluginOutcome::Activity),
-            wit::Outcome::Trade(trade) => self.trade(provider_id, trade).map(PluginOutcome::Trade),
-            wit::Outcome::Transfer(transfer) => self
-                .transfer(provider_id, transfer)
-                .map(PluginOutcome::Transfer),
-            wit::Outcome::ArchiveOnly | wit::Outcome::Delete => Ok(PluginOutcome::ArchiveOnly),
+            wit::Outcome::Activity(activity) => {
+                self.activity(provider_id, activity)
+                    .map(|(activity, occurred_at)| Outcome::Activity {
+                        activity,
+                        occurred_at,
+                    })
+            }
+            wit::Outcome::Trade(trade) => self.trade(provider_id, trade),
+            wit::Outcome::Transfer(transfer) => self.transfer(provider_id, transfer),
+            wit::Outcome::ArchiveOnly => Ok(Outcome::ArchiveOnly),
+            wit::Outcome::Delete => Ok(Outcome::Delete),
         }
         .map_err(|reason| self.invalid(Some(provider_id), &reason))
+    }
+
+    pub(super) fn optional_identifier(
+        &self,
+        value: Option<String>,
+        field: &str,
+        max_bytes: usize,
+    ) -> Result<Option<String>, String> {
+        let Some(value) = value else {
+            return Ok(None);
+        };
+        if value.is_empty()
+            || value.len() > max_bytes
+            || !value.bytes().all(|byte| byte.is_ascii_graphic())
+        {
+            return Err(format!(
+                "{field} {} must be 1 to {max_bytes} printable ASCII bytes without spaces",
+                plugin_text(&value, self.secrets)
+            ));
+        }
+        Ok(Some(value))
     }
 
     fn asset(&self, code: &str) -> Result<CatalogueAsset, String> {
@@ -157,117 +299,75 @@ impl Validation<'_> {
             )
         })
     }
+}
 
-    fn quantity(&self, value: wit::Quantity) -> Result<TradeQuantity, String> {
-        let asset = self.asset(&value.asset)?;
-        Ok(TradeQuantity {
-            asset_id: asset.id.to_string(),
-            amount: value.amount,
-            precision: asset.precision,
-        })
-    }
+struct ValidatedItems {
+    records: Vec<PluginRecord>,
+    deleted: Vec<String>,
+    activity_times: BTreeMap<String, Timestamp>,
+    trade_networks: BTreeMap<String, String>,
+    managed_accounts: BTreeMap<String, String>,
+}
 
-    fn trade(&self, provider_id: &str, trade: wit::Trade) -> Result<ManagedTrade, String> {
-        let settled_at = DateTime::<Utc>::from_timestamp_millis(trade.settled_at_millis)
-            .ok_or_else(|| "settled-at-millis is outside the supported time range".to_owned())?;
-        let sold = self.quantity(trade.sold)?;
-        let bought = self.quantity(trade.bought)?;
-        let mut charges = Vec::with_capacity(trade.charges.len());
-        for charge in trade.charges {
-            charges.push(TradeCharge {
-                id: charge.id,
-                quantity: self.quantity(charge.quantity)?,
-                kind: if charge.rebate {
-                    TradeChargeKind::Rebate
-                } else {
-                    TradeChargeKind::Fee
-                },
-            });
+impl ValidatedItems {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            records: Vec::with_capacity(capacity),
+            deleted: Vec::new(),
+            activity_times: BTreeMap::new(),
+            trade_networks: BTreeMap::new(),
+            managed_accounts: BTreeMap::new(),
         }
-        ManagedTrade::try_from(ManagedTradeInput {
-            source_id: provider_id.to_owned(),
-            wallet_id: self.connection.to_string(),
-            revision: 1,
-            settled_at: settled_at.to_rfc3339(),
-            granularity: TradeGranularity::IndividualFill,
-            sold,
-            bought,
-            charges,
-        })
-        .map_err(|error| error.to_string())
     }
 
-    fn activity(
-        &self,
-        provider_id: &str,
-        activity: wit::Activity,
-    ) -> Result<ManagedBalanceActivity, String> {
-        let asset = self.asset(&activity.asset)?;
-        let occurred_at =
-            DateTime::<Utc>::from_timestamp(activity.occurred_at_millis.div_euclid(1000), 0)
-                .ok_or_else(|| {
-                    "occurred-at-millis is outside the supported time range".to_owned()
-                })?;
-        let legs = activity
-            .legs
-            .into_iter()
-            .map(|leg| self::leg(leg, asset.precision, self.secrets))
-            .collect::<Result<Vec<_>, _>>()?;
-        let input = ManagedBalanceActivityInput {
-            connection: self.connection,
-            source_event_id: provider_id.to_owned(),
-            occurred_at,
-            asset: asset.id,
-            description: activity.description,
-            legs,
+    fn push(
+        &mut self,
+        provider_id: String,
+        record: Vec<u8>,
+        mapping_version: u32,
+        outcome: Outcome,
+    ) {
+        let converted = match outcome {
+            Outcome::Delete => {
+                self.deleted.push(provider_id);
+                return;
+            }
+            Outcome::ArchiveOnly => PluginOutcome::ArchiveOnly,
+            Outcome::Activity {
+                activity,
+                occurred_at,
+            } => {
+                self.activity_times.insert(provider_id.clone(), occurred_at);
+                PluginOutcome::Activity(activity)
+            }
+            Outcome::Trade {
+                trade,
+                network,
+                managed_account,
+            } => {
+                if let Some(network) = network {
+                    self.trade_networks.insert(provider_id.clone(), network);
+                }
+                if let Some(account) = managed_account {
+                    self.managed_accounts.insert(provider_id.clone(), account);
+                }
+                PluginOutcome::Trade(trade)
+            }
+            Outcome::Transfer {
+                transfer,
+                managed_account,
+            } => {
+                if let Some(account) = managed_account {
+                    self.managed_accounts.insert(provider_id.clone(), account);
+                }
+                PluginOutcome::Transfer(transfer)
+            }
         };
-        ManagedBalanceActivity::try_new(input, asset.precision).map_err(|error| error.to_string())
-    }
-}
-
-fn leg(leg: wit::Leg, precision: u8, secrets: &[&[u8]]) -> Result<ManagedBalanceLeg, String> {
-    let amount = Amount::parse(&leg.amount, precision).map_err(|error| {
-        format!(
-            "leg {} amount {}: {error}",
-            plugin_text(&leg.id, secrets),
-            plugin_text(&leg.amount, secrets)
-        )
-    })?;
-    Ok(ManagedBalanceLeg {
-        id: leg.id,
-        target: target(leg.target),
-        effect: match leg.effect {
-            wit::Effect::Increase => BalanceEffect::Increase,
-            wit::Effect::Decrease => BalanceEffect::Decrease,
-        },
-        amount,
-        instrument_ref: leg.instrument_ref,
-    })
-}
-
-fn target(target: wit::Target) -> ManagedLegTarget {
-    match target {
-        wit::Target::ManagedAccount(account) => ManagedLegTarget::ManagedAccount {
-            provider_key: account.provider_key,
-            kind: account_kind(account.kind),
-        },
-        wit::Target::Income(category) => ManagedLegTarget::Income { category },
-        wit::Target::Expense(category) => ManagedLegTarget::Expense { category },
-        wit::Target::Fee(category) => ManagedLegTarget::Fee { category },
-        wit::Target::TransferClearing(link_key) => ManagedLegTarget::TransferClearing { link_key },
-        wit::Target::Unclassified(unclassified) => ManagedLegTarget::Unclassified {
-            source_kind: unclassified.source_kind,
-            increases_on: match unclassified.increases_on {
-                wit::Side::Debit => EntrySide::Debit,
-                wit::Side::Credit => EntrySide::Credit,
-            },
-        },
-    }
-}
-
-const fn account_kind(kind: wit::AccountKind) -> ManagedAccountKind {
-    match kind {
-        wit::AccountKind::Deposit => ManagedAccountKind::Deposit,
-        wit::AccountKind::Credit => ManagedAccountKind::Credit,
+        self.records.push(PluginRecord {
+            provider_id,
+            record,
+            mapping_version,
+            outcome: converted,
+        });
     }
 }

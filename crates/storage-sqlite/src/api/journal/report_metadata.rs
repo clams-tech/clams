@@ -2,6 +2,7 @@
 
 use clams_ledger::{AccountId, AssetId, ConnectionId};
 
+use crate::api::RecordLifecycle;
 use crate::api::catalogue::{AccountDefinition, AccountKind};
 
 #[doc = r" Last durable account display facts for a generation-referenced account."]
@@ -37,8 +38,8 @@ pub struct JournalConnectionMetadata {
     pub id: ConnectionId,
     #[doc = r" Last application display label."]
     pub label: String,
-    #[doc = r" True when the connection configuration has since been deleted."]
-    pub deleted: bool,
+    #[doc = r" Lifecycle status of the connection configuration."]
+    pub lifecycle: RecordLifecycle,
 }
 
 #[doc = r" Complete, deterministically ordered report metadata for one journal generation."]

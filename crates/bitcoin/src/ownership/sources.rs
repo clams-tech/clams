@@ -4,6 +4,7 @@ use super::{OwnershipError, SourceId};
 use clams_ledger::ConnectionId;
 
 #[doc = r" Resource limits applied while constructing wallet and ownership indexes."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OwnershipLimits {
     pub(super) sources: usize,

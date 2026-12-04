@@ -141,6 +141,7 @@ fn prepare_family(
         ConnectionKind::Plugin => PreparedFamily::Plugin(Box::new(super::plugin::prepare(
             engine, descriptor, request,
         )?)),
+        _ => return Err(ConnectionSyncError::Internal),
     };
     Ok(family)
 }
@@ -179,8 +180,9 @@ fn recheck_source(
 
 impl Engine {
     pub(crate) fn prepare_backup_credentials(&mut self) -> Result<(), crate::EngineError> {
-        let descriptors =
-            selection::active_descriptors(&self.read()?).map_err(crate::EngineError::adapter)?;
+        let descriptors = selection::active_descriptors(&self.read()?).map_err(|error| {
+            clams_storage_sqlite::api::StorageError::InvalidInput(error.to_string())
+        })?;
         for descriptor in descriptors {
             if descriptor
                 .configuration
@@ -196,22 +198,30 @@ impl Engine {
                 selection: ConnectionSyncSelection::One(id),
                 action: ConnectionSyncAction::Resume,
                 invocation: super::model::ConnectionSyncInvocation {
-                    observed_at: clams_source::Timestamp::new(0, 0)
-                        .map_err(crate::EngineError::adapter)?,
+                    observed_at: clams_source::Timestamp::new(0, 0).map_err(|error| {
+                        clams_storage_sqlite::api::StorageError::backend(
+                            "unix epoch timestamp",
+                            error,
+                        )
+                    })?,
                 },
                 material_base: self.root_path().to_path_buf(),
             };
             let recovery = if descriptor.connection.kind == ConnectionKind::LiquidDescriptor {
-                "run connection update with the confidential viewing descriptors"
+                "update the connection with its confidential viewing descriptors"
             } else {
-                "save its credential files with connection update"
+                "save its credential files on the connection"
             };
             let prepared = prepare(self, &request).map_err(|error| {
                 clams_storage_sqlite::api::StorageError::InvalidInput(format!(
-                    "cannot include credentials for connection {id}: {error}; {recovery}, then retry backup --include-credentials"
+                    "cannot include credentials for connection {id}: {error}; {recovery}"
                 ))
             })?;
-            recheck(self, &prepared).map_err(crate::EngineError::adapter)?;
+            recheck(self, &prepared).map_err(|error| {
+                clams_storage_sqlite::api::StorageError::InvalidInput(format!(
+                    "cannot include credentials for connection {id}: {error}; {recovery}"
+                ))
+            })?;
             if !prepared.materials.is_empty() {
                 self.store
                     .replace_connection_materials(&prepared.materials)?;

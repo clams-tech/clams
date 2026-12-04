@@ -1,9 +1,8 @@
 #![doc = r" Typed bounded issue review reads: pinned cursors."]
 
-use clams_ledger::Uuid;
-use serde::{Deserialize, Serialize};
-
+use crate::api::RootId;
 use clams_ledger::Revision;
+use serde::{Deserialize, Serialize};
 
 mod records;
 

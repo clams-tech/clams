@@ -18,7 +18,7 @@ pub(crate) struct LogsArgs {
 pub(crate) enum LogsCommand {
     #[doc = r" Print the directory that holds the log files."]
     #[command(
-        after_help = "Examples:\n  clams logs path\n  open \"$(clams logs path)\"\n\nPrints $HOME/.clams/logs, which may not exist before the first logged command. --json uses schema clams.logs-path.v1 with directory. Exit 0 means printed; 2 means invalid arguments."
+        after_help = "Examples:\n  clams logs path\n  open \"$(clams logs path)\"\n\nPrints $CLAMS_HOME/logs ($HOME/.clams/logs by default), which may not exist before the first logged command. --json uses schema clams.logs-path.v1 with directory. Exit 0 means printed; 2 means invalid arguments."
     )]
     Path,
     #[doc = r" Print recent log lines, oldest first."]

@@ -1,42 +1,155 @@
-#![doc = r" Per-call sandbox state: shared Wasmtime engine with a single periodic epoch ticker, memory and table bounds, cancellation, and stop classification."]
+#![doc = r" Per-call sandbox state: shared Wasmtime engine with an on-demand epoch ticker, memory and table bounds, cancellation, and stop classification."]
 
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use clams_journal::plugin::PluginId;
+use clams_ledger::CancellationToken;
 use wasmtime::{Config, Engine, ResourceLimiter, Trap};
 
 use crate::error::PluginError;
 use crate::fetch::Fetchers;
 use crate::limits::MAX_TABLE_ELEMENTS;
 
-#[doc = r" Interval at which the single shared epoch ticker advances every running store's epoch."]
+#[doc = r" Interval at which the on-demand epoch ticker advances running stores' epoch."]
 const EPOCH_TICK: Duration = Duration::from_millis(25);
 
-#[doc = r" Shared cancellation check invoked on epoch ticks and before HTTP requests."]
-type CancelCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+#[derive(Clone, Copy)]
+struct TickerState {
+    active_calls: usize,
+    running: bool,
+}
+
+static TICKER: Mutex<TickerState> = Mutex::new(TickerState {
+    active_calls: 0,
+    running: false,
+});
+
+#[doc = r" Keeps the epoch ticker thread running while at least one WebAssembly store is active."]
+pub(crate) struct ActiveCallGuard(());
+
+impl ActiveCallGuard {
+    pub(crate) fn enter(engine: &Engine) -> Result<Self, String> {
+        let mut state = TICKER
+            .lock()
+            .or(Err("plugin epoch ticker lock poisoned".to_owned()))?;
+        let next = state
+            .active_calls
+            .checked_add(1)
+            .ok_or_else(|| "active plugin call count overflow".to_owned())?;
+        state.active_calls = next;
+        if !state.running {
+            let ticker = engine.clone();
+            match thread::Builder::new()
+                .name("clams-plugin-epoch".to_owned())
+                .spawn(move || run_epoch_ticker(&ticker))
+            {
+                Ok(_) => state.running = true,
+                Err(error) => {
+                    state.active_calls = state.active_calls.saturating_sub(1);
+                    return Err(format!("could not start plugin epoch ticker: {error}"));
+                }
+            }
+        }
+        Ok(Self(()))
+    }
+}
+
+impl Drop for ActiveCallGuard {
+    fn drop(&mut self) {
+        if let Ok(mut state) = TICKER.lock() {
+            state.active_calls = state.active_calls.saturating_sub(1);
+        }
+    }
+}
+
+fn run_epoch_ticker(engine: &Engine) {
+    loop {
+        thread::sleep(EPOCH_TICK);
+        match TICKER.lock() {
+            Ok(mut state) => {
+                if state.active_calls == 0 {
+                    state.running = false;
+                    break;
+                }
+                drop(state);
+                engine.increment_epoch();
+            }
+            Err(poisoned) => {
+                drop(poisoned);
+                break;
+            }
+        }
+    }
+}
 
 #[doc = r" Caller-supplied cancellation and deadline control for one plugin call."]
+#[non_exhaustive]
 #[derive(Clone, Default)]
 pub struct CallControl {
     #[doc = r" Optional absolute deadline; the call stops at the earlier of this and its wall-time bound."]
     pub deadline: Option<Instant>,
-    cancelled: Option<CancelCheck>,
+    cancellation: CancellationToken,
 }
 
 impl CallControl {
-    #[doc = r" Creates call control with an optional deadline and cancellation predicate."]
+    #[doc = r" Creates call control with an optional deadline and cancellation token."]
     #[must_use]
-    pub fn new(
-        deadline: Option<Instant>,
-        cancelled: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
-    ) -> Self {
+    pub const fn new(deadline: Option<Instant>, cancellation: CancellationToken) -> Self {
         Self {
             deadline,
-            cancelled,
+            cancellation,
         }
+    }
+
+    #[doc = r" Creates call control with an absolute deadline."]
+    #[must_use]
+    pub fn with_deadline(deadline: Instant) -> Self {
+        Self {
+            deadline: Some(deadline),
+            cancellation: CancellationToken::new(),
+        }
+    }
+
+    #[doc = r" Creates call control observing `cancellation`."]
+    #[must_use]
+    pub const fn with_cancellation(cancellation: CancellationToken) -> Self {
+        Self {
+            deadline: None,
+            cancellation,
+        }
+    }
+
+    #[doc = r" The optional caller deadline."]
+    #[must_use]
+    pub const fn deadline(&self) -> Option<Instant> {
+        self.deadline
+    }
+
+    #[doc = r" The cooperative cancellation token."]
+    #[must_use]
+    pub const fn cancellation(&self) -> &CancellationToken {
+        &self.cancellation
+    }
+
+    #[doc = r" Reports whether cancellation has been requested."]
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.cancellation.is_cancelled()
+    }
+}
+
+impl From<CancellationToken> for CallControl {
+    fn from(cancellation: CancellationToken) -> Self {
+        Self::with_cancellation(cancellation)
+    }
+}
+
+impl From<&CancellationToken> for CallControl {
+    fn from(cancellation: &CancellationToken) -> Self {
+        Self::with_cancellation(cancellation.clone())
     }
 }
 
@@ -45,7 +158,7 @@ impl fmt::Debug for CallControl {
         formatter
             .debug_struct("CallControl")
             .field("deadline", &self.deadline)
-            .field("has_cancellation", &self.cancelled.is_some())
+            .field("is_cancelled", &self.cancellation.is_cancelled())
             .finish()
     }
 }
@@ -54,6 +167,7 @@ impl fmt::Debug for CallControl {
 #[derive(Clone)]
 enum Stop {
     Memory,
+    TableLimit,
     Origin(String),
     WallTime,
     Cancelled,
@@ -63,11 +177,12 @@ enum Stop {
 pub(crate) struct CallState {
     fetchers: Fetchers,
     deadline: Instant,
-    cancelled: Option<CancelCheck>,
+    cancellation: CancellationToken,
     memory_bytes: usize,
     memory_used: usize,
     table_elements: usize,
     stop: Option<Stop>,
+    _epoch_guard: ActiveCallGuard,
 }
 
 impl CallState {
@@ -76,6 +191,7 @@ impl CallState {
         wall_time: Duration,
         memory_bytes: usize,
         control: &CallControl,
+        epoch_guard: ActiveCallGuard,
     ) -> Self {
         let wall_deadline = Instant::now()
             .checked_add(wall_time)
@@ -86,11 +202,12 @@ impl CallState {
         Self {
             fetchers,
             deadline,
-            cancelled: control.cancelled.clone(),
+            cancellation: control.cancellation.clone(),
             memory_bytes,
             memory_used: 0,
             table_elements: 0,
             stop: None,
+            _epoch_guard: epoch_guard,
         }
     }
 
@@ -102,8 +219,12 @@ impl CallState {
         self.deadline
     }
 
+    pub(crate) const fn cancellation(&self) -> &CancellationToken {
+        &self.cancellation
+    }
+
     pub(crate) fn is_cancelled(&self) -> bool {
-        self.cancelled.as_ref().is_some_and(|check| check())
+        self.cancellation.is_cancelled()
     }
 
     pub(crate) fn mark_cancelled(&mut self) {
@@ -131,6 +252,10 @@ impl CallState {
                 plugin,
                 limit_bytes: self.memory_bytes,
             },
+            Some(Stop::TableLimit) => PluginError::TableLimit {
+                plugin,
+                limit_elements: MAX_TABLE_ELEMENTS,
+            },
             Some(Stop::Origin(origin)) => PluginError::OriginRefused { plugin, origin },
             Some(Stop::Cancelled) => PluginError::Cancelled { plugin },
             Some(Stop::WallTime) => PluginError::WallTime {
@@ -150,9 +275,16 @@ impl CallState {
         }
     }
 
-    fn refuse_growth(&mut self) -> wasmtime::Result<bool> {
+    fn refuse_memory_growth(&mut self) -> wasmtime::Result<bool> {
         self.stop = Some(Stop::Memory);
         Err(wasmtime::Error::msg("the plugin exceeded its memory bound"))
+    }
+
+    fn refuse_table_growth(&mut self) -> wasmtime::Result<bool> {
+        self.stop = Some(Stop::TableLimit);
+        Err(wasmtime::Error::msg(
+            "the plugin exceeded its table element bound",
+        ))
     }
 }
 
@@ -180,7 +312,7 @@ impl ResourceLimiter for CallState {
                 self.memory_used = total;
                 Ok(true)
             }
-            None => self.refuse_growth(),
+            None => self.refuse_memory_growth(),
         }
     }
 
@@ -198,30 +330,20 @@ impl ResourceLimiter for CallState {
                 self.table_elements = total;
                 Ok(true)
             }
-            None => self.refuse_growth(),
+            None => self.refuse_table_growth(),
         }
     }
 }
 
-#[doc = r" The single shared Wasmtime engine with epoch interruption driven by one background ticker thread."]
+#[doc = r" The single shared Wasmtime engine with epoch interruption enabled."]
 pub(crate) fn shared_engine() -> Result<Engine, String> {
     static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
     ENGINE
         .get_or_init(|| {
             let mut config = Config::new();
             config.epoch_interruption(true);
-            let engine = Engine::new(&config).map_err(|error| error.to_string())?;
-            let ticker = engine.clone();
-            thread::Builder::new()
-                .name("clams-plugin-epoch".to_owned())
-                .spawn(move || {
-                    loop {
-                        thread::sleep(EPOCH_TICK);
-                        ticker.increment_epoch();
-                    }
-                })
-                .map_err(|error| format!("could not start plugin epoch ticker: {error}"))?;
-            Ok(engine)
+            Engine::new(&config).map_err(|error| error.to_string())
         })
         .clone()
 }
+

@@ -1,8 +1,8 @@
 #![doc = "Engine creation and opening of a root and its SQLite store."]
 
 use super::{
-    Engine, EngineError, Generation, LocalEngineFactory, Path, ROOT_FORMAT_VERSION, Revision, Root,
-    RootError, RootInfo, RootMode,
+    Arc, Engine, EngineError, Generation, LocalEngineFactory, Path, ROOT_FORMAT_VERSION, Revision,
+    Root, RootError, RootId, RootInfo, RootMode, StorageError,
 };
 use crate::seams::CommitStep;
 
@@ -27,9 +27,7 @@ impl Engine {
             Err(error) => return Err(error.into()),
         };
         let canonical = root.path().to_path_buf();
-        if !LocalEngineFactory::is_uninitialized_sqlite(&root.backend_path())
-            .map_err(EngineError::adapter)?
-        {
+        if !LocalEngineFactory::is_uninitialized_sqlite(&root.backend_path())? {
             Self::open_store_under_lease(root, factory)?;
             return Err(RootError::AlreadyExists(canonical).into());
         }
@@ -71,23 +69,40 @@ impl Engine {
         factory: &LocalEngineFactory,
     ) -> Result<Self, EngineError> {
         let backend_path = root.backend_path();
-        let store = factory
-            .open_sqlite(&backend_path)
-            .map_err(EngineError::adapter)?;
+        let store = factory.open_sqlite(&backend_path)?;
         let engine = Self {
-            root,
+            root: Arc::new(root),
             store,
+            sqlite: factory.sqlite_config(),
             seams: factory.seams().clone(),
         };
         engine.validate_root_identity()?;
         Ok(engine)
     }
 
+    #[doc = r" Opens a sibling `SQLite` handle on this already-leased root for a concurrent sync worker."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns a storage error if the sibling database connection cannot be opened."]
+    pub(crate) fn open_sync_worker(&self) -> Result<Self, StorageError> {
+        let mut config = self.sqlite;
+        config.busy_timeout = config.busy_timeout.max(std::time::Duration::from_secs(30));
+        config.cache_kib = config.cache_kib.min(8 * 1024);
+        let database = self.root.backend_path().join(crate::local::DATABASE_FILE);
+        let store = clams_storage_sqlite::SqliteStorage::open(database, config)?;
+        Ok(Self {
+            root: Arc::clone(&self.root),
+            store,
+            sqlite: config,
+            seams: self.seams.clone(),
+        })
+    }
+
     pub(super) fn create_store(
         root: Root,
         factory: &LocalEngineFactory,
     ) -> Result<Self, EngineError> {
-        let root_info = expected_root_info(&root);
+        let root_info = expected_root_info(&root)?;
         let backend_path = root.backend_path();
         factory
             .seams()
@@ -96,12 +111,11 @@ impl Engine {
             .map_err(|source| {
                 EngineError::io("initialize SQLite backend", &backend_path, source)
             })?;
-        let store = factory
-            .create_sqlite(&backend_path, &root_info)
-            .map_err(EngineError::adapter)?;
+        let store = factory.create_sqlite(&backend_path, &root_info)?;
         let engine = Self {
-            root,
+            root: Arc::new(root),
             store,
+            sqlite: factory.sqlite_config(),
             seams: factory.seams().clone(),
         };
         engine.validate_root_identity()?;
@@ -110,7 +124,7 @@ impl Engine {
 
     pub(super) fn validate_root_identity(&self) -> Result<(), EngineError> {
         let actual = self.root_info()?;
-        let expected = expected_root_info(&self.root);
+        let expected = expected_root_info(&self.root)?;
         if actual.root_id != expected.root_id
             || actual.engine != expected.engine
             || actual.format_version != expected.format_version
@@ -122,15 +136,17 @@ impl Engine {
     }
 }
 
-pub(super) const fn expected_root_info(root: &Root) -> RootInfo {
-    RootInfo {
+pub(super) fn expected_root_info(root: &Root) -> Result<RootInfo, EngineError> {
+    let root_id = RootId::try_from_bytes(*root.manifest().root_id().as_bytes())
+        .map_err(|error| StorageError::Corruption(error.to_string()))?;
+    Ok(RootInfo {
         reporting_currency: None,
-        root_id: root.manifest().root_id(),
+        root_id,
         engine: clams_storage_sqlite::api::EngineKind::Sqlite,
         format_version: ROOT_FORMAT_VERSION,
         instance_epoch: Generation(root.manifest().backend_generation()),
         data_revision: Revision(0),
         journal_metadata_revision: Revision(0),
         chart_revision: Revision(0),
-    }
+    })
 }

@@ -14,6 +14,7 @@ use super::StorageError;
 use std::fmt;
 
 #[doc = r" Why supplied connection settings were rejected."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfigurationReason {
     #[doc = r" One named field breaks its own bound."]

@@ -1,7 +1,7 @@
 #![doc = "Builds realized-gains policies from command flags and presents them, with their effective instants, as text and JSON."]
 
 use clams_engine::Settings;
-use clams_ledger::{DateTime, Utc};
+use clams_ledger::Timestamp;
 use clams_lots::{
     AveragePeriod, CostMethod, Cutover, CutoverMode, FeePolicy, GainsPolicy, HoldingPeriod,
     LongTermTax, LossDeferral, MatchingRule, PolicySchedule, ReplacementHeld, SelectionPolicy,
@@ -95,11 +95,11 @@ pub(crate) fn dated(
 #[doc = "The command method that names a lot selection order."]
 const fn lot_method(policy: SelectionPolicy) -> GainsMethod {
     match policy {
-        SelectionPolicy::Fifo => GainsMethod::Fifo,
         SelectionPolicy::Lifo => GainsMethod::Lifo,
         SelectionPolicy::Hifo => GainsMethod::Hifo,
         SelectionPolicy::Lofo => GainsMethod::Lofo,
         SelectionPolicy::AverageCost => GainsMethod::AverageCost,
+        SelectionPolicy::Fifo | _ => GainsMethod::Fifo,
     }
 }
 
@@ -231,30 +231,46 @@ pub(crate) fn schedule_text(schedule: &PolicySchedule) -> String {
 
 #[doc = "Every building block of a policy, with absent blocks as null."]
 fn policy_json(
-    effective_from: Option<DateTime<Utc>>,
+    effective_from: Option<Timestamp>,
     cutover_mode: Option<CutoverMode>,
     policy: &GainsPolicy,
 ) -> Value {
     let method = policy.method();
     json!({
-        "effective_from": effective_from.map(|at| at.to_rfc3339()),
+        "effective_from": effective_from.map(clams_ledger::Timestamp::to_rfc3339),
         "cutover_mode": cutover_mode.map(CutoverMode::as_str),
         "method": method.as_str(),
         "undesignated": match method {
             CostMethod::SpecificIdentification { undesignated } => Some(undesignated.as_str()),
-            CostMethod::Select(_) | CostMethod::PeriodicAverage(_) | CostMethod::PortfolioProportional | CostMethod::TaxOptimized { .. } => None,
+            CostMethod::Select(_)
+            | CostMethod::PeriodicAverage(_)
+            | CostMethod::PortfolioProportional
+            | CostMethod::TaxOptimized { .. }
+            | _ => None,
         },
         "period": match method {
             CostMethod::PeriodicAverage(period) => Some(period.as_str()),
-            CostMethod::Select(_) | CostMethod::SpecificIdentification { .. } | CostMethod::PortfolioProportional | CostMethod::TaxOptimized { .. } => None,
+            CostMethod::Select(_)
+            | CostMethod::SpecificIdentification { .. }
+            | CostMethod::PortfolioProportional
+            | CostMethod::TaxOptimized { .. }
+            | _ => None,
         },
         "long_term": match method {
             CostMethod::TaxOptimized { long_term, .. } => Some(long_term.to_string()),
-            CostMethod::Select(_) | CostMethod::SpecificIdentification { .. } | CostMethod::PeriodicAverage(_) | CostMethod::PortfolioProportional => None,
+            CostMethod::Select(_)
+            | CostMethod::SpecificIdentification { .. }
+            | CostMethod::PeriodicAverage(_)
+            | CostMethod::PortfolioProportional
+            | _ => None,
         },
         "long_term_tax": match method {
             CostMethod::TaxOptimized { long_term_tax, .. } => Some(long_term_tax.as_str()),
-            CostMethod::Select(_) | CostMethod::SpecificIdentification { .. } | CostMethod::PeriodicAverage(_) | CostMethod::PortfolioProportional => None,
+            CostMethod::Select(_)
+            | CostMethod::SpecificIdentification { .. }
+            | CostMethod::PeriodicAverage(_)
+            | CostMethod::PortfolioProportional
+            | _ => None,
         },
         "fee_policy": policy.fee_policy().as_str(),
         "scope": policy.scope().as_str(),

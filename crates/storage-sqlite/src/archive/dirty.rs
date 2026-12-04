@@ -109,7 +109,7 @@ fn read_connection_sources(connection: &Connection) -> Result<Vec<ConnectionSour
              s.connection_id IS NOT NULL, s.data_revision, s.policy_revision, s.configuration_revision, s.active, s.network, s.included, c.kind IN ('core-ln', 'lnd'), c.kind = 'plugin' \
              FROM connections c \
              LEFT JOIN connection_policies p ON p.connection_id = c.id \
-             LEFT JOIN catalogue_connection_configurations g ON g.id = c.id AND g.deleted_at IS NULL \
+             LEFT JOIN catalogue_connection_configurations g ON g.id = c.id AND g.deleted_revision IS NULL \
              LEFT JOIN generation_sources s ON s.connection_id = c.id ORDER BY c.id",
         )
         .map_err(|error| map_sql_error("reading connection sources", error))?;
@@ -204,9 +204,12 @@ impl SqliteStorage {
     ) -> Result<Vec<MovementRef>, StorageError> {
         let mut movements = Vec::new();
         for (origin, table, transaction) in MOVEMENT_TABLES {
+            let origin_byte = u8::try_from(origin).map_err(StorageError::corrupt_because(
+                "movement origin code is out of byte range",
+            ))?;
             let key = if transaction { "txid" } else { "provider_id" };
             let prefixed = format!(
-                "SELECT m.movement_id FROM {table} t JOIN movements m ON m.connection_id = t.connection_id AND m.movement_id = CAST(char(?1) || t.{key} AS BLOB) \
+                "SELECT m.movement_id FROM {table} t JOIN movements m ON m.connection_id = t.connection_id AND m.movement_id = CAST(?1 || t.{key} AS BLOB) \
                  WHERE t.connection_id = ?2 AND t.revision > ?3"
             );
             let sql = if transaction {
@@ -223,7 +226,11 @@ impl SqliteStorage {
                 .map_err(|error| map_sql_error("reading stamped archive rows", error))?;
             let rows = statement
                 .query_map(
-                    params![origin, connection_blob(connection_id).to_vec(), revision],
+                    params![
+                        [origin_byte].as_slice(),
+                        connection_blob(connection_id).to_vec(),
+                        revision
+                    ],
                     |row| row.get::<_, Vec<u8>>(0),
                 )
                 .map_err(|error| map_sql_error("reading stamped archive rows", error))?;

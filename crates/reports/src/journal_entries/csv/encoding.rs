@@ -1,6 +1,5 @@
 #![doc = r" CSV row encoding and timestamp validation for journal entries."]
 
-use chrono::{Datelike, SecondsFormat};
 use std::io::Write;
 
 use super::super::JournalEntryRow;
@@ -24,7 +23,7 @@ pub(super) fn write_csv_row<W: Write>(
     status: &str,
     input_coverage: &str,
 ) -> Result<(), CsvError> {
-    let timestamp = row.timestamp().to_rfc3339_opts(SecondsFormat::AutoSi, true);
+    let timestamp = row.timestamp().to_rfc3339_utc();
     let account_id = row.account_id().to_string();
     let connection_id = row.connection_id().to_string();
     let instrument_id = row.instrument_id();
@@ -59,7 +58,9 @@ pub(super) fn write_csv_row<W: Write>(
         row.network().unwrap_or(crate::UNSCOPED_NETWORK),
         row.event_id().unwrap_or_default(),
     ])
-    .map_err(|source| CsvError::Encode { source })
+    .map_err(|source| CsvError::Encode {
+        message: source.to_string(),
+    })
 }
 
 pub(super) fn write_non_posting_record<W: Write>(
@@ -80,16 +81,13 @@ pub(super) fn write_non_posting_record<W: Write>(
         "",
         "",
     ]);
-    csv.write_record(record)
-        .map_err(|source| CsvError::Encode { source })
+    csv.write_record(record).map_err(|source| CsvError::Encode {
+        message: source.to_string(),
+    })
 }
 
 pub(super) const fn input_coverage_name(coverage: InputCoverage) -> &'static str {
-    match coverage {
-        InputCoverage::Complete => "complete",
-        InputCoverage::Partial => "partial",
-        InputCoverage::Unknown => "unknown",
-    }
+    coverage.as_str()
 }
 
 pub(super) const fn validate_evidence_count(

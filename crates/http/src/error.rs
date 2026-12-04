@@ -2,10 +2,15 @@
 use std::{error::Error as StdError, io, time::Instant};
 
 #[doc = r" Closed classification of a transport failure that retains no endpoint, credential, request, or body content."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     #[doc = r" The API root or a joined request URL is invalid."]
     InvalidEndpoint,
+    #[doc = r" An onion endpoint was requested without an explicit `SOCKS5h` Tor proxy."]
+    TorProxyRequired,
+    #[doc = r" A resolved IP address is disallowed by the endpoint IP policy."]
+    DisallowedAddress,
     #[doc = r" Request or body bounds are invalid."]
     InvalidLimits,
     #[doc = r" Explicit CA input was empty, oversized, or malformed."]
@@ -22,6 +27,8 @@ pub enum Kind {
     InvalidCredential,
     #[doc = r" Request or body transfer failed."]
     Transport,
+    #[doc = r" The caller cancelled the request."]
+    Cancelled,
     #[doc = r" The request deadline elapsed."]
     Timeout,
     #[doc = r" The response exceeded its byte limit."]
@@ -29,11 +36,21 @@ pub enum Kind {
 }
 
 #[doc = r" Typed transport failure. Sources are retained for diagnosis; they may contain endpoint text and must not be shown to end users."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[doc = r" The API root violates the endpoint policy."]
     #[error("API root violates the endpoint policy")]
     InvalidEndpoint,
+    #[doc = r" An onion endpoint was configured without an explicit `SOCKS5h` Tor proxy."]
+    #[error("onion endpoint requires an explicit SOCKS5h Tor proxy")]
+    TorProxyRequired,
+    #[doc = r" A resolved endpoint IP address violates the configured IP policy."]
+    #[error("resolved endpoint IP address is disallowed by policy")]
+    DisallowedAddress,
+    #[doc = r" The supplied proxy URL is not a valid `SOCKS5h` proxy address."]
+    #[error("proxy URL must use socks5h:// with a host, nonzero port, and no credentials or path")]
+    InvalidProxy,
     #[doc = r" A URL could not be parsed or joined."]
     #[error("URL could not be parsed or joined")]
     Url(#[source] url::ParseError),
@@ -76,6 +93,9 @@ pub enum Error {
     #[doc = r" Reading the response body failed."]
     #[error("response body transfer failed")]
     BodyRead(#[source] std::io::Error),
+    #[doc = r" The caller cancelled the request."]
+    #[error("HTTP request cancelled")]
+    Cancelled,
     #[doc = r" The request deadline elapsed."]
     #[error("request deadline elapsed")]
     Timeout,
@@ -159,16 +179,19 @@ impl Error {
     pub const fn kind(&self) -> Kind {
         match self {
             Self::InvalidEndpoint | Self::Url(_) => Kind::InvalidEndpoint,
+            Self::TorProxyRequired => Kind::TorProxyRequired,
+            Self::DisallowedAddress => Kind::DisallowedAddress,
             Self::InvalidLimits | Self::BoundConversion(_) => Kind::InvalidLimits,
             Self::InvalidCertificateAuthority
             | Self::CertificateParse(_)
             | Self::CertificateRejected(_)
             | Self::CertificateConvert(_) => Kind::InvalidCertificateAuthority,
-            Self::ClientBuild(_) | Self::CachePoisoned => Kind::ClientSetup,
+            Self::ClientBuild(_) | Self::CachePoisoned | Self::InvalidProxy => Kind::ClientSetup,
             Self::Dns(source) => dns_kind(*source),
             Self::RequestEncoding(_) => Kind::RequestEncoding,
             Self::Credential(_) => Kind::InvalidCredential,
             Self::Send(_) | Self::BodyRead(_) => Kind::Transport,
+            Self::Cancelled => Kind::Cancelled,
             Self::Timeout => Kind::Timeout,
             Self::ResponseTooLarge => Kind::ResponseTooLarge,
         }
@@ -179,11 +202,13 @@ const fn dns_kind(error: clams_dns::Error) -> Kind {
     match error {
         clams_dns::Error::Expired => Kind::Timeout,
         clams_dns::Error::Busy => Kind::Busy,
+        clams_dns::Error::OnionAddressBlocked => Kind::TorProxyRequired,
         clams_dns::Error::InvalidInput
         | clams_dns::Error::TooManyAddresses
         | clams_dns::Error::Startup
         | clams_dns::Error::Lookup
-        | clams_dns::Error::Unavailable => Kind::DnsResolution,
+        | clams_dns::Error::Unavailable
+        | _ => Kind::DnsResolution,
     }
 }
 

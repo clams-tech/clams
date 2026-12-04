@@ -85,6 +85,7 @@ impl PreparedTransactionEvidence {
 }
 
 #[doc = r" Independent bounds for owned evidence indexing and transaction routing."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TransactionPreparationLimits {
     #[doc = r" Ownership source, claim and script bounds."]
@@ -100,7 +101,58 @@ pub struct TransactionPreparationLimits {
     #[doc = r" When true, indexed archive spends are a complete candidate set."]
     pub observed_spends_complete: bool,
 }
+
+impl TransactionPreparationLimits {
+    #[doc = r" Creates default transaction preparation limits."]
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[doc = r" Overrides ownership index bounds."]
+    #[must_use]
+    pub const fn with_ownership(mut self, ownership: OwnershipLimits) -> Self {
+        self.ownership = ownership;
+        self
+    }
+
+    #[doc = r" Overrides previous-transaction inventory bounds."]
+    #[must_use]
+    pub const fn with_inventory(mut self, inventory: InventoryLimits) -> Self {
+        self.inventory = inventory;
+        self
+    }
+
+    #[doc = r" Overrides routing and ordinary transaction processing bounds."]
+    #[must_use]
+    pub const fn with_processing(mut self, processing: TransactionProcessingLimits) -> Self {
+        self.processing = processing;
+        self
+    }
+
+    #[doc = r" Sets whether unmatched scripts and outpoints count as unowned."]
+    #[must_use]
+    pub const fn with_unknown_ownership_unowned(mut self, value: bool) -> Self {
+        self.unknown_ownership_unowned = value;
+        self
+    }
+
+    #[doc = r" Sets whether inputs and outputs without purpose claims default to ordinary."]
+    #[must_use]
+    pub const fn with_unknown_purpose_ordinary(mut self, value: bool) -> Self {
+        self.unknown_purpose_ordinary = value;
+        self
+    }
+
+    #[doc = r" Sets whether indexed archive spends form a complete candidate set."]
+    #[must_use]
+    pub const fn with_observed_spends_complete(mut self, value: bool) -> Self {
+        self.observed_spends_complete = value;
+        self
+    }
+}
 #[doc = r" Preparation failure; original input remains in the caller's retained archive."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum TransactionPreparationError {
     #[doc = r" Explicit ownership claims could not form a valid bounded index."]

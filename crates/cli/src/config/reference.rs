@@ -8,7 +8,7 @@ mod nodes;
 mod wallets;
 
 use crate::storage::CliResult;
-use clams_storage_sqlite::api::ConnectionKind;
+use clams_engine::api::ConnectionKind;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -64,6 +64,7 @@ pub(super) fn connection(kind: &str) -> CliResult<Reference> {
         Kind::Phoenix | Kind::River => without_config(
             "Register the connection, then import an exported CSV. Run clams connection import --help for its inputs.",
         ),
+        _ => without_config("Unsupported connection kind."),
     })
 }
 

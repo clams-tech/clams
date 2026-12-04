@@ -69,6 +69,7 @@ pub(super) fn run(args: &RecordsArgs) -> CliResult<Output> {
                         json!({"schema": GET_SCHEMA, "id": args.record, "output": {"txid": row.txid.to_string(), "vout": row.vout, "owned": row.owned, "height": row.height}}),
                     );
                 }
+                _ => return Err("unsupported source record type".into()),
             };
             let hex = bytes.as_hex().to_string();
             let body = if crate::presentation::json_mode() {

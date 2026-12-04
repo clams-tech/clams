@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use crate::StatementEventCorrection;
 
 #[doc = "An explicitly mapped CSV belonging to a configured Bitcoin wallet."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct OnchainCsvRequest<'a> {
     #[doc = "Address, descriptor or xpub with ownership claims, or Custom for review-only evidence."]
@@ -26,7 +27,44 @@ pub struct OnchainCsvRequest<'a> {
     pub corrections: &'a [StatementEventCorrection],
 }
 
+impl<'a> OnchainCsvRequest<'a> {
+    #[doc = "Creates a mapped Bitcoin CSV request with no hydration source or corrections."]
+    #[must_use]
+    pub const fn new(
+        connection_id: ConnectionId,
+        network: Network,
+        bytes: &'a [u8],
+        mapping: &'a CsvMapping,
+        now_millis: i64,
+    ) -> Self {
+        Self {
+            connection_id,
+            network,
+            bytes,
+            mapping,
+            now_millis,
+            hydrate: None,
+            corrections: &[],
+        }
+    }
+
+    #[doc = "Selects a registered Bitcoin source for missing transaction hydration."]
+    #[must_use]
+    pub const fn with_hydrate(mut self, hydrate: Option<OnchainSourceId>) -> Self {
+        self.hydrate = hydrate;
+        self
+    }
+
+    #[doc = "Authorizes replacing previously imported events matching `corrections`."]
+    #[must_use]
+    pub const fn with_corrections(mut self, corrections: &'a [StatementEventCorrection]) -> Self {
+        self.corrections = corrections;
+        self
+    }
+}
+
 #[doc = "The mapped Bitcoin CSV rows inspected offline."]
+#[non_exhaustive]
 #[derive(Debug, serde::Serialize)]
 pub struct OnchainCsvPreview {
     #[doc = "Index of the matching layout in the supplied mapping."]
@@ -36,6 +74,7 @@ pub struct OnchainCsvPreview {
 }
 
 #[doc = "An offline view of one mapped Bitcoin CSV row."]
+#[non_exhaustive]
 #[derive(Debug, serde::Serialize)]
 pub struct OnchainCsvRowPreview {
     #[doc = "One-based data row number."]

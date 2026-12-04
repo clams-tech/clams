@@ -37,6 +37,9 @@ pub(crate) fn decode_optional<T: DeserializeOwned>(
 
 #[doc = "Appends the next-page hint for `argument`, the exact `--cursor` token."]
 pub(crate) fn push_continuation(message: &mut String, argument: &str) {
+    if super::plain() {
+        return;
+    }
     let quoted = argument.replace('\'', "'\\''");
     message.push_str("\n\nMore results remain. Continue with --cursor '");
     message.push_str(&quoted);

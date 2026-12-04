@@ -5,15 +5,15 @@ pub(super) use configure::{configured, setup};
 
 use super::configure::{ConfiguredStatus, configured_status_json, read_configured_status};
 use crate::storage::CliResult;
-use clams_engine::LocalEngine;
+use clams_engine::Engine;
 use clams_ledger::ConnectionId;
 use serde_json::Value;
 
-fn read_status(engine: &LocalEngine, connection: ConnectionId) -> CliResult<ConfiguredStatus> {
+fn read_status(engine: &Engine, connection: ConnectionId) -> CliResult<ConfiguredStatus> {
     read_configured_status(
         engine,
         connection,
-        clams_storage_sqlite::api::ConnectionKind::Address,
+        clams_engine::api::ConnectionKind::Address,
     )
 }
 

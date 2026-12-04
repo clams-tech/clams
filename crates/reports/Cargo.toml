@@ -9,7 +9,6 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-chrono.workspace = true
 clams-ledger = { path = "../ledger" }
 clams-chart = { path = "../chart" }
 clams-lots = { path = "../lots" }

@@ -35,7 +35,7 @@ pub(crate) struct RecordListArgs {
     #[command(flatten)]
     pub selection: RecordSelection,
     #[doc = "Maximum record IDs returned in this page, from 1 through 1000."]
-    #[arg(long, default_value_t = 100)]
+    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N")]
     pub limit: u32,
     #[doc = "Exclusive continuation printed as next by the preceding JSON page."]
     #[arg(long)]
@@ -44,7 +44,7 @@ pub(crate) struct RecordListArgs {
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams connection records get UUID --kind invoices '<ID from list>'\n  clams connection records get 'My wallet' --kind transactions --record TXID --json\n\nReads one record from the selected local connection and collection. JSON uses schema clams.connection-records-get.v1 with id, encoding and bytes, with bytes encoded as lowercase hexadecimal. Human output prints native JSON text or binary hexadecimal. LND wallet outputs are shown as the retained txid, vout, owned and height facts. Malformed source text remains available as hexadecimal. Nothing is decoded into accounting or fetched from the provider. Results go to stdout; errors go to stderr. Exit 0 means found, 1 means unavailable record, invalid ID, unsupported collection or storage failure, and 2 means invalid arguments."
+    after_help = "Examples:\n  clams connection records get UUID --kind invoices '<ID from list>'\n  clams connection records get 'My wallet' --kind transactions TXID --json\n\nReads one record from the selected local connection and collection. JSON uses schema clams.connection-records-get.v1 with id, encoding and bytes, with bytes encoded as lowercase hexadecimal. Human output prints native JSON text or binary hexadecimal. LND wallet outputs are shown as the retained txid, vout, owned and height facts. Malformed source text remains available as hexadecimal. Nothing is decoded into accounting or fetched from the provider. Results go to stdout; errors go to stderr. Exit 0 means found, 1 means unavailable record, invalid ID, unsupported collection or storage failure, and 2 means invalid arguments."
 )]
 pub(crate) struct RecordGetArgs {
     #[command(flatten)]

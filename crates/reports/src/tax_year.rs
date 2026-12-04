@@ -3,8 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{DateTime, Days, NaiveDate, Utc};
-use clams_ledger::Zone;
+use clams_ledger::{LocalDate, Timestamp, Zone};
 
 #[doc = r" Earliest tax year a report may cover."]
 pub const FIRST_TAX_YEAR: i32 = 2009;
@@ -14,6 +13,7 @@ pub const LAST_TAX_YEAR: i32 = 2099;
 const COMMON_YEAR: i32 = 2001;
 
 #[doc = r" Why a tax year was rejected."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TaxYearError {
     #[doc = r" The year is outside [`FIRST_TAX_YEAR`] to [`LAST_TAX_YEAR`]."]
@@ -37,8 +37,8 @@ impl TaxYearStart {
     #[doc = r" January 1: the calendar year."]
     pub const JANUARY_FIRST: Self = Self { month: 1, day: 1 };
 
-    fn date(self, year: i32) -> Option<NaiveDate> {
-        NaiveDate::from_ymd_opt(year, self.month, self.day)
+    fn date(self, year: i32) -> Option<LocalDate> {
+        LocalDate::from_ymd_opt(year, self.month, self.day)
     }
 }
 
@@ -80,10 +80,10 @@ pub struct TaxYear {
     year: i32,
     start_day: TaxYearStart,
     zone: Zone,
-    first_day: NaiveDate,
-    last_day: NaiveDate,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
+    first_day: LocalDate,
+    last_day: LocalDate,
+    start: Timestamp,
+    end: Timestamp,
 }
 
 impl TaxYear {
@@ -105,9 +105,7 @@ impl TaxYear {
             start_day,
             zone,
             first_day,
-            last_day: next_first_day
-                .checked_sub_days(Days::new(1))
-                .ok_or_else(refused)?,
+            last_day: next_first_day.checked_sub_days(1).ok_or_else(refused)?,
             start: zone.day_start(first_day).ok_or_else(refused)?,
             end: zone.day_start(next_first_day).ok_or_else(refused)?,
         })
@@ -133,25 +131,25 @@ impl TaxYear {
 
     #[doc = r" The year's first local day."]
     #[must_use]
-    pub const fn first_day(&self) -> NaiveDate {
+    pub const fn first_day(&self) -> LocalDate {
         self.first_day
     }
 
     #[doc = r" The year's last local day, the day before the next year's first day."]
     #[must_use]
-    pub const fn last_day(&self) -> NaiveDate {
+    pub const fn last_day(&self) -> LocalDate {
         self.last_day
     }
 
     #[doc = r" The first instant of the year."]
     #[must_use]
-    pub const fn start(&self) -> DateTime<Utc> {
+    pub const fn start(&self) -> Timestamp {
         self.start
     }
 
     #[doc = r" The first instant after the year."]
     #[must_use]
-    pub const fn end(&self) -> DateTime<Utc> {
+    pub const fn end(&self) -> Timestamp {
         self.end
     }
 }

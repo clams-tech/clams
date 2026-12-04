@@ -1,7 +1,7 @@
 #![doc = r" Dispatch of connection import on the stored connection kind."]
 
 use clams_engine::PhoenixStatementProducer;
-use clams_storage_sqlite::api::ConnectionKind;
+use clams_engine::api::ConnectionKind;
 
 use super::{core_ln, custom, lnd, phoenix, river, selector};
 
@@ -67,6 +67,11 @@ fn dispatch(args: &ImportArgs, kind: ConnectionKind) -> CliResult<Output> {
         }
         ConnectionKind::Nwc | ConnectionKind::Plugin => Err(format!(
             "{0} connections read history from their provider with connection sync; connection import reads exports into custom, river, phoenix, phoenixd, lnd, core-ln and wallet connections",
+            kind.as_str()
+        )
+        .into()),
+        _ => Err(format!(
+            "{0} connections do not support connection import",
             kind.as_str()
         )
         .into()),

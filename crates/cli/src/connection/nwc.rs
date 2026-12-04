@@ -1,7 +1,7 @@
 #![doc = r" NWC connection update from the wallet's pairing string, and status."]
 
 use clams_engine::{
-    LocalEngine,
+    Engine,
     connections::{ConnectionSetup, NwcSyncStatus, runtime_material::MAX_NWC_PAIRING_FILE_BYTES},
 };
 use clams_ledger::ConnectionId;
@@ -23,7 +23,7 @@ pub(super) fn setup(pairing_file: &Path) -> CliResult<ConnectionSetup> {
     Ok(ConnectionSetup::Nwc(pairing))
 }
 
-pub(super) fn configured(engine: &LocalEngine, connection: ConnectionId) -> CliResult<Configured> {
+pub(super) fn configured(engine: &Engine, connection: ConnectionId) -> CliResult<Configured> {
     let status = read_status(engine, connection)?;
     Ok(Configured {
         message: format!(
@@ -35,7 +35,7 @@ pub(super) fn configured(engine: &LocalEngine, connection: ConnectionId) -> CliR
     })
 }
 
-fn read_status(engine: &LocalEngine, connection: ConnectionId) -> CliResult<NwcSyncStatus> {
+fn read_status(engine: &Engine, connection: ConnectionId) -> CliResult<NwcSyncStatus> {
     engine
         .read()?
         .nwc_sync_status(connection)?

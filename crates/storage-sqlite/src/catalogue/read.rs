@@ -18,17 +18,17 @@ struct PageSpec<T: 'static> {
 
 const ACCOUNT_PAGE: PageSpec<AccountRecord> = PageSpec {
     table: &ACCOUNTS,
-    filter: "deleted_at IS NULL AND (sort_order,id)>(?1,?2) ORDER BY sort_order,id LIMIT ?3",
+    filter: "deleted_revision IS NULL AND (sort_order,id)>(?1,?2) ORDER BY sort_order,id LIMIT ?3",
 };
 
 const ASSET_PAGE: PageSpec<AssetRecord> = PageSpec {
     table: &ASSETS,
-    filter: "deleted_at IS NULL AND (code,id)>(?1,?2) ORDER BY code,id LIMIT ?3",
+    filter: "deleted_revision IS NULL AND (code,id)>(?1,?2) ORDER BY code,id LIMIT ?3",
 };
 
 const ONCHAIN_SOURCE_PAGE: PageSpec<OnchainSourceRecord> = PageSpec {
     table: &ONCHAIN_SOURCES,
-    filter: "deleted_at IS NULL AND id>?1 ORDER BY id LIMIT ?2",
+    filter: "deleted_revision IS NULL AND id>?1 ORDER BY id LIMIT ?2",
 };
 
 fn read_page<T>(
@@ -52,6 +52,31 @@ fn read_page<T>(
 }
 
 impl SqliteReadView {
+    fn read_id_cursor_page<T, C, Tag: clams_ledger::UuidIdTag>(
+        &self,
+        spec: &PageSpec<T>,
+        query: &'static str,
+        cursor: Option<(&str, clams_ledger::Revision, &str)>,
+        prefix_key: &[&dyn rusqlite::ToSql],
+        limit: PageLimit,
+        cursor_after: impl FnOnce(&T) -> C,
+    ) -> Result<Page<T, C>, StorageError> {
+        let after_blob = Self::cursor_id_blob::<Tag>(cursor.map(|(_, _, id)| id), query)?;
+        let mut keys = Vec::with_capacity(prefix_key.len().saturating_add(1));
+        keys.extend_from_slice(prefix_key);
+        keys.push(&after_blob);
+        self.read_cursor_page(
+            spec,
+            (
+                query,
+                cursor.map(|(root_id, data_revision, _)| (root_id, data_revision)),
+            ),
+            &keys,
+            limit,
+            cursor_after,
+        )
+    }
+
     fn read_cursor_page<T, C>(
         &self,
         spec: &PageSpec<T>,
@@ -72,18 +97,28 @@ impl SqliteReadView {
         Ok(Page { items, next })
     }
 
-    fn text_batch<I: ToString, T>(
+    fn blob_batch<T>(
         &self,
         table: &RecordTable<T>,
-        ids: &[I],
+        ids: &[[u8; 16]],
         limit: PageLimit,
     ) -> Result<Vec<Option<T>>, StorageError> {
-        batch_records(
-            &self.connection,
-            table,
-            &ids.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            limit,
-        )
+        batch_records(&self.connection, table, ids, limit)
+    }
+
+    fn cursor_id_blob<Tag: clams_ledger::UuidIdTag>(
+        cursor_id: Option<&str>,
+        query: &'static str,
+    ) -> Result<Vec<u8>, StorageError> {
+        let Some(text) = cursor_id else {
+            return Ok(Vec::new());
+        };
+        text.parse::<clams_ledger::UuidId<Tag>>()
+            .map(|id| id.to_bytes().to_vec())
+            .map_err(|error| StorageError::InvalidCursor {
+                query,
+                source: Some(Box::new(error)),
+            })
     }
 
     fn check_cursor(
@@ -140,7 +175,8 @@ impl SqliteReadView {
         ids: &[AccountId],
         limit: PageLimit,
     ) -> Result<Vec<Option<AccountRecord>>, StorageError> {
-        self.text_batch(&ACCOUNTS, ids, limit)
+        let blobs: Vec<[u8; 16]> = ids.iter().map(|id| id.to_bytes()).collect();
+        self.blob_batch(&ACCOUNTS, &blobs, limit)
     }
     #[doc = r""]
     #[doc = r" # Errors"]
@@ -150,16 +186,12 @@ impl SqliteReadView {
         cursor: Option<&AccountCursor>,
         limit: PageLimit,
     ) -> Result<Page<AccountRecord, AccountCursor>, StorageError> {
-        self.read_cursor_page(
+        let order = cursor.map_or(i64::MIN, |v| v.order);
+        self.read_id_cursor_page::<_, _, clams_ledger::AccountIdTag>(
             &ACCOUNT_PAGE,
-            (
-                "accounts",
-                cursor.map(|cursor| (cursor.root_id.as_str(), cursor.data_revision)),
-            ),
-            &[
-                &cursor.map_or(i64::MIN, |v| v.order),
-                &cursor.map_or("", |v| v.after_id.as_str()),
-            ],
+            "accounts",
+            cursor.map(|c| (c.root_id.as_str(), c.data_revision, c.after_id.as_str())),
+            &[&order],
             limit,
             |v: &AccountRecord| AccountCursor {
                 root_id: self.root.root_id.to_string(),
@@ -183,7 +215,8 @@ impl SqliteReadView {
         ids: &[AssetId],
         limit: PageLimit,
     ) -> Result<Vec<Option<AssetRecord>>, StorageError> {
-        self.text_batch(&ASSETS, ids, limit)
+        let blobs: Vec<[u8; 16]> = ids.iter().map(|id| id.to_bytes()).collect();
+        self.blob_batch(&ASSETS, &blobs, limit)
     }
     #[doc = r" Lists assets deterministically by canonical code and identity."]
     #[doc = r""]
@@ -194,16 +227,12 @@ impl SqliteReadView {
         cursor: Option<&AssetCursor>,
         limit: PageLimit,
     ) -> Result<Page<AssetRecord, AssetCursor>, StorageError> {
-        self.read_cursor_page(
+        let code = cursor.map_or("", |value| value.canonical_code.as_str());
+        self.read_id_cursor_page::<_, _, clams_ledger::AssetIdTag>(
             &ASSET_PAGE,
-            (
-                "assets",
-                cursor.map(|cursor| (cursor.root_id.as_str(), cursor.data_revision)),
-            ),
-            &[
-                &cursor.map_or("", |value| value.canonical_code.as_str()),
-                &cursor.map_or("", |value| value.after_id.as_str()),
-            ],
+            "assets",
+            cursor.map(|c| (c.root_id.as_str(), c.data_revision, c.after_id.as_str())),
+            &[&code],
             limit,
             |last: &AssetRecord| AssetCursor {
                 root_id: self.root.root_id.to_string(),
@@ -222,7 +251,7 @@ impl SqliteReadView {
         }
         ASSETS.read_one(
             &self.connection,
-            "code=?1 AND deleted_at IS NULL",
+            "code=?1 AND deleted_revision IS NULL",
             params![code],
         )
     }
@@ -312,7 +341,7 @@ impl SqliteReadView {
         }
         ONCHAIN_SOURCES.read_one(
             &self.connection,
-            "label=?1 AND deleted_at IS NULL",
+            "label=?1 AND deleted_revision IS NULL",
             params![label],
         )
     }
@@ -325,7 +354,8 @@ impl SqliteReadView {
         ids: &[OnchainSourceId],
         limit: PageLimit,
     ) -> Result<Vec<Option<OnchainSourceRecord>>, StorageError> {
-        self.text_batch(&ONCHAIN_SOURCES, ids, limit)
+        let blobs: Vec<[u8; 16]> = ids.iter().map(|id| id.to_bytes()).collect();
+        self.blob_batch(&ONCHAIN_SOURCES, &blobs, limit)
     }
     #[doc = r" Lists onchain sources by stable identity."]
     #[doc = r""]
@@ -336,13 +366,11 @@ impl SqliteReadView {
         cursor: Option<&OnchainSourceCursor>,
         limit: PageLimit,
     ) -> Result<Page<OnchainSourceRecord, OnchainSourceCursor>, StorageError> {
-        self.read_cursor_page(
+        self.read_id_cursor_page::<_, _, clams_ledger::OnchainSourceIdTag>(
             &ONCHAIN_SOURCE_PAGE,
-            (
-                "onchain sources",
-                cursor.map(|cursor| (cursor.root_id.as_str(), cursor.data_revision)),
-            ),
-            &[&cursor.map_or("", |value| value.after_id.as_str())],
+            "onchain sources",
+            cursor.map(|c| (c.root_id.as_str(), c.data_revision, c.after_id.as_str())),
+            &[],
             limit,
             |record: &OnchainSourceRecord| OnchainSourceCursor {
                 root_id: self.root.root_id.to_string(),

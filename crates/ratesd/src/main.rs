@@ -121,9 +121,9 @@ mod store;
 mod upstream;
 
 
-use std::process::ExitCode;
+use std::{io, process::ExitCode};
 
-use crate::{config::Config, log::report, startup::StartupError};
+use crate::{config::Config, log::write_report, startup::StartupError};
 
 const LOG_UNAVAILABLE_EXIT: u8 = 74;
 
@@ -131,7 +131,9 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            if report("clams-ratesd stopped", &error).is_err() {
+            let mut stderr = io::stderr().lock();
+            if let Err(write_error) = write_report(&mut stderr, "clams-ratesd stopped", &error) {
+                let _kind = write_error.kind();
                 ExitCode::from(LOG_UNAVAILABLE_EXIT)
             } else {
                 ExitCode::FAILURE

@@ -1,15 +1,21 @@
-#![doc = r" Deadline-bounded hostname resolution on a bounded worker queue."]
+#![doc = r" Deadline-bounded hostname resolution on a bounded concurrent worker pool."]
 use crate::{Error, MAX_QUERY_BYTES, MAX_RESOLVED_ADDRESSES};
 use std::{
     io,
     net::{IpAddr, SocketAddr, ToSocketAddrs},
     sync::{
-        Arc, OnceLock,
+        Arc, Mutex, OnceLock,
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender as ReplySender, TrySendError},
     },
     thread,
     time::Instant,
 };
+
+#[doc = r" Number of worker threads in the process-owned DNS resolver pool."]
+const WORKER_COUNT: usize = 6;
+
+#[doc = r" Maximum queued DNS lookup requests waiting for an available worker."]
+const QUEUE_CAPACITY: usize = 16;
 
 type Lookup = dyn Fn(&str, u16) -> Result<Vec<SocketAddr>, Error> + Send + Sync + 'static;
 
@@ -53,15 +59,29 @@ fn process_resolver() -> Result<&'static Resolver, Error> {
 
 impl Resolver {
     fn start(lookup: fn(&str, u16) -> Result<Vec<SocketAddr>, Error>) -> Result<Self, Error> {
-        Self::start_with(Arc::new(lookup))
+        let shared: Arc<Lookup> = Arc::new(lookup);
+        Self::start_with(&shared)
     }
 
-    fn start_with(lookup: Arc<Lookup>) -> Result<Self, Error> {
-        let (requests, receiver) = mpsc::sync_channel(1);
-        thread::Builder::new()
-            .name("clams-dns-resolver".to_owned())
-            .spawn(move || worker(&receiver, lookup.as_ref()))
-            .or(Err(Error::Startup))?;
+    fn start_with(lookup: &Arc<Lookup>) -> Result<Self, Error> {
+        Self::start_with_bounds(WORKER_COUNT, QUEUE_CAPACITY, lookup)
+    }
+
+    fn start_with_bounds(
+        worker_count: usize,
+        queue_capacity: usize,
+        lookup: &Arc<Lookup>,
+    ) -> Result<Self, Error> {
+        let (requests, receiver) = mpsc::sync_channel(queue_capacity);
+        let shared_receiver = Arc::new(Mutex::new(receiver));
+        for index in 0..worker_count {
+            let worker_receiver = Arc::clone(&shared_receiver);
+            let worker_lookup = Arc::clone(lookup);
+            thread::Builder::new()
+                .name(format!("clams-dns-resolver-{index}"))
+                .spawn(move || worker(&worker_receiver, worker_lookup.as_ref()))
+                .or(Err(Error::Startup))?;
+        }
         Ok(Self { requests })
     }
 }
@@ -117,8 +137,17 @@ fn wait_response(
 }
 
 #[doc = r" Replies use a nonblocking send so a caller timeout cannot block the worker."]
-fn worker(receiver: &Receiver<Request>, lookup: &Lookup) {
-    while let Ok(request) = receiver.recv() {
+fn worker(receiver: &Mutex<Receiver<Request>>, lookup: &Lookup) {
+    loop {
+        let next_request = {
+            let Ok(guard) = receiver.lock() else {
+                return;
+            };
+            guard.recv()
+        };
+        let Ok(request) = next_request else {
+            return;
+        };
         let outcome = if request.deadline <= Instant::now() {
             Err(Error::Expired)
         } else {
@@ -162,6 +191,13 @@ fn first_address(addresses: Vec<SocketAddr>) -> Result<SocketAddr, Error> {
     addresses.into_iter().next().ok_or(Error::Lookup)
 }
 
+fn is_onion_host(host: &str) -> bool {
+    let normalized = host.trim_end_matches('.');
+    normalized
+        .rsplit_once('.')
+        .is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case("onion"))
+}
+
 fn validate_host(host: &str, port: u16, deadline: Instant) -> Result<String, Error> {
     ensure_unexpired(deadline)?;
     if port == 0 || host.is_empty() || host.len() > MAX_QUERY_BYTES {
@@ -186,6 +222,9 @@ fn validate_host(host: &str, port: u16, deadline: Instant) -> Result<String, Err
     };
     if host.parse::<IpAddr>().is_err() && host.contains(':') {
         return Err(Error::InvalidInput);
+    }
+    if is_onion_host(host) {
+        return Err(Error::OnionAddressBlocked);
     }
     Ok(host.to_owned())
 }

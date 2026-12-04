@@ -4,9 +4,10 @@ mod csv;
 mod document;
 mod json;
 
-use clams_engine::{HoldingsBreakdown, HoldingsRequest};
+use clams_engine::{
+    CancellationToken, HoldingsBreakdown, HoldingsRequest, api::journal::JournalReadLimits,
+};
 use clams_reports::holdings::HoldingsLimits;
-use clams_storage_sqlite::api::journal::JournalReadLimits;
 use serde_json::json;
 
 use super::output_file::Destination;
@@ -18,36 +19,44 @@ use crate::{
 
 const MAX_OUTPUT_ROWS: usize = 100_000;
 
-pub(super) fn run(args: &HoldingsArgs, json_output: bool) -> CliResult<String> {
+pub(super) fn run(
+    args: &HoldingsArgs,
+    json_output: bool,
+    cancellation: &CancellationToken,
+) -> CliResult<String> {
     let as_of = parse_bound("--as-of", args.as_of.as_deref())?
-        .unwrap_or_else(|| std::time::SystemTime::now().into());
+        .unwrap_or_else(crate::display::now_timestamp);
     let engine = crate::book::open()?;
     let read = engine.read()?;
     let fiat = crate::setup::reporting_fiat(&read, args.fiat.as_deref())?;
-    let policy = match args.selection.method {
-        Some(method) => clams_lots::SelectionPolicy::from(method).into(),
-        None => read.settings()?.effective_gains(),
-    };
+    let policy_args = args
+        .selection
+        .rules
+        .clone()
+        .into_policy_args(args.selection.method, args.tz.clone());
+    let policy =
+        super::gains_policy::effective(&read.settings()?, args.selection.method, &policy_args)?;
     let networks = report_networks(&read, args.selection.network.as_deref())?;
     let mut receipts = Vec::with_capacity(networks.len());
     for network in networks {
-        receipts.push(read.holdings(&HoldingsRequest {
-            fiat: fiat.clone(),
-            policy: policy.clone(),
-            network: Some(network),
+        let request = HoldingsRequest::new(
+            fiat.clone(),
+            policy.clone(),
             as_of,
-            read_limits: JournalReadLimits::default(),
-            limits: HoldingsLimits::try_new(
+            HoldingsLimits::try_new(
                 MAX_OUTPUT_ROWS,
                 MAX_OUTPUT_ROWS,
                 MAX_OUTPUT_ROWS,
                 MAX_OUTPUT_ROWS,
             )?,
-            breakdown: match args.by {
-                None => HoldingsBreakdown::Omit,
-                Some(HoldingsBy::Connection) => HoldingsBreakdown::Connection,
-            },
-        })?);
+        )
+        .with_network(Some(network))
+        .with_read_limits(JournalReadLimits::default())
+        .with_breakdown(match args.by {
+            None => HoldingsBreakdown::Omit,
+            Some(HoldingsBy::Connection) => HoldingsBreakdown::Connection,
+        });
+        receipts.push(read.holdings(&request, cancellation)?);
     }
     let labels = receipts
         .iter()

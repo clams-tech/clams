@@ -45,6 +45,7 @@ impl fmt::Display for ChannelId {
     }
 }
 #[doc = r" A validation failure for a channel identifier."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ChannelIdError {
     #[doc = r" The identifier is empty."]

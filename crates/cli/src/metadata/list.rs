@@ -2,11 +2,11 @@
 
 use std::fmt::Write as _;
 
-use clams_engine::{EngineRead, JournalGenerationError, ProjectionError};
-use clams_source::EventId;
-use clams_storage_sqlite::api::event_metadata::{
+use clams_engine::api::event_metadata::{
     EventMetadataField, EventMetadataFilter, EventMetadataStatus, EventTag,
 };
+use clams_engine::{EngineRead, JournalGenerationError, ProjectionError};
+use clams_source::EventId;
 use serde_json::json;
 
 use super::cursor::{Cursor, Query};
@@ -49,7 +49,7 @@ pub(super) fn list(args: &ListArgs) -> CliResult<Output> {
         .collect::<Vec<_>>();
     let empty = empty_message(&filter);
     let mut message = table::listing(&["Status", "Event", "Fields", "Summary"], &rows, empty);
-    if counts.total > 0 {
+    if !presentation::plain() && counts.total > 0 {
         write!(
             message,
             "\n\n{} record(s) total ({} attached, {} orphaned).",
@@ -102,10 +102,7 @@ pub(super) fn get(args: &GetArgs) -> CliResult<Output> {
     record_output(detail_text(&read, &entry)?, serde_json::Value::Object(map))
 }
 
-fn build_filter(
-    args: &ListArgs,
-    engine: &clams_engine::LocalEngine,
-) -> CliResult<EventMetadataFilter> {
+fn build_filter(args: &ListArgs, engine: &clams_engine::Engine) -> CliResult<EventMetadataFilter> {
     let status = if args.orphaned {
         Some(EventMetadataStatus::Orphaned)
     } else if args.attached {
@@ -140,7 +137,7 @@ const fn empty_message(filter: &EventMetadataFilter) -> &'static str {
     match filter.status {
         Some(EventMetadataStatus::Orphaned) => "No orphaned metadata records match these filters.",
         Some(EventMetadataStatus::Attached) => "No attached metadata records match these filters.",
-        None => "No event metadata records match these filters.",
+        Some(_) | None => "No event metadata records match these filters.",
     }
 }
 

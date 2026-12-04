@@ -20,6 +20,7 @@ pub struct StatementEventChange {
     pub expected_revision: Option<Revision>,
 }
 #[doc = r" One whole statement import: the file, its parsed rows and its interpretations, committed once."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImportStatementRequest {
     #[doc = r" Caller-established statement network, absent for source-neutral raw imports."]
@@ -36,6 +37,7 @@ pub struct ImportStatementRequest {
     pub now_millis: i64,
 }
 #[doc = r" What one import commit did."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StatementImportCommit {
     #[doc = r" Root revision after the commit, or the file's earlier revision when nothing changed."]
@@ -46,6 +48,40 @@ pub struct StatementImportCommit {
     pub outcomes: Vec<StatementEventOutcome>,
 }
 impl ImportStatementRequest {
+    #[doc = r" Builds a statement import request with no network, rows or event changes yet."]
+    #[must_use]
+    pub const fn new(archive: StatementArchive, original: Vec<u8>, now_millis: i64) -> Self {
+        Self {
+            network: None,
+            archive,
+            original,
+            rows: Vec::new(),
+            events: Vec::new(),
+            now_millis,
+        }
+    }
+
+    #[doc = r" Sets the caller-established statement network."]
+    #[must_use]
+    pub const fn with_network(mut self, network: bitcoin::Network) -> Self {
+        self.network = Some(network);
+        self
+    }
+
+    #[doc = r" Sets the parsed source rows in ascending row order."]
+    #[must_use]
+    pub fn with_rows(mut self, rows: Vec<StatementSourceRow>) -> Self {
+        self.rows = rows;
+        self
+    }
+
+    #[doc = r" Sets the distinct event changes."]
+    #[must_use]
+    pub fn with_events(mut self, events: Vec<StatementEventChange>) -> Self {
+        self.events = events;
+        self
+    }
+
     #[doc = r" Validates the input bound and the identity of every row and event."]
     #[doc = r" # Errors"]
     #[doc = r" Rejects oversized files, unordered rows, duplicate events and invalid events."]

@@ -10,6 +10,7 @@ use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::api::catalogue::LiquidDescriptorConnectionConfiguration;
 use serde::Serialize;
 
+#[non_exhaustive]
 #[derive(Clone)]
 #[doc = r" Complete settings replacement for one registered Liquid descriptor connection."]
 pub struct ConfigureLiquidDescriptorConnectionRequest {
@@ -19,6 +20,21 @@ pub struct ConfigureLiquidDescriptorConnectionRequest {
     pub configuration: LiquidDescriptorConnectionConfiguration,
 }
 
+impl ConfigureLiquidDescriptorConnectionRequest {
+    #[doc = r" Builds a settings replacement request for a Liquid descriptor connection."]
+    #[must_use]
+    pub const fn new(
+        connection_id: ConnectionId,
+        configuration: LiquidDescriptorConnectionConfiguration,
+    ) -> Self {
+        Self {
+            connection_id,
+            configuration,
+        }
+    }
+}
+
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[doc = r" Safe connection sync metadata with all descriptors and endpoints omitted."]
 pub struct LiquidDescriptorSyncStatus {
@@ -37,6 +53,7 @@ pub struct LiquidDescriptorSyncStatus {
 }
 
 #[doc = r" Sanitized Liquid descriptor connection workflow failure."]
+#[non_exhaustive]
 #[derive(thiserror::Error)]
 pub enum LiquidDescriptorConnectionError {
     #[doc = r" The connection identity does not exist."]

@@ -1,13 +1,14 @@
 #![doc = "User designations of the acquisition lots one disposal leg consumes under specific identification."]
 
-use clams_ledger::{DateTime, Utc};
+use clams_ledger::{Amount, Timestamp};
 
 #[doc = "Principal or fee leg of a disposal."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum DesignationLeg {
-    #[doc = "Bitcoin sent or paid out."]
+    #[doc = "Principal asset sent or paid out."]
     Principal,
-    #[doc = "Fee bitcoin of the same event."]
+    #[doc = "Fee of the same event."]
     Fee,
 }
 
@@ -28,13 +29,13 @@ impl DesignationLeg {
     }
 }
 
-#[doc = "One designated acquisition lot and the millisatoshis taken from it."]
+#[doc = "One designated acquisition lot and the exact asset quantity taken from it."]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DesignatedLot {
     #[doc = "Generated acquisition lot identity as realized-gains rows report it."]
     pub acquisition_lot_id: String,
-    #[doc = "Positive millisatoshis taken from that lot."]
-    pub quantity_msats: u64,
+    #[doc = "Positive exact asset quantity taken from that lot."]
+    pub quantity: Amount,
 }
 
 #[doc = "The acquisition lots, in consumption order, that one disposal leg consumes."]
@@ -47,5 +48,5 @@ pub struct LotDesignation {
     #[doc = "Distinct designated lots in consumption order."]
     pub lots: Vec<DesignatedLot>,
     #[doc = "When the user recorded this designation; setting it again records the new time."]
-    pub designated_at: DateTime<Utc>,
+    pub designated_at: Timestamp,
 }

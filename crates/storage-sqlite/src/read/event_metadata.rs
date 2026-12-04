@@ -128,7 +128,7 @@ impl SqliteReadView {
     pub fn earliest_event_journal_timestamp(
         &self,
         event_id: &str,
-    ) -> Result<Option<clams_ledger::DateTime<clams_ledger::Utc>>, StorageError> {
+    ) -> Result<Option<clams_ledger::Timestamp>, StorageError> {
         use rusqlite::OptionalExtension;
         let row: Option<(i64, i64)> = self
             .connection
@@ -147,7 +147,7 @@ impl SqliteReadView {
                 "stored journal timestamp nanoseconds out of range: {error}"
             ))
         })?;
-        clams_ledger::DateTime::<clams_ledger::Utc>::from_timestamp(seconds, nanos)
+        clams_ledger::Timestamp::from_timestamp(seconds, nanos)
             .map(Some)
             .ok_or_else(|| StorageError::Corruption("stored journal timestamp out of range".into()))
     }

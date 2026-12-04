@@ -7,7 +7,6 @@ use bitcoin::OutPoint;
 use clams_core::node_wallet_funding::{
     NodeWalletFundingDisposition, NodeWalletReceivedPushInput, prepare_node_wallet_received_push,
 };
-use clams_ledger::{DateTime, Utc};
 
 use crate::ProjectionError;
 
@@ -68,7 +67,7 @@ pub(super) fn prepare_received<'a>(
 fn prepare_one(
     request: &OpeningRequest<'_>,
     candidate: &ChannelCandidate<'_>,
-    received_at: DateTime<Utc>,
+    received_at: clams_ledger::Timestamp,
     prepared: &mut PreparedChannels,
 ) -> Result<Reviewed<()>, ProjectionError> {
     let result = prepare_node_wallet_received_push(

@@ -29,7 +29,7 @@ pub fn decode_lnd_closed_channel_record(
             decode_channel_record(payload, ChannelRecordKind::LndClosedChannel, max_bytes)
         }
         RecordEncoding::Protobuf => decode_protobuf(payload, max_bytes),
-        RecordEncoding::BitcoinConsensus | RecordEncoding::OpaqueBytes => {
+        RecordEncoding::BitcoinConsensus | RecordEncoding::Csv | RecordEncoding::OpaqueBytes => {
             Err(Error::UnsupportedEncoding)
         }
     }

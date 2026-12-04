@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clams_ledger::{AccountId, Amount, AssetId, DateTime, EntrySide, Utc};
+use clams_ledger::{AccountId, Amount, AssetId, EntrySide, Timestamp};
 use clams_storage_sqlite::api::PageLimit;
 use clams_storage_sqlite::api::catalogue::{AssetClass, AssetDefinition, AssetReference};
 use clams_storage_sqlite::api::journal::{JournalReadLimits, JournalWindow};
@@ -19,7 +19,7 @@ pub(super) struct OtherAssets<'read> {
     codes: BTreeMap<AssetId, String>,
     owned: BTreeSet<AccountId>,
     balances: BTreeMap<AssetId, (Amount, Amount)>,
-    through: Option<DateTime<Utc>>,
+    through: Option<Timestamp>,
 }
 
 #[doc = r" Whether an asset is a digital asset other than Bitcoin: a native network asset or token"]
@@ -72,14 +72,14 @@ impl<'read> OtherAssets<'read> {
     #[doc = r" `at`, if any. Calls must come in nondecreasing time order."]
     pub(super) fn held_before(
         &mut self,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<Option<&str>, RealizedGainsError> {
-        let Some(time_to) = at.checked_sub_signed(chrono::TimeDelta::nanoseconds(1)) else {
+        let Some(time_to) = at.checked_add_nanos(-1) else {
             return Ok(None);
         };
         let time_from = match self.through {
             Some(through) if through >= time_to => return Ok(self.held()),
-            Some(through) => through.checked_add_signed(chrono::TimeDelta::nanoseconds(1)),
+            Some(through) => through.checked_add_nanos(1),
             None => None,
         };
         let movements = self

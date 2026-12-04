@@ -44,7 +44,7 @@ impl SqliteStorage {
             .connection
             .prepare_cached(
                 "SELECT DISTINCT link_key FROM journals WHERE unit_kind=?1 \
-                 AND substr(unit_key,-16)=substr(?2,-16) AND unit_key=?2 AND link_key IS NOT NULL",
+                 AND unit_key=?2 AND link_key IS NOT NULL",
             )
             .map_err(sql)?;
         let mut keys = BTreeSet::new();
@@ -73,6 +73,19 @@ impl SqliteStorage {
         if txids.is_empty() && payment_hashes.is_empty() && networks.is_empty() {
             return Ok(Vec::new());
         }
+        if networks.is_empty() {
+            let active_networks = active_connection_networks(&self.connection)?;
+            let mut candidate_keys = Vec::new();
+            for network in &active_networks {
+                for txid in txids {
+                    candidate_keys.push(TransferLinkKey::Txid { network, txid }.to_bytes());
+                }
+                for hash in payment_hashes {
+                    candidate_keys.push(TransferLinkKey::PaymentHash { network, hash }.to_bytes());
+                }
+            }
+            return units_by_link_keys(&self.connection, &candidate_keys);
+        }
         let mut units = BTreeSet::new();
         for (unit_kind, unit_key, link_key) in linked_journals(&self.connection)? {
             let linked = match TransferLinkKey::parse(&link_key) {
@@ -88,4 +101,41 @@ impl SqliteStorage {
         }
         Ok(units.into_iter().collect())
     }
+}
+
+pub(super) fn active_connection_networks(
+    connection: &rusqlite::Connection,
+) -> Result<Vec<String>, StorageError> {
+    let mut statement = connection
+        .prepare_cached("SELECT DISTINCT network FROM main.connections WHERE network IS NOT NULL")
+        .map_err(sql)?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(sql)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(sql)
+}
+
+pub(super) fn units_by_link_keys(
+    connection: &rusqlite::Connection,
+    candidate_keys: &[Vec<u8>],
+) -> Result<Vec<(i64, Vec<u8>)>, StorageError> {
+    let mut units = BTreeSet::new();
+    for chunk in candidate_keys.chunks(250) {
+        let sql_str = format!(
+            "SELECT DISTINCT unit_kind, unit_key FROM journals WHERE link_key IN ({})",
+            crate::codec::placeholders(chunk.len())
+        );
+        let mut statement = connection.prepare(&sql_str).map_err(sql)?;
+        let params = chunk
+            .iter()
+            .map(|key| rusqlite::types::Value::Blob(key.clone()))
+            .collect::<Vec<_>>();
+        let mut rows = statement
+            .query(rusqlite::params_from_iter(params))
+            .map_err(sql)?;
+        while let Some(row) = rows.next().map_err(sql)? {
+            units.insert((row.get(0).map_err(sql)?, row.get(1).map_err(sql)?));
+        }
+    }
+    Ok(units.into_iter().collect())
 }

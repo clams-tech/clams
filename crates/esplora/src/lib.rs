@@ -70,11 +70,8 @@ impl Client {
         mut self,
         proxy: Option<&clams_source::proxy::TorProxy>,
     ) -> Result<Self, Error> {
-        let proxy = proxy
-            .map(clams_source::proxy::TorProxy::url)
-            .transpose()
-            .map_err(clams_http::Error::Url)?;
-        self.fetcher = Box::new(self.fetcher.with_proxy(proxy)?);
+        let proxy = proxy.map(clams_source::proxy::TorProxy::url);
+        self.fetcher.set_socks5h_proxy(proxy.as_deref())?;
         Ok(self)
     }
 
@@ -93,7 +90,7 @@ impl Client {
     #[must_use]
     pub fn new_with_tls(endpoint: Endpoint, limits: Limits, tls: Tls) -> Self {
         Self {
-            fetcher: Box::new(Fetcher::new(endpoint.0, limits.0, tls)),
+            fetcher: Box::new(Fetcher::new(endpoint.0, limits.0, tls).allow_private_loopback()),
         }
     }
 

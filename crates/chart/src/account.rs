@@ -5,7 +5,9 @@ use clams_ledger::AccountId;
 use crate::{DisplayLabel, SemanticKey};
 
 #[doc = r" The five fundamental kinds in double-entry accounting."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AccountKind {
     #[doc = r" Resources controlled by the entity."]
     Asset,
@@ -45,7 +47,9 @@ impl AccountKind {
 }
 
 #[doc = r" The conventional side on which an account balance increases."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum NormalBalance {
     #[doc = r" The balance normally increases with debits."]
     Debit,
@@ -69,7 +73,9 @@ impl NormalBalance {
 #[doc = r" Provenance is not an editing or deletion policy. Applications can apply"]
 #[doc = r" policy to system and custom accounts without storing a separate, potentially"]
 #[doc = r" contradictory `immutable` flag."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Provenance {
     #[doc = r" The account was supplied as part of a system chart."]
     System,
@@ -79,6 +85,7 @@ pub enum Provenance {
 
 #[doc = r" A validated account definition within a chart of accounts."]
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Account {
     id: AccountId,
     key: SemanticKey,

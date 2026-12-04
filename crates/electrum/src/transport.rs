@@ -91,7 +91,7 @@ impl Connection {
         deadline: Instant,
     ) -> Result<Self, Error> {
         let (host, port, ssl) = split_endpoint(endpoint)?;
-        let proxy = proxy.filter(|_| clams_source::proxy::is_onion(&host));
+        let proxy = select_proxy(&host, proxy)?;
         let socket = if let Some(proxy) = proxy {
             connect_socket(&proxy.host(), proxy.port(), deadline)?
         } else {
@@ -119,9 +119,7 @@ impl Connection {
         if !ssl {
             return Err(Error::InvalidEndpoint);
         }
-        if proxy.is_none() && clams_source::proxy::is_onion(&host) {
-            return Err(Error::TorProxyRequired);
-        }
+        let proxy = select_proxy(&host, proxy)?;
         let mut connection = Self::open(endpoint, Some(config), proxy, deadline)?;
         let leaf = connection.stream.presented_leaf()?;
         ensure_unexpired(deadline)?;
@@ -268,15 +266,28 @@ fn split_endpoint(value: &str) -> Result<(String, u16, bool), Error> {
     Ok((host, port, matches!(url.scheme(), "ssl" | "https")))
 }
 
+fn select_proxy<'a>(
+    host: &str,
+    proxy: Option<&'a clams_source::proxy::TorProxy>,
+) -> Result<Option<&'a clams_source::proxy::TorProxy>, Error> {
+    if clams_source::proxy::is_onion(host.trim_end_matches('.')) {
+        Ok(Some(proxy.ok_or(Error::TorProxyRequired)?))
+    } else {
+        Ok(None)
+    }
+}
+
 const fn map_dns_error(error: clams_dns::Error) -> Error {
     match error {
         clams_dns::Error::Expired => Error::Timeout,
+        clams_dns::Error::OnionAddressBlocked => Error::TorProxyRequired,
         clams_dns::Error::InvalidInput
         | clams_dns::Error::Busy
         | clams_dns::Error::TooManyAddresses
         | clams_dns::Error::Startup
         | clams_dns::Error::Lookup
-        | clams_dns::Error::Unavailable => Error::Transport,
+        | clams_dns::Error::Unavailable
+        | _ => Error::Transport,
     }
 }
 

@@ -1,6 +1,6 @@
 #![doc = "Arguments for chart account reads and edits."]
 
-use clams_storage_sqlite::api::catalogue::NormalBalance;
+use clams_engine::api::catalogue::NormalBalance;
 
 use super::{Args, Subcommand, ValueEnum, removal};
 
@@ -28,10 +28,10 @@ pub(crate) enum ChartCommand {
 
 #[derive(Args)]
 pub(crate) struct ListAccountsArgs {
-    #[doc = "Maximum accounts returned in this page."]
-    #[arg(long, default_value_t = 100)]
+    #[doc = "Maximum accounts returned in this page (1..=1000)."]
+    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N")]
     pub limit: u32,
-    #[doc = "JSON cursor returned as next by the previous list invocation."]
+    #[doc = "Opaque continuation token returned as next by the previous list invocation."]
     #[arg(long)]
     pub cursor: Option<String>,
 }
@@ -123,7 +123,7 @@ pub(crate) struct RetireAccountArgs {
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams chart unretire UUID --dry-run --json\n  clams chart unretire \"Trips\" --json\n\nReverses chart retire: the account returns to the live chart with its identity, key, label, description, kind and parent; journals then need reprocessing. It is rejected if the account is not retired, is not a custom subaccount, or its parent is retired (unretire the parent first). Children that retire --reparent-children moved to the parent stay there; unretire does not move them back.\n\nJSON uses schema clams.chart-account-unretire.v1 with account_id, key, label, description, revision, journals_need_reprocessing, root_revision and status=applied; --dry-run validates the edit, writes nothing and returns status=dry_run, dry_run=true and would_change=true. Results go to stdout; errors go to stderr. Exit 0 means unretired or previewed, 1 means a rejected or unknown account or storage failure, and 2 means invalid arguments."
+    after_help = "Examples:\n  clams chart unretire UUID --dry-run --json\n  clams chart unretire \"Trips\" --json\n\nReverses chart retire: the account returns to the live chart with its identity, key, label, description, kind and parent; journals then need reprocessing. It is rejected if the account is not retired, is not a custom subaccount, or its parent is retired (unretire the parent first). Children that retire --reparent-children moved to the parent stay there; unretire does not move them back.\n\nJSON uses schema clams.chart-unretire.v1 with account_id, key, label, description, revision, journals_need_reprocessing, root_revision and status=applied; --dry-run validates the edit, writes nothing and returns status=dry_run, dry_run=true and would_change=true. Results go to stdout; errors go to stderr. Exit 0 means unretired or previewed, 1 means a rejected or unknown account or storage failure, and 2 means invalid arguments."
 )]
 pub(crate) struct UnretireAccountArgs {
     #[doc = "Retired custom subaccount UUID, which retire prints, or its case-sensitive exact label."]

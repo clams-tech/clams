@@ -2,11 +2,15 @@
 use clams_http::Kind;
 
 #[doc = r" Safe failure categories. Underlying I/O errors may contain secrets and are not retained."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
     #[doc = r" Invalid Bitcoin Core RPC endpoint."]
     #[error("invalid Bitcoin Core RPC endpoint")]
     InvalidEndpoint,
+    #[doc = r" An onion endpoint requires a configured Tor `SOCKS5h` proxy."]
+    #[error("Bitcoin Core RPC onion endpoint requires a Tor proxy")]
+    TorProxyRequired,
     #[doc = r" Invalid resource bounds."]
     #[error("invalid Bitcoin Core RPC request limits")]
     InvalidLimits,
@@ -37,7 +41,8 @@ impl From<clams_http::Error> for Error {
     #[doc = r" Reduce a transport failure to its content-free category; sources can hold endpoint text."]
     fn from(error: clams_http::Error) -> Self {
         match error.kind() {
-            Kind::InvalidEndpoint => Self::InvalidEndpoint,
+            Kind::InvalidEndpoint | Kind::DisallowedAddress => Self::InvalidEndpoint,
+            Kind::TorProxyRequired => Self::TorProxyRequired,
             Kind::InvalidLimits => Self::InvalidLimits,
             Kind::InvalidCertificateAuthority
             | Kind::ClientSetup
@@ -45,9 +50,9 @@ impl From<clams_http::Error> for Error {
             | Kind::InvalidCredential => Self::ClientSetup,
             Kind::DnsResolution => Self::DnsResolution,
             Kind::Busy => Self::Busy,
-            Kind::Transport => Self::Transport,
             Kind::Timeout => Self::Timeout,
             Kind::ResponseTooLarge => Self::ResponseTooLarge,
+            Kind::Transport | Kind::Cancelled | _ => Self::Transport,
         }
     }
 }

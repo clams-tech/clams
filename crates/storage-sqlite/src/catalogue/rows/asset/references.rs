@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, Row, Transaction, params, params_from_iter};
 
-use super::super::{column, unknown_token};
+use super::super::{column, unknown_token, uuid_id};
 use crate::api::StorageError;
 use crate::api::catalogue::{AssetDefinition, AssetRecord, AssetReference};
-use crate::codec::map_sql_error;
+use crate::codec::{asset_blob, map_sql_error};
 
 #[doc = r" The kind token, scoping network (absent for fiat) and identity of one reference."]
 pub(crate) fn reference_columns(reference: &AssetReference) -> (&'static str, Option<&str>, &str) {
@@ -52,7 +52,7 @@ pub(super) fn attach(
 ) -> Result<(), StorageError> {
     let owners = records
         .iter()
-        .map(|record| record.definition.id.to_string())
+        .map(|record| asset_blob(record.definition.id))
         .collect::<BTreeSet<_>>();
     let placeholders = vec!["(?)"; owners.len()].join(",");
     let mut statement = db
@@ -62,14 +62,14 @@ pub(super) fn attach(
         ))
         .map_err(|e| map_sql_error("preparing asset references", e))?;
     let mut rows = statement
-        .query(params_from_iter(&owners))
+        .query(params_from_iter(owners))
         .map_err(|e| map_sql_error("querying asset references", e))?;
-    let mut owned = BTreeMap::<String, Owned>::new();
+    let mut owned = BTreeMap::<clams_ledger::AssetId, Owned>::new();
     while let Some(row) = rows
         .next()
         .map_err(|e| map_sql_error("reading asset references", e))?
     {
-        let asset: String = column(row, "asset_id")?;
+        let asset = uuid_id(row, "asset_id", "asset reference")?;
         let value = reference(row)?;
         let entry = owned.entry(asset).or_default();
         if !column::<bool>(row, "is_primary")? {
@@ -82,7 +82,7 @@ pub(super) fn attach(
     }
     for record in records {
         let found = owned
-            .get(&record.definition.id.to_string())
+            .get(&record.definition.id)
             .cloned()
             .unwrap_or_default();
         let mut aliases = found.aliases;
@@ -98,7 +98,7 @@ pub(super) fn replace(
     tx: &Transaction<'_>,
     definition: &AssetDefinition,
 ) -> Result<(), StorageError> {
-    let id = definition.id.to_string();
+    let id = asset_blob(definition.id);
     tx.execute(
         "DELETE FROM catalogue_asset_references WHERE asset_id=?1",
         params![id],

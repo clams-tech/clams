@@ -8,7 +8,6 @@ use clams_core::node_wallet_funding::{
     prepare_node_wallet_funding_group,
 };
 use clams_journal::JournalPlan;
-use clams_ledger::{DateTime, Utc};
 use clams_source::funding::FundingOpener;
 
 use crate::ProjectionError;
@@ -82,8 +81,11 @@ fn prepare_confirmed(
                 serde_json::json!({"source": opening.evidence}),
             ));
         };
-        earliest =
-            Some(earliest.map_or(timestamp, |previous: DateTime<Utc>| previous.min(timestamp)));
+        earliest = Some(
+            earliest.map_or(timestamp, |previous: clams_ledger::Timestamp| {
+                previous.min(timestamp)
+            }),
+        );
         members.push((
             &opening.record,
             owned_peer(request, opening),
@@ -194,7 +196,7 @@ fn open_movement(
     facts: &NodeFacts,
     funding: OutPoint,
     txid: Txid,
-) -> Result<Option<(DateTime<Utc>, u64)>, ProjectionError> {
+) -> Result<Option<(clams_ledger::Timestamp, u64)>, ProjectionError> {
     let Some(record) = facts.chain_moves.iter().find(|record| {
         record.primary_tag() == "channel_open"
             && record
@@ -206,7 +208,7 @@ fn open_movement(
     let seconds = i64::try_from(record.timestamp()).map_err(ProjectionError::invalid_because(
         "CoreLn movement timestamp exceeds i64",
     ))?;
-    Ok(DateTime::<Utc>::from_timestamp(seconds, 0)
+    Ok(clams_ledger::Timestamp::from_timestamp(seconds, 0)
         .filter(|time| time.timestamp() > 0)
         .map(|time| (time, record.credit_msat())))
 }

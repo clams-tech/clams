@@ -10,7 +10,7 @@ use clams_journal::transfer::{
     MAX_TRANSFER_ID_BYTES, ManagedTransferEndpoint, ManagedTransferEndpointInput,
     ManagedTransferError, TransferDirection, TransferFee,
 };
-use clams_ledger::{AssetId, ConnectionId, DateTime, JournalId, Utc};
+use clams_ledger::{AssetId, ConnectionId, JournalId, Timestamp};
 use clams_source::river::{RiverDirection, RiverReviewReason, RiverRow, RiverRowOutcome};
 use serde::{Deserialize, Serialize};
 
@@ -67,6 +67,7 @@ pub enum RiverCompositionReview {
 
 #[doc = r" Invalid application binding or endpoint construction."]
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum RiverCompositionError {
     #[doc = r" River account activity requires Bitcoin mainnet."]
     #[error("River statement context requires Bitcoin mainnet")]
@@ -126,7 +127,7 @@ pub fn compose_river_row(
     if transfer.amount_msat == 0 || transfer.amount_msat.checked_add(fee).is_none() {
         return Ok(review(RiverCompositionReview::ContradictoryAmounts));
     }
-    let Some(timestamp) = DateTime::<Utc>::from_timestamp(
+    let Some(timestamp) = Timestamp::from_timestamp(
         transfer.timestamp.seconds(),
         transfer.timestamp.nanoseconds(),
     ) else {

@@ -12,6 +12,7 @@ use clams_storage_sqlite::api::catalogue::ConnectionSettings;
 use clams_storage_sqlite::api::{ConnectionKind, ConnectionState};
 
 #[doc = r" One fresh import attempt whose account rules come from the connection policy."]
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct StandardPhoenixImportRequest {
     #[doc = r" Explicit producer authority for these exact CSV bytes."]
@@ -24,6 +25,32 @@ pub struct StandardPhoenixImportRequest {
     pub context: PhoenixStatementContext,
     #[doc = r" Exact previous event revisions whose replacement the caller accepts."]
     pub corrections: Vec<StatementEventCorrection>,
+}
+
+impl StandardPhoenixImportRequest {
+    #[doc = r" Creates a standard Phoenix statement import request with no corrections."]
+    #[must_use]
+    pub const fn new(
+        producer: PhoenixStatementProducer,
+        imported_at_millis: i64,
+        original: Vec<u8>,
+        context: PhoenixStatementContext,
+    ) -> Self {
+        Self {
+            producer,
+            imported_at_millis,
+            original,
+            context,
+            corrections: Vec::new(),
+        }
+    }
+
+    #[doc = r" Authorizes replacing previously imported events matching `corrections`."]
+    #[must_use]
+    pub fn with_corrections(mut self, corrections: Vec<StatementEventCorrection>) -> Self {
+        self.corrections = corrections;
+        self
+    }
 }
 
 impl Engine {

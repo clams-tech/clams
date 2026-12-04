@@ -1,9 +1,9 @@
 #![doc = r" Preview and application of catalogue change sets."]
 
 use super::{
-    CatalogueChangeSet, CatalogueMutation, DELETED_AT, Revision, SqliteStorage, StorageError,
-    Transaction, TransactionBehavior, bump_chart_revision, bump_revision, classification_changed,
-    map_sql_error, params, plan_accounts, write_account,
+    CatalogueChangeSet, CatalogueMutation, DELETED_REVISION, Revision, SqliteStorage, StorageError,
+    Transaction, TransactionBehavior, account_blob, bump_chart_revision, bump_revision,
+    classification_changed, map_sql_error, params, plan_accounts, write_account,
 };
 
 mod assets;
@@ -61,7 +61,7 @@ pub(crate) fn stage_catalogue(
     if let Some(records) = plan_accounts(tx, &changes.changes)? {
         mark_deleted_accounts(tx, &changes.changes)?;
         tx.execute(
-            "DELETE FROM catalogue_accounts WHERE deleted_at IS NULL",
+            "DELETE FROM catalogue_accounts WHERE deleted_revision IS NULL",
             [],
         )
         .map_err(|e| map_sql_error("replacing validated chart", e))?;
@@ -110,9 +110,9 @@ fn mark_deleted_accounts(
         if let CatalogueMutation::DeleteAccount { id, .. } = change {
             tx.execute(
                 &format!(
-                    "UPDATE catalogue_accounts SET deleted_at={DELETED_AT} WHERE id=?1 AND deleted_at IS NULL"
+                    "UPDATE catalogue_accounts SET deleted_revision={DELETED_REVISION} WHERE id=?1 AND deleted_revision IS NULL"
                 ),
-                params![id.to_string()],
+                params![account_blob(*id)],
             )
             .map_err(|e| map_sql_error("retaining deleted account metadata", e))?;
         }

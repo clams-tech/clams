@@ -3,7 +3,6 @@ use crate::Cause;
 use crate::raw_records::{BoundedRecords, from_exact};
 use std::collections::BTreeSet;
 
-use clams_ledger::Uuid;
 use serde_json::{Map, Value, value::RawValue};
 
 use crate::native_json;
@@ -167,11 +166,13 @@ fn incoming_identity(value: &str) -> Result<PaymentIdentity, PaymentReviewReason
 }
 
 fn outgoing_identity(value: &str) -> Result<PaymentIdentity, PaymentReviewReason> {
-    let uuid = Uuid::parse_str(value)?;
+    let Ok(uuid) = uuid::Uuid::parse_str(value) else {
+        return Err(PaymentReviewReason::InvalidIdentity);
+    };
     if uuid.to_string() != value {
         return Err(PaymentReviewReason::InvalidIdentity);
     }
-    Ok(PaymentIdentity::Outgoing(uuid))
+    Ok(PaymentIdentity::Outgoing(uuid.into_bytes()))
 }
 
 fn classify(object: &Map<String, Value>, direction: Direction) -> PaymentReviewReason {

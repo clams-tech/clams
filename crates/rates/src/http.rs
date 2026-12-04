@@ -1,14 +1,8 @@
 #![doc = r" Cancellable bounded HTTP client that fetches rate batches."]
-use std::{
-    io::Read,
-    sync::{
-        Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::{Duration, Instant},
-};
+use std::time::Duration;
 
-use reqwest::{Url, blocking, redirect};
+use clams_http::{BodyEncoding, Ceiling, Fetcher, Kind, Reply, Tls};
+use clams_ledger::CancellationToken;
 
 use crate::{
     batch::RateBatch,
@@ -18,59 +12,52 @@ use crate::{
     plan::Request,
 };
 
-const CHUNK_BYTES: usize = 8192;
-
-#[doc = "A cloneable cancellation flag shared between the caller and an in-flight fetch."]
-#[derive(Clone, Debug, Default)]
-pub struct Cancel(Arc<AtomicBool>);
-
-impl Cancel {
-    #[doc = "A flag that is not cancelled."]
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    #[doc = "Request cancellation. Fetches stop before the next request and between body chunks."]
-    pub fn cancel(&self) {
-        self.0.store(true, Ordering::Release);
-    }
-
-    #[doc = "Whether cancellation was requested."]
-    #[must_use]
-    pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Acquire)
-    }
-}
+const MAX_ETAG_BYTES: usize = 256;
 
 #[doc = "Finite per-request time and body bounds."]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug)]
 pub struct Limits {
-    timeout: Duration,
+    http: clams_http::Limits,
     max_archive_bytes: usize,
     max_recent_bytes: usize,
 }
+
+impl PartialEq for Limits {
+    fn eq(&self, other: &Self) -> bool {
+        self.http.timeout() == other.http.timeout()
+            && self.max_archive_bytes == other.max_archive_bytes
+            && self.max_recent_bytes == other.max_recent_bytes
+    }
+}
+
+impl Eq for Limits {}
 
 impl Limits {
     #[doc = "Total timeout per request and the maximum body for archive and recent responses."]
     #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Rejects zero limits and `usize::MAX`, which leaves no room to detect overflow."]
-    pub const fn new(
+    pub fn new(
         timeout: Duration,
         max_archive_bytes: usize,
         max_recent_bytes: usize,
     ) -> Result<Self, FetchError> {
-        if timeout.is_zero()
-            || max_archive_bytes == 0
-            || max_archive_bytes == usize::MAX
+        if max_archive_bytes == 0
             || max_recent_bytes == 0
+            || max_archive_bytes == usize::MAX
             || max_recent_bytes == usize::MAX
         {
             return Err(FetchError::InvalidLimits);
         }
+        let max_bytes = max_archive_bytes.max(max_recent_bytes);
+        let ceiling = Ceiling {
+            max_timeout: None,
+            max_response_bytes: max_bytes,
+        };
+        let http = clams_http::Limits::new(timeout, max_bytes, ceiling).map_err(map_http_error)?;
         Ok(Self {
-            timeout,
+            http,
             max_archive_bytes,
             max_recent_bytes,
         })
@@ -78,14 +65,21 @@ impl Limits {
 }
 
 #[doc = "Why one request failed. Messages never include URLs or response contents."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
     #[doc = "Limits were zero or unbounded."]
     #[error("invalid request limits")]
     InvalidLimits,
-    #[doc = "A byte limit does not fit the response length type."]
-    #[error("byte limit exceeds the response length range")]
-    LimitRange(#[source] std::num::TryFromIntError),
+    #[doc = "An onion endpoint was configured without an explicit `SOCKS5h` Tor proxy."]
+    #[error("onion endpoint requires an explicit SOCKS5h Tor proxy")]
+    TorProxyRequired,
+    #[doc = "The supplied proxy URL is not a valid `SOCKS5h` proxy address."]
+    #[error("invalid SOCKS5h proxy URL")]
+    InvalidProxy,
+    #[doc = "A resolved endpoint IP address violates the configured IP policy."]
+    #[error("resolved endpoint IP address is disallowed by policy")]
+    DisallowedAddress,
     #[doc = "The request could not be turned into a URL."]
     #[error(transparent)]
     Endpoint(#[from] EndpointError),
@@ -95,7 +89,7 @@ pub enum FetchError {
     #[doc = "The request deadline elapsed."]
     #[error("rate request timed out")]
     Timeout,
-    #[doc = "The bounded DNS worker was busy."]
+    #[doc = "The bounded DNS resolver is busy."]
     #[error("DNS resolver is busy")]
     Busy,
     #[doc = "DNS resolution failed."]
@@ -103,13 +97,10 @@ pub enum FetchError {
     DnsResolution,
     #[doc = "The HTTP client could not be built."]
     #[error("HTTP client setup failed")]
-    ClientSetup(#[source] reqwest::Error),
+    ClientSetup(#[source] clams_http::Error),
     #[doc = "The transfer failed. The source never carries the request URL."]
     #[error("HTTP transport failed")]
-    Transport(#[source] reqwest::Error),
-    #[doc = "Reading the response body failed."]
-    #[error("reading the response body failed")]
-    Body(#[source] std::io::Error),
+    Transport(#[source] clams_http::Error),
     #[doc = "The server answered with a non-success status."]
     #[error("server returned HTTP status {0}")]
     Status(u16),
@@ -121,187 +112,196 @@ pub enum FetchError {
     Parse(#[from] ParseError),
 }
 
+#[doc = "Result of one rate fetch request."]
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FetchResult {
+    #[doc = "The server returned rates, optionally tagged with an `ETag`."]
+    Batch(RateBatch),
+    #[doc = "The server answered `304 Not Modified`; the caller's cached copy remains current."]
+    NotModified {
+        #[doc = "Validator echoed by the `304` response, if present."]
+        etag: Option<String>,
+    },
+}
+
 #[doc = "Synchronous, read-only rate client. Run it on a blocking thread, not an async executor."]
 #[doc = ""]
 #[doc = "Each fetch is a single GET with a total deadline, no redirects, no environment proxy, no"]
-#[doc = "retries, no content decompression, and a body bounded even without `Content-Length`."]
+#[doc = "retries, gzip/deflate body decoding, and a body bounded even without `Content-Length`."]
 #[doc = "The URL is derived only from the planned [`Request`], which carries no user data. The"]
 #[doc = "server host is resolved and its HTTP client built on the first fetch, then reused so later"]
 #[doc = "requests share its connections."]
-#[derive(Clone, Debug)]
+#[non_exhaustive]
+#[derive(Debug)]
 pub struct Client {
     endpoints: Endpoints,
     limits: Limits,
-    http: OnceLock<blocking::Client>,
+    fetcher: Fetcher,
 }
 
 impl Client {
     #[doc = "A client for the given sources and bounds. Performs no network work."]
     #[must_use]
-    pub const fn new(endpoints: Endpoints, limits: Limits) -> Self {
+    pub fn new(endpoints: Endpoints, limits: Limits) -> Self {
+        let fetcher = Fetcher::new(endpoints.api_root().clone(), limits.http, Tls::WebPki)
+            .with_body_encoding(BodyEncoding::Decoded);
+        let fetcher = if endpoints.is_literal_loopback_http() {
+            fetcher.allow_private_loopback()
+        } else {
+            fetcher
+        };
         Self {
             endpoints,
             limits,
-            http: OnceLock::new(),
+            fetcher,
         }
     }
 
-    fn http(&self, url: &Url, deadline: Instant) -> Result<&blocking::Client, FetchError> {
-        if let Some(http) = self.http.get() {
-            return Ok(http);
-        }
-        let built = build_http(url, deadline)?;
-        Ok(self.http.get_or_init(|| built))
-    }
-
-    #[doc = "Perform one planned request and parse its response into a batch."]
-    #[doc = ""]
-    #[doc = "Cancellation is checked before the request and between body chunks. A request blocked"]
-    #[doc = "in connect, TLS, or header wait ends at the timeout rather than at cancellation."]
+    #[doc = "Configure an explicit `SOCKS5h` proxy URL (for `.onion` endpoints)."]
     #[doc = ""]
     #[doc = "# Errors"]
-    #[doc = "Returns a redacted failure for transport, status, size, deadline, cancellation, or"]
-    #[doc = "parse problems. Nothing is returned for partial or rejected payloads."]
-    pub fn fetch(&self, request: &Request, cancel: &Cancel) -> Result<RateBatch, FetchError> {
+    #[doc = "Returns [`FetchError::InvalidProxy`] if the proxy is not a valid `socks5h://` URL."]
+    pub fn with_proxy(mut self, proxy: Option<&str>) -> Result<Self, FetchError> {
+        self.fetcher = self
+            .fetcher
+            .with_socks5h_proxy(proxy)
+            .map_err(map_http_error)?;
+        Ok(self)
+    }
+
+    #[doc = "Permit loopback and private resolved IP addresses for an explicit local endpoint."]
+    #[must_use]
+    pub fn allow_private_loopback(mut self) -> Self {
+        self.fetcher = self.fetcher.allow_private_loopback();
+        self
+    }
+
+    #[doc = "Perform one planned request and parse its response into a [`FetchResult`]."]
+    #[doc = ""]
+    #[doc = "Cancellation is checked before the request and between body chunks."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns a redacted failure for transport, Tor proxy, status, size, deadline,"]
+    #[doc = "cancellation, or parse problems. Nothing is returned for partial or rejected payloads."]
+    pub fn fetch(
+        &self,
+        request: &Request,
+        cancel: &CancellationToken,
+    ) -> Result<FetchResult, FetchError> {
         if cancel.is_cancelled() {
             return Err(FetchError::Cancelled);
         }
-        let deadline = Instant::now()
-            .checked_add(self.limits.timeout)
-            .ok_or(FetchError::Timeout)?;
+        let deadline = self.fetcher.deadline(None).map_err(map_http_error)?;
         match request {
             Request::Archive(archive) => {
-                let url = self.endpoints.archive_url(archive.pair())?;
-                let body = get(
-                    self.http(&url, deadline)?,
-                    &url,
+                let path = Endpoints::archive_path(archive.pair());
+                let reply = self.get(
+                    &path,
+                    archive.if_none_match(),
                     self.limits.max_archive_bytes,
                     deadline,
                     cancel,
                 )?;
-                Ok(parse_archive(
-                    archive.pair(),
-                    &body,
-                    self.limits.max_archive_bytes,
-                )?)
+                let etag = extract_etag(&reply);
+                if reply.status == 304 {
+                    return Ok(FetchResult::NotModified { etag });
+                }
+                let batch =
+                    parse_archive(archive.pair(), &reply.body, self.limits.max_archive_bytes)?
+                        .with_etag(etag);
+                Ok(FetchResult::Batch(batch))
             }
             Request::Recent(recent) => {
-                let url = self.endpoints.recent_url(recent)?;
-                let body = get(
-                    self.http(&url, deadline)?,
-                    &url,
+                let path = Endpoints::recent_path(recent);
+                let reply = self.get(
+                    &path,
+                    recent.if_none_match(),
                     self.limits.max_recent_bytes,
                     deadline,
                     cancel,
                 )?;
-                Ok(parse_recent(recent, &body, self.limits.max_recent_bytes)?)
+                let etag = extract_etag(&reply);
+                if reply.status == 304 {
+                    return Ok(FetchResult::NotModified { etag });
+                }
+                let batch = parse_recent(recent, &reply.body, self.limits.max_recent_bytes)?
+                    .with_etag(etag);
+                Ok(FetchResult::Batch(batch))
             }
         }
     }
-}
 
-fn build_http(url: &Url, deadline: Instant) -> Result<blocking::Client, FetchError> {
-    let host = url.host_str().ok_or(EndpointError::Invalid)?;
-    let port = url.port_or_known_default().ok_or(EndpointError::Invalid)?;
-    let bare_host = host.trim_start_matches('[').trim_end_matches(']');
-    let addresses = clams_dns::resolve_all(bare_host, port, deadline).map_err(map_dns_error)?;
-    blocking::Client::builder()
-        .redirect(redirect::Policy::none())
-        .no_proxy()
-        .no_gzip()
-        .no_brotli()
-        .no_deflate()
-        .no_zstd()
-        .retry(reqwest::retry::never())
-        .resolve_to_addrs(host, &addresses)
-        .build()
-        .map_err(|error| FetchError::ClientSetup(error.without_url()))
-}
-
-fn get(
-    http: &blocking::Client,
-    url: &Url,
-    max_bytes: usize,
-    deadline: Instant,
-    cancel: &Cancel,
-) -> Result<Vec<u8>, FetchError> {
-    let response = http
-        .get(url.clone())
-        .timeout(remaining(deadline)?)
-        .send()
-        .map_err(|error| map_transport_error(error, deadline))?;
-    if !response.status().is_success() {
-        return Err(FetchError::Status(response.status().as_u16()));
+    fn get(
+        &self,
+        path: &str,
+        if_none_match: Option<&str>,
+        max_bytes: usize,
+        deadline: std::time::Instant,
+        cancel: &CancellationToken,
+    ) -> Result<Reply, FetchError> {
+        let url = self
+            .endpoints
+            .api_root()
+            .join(path)
+            .map_err(map_http_error)?;
+        let reply = self
+            .fetcher
+            .execute_with_limit_cancellable(
+                deadline,
+                max_bytes,
+                &|| cancel.is_cancelled(),
+                |http| {
+                    let builder = http.get(url);
+                    match if_none_match {
+                        Some(etag) => builder.header("If-None-Match", etag),
+                        None => builder,
+                    }
+                },
+            )
+            .map_err(map_http_error)?;
+        if reply.status == 304 || (200..300).contains(&reply.status) {
+            return Ok(reply);
+        }
+        Err(FetchError::Status(reply.status))
     }
-    read_bounded(response, max_bytes, deadline, cancel)
 }
 
-fn read_bounded(
-    mut response: blocking::Response,
-    max_bytes: usize,
-    deadline: Instant,
-    cancel: &Cancel,
-) -> Result<Vec<u8>, FetchError> {
-    let max_length = u64::try_from(max_bytes).map_err(FetchError::LimitRange)?;
-    if response
-        .content_length()
-        .is_some_and(|length| length > max_length)
+fn extract_etag(reply: &Reply) -> Option<String> {
+    let value = reply.headers.get("etag")?;
+    let Ok(text) = value.to_str() else {
+        return None;
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_ETAG_BYTES
+        || trimmed.bytes().any(|byte| byte.is_ascii_control())
     {
-        return Err(FetchError::TooLarge);
+        return None;
     }
-    let mut body = Vec::new();
-    let mut chunk = [0_u8; CHUNK_BYTES];
-    loop {
-        if cancel.is_cancelled() {
-            return Err(FetchError::Cancelled);
+    Some(trimmed.to_owned())
+}
+
+fn map_http_error(error: clams_http::Error) -> FetchError {
+    match error.kind() {
+        Kind::InvalidLimits => FetchError::InvalidLimits,
+        Kind::TorProxyRequired => FetchError::TorProxyRequired,
+        Kind::DisallowedAddress => FetchError::DisallowedAddress,
+        Kind::InvalidEndpoint => FetchError::Endpoint(EndpointError::Invalid),
+        Kind::Cancelled => FetchError::Cancelled,
+        Kind::Timeout => FetchError::Timeout,
+        Kind::Busy => FetchError::Busy,
+        Kind::DnsResolution => FetchError::DnsResolution,
+        Kind::ResponseTooLarge => FetchError::TooLarge,
+        Kind::ClientSetup | Kind::InvalidCertificateAuthority => {
+            if matches!(error, clams_http::Error::InvalidProxy) {
+                FetchError::InvalidProxy
+            } else {
+                FetchError::ClientSetup(error)
+            }
         }
-        remaining(deadline)?;
-        let read = response
-            .read(&mut chunk)
-            .map_err(|error| map_body_error(error, deadline))?;
-        if read == 0 {
-            return Ok(body);
+        Kind::RequestEncoding | Kind::InvalidCredential | Kind::Transport | _ => {
+            FetchError::Transport(error)
         }
-        body.extend(chunk.iter().take(read));
-        if body.len() > max_bytes {
-            return Err(FetchError::TooLarge);
-        }
-    }
-}
-
-fn remaining(deadline: Instant) -> Result<Duration, FetchError> {
-    let duration = deadline.saturating_duration_since(Instant::now());
-    if duration.is_zero() {
-        Err(FetchError::Timeout)
-    } else {
-        Ok(duration)
-    }
-}
-
-const fn map_dns_error(error: clams_dns::Error) -> FetchError {
-    match error {
-        clams_dns::Error::Expired => FetchError::Timeout,
-        clams_dns::Error::Busy => FetchError::Busy,
-        clams_dns::Error::InvalidInput
-        | clams_dns::Error::TooManyAddresses
-        | clams_dns::Error::Startup
-        | clams_dns::Error::Lookup
-        | clams_dns::Error::Unavailable => FetchError::DnsResolution,
-    }
-}
-
-fn map_transport_error(error: reqwest::Error, deadline: Instant) -> FetchError {
-    if error.is_timeout() || Instant::now() >= deadline {
-        FetchError::Timeout
-    } else {
-        FetchError::Transport(error.without_url())
-    }
-}
-
-fn map_body_error(error: std::io::Error, deadline: Instant) -> FetchError {
-    if error.kind() == std::io::ErrorKind::TimedOut || Instant::now() >= deadline {
-        FetchError::Timeout
-    } else {
-        FetchError::Body(error)
     }
 }

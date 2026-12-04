@@ -23,9 +23,8 @@ fn failed_rest(error: clams_lnd::Error) -> Fetched {
 
 fn grpc_failure(error: GrpcError) -> Result<Fetched, LndConnectionError> {
     match error {
-        authority @ GrpcError::MacaroonAuthority(_) => {
-            Err(LndConnectionError::InvalidMacaroon.with_cause(Box::new(authority)))
-        }
+        authority @ GrpcError::MacaroonAuthority(_) => Err(LndConnectionError::InvalidMacaroon
+            .with_cause(crate::cause::CauseSource::new(authority))),
         GrpcError::InvalidMacaroon | GrpcError::InvalidLncCredentials => {
             Err(LndConnectionError::InvalidMacaroon)
         }
@@ -42,7 +41,8 @@ fn grpc_failure(error: GrpcError) -> Result<Fetched, LndConnectionError> {
         | GrpcError::ChannelSetup
         | GrpcError::Transport
         | GrpcError::Timeout
-        | GrpcError::MalformedResponse => Ok(Fetched::Failed),
+        | GrpcError::MalformedResponse
+        | _ => Ok(Fetched::Failed),
     }
 }
 

@@ -109,11 +109,10 @@ impl Drop for SqliteReadView {
     }
 }
 
-mod batch_keys;
 mod connections;
 mod event_metadata;
-mod metadata;
 mod projections;
+mod settings;
 mod state;
 pub(crate) use state::{connection_state_code, decode_connection_state};
 mod hydration;

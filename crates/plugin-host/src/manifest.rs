@@ -29,6 +29,8 @@ pub use world::{PluginKind, World};
 pub const CONNECTOR_WORLD: &str = "clams:connector/connector-plugin@1.0.0";
 #[doc = r" The report world this host runs, as a report manifest names it."]
 pub const REPORT_WORLD: &str = "clams:report/report-plugin@1.0.0";
+#[doc = r" The streaming report world this host runs, as a streaming report manifest names it."]
+pub const STREAMING_REPORT_WORLD: &str = "clams:report/streaming-report-plugin@1.0.0";
 #[doc = r" Maximum bytes of a manifest file."]
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 #[doc = r" Maximum bytes of a manifest's publisher key."]
@@ -37,7 +39,6 @@ pub const MAX_PUBLISHER_BYTES: usize = 128;
 pub const MAX_ORIGINS: usize = 16;
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RawManifest {
     id: String,
     version: String,
@@ -184,26 +185,16 @@ fn grant(world: World, fields: RawManifest) -> Result<Grant, ManifestError> {
 }
 
 impl Manifest {
-    #[doc = r" Parses a TOML manifest. Every manifest has `id` (a plugin id), `version`"]
-    #[doc = r" (`MAJOR.MINOR.PATCH`), `world` (a world and interface version this host runs, such as"]
-    #[doc = r" [`CONNECTOR_WORLD`] or [`REPORT_WORLD`]) and optionally `publisher`, the publisher's"]
-    #[doc = r" minisign public key, and a `[license]` table with `server`, the license server's bare"]
-    #[doc = r" origin, and `scope`, `tax-year` (report plugins only) or `period`. A connector adds"]
-    #[doc = r" `origins`, 1 to [`MAX_ORIGINS`] bare `https://host[:port]` origins, and may set `credential_file = true` for direct credentials. A report plugin names"]
-    #[doc = r" no origins and adds `lot_methods`, optionally `selection_scopes`, `loss_deferral`, a"]
-    #[doc = r" `[holding_period]` table, `tax_year_start` and `[[options]]`. A CSV template includes"]
-    #[doc = r" a Custom CSV mapping in `mapping` and may name a publisher."]
+    #[doc = r" Parses a TOML manifest."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r""]
-    #[doc = r" Returns [`ManifestError`] for an oversized or malformed manifest, an invalid id or"]
-    #[doc = r" version, an unknown world or an unsupported interface version, or keys that do not suit"]
-    #[doc = r" the plugin's kind or are invalid."]
+    #[doc = r" Returns [`ManifestError`] for an oversized, invalid, or incompatible manifest."]
     pub fn parse(text: &str) -> Result<Self, ManifestError> {
         if text.len() > MAX_MANIFEST_BYTES {
             return Err(ManifestError::TooLarge);
         }
-        let mut fields: RawManifest = toml::from_str(text).map_err(ManifestError::Syntax)?;
+        let mut fields: RawManifest =
+            toml::from_str(text).map_err(|error| ManifestError::Syntax(error.to_string()))?;
         let (world, interface_version) = World::parse(&fields.world)?;
         if fields.publisher.as_ref().is_some_and(|publisher| {
             publisher.is_empty()
@@ -270,6 +261,12 @@ impl Manifest {
     #[must_use]
     pub const fn world(&self) -> World {
         self.world
+    }
+
+    #[doc = r" The exact interface version the manifest's `world` declares."]
+    #[must_use]
+    pub const fn interface_version(&self) -> PluginVersion {
+        self.interface_version
     }
 
     #[doc = r" What the plugin does: connector or report."]

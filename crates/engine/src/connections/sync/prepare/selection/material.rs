@@ -25,6 +25,7 @@ pub(in super::super) fn ca_role(descriptor: &ConnectionDescriptor) -> Option<Run
         | ConnectionSettings::BitcoinDescriptor(_)
         | ConnectionSettings::LiquidDescriptor(_)
         | ConnectionSettings::Plugin(_)
-        | ConnectionSettings::Custom(_) => None,
+        | ConnectionSettings::Custom(_)
+        | _ => None,
     }
 }

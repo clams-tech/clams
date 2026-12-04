@@ -67,8 +67,8 @@ pub(super) fn add_asset_membership_clause(
 
 #[doc = r" Adds the inclusive lower and exclusive upper timestamp bounds on `time_alias`."]
 pub(super) fn add_time_window_clauses(
-    time_from: Option<clams_ledger::DateTime<clams_ledger::Utc>>,
-    time_to: Option<clams_ledger::DateTime<clams_ledger::Utc>>,
+    time_from: Option<clams_ledger::Timestamp>,
+    time_to: Option<clams_ledger::Timestamp>,
     time_alias: &str,
     values: &mut Vec<Value>,
     clauses: &mut Vec<String>,
@@ -113,10 +113,7 @@ pub(super) fn add_account_clause(
     clauses.push(format!("EXISTS(SELECT 1 FROM postings p LEFT JOIN effective_adjustments a ON a.journal_id=j.journal_id AND a.event_id=j.canonical_entity_id AND a.line_id=(SELECT l.line_id FROM posting_lines l WHERE l.line_key=p.line_key) WHERE p.journal_key=j.journal_key AND COALESCE(a.account_id,p.account_id)=?{parameter})"));
 }
 
-pub(super) fn hash_time(
-    digest: &mut Sha256,
-    value: Option<clams_ledger::DateTime<clams_ledger::Utc>>,
-) {
+pub(super) fn hash_time(digest: &mut Sha256, value: Option<clams_ledger::Timestamp>) {
     match value {
         Some(value) => {
             digest.update([1]);

@@ -6,7 +6,7 @@ use clams_journal::transfer::{
     LightningMovementInput, LightningSettlementRailInput, LightningTransferSourceInput,
     TransferDirection,
 };
-use clams_ledger::{DateTime, Utc};
+use clams_ledger::Timestamp;
 use clams_source::phoenix::{PhoenixDirection, PhoenixKind, PhoenixPayment};
 
 const MSATS_PER_SAT: u64 = clams_ledger::MSATS_PER_SAT;
@@ -30,7 +30,7 @@ impl Amounts {
 pub(super) fn endpoint_source(
     payment: &PhoenixPayment,
     context: &PhoenixStatementContext,
-    settled_at: DateTime<Utc>,
+    settled_at: Timestamp,
 ) -> Option<LightningTransferSourceInput> {
     let amounts = Amounts::of(payment)?;
     let outgoing = payment.signed_amount_msat < 0;
@@ -84,7 +84,7 @@ pub(super) fn endpoint_source(
 fn movement(
     payment: &PhoenixPayment,
     context: &PhoenixStatementContext,
-    settled_at: DateTime<Utc>,
+    settled_at: Timestamp,
     kind: PhoenixKind,
     amounts: &Amounts,
 ) -> Option<LightningTransferSourceInput> {
@@ -138,7 +138,7 @@ fn movement(
 fn payment_source(
     payment: &PhoenixPayment,
     context: &PhoenixStatementContext,
-    settled_at: DateTime<Utc>,
+    settled_at: Timestamp,
     principal_msat: u64,
     fee_msat: u64,
     correlation: LightningCorrelationInput,
@@ -169,7 +169,7 @@ struct InvoiceSplit {
 fn invoice_source(
     payment: &PhoenixPayment,
     context: &PhoenixStatementContext,
-    settled_at: DateTime<Utc>,
+    settled_at: Timestamp,
     split: &InvoiceSplit,
     correlation: LightningCorrelationInput,
 ) -> LightningTransferSourceInput {

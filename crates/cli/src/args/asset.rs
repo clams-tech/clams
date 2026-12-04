@@ -89,11 +89,11 @@ pub(crate) struct UpdateAssetArgs {
 
 #[derive(Args)]
 #[command(
-    after_help = "Example:\n  clams asset list --limit 50 --json\n\nJSON uses schema clams.asset-list.v1 with assets, next and root_revision. Pass next unchanged to --cursor for the following page; next is null on the last page. --plain prints the table as tab-separated columns. Results go to stdout; errors go to stderr. Exit 0 means listed, 1 means an unavailable book, an invalid cursor or storage failure, and 2 means invalid arguments."
+    after_help = "Example:\n  clams asset list --limit 50 --json\n\nJSON uses schema clams.asset-list.v1 with items, next and root_revision. Pass next unchanged to --cursor for the following page; next is null on the last page. --plain prints the table as tab-separated columns. Results go to stdout; errors go to stderr. Exit 0 means listed, 1 means an unavailable book, an invalid cursor or storage failure, and 2 means invalid arguments."
 )]
 pub(crate) struct ListAssetsArgs {
-    #[doc = r" Maximum assets returned in this page."]
-    #[arg(long, default_value_t = 100)]
+    #[doc = r" Maximum assets returned in this page (1..=1000)."]
+    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N")]
     pub limit: u32,
     #[doc = r" JSON continuation returned by the previous page."]
     #[arg(long)]

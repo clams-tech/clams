@@ -30,7 +30,7 @@ impl crate::SqliteReadView {
             .connection
             .query_row(
                 "SELECT id FROM statement_files WHERE wallet_id=?1 ORDER BY revision,id LIMIT 1",
-                [connection.to_string()],
+                [crate::codec::connection_blob(connection)],
                 |row| row.get(0),
             )
             .optional()
@@ -68,14 +68,32 @@ impl crate::SqliteReadView {
             .map_err(sql)?;
         let rows = statement
             .query_map(params![id, after_row, limit.get()], |r| {
-                Ok(StatementSourceRow {
-                    row_number: r.get(0)?,
-                    ambiguous: r.get(1)?,
-                    record: r.get(2)?,
-                })
+                Ok((
+                    r.get::<_, u64>(0)?,
+                    r.get::<_, bool>(1)?,
+                    r.get::<_, Vec<u8>>(2)?,
+                ))
             })
             .map_err(sql)?;
-        rows.collect::<Result<_, _>>().map_err(sql)
+        let mut decoded = Vec::new();
+        for row in rows {
+            let (row_number, ambiguous, tagged) = row.map_err(sql)?;
+            let (encoding, payload) = clams_source::RecordEncoding::decode_tagged(&tagged)
+                .ok_or_else(|| {
+                    StorageError::Corruption("missing or invalid statement row encoding tag".into())
+                })?;
+            if encoding != clams_source::RecordEncoding::OpaqueBytes {
+                return Err(StorageError::Corruption(
+                    "unexpected statement row encoding tag".into(),
+                ));
+            }
+            decoded.push(StatementSourceRow {
+                row_number,
+                ambiguous,
+                record: payload.to_vec(),
+            });
+        }
+        Ok(decoded)
     }
     #[doc = r" Reads one current interpretation."]
     #[doc = r" # Errors"]

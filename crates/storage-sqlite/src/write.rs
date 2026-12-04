@@ -1,6 +1,6 @@
 #![doc = r" The single writer: immediate write transactions and root revision bumps."]
 
-use crate::api::{IntegrityReport, MetadataChangeSet, PreparedConnection, StorageError};
+use crate::api::{IntegrityReport, PreparedConnection, StorageError};
 use clams_ledger::ConnectionId;
 use clams_ledger::Revision;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};

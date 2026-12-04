@@ -14,6 +14,7 @@ pub struct InfoEvent {
 #[doc = r""]
 #[doc = r" This discriminator is archival provenance. It is not itself an authority"]
 #[doc = r" capability and cannot be used to reconstruct or re-sign a request."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum PreparedAuthority {
     #[doc = r" A bootstrap request bound to one delivered kind-13194 info event."]

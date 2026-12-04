@@ -1,9 +1,9 @@
 CREATE TABLE statement_files(
     id TEXT PRIMARY KEY,
-    wallet_id TEXT NOT NULL,
+    wallet_id BLOB NOT NULL CHECK(length(wallet_id)=16) REFERENCES connections(id),
     source TEXT NOT NULL,
     policy_binding TEXT NOT NULL,
-    imported_at INTEGER NOT NULL,
+    imported_at_ms INTEGER NOT NULL CHECK(imported_at_ms>=0),
     revision INTEGER NOT NULL CHECK(revision>0),
     file BLOB NOT NULL
 ) STRICT;

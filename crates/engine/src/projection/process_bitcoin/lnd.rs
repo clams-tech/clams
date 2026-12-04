@@ -68,7 +68,7 @@ fn decode_channel_outpoint(
                 "retained LND channel row is invalid",
             ))
         }
-        RecordEncoding::BitcoinConsensus | RecordEncoding::OpaqueBytes => {
+        RecordEncoding::BitcoinConsensus | RecordEncoding::OpaqueBytes | _ => {
             Err(invalid("retained LND channel encoding is invalid"))
         }
     }

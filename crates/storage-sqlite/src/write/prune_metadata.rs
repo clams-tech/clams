@@ -3,22 +3,22 @@
 use clams_source::EventId;
 
 use super::{begin_write, finish_journal_metadata_write};
-use crate::api::StorageError;
-use crate::api::event_metadata::PruneOrphansOutcome;
+use crate::api::{StorageError, WriteMode, event_metadata::PruneOrphansOutcome};
 use crate::codec::map_sql_error;
 use crate::event_metadata::{NON_EMPTY_METADATA_SQL, RETAINED_EVENT_SQL};
 use crate::{SqliteStorage, read_root};
 
 impl SqliteStorage {
     #[doc = "Deletes every event metadata record whose event has no retained journal, statement head or issue."]
-    #[doc = "When `dry_run` is true, stages the same deletion and rolls it back without writing."]
+    #[doc = "In [`WriteMode::DryRun`], stages the same deletion and rolls it back without writing."]
     #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Returns stored-identity or SQLite errors without partial changes."]
     pub fn prune_orphaned_event_metadata(
         &mut self,
-        dry_run: bool,
+        mode: WriteMode,
     ) -> Result<PruneOrphansOutcome, StorageError> {
+        let dry_run = matches!(mode, WriteMode::DryRun);
         let transaction = begin_write(&mut self.connection, "pruning orphaned event metadata")?;
         let orphan_ids = orphaned_ids(&transaction)?;
         if orphan_ids.is_empty() {

@@ -8,8 +8,8 @@ use super::{Args, Subcommand};
 mod balance_history;
 mod gains;
 pub(crate) use gains::{
-    CutoverModeArg, FeePolicyArg, GainsMethod, GainsPolicyArgs, HeldArg, HoldingArg,
-    LongTermTaxArg, PeriodArg, ScopeArg,
+    CutoverModeArg, FeePolicyArg, GainsMethod, GainsPolicyArgs, GainsPolicyRuleArgs, HeldArg,
+    HoldingArg, LongTermTaxArg, PeriodArg, ScopeArg,
 };
 mod export;
 pub(crate) use export::ExportArgs;
@@ -19,7 +19,7 @@ mod output;
 mod portfolio_history;
 mod postings;
 pub(crate) use balance_history::BalanceHistoryArgs;
-pub(crate) use output::{ReportFormat, ReportOutputArgs};
+pub(crate) use output::{PdfOutputArgs, ReportFormat, ReportOutputArgs};
 pub(crate) use portfolio_history::{PortfolioHistoryArgs, PortfolioMetric};
 pub(crate) use postings::PostingFilters;
 
@@ -69,15 +69,17 @@ impl From<LotMethod> for SelectionPolicy {
     }
 }
 
-#[doc = "Network selection and lot method shared by Bitcoin lot reports."]
+#[doc = "Network selection and cost method shared by Bitcoin lot reports."]
 #[derive(Args)]
 pub(crate) struct LotSelectionArgs {
     #[doc = r" Select one retained source network; omitted reports each network separately."]
     #[arg(long, value_name = "NETWORK")]
     pub network: Option<String>,
-    #[doc = r" Lot selection method, overriding the saved choice; otherwise saved method or FIFO."]
+    #[doc = r" Cost method, overriding the saved gains policy; otherwise the saved policy, saved lot method or FIFO."]
     #[arg(long, value_enum, value_name = "METHOD")]
-    pub method: Option<LotMethod>,
+    pub method: Option<GainsMethod>,
+    #[command(flatten)]
+    pub rules: GainsPolicyRuleArgs,
 }
 
 #[derive(Subcommand)]
@@ -121,17 +123,17 @@ Reads a fresh accepted journal generation in an existing book. Use setup to init
 
 Bitcoin is selected automatically. --fiat defaults to the reporting currency selected by setup and selects an already registered native-fiat asset in currency units at precision 2. It never creates a missing currency. BTC quantities are satoshis at precision 3; cost, net proceeds and gains are in the selected fiat currency.
 
---from is inclusive and --to is exclusive, by disposal recognition time. Omitted bounds are unbounded. Timestamps need RFC 3339 timezones; reversed ranges are rejected. The report always uses the whole supporting history to establish acquisition basis, including acquisitions before --from. Bitcoin and Liquid networks keep separate lot pools. A bound peg is a trade valued at the Liquid confirmation price. Each leg keeps its own confirmation time; the received asset gets a new basis and acquisition date.
+--from is inclusive and --to is exclusive, by disposal recognition time. Omitted bounds are unbounded. Bounds accept RFC 3339 timestamps with timezones or YYYY-MM-DD dates (00:00:00 UTC); reversed ranges are rejected. The report always uses the whole supporting history to establish acquisition basis, including acquisitions before --from. Bitcoin and Liquid networks keep separate lot pools. A bound peg is a trade valued at the Liquid confirmation price. Each leg keeps its own confirmation time; the received asset gets a new basis and acquisition date.
 
-A matching manual source-event rate set by event rate set takes precedence for acquisition basis and principal disposal proceeds. Bitcoin fee disposals retain their cached-rate valuation. Without an override, purchases use their recorded fiat cost including fiat fees; sales use recorded net fiat proceeds. Other acquisitions and disposals use historical cached BTC-fiat rates. Run rates sync to populate that cache. Missing or stale rates, unfunded history and unknown basis remain explicit. Bitcoin fees have separate disposal rows with unresolved gain treatment; no tax treatment is assumed. If disposals lack a usable rate, next_command names the rate sync for the selected fiat. An incomplete report may exit successfully, so read its overall status as well as row statuses and known subtotals.
+A matching manual source-event rate set by metadata set --rate takes precedence for acquisition basis and principal disposal proceeds. Bitcoin fee disposals retain their cached-rate valuation. Without an override, purchases use their recorded fiat cost including fiat fees; sales use recorded net fiat proceeds. Other acquisitions and disposals use historical cached BTC-fiat rates. Run rates sync to populate that cache. Missing or stale rates, unfunded history and unknown basis remain explicit. Bitcoin fees have separate disposal rows with unresolved gain treatment; no tax treatment is assumed. If disposals lack a usable rate, next_command names the rate sync for the selected fiat. An incomplete report may exit successfully, so read its overall status as well as row statuses and known subtotals.
 
-JSON and CSV distinguish acquisition_lot_id/disposal_lot_id from retained source event IDs accepted by event edits. Matching manual prices affect basis and principal proceeds; inspect them with journals get. Source notes and owned Bitcoin posting connection details come from the report snapshot. An unfunded synthetic acquisition has no source event; its unknown-basis evidence explains the gap. Connection provenance describes source postings, not the custodian from which an economic lot was selected.
+JSON and CSV distinguish acquisition_lot_id/disposal_lot_id from retained source event IDs accepted by metadata set and metadata clear. Matching manual prices affect basis and principal proceeds; inspect them with journals get. Source notes and owned Bitcoin posting connection details come from the report snapshot. An unfunded synthetic acquisition has no source event; its unknown-basis evidence explains the gap. Connection provenance describes source postings, not the custodian from which an economic lot was selected.
 
-Without --output, displays a human table or JSON with schema clams.realized-gains.v1; --plain prints the same sections as tab-separated tables and fields with exact amounts. Human and PDF output begin each network with a top Summary (disposal count, disposed quantity, known cost basis, proceeds, realized gain, percentage return when basis is positive, fee cost and any disallowed loss) followed by the Disposals table with a Known total row, omit Status and Settlement table columns when every row is complete or final (summarizing Settlement in the header), and accept --btc-unit btc to format quantities in whole BTC (default: sat; JSON, --plain and CSV retain exact satoshis). --output FILE writes CSV by atomic replacement, preserving existing output at preserved_previous in its receipt. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.realized-gains-csv.v1 rather than turning CSV into JSON. CSV contains selected lot rows only; keep its receipt for the overall report status, per-network totals and generation. Output and scan limits apply; narrow the disposal period if a limit is reached.
+Without --output, displays a human table or JSON with schema clams.realized-gains.v1; --plain prints the same fields as key/value lines with exact amounts. Human and PDF output begin each network with a top Summary (disposal count, disposed quantity, known cost basis, proceeds, realized gain, percentage return when basis is positive, fee cost and any disallowed loss) followed by the Disposals table with a Known total row, omit Status and Settlement table columns when every row is complete or final (summarizing Settlement in the header), and accept --btc-unit btc to format quantities in whole BTC (default: sat; JSON, --plain and CSV retain exact satoshis). --output FILE writes CSV by atomic replacement, preserving existing output at preserved_previous in its receipt. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.realized-gains-csv.v1 rather than turning CSV into JSON, and --plain prints the receipt fields. CSV contains selected lot rows only; keep its receipt for the overall report status, per-network totals and generation. Output and scan limits apply; narrow the disposal period if a limit is reached.
 
 The gains policy decides each disposal's cost. --method fifo, lifo, hifo or lofo selects lots in that order. average-cost costs each disposal at the average cost of one pooled position per location: the pool, or under --scope custody each custody, whose transfers move quantity and cost pro rata. Its rows name no acquisition: each leg has at most one known-basis row and one unknown-basis row, whose unknown-basis evidence is that of the earliest unknown-basis lot still held, and acquisition_lot_id, acquisition_at and the other acquisition fields are null in JSON and empty in CSV and the human table, with no holding period. specific-identification consumes the lots saved with designation set and uses --undesignated (default fifo) for other disposals; a designation that cannot apply stops the report with an error and is never replaced. tax-optimized, which needs --long-term THRESHOLD (more-than: or at-least: followed by a number of days, months or years such as more-than:1y or at-least:12m), takes for each disposal with known proceeds the lots that minimize tax at its price: short-term losses, then long-term losses, long-term gains and short-term gains, each class largest loss or smallest gain per unit first, then unknown-basis lots; a lot is long-term once its holding meets the threshold in --tz calendar dates. A disposal with unknown proceeds takes the highest unit cost first, as hifo. periodic-average costs every disposal of a --period (default year) at the period's total average: opening cost plus the period's acquisitions over opening quantity plus acquisitions. portfolio-proportional (France, form 2086) costs each disposal as the remaining portfolio cost times its gross price before fees over the portfolio's value at the stored rate for its hour; without a usable rate the cost is unknown, never zero. Both cost each leg in one pooled row that names no acquisition. Under portfolio-proportional fees reduce only a disposal's proceeds: a fee leg, attached or alone, is never a cession of its own, so it is one row of zero cost and zero proceeds, and a lone fee's value is still reported as fee_cost. The portfolio's value must include every digital asset held, and Clams values only Bitcoin: from the first disposal at which an owned account holds another digital asset (a registered native or token asset that is not Bitcoin-denominated), that disposal's cost and every later one are unknown and a review issue names its journal. --scope custody consumes only lots held by the spending custody (lot methods, specific-identification and tax-optimized only). Each --match rule matches acquisitions before the method, in the order given: same-day matches the disposal's calendar day, whose acquisitions and disposals each count as one averaged transaction, and days-after:N and days-before:N the N following or preceding days (pool scope and lot methods only); with average-cost, rule rows name their acquisitions and only the rest is pooled. --loss-deferral BEFORE:AFTER disallows a loss on units replaced from BEFORE days before to AFTER days after the disposal, adds it to the replacements' basis, earliest replacements first, and with --holding-period inherited also moves their acquisition time earlier by the time the replaced units were held; --replacement-held window-end also limits replacements to the holdings at the window's end. With average-cost, loss deferral follows Canada's superficial loss on the adjusted cost base: of a disposal's loss L it disallows L x min(S, P, B) / S, where S is the quantity disposed, P the quantity acquired in the window and B the holdings at the window's end (only with --replacement-held window-end), and adds it to the pooled position's cost instead of to any acquisition. Calendar days and periods use --tz (default UTC): UTC, a signed HH:MM fixed offset such as +09:00, or an IANA zone name such as Europe/London, whose daylight-saving changes move each day's boundaries. Matching rules and loss deferral cannot be combined. Without --method or a building-block flag the policies saved by settings set --method apply, each from its --effective-from instant, else the saved lot method or fifo; --method or a building-block flag applies one policy to the whole history, and building-block flags without --method use the saved lot method or fifo. With several saved policies each event is settled under the one in force at it, and each row's cost_method is that policy's method; settings set --help explains how windows close and lots carry over at each change.
 
-A disposal whose window or period has not closed in the data is provisional: its row has settlement provisional, the network counts it in provisional_disposals and the report is incomplete. JSON adds gains_policies (as settings get lists them), provisional_disposals and disallowed_loss to each network and cost_method, settlement, matched_by (method, designation, rule:RULE or pool), basis_adjustment (a disallowed loss carried into the row's basis), disallowed_loss and designated_at (when the matching designation was recorded, null unless matched_by is designation) to each row; CSV adds the same row columns.
+A disposal whose window or period has not closed in the data is provisional: its row has settlement provisional, the network counts it in provisional_disposals and the report is incomplete. JSON adds gains_policies (as settings get lists them), range ({from, to, endpoints_inclusive}), provisional_disposals and disallowed_loss ({value, precision}) to each network and quantity ({value, precision}), signed gain ({kind, amount}), structured rate ({status, disposal_at, rate, age_hours}), cost_method, settlement, matched_by (method, designation, rule:RULE or pool), basis_adjustment (a disallowed loss carried into the row's basis), disallowed_loss and designated_at (when the matching designation was recorded, null unless matched_by is designation) to each row; CSV adds the same row columns.
 
 A saved designation that the report does not apply, because no disposal with its lot and leg occurs in the reported networks or because the cost method is not specific-identification, is a warning, not an error: a line after the status banner names its disposal lot and leg, and JSON lists it in each network's unused_designations with disposal_lot_id, leg, reason (no_disposal or method) and message.
 
@@ -151,11 +153,11 @@ pub(crate) struct RealizedGainsArgs {
     #[doc = "Registered reporting currency for costs and proceeds."]
     #[arg(long, value_name = "CODE")]
     pub fiat: Option<String>,
-    #[doc = r" Inclusive RFC 3339 lower bound on disposal recognition time."]
-    #[arg(long, value_name = "RFC3339")]
+    #[doc = r" Inclusive RFC 3339 or YYYY-MM-DD lower bound on disposal recognition time."]
+    #[arg(long, value_name = "TIMESTAMP")]
     pub from: Option<String>,
-    #[doc = r" Exclusive RFC 3339 upper bound on disposal recognition time."]
-    #[arg(long, value_name = "RFC3339")]
+    #[doc = r" Exclusive RFC 3339 or YYYY-MM-DD upper bound on disposal recognition time."]
+    #[arg(long, value_name = "TIMESTAMP")]
     pub to: Option<String>,
     #[doc = r" Display unit for Bitcoin quantities in human and PDF output (default: sat)."]
     #[arg(long, value_enum, value_name = "UNIT", default_value_t = BtcDisplayUnit::Sat)]
@@ -177,9 +179,9 @@ pub(crate) struct RealizedGainsArgs {
 
 Reads a fresh accepted journal generation in an existing book. Use setup to initialize a missing book, then journals process to build or refresh its journals. This command does not sync connections or process journals.
 
-Ranges include --from and exclude --to. Omitted bounds are unbounded; timestamps must be RFC 3339 with a timezone. The one-day example includes November 1 and stops before November 2. A reversed range is rejected. --connection, --account, --kind, --asset, --tag and --note-contains select whole journals exactly as journals list does: a posting from the connection, an effective posting account, the exact journal kind, a posting in any supplied asset, every supplied source-event tag and a case-insensitive note substring. All postings of a selected journal stay together.
+Ranges include --from and exclude --to. Omitted bounds are unbounded; bounds accept RFC 3339 timestamps with a timezone or YYYY-MM-DD dates (00:00:00 UTC). The one-day example includes November 1 and stops before November 2. A reversed range is rejected. --connection, --account, --kind, --asset, --tag and --note-contains select whole journals exactly as journals list does: a posting from the connection, an effective posting account, the exact journal kind, a posting in any supplied asset, every supplied source-event tag and a case-insensitive note substring. All postings of a selected journal stay together.
 
-Amounts use the exact native asset unit and precision from the catalogue. Pass --btc-unit btc to format satoshi-denominated Bitcoin postings and totals in whole BTC in human and PDF output (default: sat); JSON, --plain and CSV always retain exact catalogue native units. Human and PDF output show a top per-asset Debit/Credit Summary table before the Entries table and separate consecutive journals visually. JSON and CSV posting rows include event_id, the retained source event ID accepted by event edits. Journals from the same event share its note and tags. CSV leaves event_id empty when no retained origin is available; it never substitutes a journal ID.
+Amounts use the exact native asset unit and precision from the catalogue. Pass --btc-unit btc to format satoshi-denominated Bitcoin postings and totals in whole BTC in human and PDF output (default: sat); JSON, --plain and CSV always retain exact catalogue native units. Human and PDF output show a top per-asset Debit/Credit Summary table before the Entries table and separate consecutive journals visually. JSON and CSV posting rows include event_id, the retained source event ID accepted by metadata set and metadata clear. Journals from the same event share its note and tags. CSV leaves event_id empty when no retained origin is available; it never substitutes a journal ID.
 
 Without --output, displays human text or JSON with schema clams.journal-entries.v1, range, rows, status, coverage, provenance and issues; --plain prints the same fields as key/value lines. Display size is bounded: narrow the range or use --output for large reports. CSV also has output and scan limits and includes posting, report, issue and summary records distinguished by record_type.
 
@@ -211,9 +213,9 @@ pub(crate) struct JournalEntriesArgs {
 
 Reads Bitcoin acquisition lots remaining at an inclusive cutoff in an existing book. Use setup to initialize a book and journals process to build or refresh its journals. BTC is selected automatically. --fiat defaults to the reporting currency selected by setup and selects the registered fiat asset by code. That asset must use currency units, precision 2 and native-fiat valuation; register it with asset add first. This read never creates a book or asset.
 
---as-of defaults to the current UTC time. Explicit values must be RFC 3339 timestamps with a timezone. Cached rate hours support 2009-01-01 through 2100-01-01. The resolved cutoff is printed in every network section. Without --network, each lot pool has its own holdings and totals. L-BTC stays in its Liquid network pool. A bound peg uses the Liquid confirmation price for both legs. The received asset gets that value as its basis and its own confirmation time as its acquisition date.
+--as-of defaults to the current UTC time. Explicit values accept RFC 3339 timestamps with a timezone or YYYY-MM-DD dates (00:00:00 UTC). Cached rate hours support 2009-01-01 through 2100-01-01. The resolved cutoff is printed in every network section. Without --network, each lot pool has its own holdings and totals. L-BTC stays in its Liquid network pool. A bound peg uses the Liquid confirmation price for both legs. The received asset gets that value as its basis and its own confirmation time as its acquisition date.
 
---method chooses which acquisition lots a disposal consumes: fifo uses the oldest, lifo the newest, hifo the highest cost, lofo the lowest cost, and average-cost the pooled average. An explicit --method overrides the saved settings choice; without either, the default is fifo. A matching manual source-event rate set by event rate set takes precedence for acquisition basis. Without an override, trade acquisition cost includes its own fiat leg and fees; other acquisitions use cached historical rates. Missing costs stay unknown.
+--method and the gains-policy building-block flags choose how disposals consume acquisition lots, matching realized-gains and settings set (fifo, lifo, hifo, lofo, average-cost, specific-identification, periodic-average, portfolio-proportional or tax-optimized). An explicit --method or building-block flag overrides the saved settings choice; without either, the saved policy or FIFO is used. A matching manual source-event rate set by metadata set --rate takes precedence for acquisition basis. Without an override, trade acquisition cost includes its own fiat leg and fees; other acquisitions use cached historical rates. Missing costs stay unknown.
 
 Market value and unrealized gain use only a cached BTC-to-fiat rate whose coverage includes the cutoff hour. A missing or stale rate leaves market values unpriced; future rates are never substituted. When the price is missing or stale, next_command names the rate sync for the selected fiat. This command never contacts a server. Unknown cost basis and incomplete history remain explicit even when a market price is available.
 
@@ -229,11 +231,14 @@ Exit 0 means the report was produced, including incomplete history, unknown basi
 pub(crate) struct HoldingsArgs {
     #[command(flatten)]
     pub selection: LotSelectionArgs,
+    #[doc = r" Time zone of calendar days and periods when a gains-policy flag is passed: UTC, signed HH:MM or IANA name [default: UTC]."]
+    #[arg(long, allow_hyphen_values = true, value_name = "ZONE")]
+    pub tz: Option<String>,
     #[doc = "Registered fiat currency code used for cost basis and cached market prices."]
     #[arg(long, value_name = "CODE")]
     pub fiat: Option<String>,
-    #[doc = "Inclusive RFC 3339 cutoff; defaults to the current UTC time."]
-    #[arg(long, value_name = "RFC3339")]
+    #[doc = "Inclusive RFC 3339 or YYYY-MM-DD cutoff; defaults to the current UTC time."]
+    #[arg(long, value_name = "TIMESTAMP")]
     pub as_of: Option<String>,
     #[doc = "Show the custody each connection holds at the cutoff."]
     #[arg(long, value_enum, value_name = "DIMENSION")]
@@ -267,7 +272,7 @@ pub(crate) enum HoldingsBy {
 
 Reads a fresh accepted journal generation in an existing book. Use setup to initialize a missing book, then journals process to build or refresh its journals. This command does not sync connections or process journals.
 
-Assumes a zero opening balance before the recorded history. Missing source coverage and unresolved accounting issues still make the report incomplete. --as-of defaults to the current UTC time; the resolved inclusive cutoff is printed in human output and each JSON network's as_of field. Explicit cutoffs must be RFC 3339 timestamps with a timezone, not dates alone.
+Assumes a zero opening balance before the recorded history. Missing source coverage and unresolved accounting issues still make the report incomplete. --as-of defaults to the current UTC time; the resolved inclusive cutoff is printed in human output and each JSON network's as_of field. Explicit cutoffs accept RFC 3339 timestamps with a timezone or YYYY-MM-DD dates (00:00:00 UTC).
 
 --account (UUID or exact label, with its descendants), --connection and --asset restrict which postings count toward every row and total; omitted filters keep all postings. Restricted totals describe only the selected postings, so they need not balance.
 
@@ -283,8 +288,8 @@ Exit 0 means a report was produced, including incomplete or unknown status; insp
 pub(crate) struct BalanceSheetArgs {
     #[command(flatten)]
     pub postings: PostingFilters,
-    #[doc = r" Inclusive RFC 3339 report cutoff; defaults to the current UTC time."]
-    #[arg(long, value_name = "RFC3339")]
+    #[doc = r" Inclusive RFC 3339 or YYYY-MM-DD report cutoff; defaults to the current UTC time."]
+    #[arg(long, value_name = "TIMESTAMP")]
     pub as_of: Option<String>,
     #[doc = r" Show each connection's or instrument's direct contribution to each account and asset balance."]
     #[arg(long, value_enum, value_name = "DIMENSION")]

@@ -1,4 +1,4 @@
-FROM rust:1 AS build
+FROM rust:1.99.0 AS build
 WORKDIR /src
 COPY . .
 RUN cargo build --release --locked -p clams-ratesd

@@ -13,6 +13,7 @@ pub const MAX_ISSUE_TEXT_BYTES: usize = 4_096;
 #[doc = r" failed imports and wallets that produced no journals. A successful import"]
 #[doc = r" page, balanced journals, or an empty result does not establish completeness."]
 #[doc = r" The reporting library cannot independently verify this external assertion."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputCoverage {
     #[doc = r" The caller asserts that every requested source and interval was covered."]
@@ -23,7 +24,20 @@ pub enum InputCoverage {
     Unknown,
 }
 
+impl InputCoverage {
+    #[doc = r" Returns the stable lowercase label for this input coverage."]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Partial => "partial",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 #[doc = r" Whether a report can be exported as a complete set of journal entries."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReportStatus {
     #[doc = r" Input coverage is complete and every activity has a resolved disposition."]
@@ -146,6 +160,7 @@ impl ReportCoverage {
 }
 
 #[doc = r" Invalid audit context for a non-posted source outcome."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CoverageError {
     #[doc = r" A source reference or explanation is empty."]

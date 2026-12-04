@@ -4,7 +4,9 @@ use crate::api::StorageError;
 use crate::api::catalogue::{AssetDefinition, AssetRecord, CatalogueMutation};
 use rusqlite::{Transaction, params};
 
-use super::super::{DELETED_AT, asset, invalid, map_sql_error, next_revision, write_asset};
+use super::super::{
+    DELETED_REVISION, asset, asset_blob, invalid, map_sql_error, next_revision, write_asset,
+};
 
 pub(super) fn select_reporting_currency(
     tx: &Transaction<'_>,
@@ -28,7 +30,7 @@ pub(super) fn select_reporting_currency(
     if let Some(id) = selected {
         tx.execute(
             "UPDATE root_state SET reporting_currency=?1 WHERE singleton=1",
-            params![id.to_string()],
+            params![asset_blob(id)],
         )
         .map_err(|error| map_sql_error("selecting reporting currency", error))?;
     }
@@ -71,12 +73,12 @@ pub(super) fn delete(tx: &Transaction<'_>, id: clams_ledger::AssetId) -> Result<
     }
     tx.execute(
         "DELETE FROM catalogue_asset_references WHERE asset_id=?1",
-        params![id.to_string()],
+        params![asset_blob(id)],
     )
     .map_err(|error| map_sql_error("releasing deleted asset references", error))?;
     tx.execute(
-        &format!("UPDATE catalogue_assets SET deleted_at={DELETED_AT} WHERE id=?1"),
-        params![id.to_string()],
+        &format!("UPDATE catalogue_assets SET deleted_revision={DELETED_REVISION} WHERE id=?1"),
+        params![asset_blob(id)],
     )
     .map_err(|error| map_sql_error("deleting asset", error))?;
     Ok(())

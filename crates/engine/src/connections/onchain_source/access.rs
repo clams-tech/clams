@@ -86,7 +86,7 @@ impl PreparedOnchainAccess {
                     cookie,
                 })
             }
-            (_, RpcCookieSource::Captured(_)) => Err(OnchainSourceError::InvalidConfig),
+            (_, RpcCookieSource::Captured(_) | _) => Err(OnchainSourceError::InvalidConfig),
         }
     }
 
@@ -105,6 +105,7 @@ impl PreparedOnchainAccess {
                         clams_electrum::tls::with_leaf(&bytes),
                     )),
                     None => clams_http::Tls::WebPki,
+                    Some(_) => return Err(OnchainSourceError::InvalidConfig),
                 };
                 Ok(OnchainClient::Esplora(clams_esplora::Client::new_with_tls(
                     endpoint, limits, tls,
@@ -124,6 +125,7 @@ impl PreparedOnchainAccess {
                         client.with_tls(clams_electrum::tls::with_leaf(&bytes))
                     }
                     None => client,
+                    Some(_) => return Err(OnchainSourceError::InvalidConfig),
                 };
                 Ok(OnchainClient::Electrum(client))
             }

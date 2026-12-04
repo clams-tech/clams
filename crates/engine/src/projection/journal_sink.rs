@@ -57,7 +57,7 @@ impl<'a> DirectJournals<'a> {
         Ok(Self {
             store,
             held: None,
-            cache: JournalWriteCache::default(),
+            cache: JournalWriteCache::for_full_build(),
             nodes: nodes(store)?,
         })
     }
@@ -127,6 +127,9 @@ impl<'a> DirectJournals<'a> {
             }
         }
         if full {
+            self.store
+                .flush_posting_daily_totals(&mut self.cache)
+                .map_err(ProjectionError::SourceStorage)?;
             self.store
                 .create_journal_indexes()
                 .map_err(ProjectionError::SourceStorage)?;

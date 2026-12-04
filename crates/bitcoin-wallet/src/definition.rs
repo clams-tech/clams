@@ -18,7 +18,7 @@ pub use wallet::WalletDefinition;
 mod shape;
 pub use shape::{DescriptorPaths, DescriptorShape};
 mod errors;
-pub use errors::DefinitionError;
+pub use errors::{DefinitionError, NetworkKind};
 mod descriptors;
 use descriptors::{
     descriptor_expansion_count, expand_descriptor, validate_descriptor_network_and_derivation,

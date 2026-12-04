@@ -35,12 +35,13 @@ fn process(args: &ProcessArgs) -> CliResult<Output> {
     presentation::notice("Processing journals.")?;
     let mut engine = crate::book::open()?;
     let receipt = engine.process_journals(
-        &ProcessJournalsRequest { full: args.full },
+        &ProcessJournalsRequest::new(args.full),
         &CancellationToken::default(),
+        None,
     )?;
     let publication = match receipt.publication {
-        ProcessPublicationStatus::Published => "published",
         ProcessPublicationStatus::Unchanged => "unchanged",
+        ProcessPublicationStatus::Published | _ => "published",
     };
     let sources = receipt
         .sources
@@ -61,12 +62,12 @@ fn process(args: &ProcessArgs) -> CliResult<Output> {
     let journal_count = receipt.published.journal_count;
     let issue_count = receipt.published.issue_count;
     let mut message = match receipt.publication {
-        ProcessPublicationStatus::Published => format!(
-            "Processed {} source(s) into journal generation {generation} with {journal_count} journal(s)",
-            receipt.processed_source_count(),
-        ),
         ProcessPublicationStatus::Unchanged => format!(
             "Journal generation {generation} was already current with {journal_count} journal(s)",
+        ),
+        ProcessPublicationStatus::Published | _ => format!(
+            "Processed {} source(s) into journal generation {generation} with {journal_count} journal(s)",
+            receipt.processed_source_count(),
         ),
     };
     let unfinished_sync_count = receipt.unfinished_sync_count();
@@ -129,7 +130,7 @@ const fn source_name(source: JournalSource) -> &'static str {
         JournalSource::Liquid => "Liquid",
         JournalSource::Phoenixd => "Phoenixd",
         JournalSource::Plugin => "Plugin",
-        JournalSource::Unattributed => "Unattributed",
+        JournalSource::Unattributed | _ => "Unattributed",
     }
 }
 
@@ -143,6 +144,7 @@ fn human_row(
         JournalSourceStatus::NeedsReview => "Needs review",
         JournalSourceStatus::NeedsEvidence => "Needs evidence",
         JournalSourceStatus::NotSynced => "Not synced",
+        _ => "Unknown",
     };
     let connection = match outcome.connection_id {
         Some(id) => crate::connection::selector::label(read, id)?,

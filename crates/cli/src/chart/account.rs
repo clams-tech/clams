@@ -2,11 +2,9 @@
 
 mod read;
 
-use clams_engine::{AccountLookupError, ChartEdit, ChartEditOutcome, LocalEngine, NewAccount};
-use clams_ledger::{AccountId, Uuid};
-use clams_storage_sqlite::api::catalogue::{
-    AccountChildren, AccountDescriptionEdit, AccountUpdate,
-};
+use clams_engine::api::catalogue::{AccountChildren, AccountDescriptionEdit, AccountUpdate};
+use clams_engine::{AccountLookupError, ChartEdit, ChartEditOutcome, Engine, NewAccount};
+use clams_ledger::AccountId;
 use serde_json::json;
 
 use crate::{
@@ -33,16 +31,18 @@ pub(super) fn run(command: ChartCommand) -> CliResult<Output> {
 fn add(args: &AddAccountArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
     let parent = engine.read()?.account_by_selector(&args.parent)?;
-    let id = AccountId::try_from(Uuid::new_v4())?;
-    let edit = ChartEdit::Add(NewAccount {
-        id,
-        key: args.key.clone(),
-        label: args.label.clone(),
-        description: args.description.clone(),
-        normal_balance: args.normal_balance.map(Into::into),
-        parent_id: parent.definition.id,
-        order: args.order,
-    });
+    let id = AccountId::try_from(uuid::Uuid::new_v4().into_bytes())?;
+    let edit = ChartEdit::Add(
+        NewAccount::new(
+            id,
+            args.key.clone(),
+            args.label.clone(),
+            parent.definition.id,
+            args.order,
+        )
+        .with_description(args.description.clone())
+        .with_normal_balance(args.normal_balance.map(Into::into)),
+    );
     apply(&mut engine, args.dry_run, "add", id, &edit)
 }
 
@@ -111,7 +111,7 @@ fn unretire(args: &UnretireAccountArgs) -> CliResult<Output> {
 }
 
 fn apply(
-    engine: &mut LocalEngine,
+    engine: &mut Engine,
     dry_run: bool,
     operation: &str,
     id: AccountId,
@@ -119,9 +119,10 @@ fn apply(
 ) -> CliResult<Output> {
     if dry_run {
         engine.preview_chart_edit(edit)?;
+        let would_change = chart_edit_would_change(engine, edit)?;
         return record_output(
             format!("Dry run: chart {operation} of account {id} is valid; nothing was written."),
-            WriteStatus::DryRun { would_change: true }
+            WriteStatus::DryRun { would_change }
                 .with(json!({ "schema": schema(operation), "operation": operation, "account_id": id.to_string() })),
         );
     }
@@ -129,9 +130,32 @@ fn apply(
     applied(operation, id, &outcome)
 }
 
-#[doc = r" The versioned JSON schema name of a `chart account OPERATION` result."]
+fn chart_edit_would_change(engine: &Engine, edit: &ChartEdit) -> CliResult<bool> {
+    let ChartEdit::Update(update) = edit else {
+        return Ok(true);
+    };
+    let read = engine.read()?;
+    let Some(stored) = read.account(update.id)? else {
+        return Ok(true);
+    };
+    let label_changes = update
+        .label
+        .as_deref()
+        .is_some_and(|label| label != stored.definition.label);
+    let description_changes = match &update.description {
+        Some(AccountDescriptionEdit::Set(text)) => {
+            stored.definition.description.as_deref() != Some(text.as_str())
+        }
+        Some(AccountDescriptionEdit::Clear) => stored.definition.description.is_some(),
+        Some(_) => true,
+        None => false,
+    };
+    Ok(label_changes || description_changes)
+}
+
+#[doc = r" The versioned JSON schema name of a `chart OPERATION` result."]
 fn schema(operation: &str) -> String {
-    format!("clams.chart-account-{operation}.v1")
+    format!("clams.chart-{operation}.v1")
 }
 
 fn applied(operation: &str, id: AccountId, outcome: &ChartEditOutcome) -> CliResult<Output> {

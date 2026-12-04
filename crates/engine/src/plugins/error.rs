@@ -7,18 +7,17 @@ use clams_plugin_host::{LicenseError, LimitsError, ManifestError, PluginError, P
 
 #[doc = r" A plugin directory, package or installed plugin that could not be used. Messages name the"]
 #[doc = r" plugin and the path, never a credential."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum PluginStoreError {
     #[doc = r" No version of the plugin is installed."]
-    #[error("plugin {plugin} is not installed; install it with `clams plugin install <plugin>`")]
+    #[error("plugin {plugin} is not installed")]
     NotInstalled {
         #[doc = r" The plugin a connection or command named."]
         plugin: PluginId,
     },
     #[doc = r" A connection names a plugin that is not a connector."]
-    #[error(
-        "plugin {plugin} is a {kind} plugin, not a connector; a plugin connection must use a connector plugin (see plugin list)"
-    )]
+    #[error("plugin {plugin} is a {kind} plugin, not a connector")]
     NotConnector {
         #[doc = r" The plugin."]
         plugin: PluginId,
@@ -26,9 +25,7 @@ pub enum PluginStoreError {
         kind: PluginKind,
     },
     #[doc = r" A report command names a plugin that is not a report plugin."]
-    #[error(
-        "plugin {plugin} is a {kind} plugin, not a report plugin; report export needs a report plugin (see plugin list)"
-    )]
+    #[error("plugin {plugin} is a {kind} plugin, not a report plugin")]
     NotReport {
         #[doc = r" The plugin."]
         plugin: PluginId,
@@ -145,7 +142,7 @@ pub enum PluginStoreError {
     },
     #[doc = r" A plugin pinned to a publisher was offered a version not signed by that publisher."]
     #[error(
-        "plugin {plugin} is pinned to publisher {pinned}, but this version is {found}; nothing was installed. If you trust the new publisher, run plugin remove and then plugin install"
+        "plugin {plugin} is pinned to publisher {pinned}, but this version is {found}; nothing was installed"
     )]
     PublisherChanged {
         #[doc = r" The plugin."]
@@ -156,10 +153,7 @@ pub enum PluginStoreError {
         found: String,
     },
     #[doc = r" The plugin's manifest declares `[license]` and no license is stored for the call."]
-    #[error(
-        "plugin {plugin} needs a license from {server}; buy one from its publisher, then run clams plugin license fetch {plugin}{} --key-file FILE",
-        tax_year_flag(*tax_year)
-    )]
+    #[error("plugin {plugin} requires a license from {server}{}", tax_year_suffix(*tax_year))]
     LicenseRequired {
         #[doc = r" The plugin."]
         plugin: PluginId,
@@ -169,7 +163,7 @@ pub enum PluginStoreError {
         tax_year: Option<i32>,
     },
     #[doc = r" A stored license file is not a license."]
-    #[error("stored license {} is unusable ({source}); fetch it again with clams plugin license fetch", path.display())]
+    #[error("stored license {} is unusable ({source})", path.display())]
     License {
         #[doc = r" The license's message file."]
         path: PathBuf,
@@ -204,8 +198,8 @@ pub enum PluginStoreError {
     Limits(#[from] LimitsError),
 }
 
-fn tax_year_flag(tax_year: Option<i32>) -> String {
-    tax_year.map_or_else(String::new, |year| format!(" --tax-year {year}"))
+fn tax_year_suffix(tax_year: Option<i32>) -> String {
+    tax_year.map_or_else(String::new, |year| format!(" for tax year {year}"))
 }
 
 impl PluginStoreError {

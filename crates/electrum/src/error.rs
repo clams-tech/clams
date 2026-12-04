@@ -1,6 +1,7 @@
 #![doc = "Redacted Electrum configuration, transport and deadline failures."]
 
 #[doc = r" Safe failure categories. Underlying I/O errors may contain secrets and are not retained."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
     #[doc = r" Invalid Electrum endpoint."]

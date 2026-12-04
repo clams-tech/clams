@@ -77,3 +77,80 @@ impl LiquidPolicy {
             })
     }
 }
+
+impl LiquidPolicy {
+    #[doc = "Deserializes a persisted Liquid policy, ignoring unknown fields for forward compatibility."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns a serde deserialization error when known fields have invalid shapes or types."]
+    pub fn deserialize_persisted<'de, D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let mut value = serde_json::Value::deserialize(deserializer)?;
+        prune_liquid_policy(&mut value);
+        Self::deserialize(value).map_err(serde::de::Error::custom)
+    }
+
+    #[doc = "Deserializes an optional persisted Liquid policy, ignoring unknown fields for forward compatibility."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns a serde deserialization error when known fields have invalid shapes or types."]
+    pub fn deserialize_persisted_option<'de, D>(deserializer: D) -> Result<Option<Self>, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let Some(mut value) = Option::<serde_json::Value>::deserialize(deserializer)? else {
+            return Ok(None);
+        };
+        prune_liquid_policy(&mut value);
+        Self::deserialize(value)
+            .map(Some)
+            .map_err(serde::de::Error::custom)
+    }
+
+    #[doc = "Parses a persisted Liquid policy from JSON bytes, ignoring unknown fields."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns a JSON error when the bytes are malformed or known fields have invalid types."]
+    pub fn from_persisted_json(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        let mut value: serde_json::Value = serde_json::from_slice(bytes)?;
+        prune_liquid_policy(&mut value);
+        serde_json::from_value(value)
+    }
+}
+
+fn prune_liquid_policy(value: &mut serde_json::Value) {
+    let Some(root) = value.as_object_mut() else {
+        return;
+    };
+    root.retain(|key, _| matches!(key.as_str(), "pegs" | "asset_bindings"));
+    if let Some(pegs) = root
+        .get_mut("pegs")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for peg in pegs {
+            if let Some(map) = peg.as_object_mut() {
+                map.retain(|key, _| {
+                    matches!(
+                        key.as_str(),
+                        "liquid_txid" | "endpoint" | "bitcoin_network" | "bitcoin_outpoint"
+                    )
+                });
+            }
+        }
+    }
+    if let Some(bindings) = root
+        .get_mut("asset_bindings")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for binding in bindings {
+            if let Some(map) = binding.as_object_mut() {
+                map.retain(|key, _| {
+                    matches!(key.as_str(), "network" | "liquid_asset" | "ledger_asset")
+                });
+            }
+        }
+    }
+}
+

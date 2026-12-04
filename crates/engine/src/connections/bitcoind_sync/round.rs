@@ -63,7 +63,7 @@ pub(super) fn scan_objects(
             .ok_or(BitcoindSyncError::Derivation)?;
         if let Some(descriptor) = derived.descriptor().filter(|_| derived.is_ranged()) {
             return Ok(vec![Request::ranged_scan_object(
-                &descriptor.to_string(),
+                descriptor.as_str(),
                 start,
                 end,
             )]);

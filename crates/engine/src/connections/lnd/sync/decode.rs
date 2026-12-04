@@ -65,6 +65,7 @@ pub(super) fn decode(
     match transport {
         LndTransport::Rest => rest(request, body, max_bytes),
         LndTransport::Grpc | LndTransport::Lnc => grpc(request, body, max_bytes),
+        _ => Err(DecodeFailure::Invalid),
     }
 }
 

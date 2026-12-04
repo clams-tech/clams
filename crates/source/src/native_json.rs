@@ -1,32 +1,17 @@
 #![doc = "Duplicate-key-rejecting JSON parsing of native node responses."]
 use crate::Cause;
-use serde::de::{Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 use std::fmt;
 
 pub(crate) struct Unique(pub(crate) Value);
 impl<'de> Deserialize<'de> for Unique {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Seed { exact: false }.deserialize(deserializer)
+        deserializer.deserialize_any(UniqueVisitor)
     }
 }
 
-#[doc = " What the arbitrary-precision parser calls the single key of the object it shows a decimal as."]
-const NUMBER_KEY: &str = "$serde_json::private::Number";
-
-#[derive(Clone, Copy)]
-struct Seed {
-    exact: bool,
-}
-impl<'de> DeserializeSeed<'de> for Seed {
-    type Value = Unique;
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Unique, D::Error> {
-        deserializer.deserialize_any(UniqueVisitor { exact: self.exact })
-    }
-}
-struct UniqueVisitor {
-    exact: bool,
-}
+struct UniqueVisitor;
 impl<'de> Visitor<'de> for UniqueVisitor {
     type Value = Unique;
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -54,7 +39,7 @@ impl<'de> Visitor<'de> for UniqueVisitor {
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Unique, A::Error> {
         let mut values = Vec::new();
-        while let Some(Unique(value)) = seq.next_element_seed(Seed { exact: self.exact })? {
+        while let Some(Unique(value)) = seq.next_element()? {
             values.push(value);
         }
         Ok(Unique(Value::Array(values)))
@@ -62,25 +47,17 @@ impl<'de> Visitor<'de> for UniqueVisitor {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Unique, A::Error> {
         let mut values = Map::new();
         while let Some(key) = map.next_key::<String>()? {
-            if self.exact && values.is_empty() && key == NUMBER_KEY {
-                let text: String = map.next_value()?;
-                let number = serde_json::from_str(&text).map_err(serde::de::Error::custom)?;
-                if map.next_key::<String>()?.is_some() {
-                    return Err(serde::de::Error::custom("number with extra keys"));
-                }
-                return Ok(Unique(number));
-            }
             let serde_json::map::Entry::Vacant(slot) = values.entry(key) else {
                 return Err(serde::de::Error::custom("duplicate key"));
             };
-            let Unique(value) = map.next_value_seed(Seed { exact: self.exact })?;
+            let Unique(value) = map.next_value()?;
             slot.insert(value);
         }
         Ok(Unique(Value::Object(values)))
     }
 }
 pub(crate) fn object(bytes: &[u8]) -> Result<Map<String, Value>, Cause> {
-    match serde_json::from_slice::<Unique>(bytes)?.0 {
+    match unique_value(bytes)? {
         Value::Object(value) => Ok(value),
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
             Err(Cause::Rejected)
@@ -88,23 +65,9 @@ pub(crate) fn object(bytes: &[u8]) -> Result<Map<String, Value>, Cause> {
     }
 }
 
-#[doc = " Parses duplicate-free JSON whose decimal numbers keep their exact text, once, into the value"]
-#[doc = " `serde_json` itself would build. [`object`] turns a decimal number into an object instead."]
-pub(crate) fn exact_value(bytes: &[u8]) -> Result<Value, serde_json::Error> {
-    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
-    let value = Seed { exact: true }.deserialize(&mut deserializer)?.0;
-    deserializer.end()?;
-    Ok(value)
-}
-
-#[doc = " Parses a duplicate-free JSON object whose decimal numbers keep their exact text."]
-pub(crate) fn exact_object(bytes: &[u8]) -> Result<Map<String, Value>, Cause> {
-    match exact_value(bytes)? {
-        Value::Object(value) => Ok(value),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
-            Err(Cause::Rejected)
-        }
-    }
+#[doc = " Parses duplicate-free JSON into a `serde_json::Value`."]
+pub(crate) fn unique_value(bytes: &[u8]) -> Result<Value, serde_json::Error> {
+    serde_json::from_slice::<Unique>(bytes).map(|unique| unique.0)
 }
 
 #[doc = " Parses normalization's top-level number or plain/suffixed text millisatoshi dialect."]

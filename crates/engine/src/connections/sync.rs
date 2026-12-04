@@ -13,6 +13,7 @@ mod run;
 
 pub use model::*;
 
+use crate::progress::{OperationProgress, ProgressObserver, ProgressStage, notify};
 use crate::{Engine, connections::SyncExecution};
 
 impl Engine {
@@ -21,15 +22,22 @@ impl Engine {
         &mut self,
         request: &ConnectionSyncRequest,
         execution: &mut SyncExecution<'_>,
+        mut progress: Option<&mut dyn ProgressObserver>,
     ) -> Result<ConnectionSyncSummary, ConnectionSyncError> {
         if execution.current_source().is_some() {
             return Err(ConnectionSyncError::InvalidRequest(
                 crate::connections::SyncRequestReason::ExecutionInUse,
             ));
         }
+        notify(
+            &mut progress,
+            OperationProgress::new(ProgressStage::Preparing),
+        );
         match request.selection {
-            ConnectionSyncSelection::One(_) => sync_one(self, request, execution),
-            ConnectionSyncSelection::AllActive => every::sync_every(self, request, execution),
+            ConnectionSyncSelection::One(_) => sync_one(self, request, execution, progress),
+            ConnectionSyncSelection::AllActive => {
+                every::sync_every(self, request, execution, progress)
+            }
         }
     }
 }
@@ -55,6 +63,7 @@ fn sync_one(
     engine: &mut Engine,
     request: &ConnectionSyncRequest,
     execution: &mut SyncExecution<'_>,
+    mut progress: Option<&mut dyn ProgressObserver>,
 ) -> Result<ConnectionSyncSummary, ConnectionSyncError> {
     let mut prepared = prepare::prepare(engine, request)?;
     check_proxy(&prepared, request.tor_proxy.as_ref())?;
@@ -68,35 +77,47 @@ fn sync_one(
             .replace_connection_materials(&local)
             .or(Err(ConnectionSyncError::Storage))?;
     }
-    let (mut summary, peers) = run::run(engine, prepared, request, execution);
+    let (mut summary, peers) = run::run(engine, prepared, request, execution, &mut progress);
     remember_authorized(engine, remote, &peers, &mut summary);
+    let total = u64::try_from(summary.selected).unwrap_or(u64::MAX);
+    notify(
+        &mut progress,
+        OperationProgress::new(ProgressStage::Completed).with_counts(total, Some(total)),
+    );
     Ok(summary)
+}
+
+fn settings_endpoints(
+    settings: Option<&clams_storage_sqlite::api::catalogue::ConnectionSettings>,
+) -> Vec<&str> {
+    use clams_storage_sqlite::api::catalogue::ConnectionSettings;
+    match settings {
+        Some(ConnectionSettings::CoreLn(settings)) => vec![settings.endpoint.as_str()],
+        Some(ConnectionSettings::Lnd(settings)) => vec![settings.endpoint.as_str()],
+        Some(ConnectionSettings::Phoenixd(settings)) => vec![settings.endpoint.as_str()],
+        Some(ConnectionSettings::Nwc(settings)) => settings
+            .relays
+            .iter()
+            .map(clams_source::nwc::RelayEndpoint::as_str)
+            .collect(),
+        Some(ConnectionSettings::Plugin(settings)) => {
+            settings.endpoint.as_deref().into_iter().collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn check_proxy(
     prepared: &prepare::Prepared,
     proxy: Option<&clams_source::proxy::TorProxy>,
 ) -> Result<(), ConnectionSyncError> {
-    use clams_storage_sqlite::api::catalogue::{ConnectionSettings, CoreLnTransport};
     for source in &prepared.sources {
         let settings = source
             .descriptor
             .configuration
             .as_ref()
             .and_then(|record| record.configuration.settings.as_ref());
-        let endpoint = match settings {
-            Some(ConnectionSettings::CoreLn(settings))
-                if settings.transport == CoreLnTransport::Commando =>
-            {
-                Some(settings.endpoint.as_str())
-            }
-            Some(ConnectionSettings::Phoenixd(settings)) => Some(settings.endpoint.as_str()),
-            Some(ConnectionSettings::Nwc(settings)) => settings
-                .relays
-                .first()
-                .map(clams_source::nwc::RelayEndpoint::as_str),
-            _ => None,
-        };
+        let endpoints = settings_endpoints(settings);
         let archive = match &source.family {
             prepare::PreparedFamily::Archive(archive) => {
                 Some(archive.archive.source.settings.target())
@@ -111,7 +132,13 @@ fn check_proxy(
             native::PreparedNative::Provider(provider) => Some(provider.source.settings.target()),
             native::PreparedNative::NotApplicable => None,
         };
-        if proxy.is_none() && endpoint.into_iter().chain(archive).chain(native).any(onion) {
+        if proxy.is_none()
+            && endpoints
+                .into_iter()
+                .chain(archive)
+                .chain(native)
+                .any(onion)
+        {
             return Err(ConnectionSyncError::ProviderFailure(Some(
                 SyncProviderReason::TorProxyRequired,
             )));

@@ -43,9 +43,6 @@ pub(crate) enum StartupError {
     #[doc = "The system clock failed."]
     #[error(transparent)]
     Clock(#[from] ClockError),
-    #[doc = "Standard error could not be written, so the daemon would run unobserved."]
-    #[error("writing the log failed")]
-    LogUnavailable(#[source] std::io::Error),
     #[doc = "Every stop channel closed without a reason."]
     #[error("server tasks ended unexpectedly")]
     Tasks,

@@ -23,6 +23,7 @@ pub const DEFAULT_ONCHAIN_SOURCE_TIMEOUT_SECONDS: u64 = 10;
 
 #[doc = r" Append-only Bitcoin onchain backend kind. Later kinds must be added at the end."]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[non_exhaustive]
 #[serde(rename_all = "snake_case")]
 pub enum OnchainSourceKind {
     #[doc = r" Bitcoin Electrum TCP or TLS server."]
@@ -49,6 +50,7 @@ impl OnchainSourceKind {
 }
 
 #[doc = r" The chain an onchain source serves."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OnchainChain {
@@ -120,6 +122,7 @@ fn validate_endpoint<E: fmt::Display>(
 }
 
 #[doc = "Endpoint, request timeout and optional TLS trust for an Electrum or Esplora server."]
+#[non_exhaustive]
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OnchainServerSettings {
@@ -132,6 +135,25 @@ pub struct OnchainServerSettings {
     pub tls: Option<OnchainTls>,
 }
 
+impl OnchainServerSettings {
+    #[doc = r" Builds server settings for an Electrum or Esplora on-chain source without TLS overrides."]
+    #[must_use]
+    pub fn new(url: impl Into<String>, timeout_seconds: u64) -> Self {
+        Self {
+            url: url.into(),
+            timeout_seconds,
+            tls: None,
+        }
+    }
+
+    #[doc = r" Attaches endpoint-specific TLS certificate material."]
+    #[must_use]
+    pub fn with_tls(mut self, tls: OnchainTls) -> Self {
+        self.tls = Some(tls);
+        self
+    }
+}
+
 impl fmt::Debug for OnchainServerSettings {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         debug_without_credentials(formatter, "OnchainServerSettings", self.timeout_seconds)
@@ -141,6 +163,7 @@ impl fmt::Debug for OnchainServerSettings {
 #[doc = r" Credential-location Bitcoin Core RPC settings stored in the private local root."]
 #[doc = r""]
 #[doc = r" Cookie contents are never stored; only the filesystem path is retained."]
+#[non_exhaustive]
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BitcoinRpcSourceSettings {
@@ -153,6 +176,20 @@ pub struct BitcoinRpcSourceSettings {
 }
 
 impl BitcoinRpcSourceSettings {
+    #[doc = r" Builds credential-location settings for a Bitcoin Core RPC source."]
+    #[must_use]
+    pub fn new(
+        url: impl Into<String>,
+        timeout_seconds: u64,
+        cookie_path: impl Into<String>,
+    ) -> Self {
+        Self {
+            url: url.into(),
+            timeout_seconds,
+            cookie_path: cookie_path.into(),
+        }
+    }
+
     fn validate(&self) -> Result<(), StorageError> {
         validate_endpoint(
             &self.url,
@@ -188,6 +225,7 @@ impl fmt::Debug for BitcoinRpcSourceSettings {
 }
 
 #[doc = r" Typed onchain source settings. Variants are append-only."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub enum OnchainSourceSettings {

@@ -1,8 +1,8 @@
 #![doc = r" Plugin connection update: partial endpoint, CA and option updates with dry-run support."]
 
-use clams_engine::{LocalEngine, connections::PluginSetup};
+use clams_engine::api::{ConnectionKind, catalogue::ConnectionSettings};
+use clams_engine::{Engine, WriteMode, connections::PluginSetup};
 use clams_ledger::ConnectionId;
-use clams_storage_sqlite::api::ConnectionKind;
 use serde_json::Value;
 
 use super::configure::{Configured, configured_status_json, read_configured_status, render_update};
@@ -21,7 +21,7 @@ use crate::{
 #[doc = r" is read, and returns the engine's refusal of settings the connector's manifest does not"]
 #[doc = r" accept; nothing is written on error."]
 pub(super) fn update(
-    mut engine: LocalEngine,
+    mut engine: Engine,
     connection: ConnectionId,
     label: &str,
     args: &UpdateArgs,
@@ -38,23 +38,24 @@ pub(super) fn update(
         ));
     }
     credential_files::check(&args.credentials, kind)?;
-    let setup = PluginSetup {
-        endpoint: args.endpoint.clone(),
-        options: args.options.clone(),
-        ca: credential_files::read(&args.credentials, kind)?.ca,
+    let setup = PluginSetup::new()
+        .with_endpoint(args.endpoint.clone())
+        .with_options(args.options.clone())
+        .with_ca(credential_files::read(&args.credentials, kind)?.ca);
+    let mode = if args.dry_run {
+        WriteMode::DryRun
+    } else {
+        WriteMode::Apply
     };
-    let mut root_revision = engine.update_plugin_connection(
-        connection,
-        &crate::args::plugins_dir(),
-        &setup,
-        args.dry_run,
-    )?;
+    let would_change = plugin_update_would_change(&engine, connection, args, &setup)?;
+    let mut root_revision =
+        engine.update_plugin_connection(connection, &crate::args::plugins_dir(), &setup, mode)?;
     if args.dry_run {
         return render_update(
             connection,
             label,
             root_revision,
-            WriteStatus::DryRun { would_change: true },
+            WriteStatus::DryRun { would_change },
             Configured {
                 message: format!(
                     "Dry run: proposed update for plugin connection {connection} is valid; nothing was written"
@@ -78,11 +79,46 @@ pub(super) fn update(
     )
 }
 
+fn plugin_update_would_change(
+    engine: &Engine,
+    connection: ConnectionId,
+    args: &UpdateArgs,
+    setup: &PluginSetup,
+) -> CliResult<bool> {
+    if setup.ca.is_some() {
+        return Ok(true);
+    }
+    let read = engine.read()?;
+    let Some(record) = read
+        .connection_descriptor(connection)?
+        .and_then(|descriptor| descriptor.configuration)
+    else {
+        return Ok(true);
+    };
+    let label_changes = args
+        .label
+        .as_deref()
+        .is_some_and(|next| next != record.configuration.label);
+    let Some(ConnectionSettings::Plugin(saved)) = record.configuration.settings else {
+        return Ok(true);
+    };
+    let endpoint_changes = setup
+        .endpoint
+        .as_ref()
+        .is_some_and(|next| saved.endpoint.as_ref() != Some(next));
+    let options_change = setup.options.iter().any(|entry| {
+        entry
+            .split_once('=')
+            .is_none_or(|(key, value)| saved.options.get(key).map(String::as_str) != Some(value))
+    });
+    Ok(label_changes || endpoint_changes || options_change)
+}
+
 #[doc = r" Describes the configured plugin connection `connection`."]
 #[doc = r""]
 #[doc = r" # Errors"]
 #[doc = r" Returns an error when its status cannot be read."]
-pub(super) fn configured(engine: &LocalEngine, connection: ConnectionId) -> CliResult<Configured> {
+pub(super) fn configured(engine: &Engine, connection: ConnectionId) -> CliResult<Configured> {
     let status = read_configured_status(engine, connection, ConnectionKind::Plugin)?;
     Ok(Configured {
         message: format!(

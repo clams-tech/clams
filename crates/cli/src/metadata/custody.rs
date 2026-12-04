@@ -1,10 +1,10 @@
 #![doc = "Resolves account selectors and submits atomic event-level third-party custody edits."]
 
 use clams_chart::{AssetAccount, LiabilityAccount, StandardAccount};
-use clams_engine::{EventAnnotationEdit, LocalEngine};
+use clams_engine::api::event_metadata::{EventCustody, EventNote, EventTag};
+use clams_engine::{Engine, EventAnnotationEdit};
 use clams_ledger::AccountId;
 use clams_source::EventId;
-use clams_storage_sqlite::api::event_metadata::{EventCustody, EventNote, EventTag};
 
 use super::edit::{apply_edits, write_mode};
 use crate::args::metadata::custody::{ClearCustodyArgs, CustodyCommand, SetCustodyArgs};
@@ -73,7 +73,7 @@ fn clear(args: &ClearCustodyArgs) -> CliResult<Output> {
 }
 
 fn resolve_account(
-    engine: &LocalEngine,
+    engine: &Engine,
     selector: Option<&str>,
     default_id: AccountId,
 ) -> CliResult<AccountId> {

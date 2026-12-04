@@ -9,7 +9,9 @@ use crate::{
 #[doc = r""]
 #[doc = r" Pre-release changes update this baseline directly. Constructing a chart is"]
 #[doc = r" pure and never upgrades persisted data."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum StandardChartVersion {
     #[doc = r" The first public standard chart."]
     V1,
@@ -36,7 +38,9 @@ pub const LATEST_STANDARD_CHART_VERSION: StandardChartVersion = StandardChartVer
 #[doc = r""]
 #[doc = r" Accounts are grouped by accounting class, which also fixes their kind."]
 #[doc = r" [`StandardAccount::ALL`] keeps the version 1 declaration order."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum StandardAccount {
     #[doc = r" An account in the asset class."]
     Asset(AssetAccount),

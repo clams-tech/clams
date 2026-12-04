@@ -17,6 +17,7 @@ use clams_ledger::Revision;
 use serde::{Deserialize, Serialize};
 
 #[doc = r" Explicit authority to replace a previously retained source event."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatementEventCorrection {
     #[doc = r" Wallet-qualified statement event identity returned by import."]
@@ -25,7 +26,19 @@ pub struct StatementEventCorrection {
     pub expected_revision: Revision,
 }
 
+impl StatementEventCorrection {
+    #[doc = r" Authorizes replacement of `event_id` when its stored revision equals `expected_revision`."]
+    #[must_use]
+    pub fn new(event_id: impl Into<String>, expected_revision: Revision) -> Self {
+        Self {
+            event_id: event_id.into(),
+            expected_revision,
+        }
+    }
+}
+
 #[doc = r" The committed import: the content-keyed file, its distinct events and any needed review."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct StatementImportReceipt {
     #[doc = r" Content identity of the stored file: lowercase hex SHA-256."]
@@ -43,6 +56,7 @@ pub struct StatementImportReceipt {
 }
 
 #[doc = r" Durable per-event facts needed to inspect an import and authorize correction."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StatementImportOutcome {
@@ -66,6 +80,7 @@ pub struct StatementImportOutcome {
 }
 
 #[doc = r" Public summary of a retained statement event disposition."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StatementEventDisposition {
     #[doc = r" A validated managed or ordinary Lightning transfer endpoint."]

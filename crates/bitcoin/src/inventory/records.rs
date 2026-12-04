@@ -1,7 +1,7 @@
 #![doc = r" Records."]
 
 use bitcoin::{BlockHash, Transaction};
-use clams_ledger::{DateTime, Utc};
+use clams_ledger::Timestamp;
 use thiserror::Error;
 
 use crate::EvidenceRef;
@@ -13,7 +13,7 @@ use crate::EvidenceRef;
 pub struct ChainConfirmation {
     pub(super) block_hash: BlockHash,
     pub(super) height: u32,
-    pub(super) timestamp: DateTime<Utc>,
+    pub(super) timestamp: Timestamp,
 }
 
 impl std::fmt::Display for ChainConfirmation {
@@ -31,7 +31,7 @@ impl std::fmt::Display for ChainConfirmation {
 impl ChainConfirmation {
     #[doc = r" Creates source-supplied confirmation evidence."]
     #[must_use]
-    pub const fn new(block_hash: BlockHash, height: u32, timestamp: DateTime<Utc>) -> Self {
+    pub const fn new(block_hash: BlockHash, height: u32, timestamp: Timestamp) -> Self {
         Self {
             block_hash,
             height,
@@ -53,7 +53,7 @@ impl ChainConfirmation {
 
     #[doc = r" Returns the asserted block timestamp."]
     #[must_use]
-    pub const fn timestamp(&self) -> DateTime<Utc> {
+    pub const fn timestamp(&self) -> Timestamp {
         self.timestamp
     }
 }
@@ -101,6 +101,7 @@ impl<'a> TransactionRecord<'a> {
 }
 
 #[doc = r" Resource bounds applied before an inventory builds indexes or hashes transactions."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InventoryLimits {
     pub(super) max_records: usize,
@@ -137,6 +138,7 @@ impl Default for InventoryLimits {
 }
 
 #[doc = r" Failure to construct a bounded, internally consistent inventory."]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum InventoryError {
     #[doc = r" The caller supplied more observations than the configured bound."]

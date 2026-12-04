@@ -1,8 +1,8 @@
-#![doc = "Engine accessors for root path, manifest and read views."]
+#![doc = "Engine accessors for root path, manifest, read views and concurrent reader handles."]
 
 use super::{
-    ConnectionCursor, ConnectionRecord, Engine, EngineKind, EngineRead, Page, PageLimit, Path,
-    RootInfo, StorageError,
+    ConnectionCursor, ConnectionRecord, Engine, EngineError, EngineKind, EngineRead, EngineReader,
+    Page, PageLimit, Path, RootInfo, StorageError,
 };
 
 impl Engine {
@@ -14,7 +14,7 @@ impl Engine {
 
     #[doc = r" Returns the durable root selector used for inspection and diagnostics."]
     #[must_use]
-    pub const fn root_manifest(&self) -> &crate::RootManifest {
+    pub fn root_manifest(&self) -> &crate::RootManifest {
         self.root.manifest()
     }
 
@@ -33,6 +33,19 @@ impl Engine {
         Ok(EngineRead::new(self.store.read_view()?, self))
     }
 
+    #[doc = r" Returns a cloneable, `Send + Sync` read handle sharing this root's process lease."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r""]
+    #[doc = r" Returns an adapter error if the backing store cannot open a read handle."]
+    pub fn reader(&self) -> Result<EngineReader, EngineError> {
+        EngineReader::open(
+            std::sync::Arc::clone(&self.root),
+            self.sqlite,
+            self.seams.clone(),
+        )
+    }
+
     #[doc = r" Reads one filled journal page in a bounded request snapshot."]
     #[doc = r""]
     #[doc = r" The returned cursor is bound to the immutable journal generation and journal-metadata"]
@@ -44,8 +57,8 @@ impl Engine {
     #[doc = r" Returns an active-generation selection, query, cursor, limit, or storage error."]
     pub fn journal_page(
         &self,
-        read_limits: clams_storage_sqlite::api::journal::JournalReadLimits,
-        query: &clams_storage_sqlite::api::journal::JournalPageQuery,
+        read_limits: crate::api::journal::JournalReadLimits,
+        query: &crate::api::journal::JournalPageQuery,
     ) -> Result<crate::EngineJournalPage, crate::JournalReadError> {
         self.read()?.journals(read_limits)?.page(query)
     }

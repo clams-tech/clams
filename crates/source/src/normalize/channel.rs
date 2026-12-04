@@ -108,6 +108,9 @@ pub(super) fn decode_channel(
                 .or_else(|| optional_text(object, "peer_id")),
             capacity: capacity_sats.map(|value| ExactAmount::new(Amount::from_sats(value))),
             active: object.get("active").and_then(Value::as_bool),
+            opened_height: None,
+            closed_height: None,
+            closing_txid: None,
         }),
     })
 }

@@ -44,19 +44,19 @@ impl WalletMember {
 
     #[doc = r" Returns the canonical descriptor, or `None` for a fixed-address member."]
     #[must_use]
-    pub fn descriptor(&self) -> Option<&Descriptor<DescriptorPublicKey>> {
+    pub fn descriptor(&self) -> Option<String> {
         match &self.source {
-            MemberSource::Descriptor(descriptor) => Some(descriptor.as_ref()),
+            MemberSource::Descriptor(descriptor) => Some(descriptor.to_string()),
             MemberSource::Address(_) => None,
         }
     }
 
     #[doc = r" Returns the checked fixed address, or `None` for a descriptor member."]
     #[must_use]
-    pub const fn address(&self) -> Option<&Address> {
+    pub fn address(&self) -> Option<&str> {
         match &self.source {
             MemberSource::Descriptor(_) => None,
-            MemberSource::Address(address) => Some(address),
+            MemberSource::Address(_) => Some(&self.canonical),
         }
     }
 

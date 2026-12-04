@@ -3,6 +3,8 @@
 mod authorization;
 mod remap;
 
+pub use remap::RemapBatch;
+
 use std::time::Instant;
 
 use clams_http::Tls;
@@ -16,7 +18,8 @@ use wasmtime::{Engine, Store, StoreContextMut};
 use crate::connection::UserEndpoint;
 use crate::error::{PluginError, plugin_text};
 use crate::fetch::{
-    MAX_BATCH_REQUESTS, Refused, endpoint_fetcher, fetch, fetch_batch, origin_fetchers,
+    MAX_BATCH_REQUESTS, OriginFetcher, Refused, endpoint_fetcher, fetch, fetch_batch,
+    origin_fetchers,
 };
 use crate::input::PageRequest;
 use crate::limits::HostLimits;
@@ -24,15 +27,9 @@ use crate::manifest::{Manifest, PluginKind, World};
 use crate::output::{CatalogueAsset, Page, Validation};
 use crate::runner::{ImportRule, Runner, export_functions};
 use crate::sandbox::{CallControl, CallState};
-use crate::wit::{self, CONNECTOR_INTERFACE, HTTP_INTERFACE};
+use crate::wit;
 
 type SyncPageResult = (Result<wit::PageOutput, wit::SyncError>,);
-
-#[doc = r" The only import a `clams:connector@1.x` plugin may have."]
-const CONNECTOR_IMPORTS: ImportRule = ImportRule {
-    allowed: &[HTTP_INTERFACE],
-    statement: "a connector plugin may import only clams:connector/http@1.0.0",
-};
 
 #[doc = r" The connector interface's functions."]
 struct Exports {
@@ -45,7 +42,7 @@ struct Exports {
     revoke: ComponentExportIndex,
 }
 
-#[doc = r" A compiled, linked connector plugin, ready to call. Calls take `&mut self` so one runs at a time."]
+#[doc = r" A compiled, linked connector plugin, ready to call concurrently across `&self` calls."]
 pub struct Plugin {
     manifest: Manifest,
     runner: Runner,
@@ -77,12 +74,18 @@ impl Plugin {
                 message,
             }
         })?;
+        let http_interface = wit::http_interface(manifest.interface_version());
+        let connector_interface = wit::connector_interface(manifest.interface_version());
+        let rule = ImportRule {
+            allowed: Some(&http_interface),
+            statement: "a connector plugin may import only its declared clams:connector/http interface",
+        };
         let (runner, component) = Runner::compile(
             &plugin,
             wasm,
             limits,
-            &CONNECTOR_IMPORTS,
-            |engine| link(engine, HTTP_INTERFACE),
+            &rule,
+            |engine| link(engine, &http_interface),
             fetchers,
         )?;
         let [
@@ -95,7 +98,7 @@ impl Plugin {
             revoke,
         ] = export_functions(
             &component,
-            CONNECTOR_INTERFACE,
+            &connector_interface,
             [
                 "sync-page",
                 "remap",
@@ -128,34 +131,23 @@ impl Plugin {
         &self.manifest
     }
 
-    #[doc = r" Admits `endpoint`, the configured endpoint of the connection the next calls serve, in"]
-    #[doc = r" addition to the manifest's origins; `None` admits the manifest's origins alone."]
-    #[doc = r""]
-    #[doc = r" # Errors"]
-    #[doc = r" Returns [`PluginError::Load`] for an endpoint when the manifest does not set"]
-    #[doc = r" `user_endpoint = true`, or when its client cannot be set up; the admitted origins stay as"]
-    #[doc = r" they were."]
-    pub fn set_user_endpoint(
-        &mut self,
+    fn endpoint_fetcher(
+        &self,
         endpoint: Option<&UserEndpoint>,
-    ) -> Result<(), PluginError> {
-        let fetcher = match endpoint {
-            None => None,
-            Some(_) if !self.manifest.user_endpoint() => {
-                return Err(PluginError::Load {
-                    plugin: self.plugin().clone(),
-                    message: "the manifest does not set user_endpoint = true, so the plugin reaches only its approved origins".to_owned(),
-                });
-            }
-            Some(endpoint) => Some(endpoint_fetcher(endpoint, self.runner.limits()).map_err(
-                |message| PluginError::Load {
+    ) -> Result<Option<OriginFetcher>, PluginError> {
+        match endpoint {
+            None => Ok(None),
+            Some(_) if !self.manifest.user_endpoint() => Err(PluginError::Load {
+                plugin: self.plugin().clone(),
+                message: "the manifest does not set user_endpoint = true, so the plugin reaches only its approved origins".to_owned(),
+            }),
+            Some(endpoint) => endpoint_fetcher(endpoint, self.runner.limits())
+                .map(Some)
+                .map_err(|message| PluginError::Load {
                     plugin: self.plugin().clone(),
                     message,
-                },
-            )?),
-        };
-        self.runner.set_endpoint(fetcher);
-        Ok(())
+                }),
+        }
     }
 
     #[doc = r" Runs one sync page and validates it into a checkpoint for `connection`."]
@@ -163,32 +155,44 @@ impl Plugin {
     #[doc = r" # Errors"]
     #[doc = r" Returns [`PluginError`] when the plugin breaks a bound or the sandbox, reports a sync error, or returns invalid output."]
     pub fn sync_page(
-        &mut self,
+        &self,
         request: &PageRequest,
+        endpoint: Option<&UserEndpoint>,
         connection: ConnectionId,
         assets: &dyn Fn(&str) -> Option<CatalogueAsset>,
     ) -> Result<Page, PluginError> {
-        self.sync_page_with(request, connection, assets, &CallControl::default())
+        self.sync_page_with(
+            request,
+            endpoint,
+            connection,
+            assets,
+            &CallControl::default(),
+        )
     }
 
-    #[doc = r" Like [`Self::sync_page`], respecting `control`'s cancellation flag and deadline."]
+    #[doc = r" Like [`Self::sync_page`], respecting `control`'s cancellation token and deadline."]
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns [`PluginError`] as [`Self::sync_page`] does, including [`PluginError::Cancelled`]."]
     pub fn sync_page_with(
-        &mut self,
+        &self,
         request: &PageRequest,
+        endpoint: Option<&UserEndpoint>,
         connection: ConnectionId,
         assets: &dyn Fn(&str) -> Option<CatalogueAsset>,
         control: &CallControl,
     ) -> Result<Page, PluginError> {
-        let (mapping_version, (output,)) = self.runner.run_with(control, |store, instance| {
-            let version = self.version(store, instance)?;
-            let input = (request.lower(),);
-            let result: SyncPageResult =
-                self.call(store, instance, &self.exports.sync_page, input)?;
-            Ok((version, result))
-        })?;
+        let endpoint_fetcher = self.endpoint_fetcher(endpoint)?;
+        let endpoint_str = endpoint.map(UserEndpoint::as_str);
+        let (mapping_version, (output,)) =
+            self.runner
+                .run_with_endpoint(endpoint_fetcher, control, |store, instance| {
+                    let version = self.version(store, instance)?;
+                    let input = (request.lower(endpoint_str),);
+                    let result: SyncPageResult =
+                        self.call(store, instance, &self.exports.sync_page, input)?;
+                    Ok((version, result))
+                })?;
         let secrets = request.secrets();
         let output = output.map_err(|error| self.sync_error(error, &secrets))?;
         self.validation(connection, mapping_version, assets, &secrets)
@@ -199,7 +203,7 @@ impl Plugin {
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns [`PluginError`] when the plugin breaks a bound or the sandbox."]
-    pub fn mapping_version(&mut self) -> Result<u32, PluginError> {
+    pub fn mapping_version(&self) -> Result<u32, PluginError> {
         self.run(|store, instance| self.version(store, instance))
     }
 
@@ -207,7 +211,7 @@ impl Plugin {
         &self,
         calls: impl FnOnce(&mut Store<CallState>, &Instance) -> Result<T, PluginError>,
     ) -> Result<T, PluginError> {
-        self.runner.run(calls)
+        self.runner.run_with(&CallControl::default(), calls)
     }
 
     fn version(
@@ -235,6 +239,29 @@ impl Plugin {
 
     fn failed(&self, message: &str, secrets: &[&[u8]]) -> PluginError {
         self.runner.failed(message, secrets)
+    }
+
+    fn plugin_error(&self, error: wit::PluginError, secrets: &[&[u8]]) -> PluginError {
+        let plugin = self.plugin().clone();
+        match error {
+            wit::PluginError::LicenseInvalid(message) => PluginError::LicenseInvalid {
+                plugin,
+                message: plugin_text(&message, secrets),
+            },
+            wit::PluginError::RateLimited(retry_after_secs) => PluginError::RateLimited {
+                plugin,
+                retry_after_secs,
+            },
+            wit::PluginError::Transient(message) => PluginError::Transient {
+                plugin,
+                message: plugin_text(&message, secrets),
+            },
+            wit::PluginError::Rejected(message) => PluginError::Rejected {
+                plugin,
+                message: plugin_text(&message, secrets),
+            },
+            wit::PluginError::Failed(message) => self.failed(&message, secrets),
+        }
     }
 
     fn sync_error(&self, error: wit::SyncError, secrets: &[&[u8]]) -> PluginError {
@@ -302,8 +329,17 @@ fn link(engine: &Engine, http: &str) -> wasmtime::Result<Linker<CallState>> {
         "fetch",
         |mut store: StoreContextMut<'_, CallState>, (request,): (wit::Request,)| {
             check_stop(&mut store)?;
-            let state = store.data();
-            match fetch(state.fetchers(), state.deadline(), request) {
+            let outcome = {
+                let state = store.data();
+                fetch(
+                    state.fetchers(),
+                    state.deadline(),
+                    state.cancellation(),
+                    request,
+                )
+            };
+            check_stop(&mut store)?;
+            match outcome {
                 Ok(response) => Ok((response,)),
                 Err(Refused(origin)) => {
                     store.data_mut().refuse_origin(origin);
@@ -323,8 +359,17 @@ fn link(engine: &Engine, http: &str) -> wasmtime::Result<Linker<CallState>> {
                     "fetch-batch accepts at most {MAX_BATCH_REQUESTS} requests"
                 )));
             }
-            let state = store.data();
-            match fetch_batch(state.fetchers(), state.deadline(), requests) {
+            let outcome = {
+                let state = store.data();
+                fetch_batch(
+                    state.fetchers(),
+                    state.deadline(),
+                    state.cancellation(),
+                    requests,
+                )
+            };
+            check_stop(&mut store)?;
+            match outcome {
                 Ok(responses) => Ok((responses,)),
                 Err(Refused(origin)) => {
                     store.data_mut().refuse_origin(origin);

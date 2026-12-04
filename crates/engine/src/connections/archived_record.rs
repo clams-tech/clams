@@ -151,58 +151,98 @@ pub(crate) enum Rows {
     Unlinked,
 }
 
-const PAGE_ROWS: usize = 1_000;
+const PAGE_ROWS: usize = 4_000;
 
-const MAX_DECODE_THREADS: usize = 4;
+const MAX_DECODE_THREADS: usize = 8;
 
 const MIN_PARALLEL_ITEMS: usize = 32;
 
-#[doc = r" Applies `work` to every item and returns the results in input order. Items split into one chunk"]
-#[doc = r" per worker thread, at most [`MAX_DECODE_THREADS`], so memory stays bounded by `items`."]
-pub(crate) fn map_in_order<T: Send, U: Send>(
+fn chunk_queue<T>(items: Vec<T>, threads: usize) -> std::collections::VecDeque<(usize, Vec<T>)> {
+    let chunk = items.len().div_ceil(threads);
+    let mut chunks = std::collections::VecDeque::with_capacity(threads);
+    let mut rest = items.into_iter();
+    let mut index = 0_usize;
+    loop {
+        let next = rest.by_ref().take(chunk).collect::<Vec<_>>();
+        if next.is_empty() {
+            return chunks;
+        }
+        chunks.push_back((index, next));
+        index = index.saturating_add(1);
+    }
+}
+
+fn drain_chunks<T, U>(
+    queue: &std::sync::Mutex<std::collections::VecDeque<(usize, Vec<T>)>>,
+    work: &(impl Fn(T) -> U + Sync),
+) -> Vec<(usize, Vec<U>)> {
+    let mut done = Vec::new();
+    loop {
+        let next = match queue.lock() {
+            Ok(mut guard) => guard.pop_front(),
+            Err(poisoned) => poisoned.into_inner().pop_front(),
+        };
+        let Some((slot, batch)) = next else {
+            return done;
+        };
+        done.push((slot, batch.into_iter().map(work).collect()));
+    }
+}
+
+fn place_parts<U>(ordered: &mut [Option<Vec<U>>], parts: Vec<(usize, Vec<U>)>) {
+    for (slot, values) in parts {
+        if let Some(cell) = ordered.get_mut(slot) {
+            *cell = Some(values);
+        }
+    }
+}
+
+#[doc = r" Applies `work` to every item in parallel, preserving input order and falling back inline if thread creation fails."]
+pub(crate) fn par_map_in_order<T: Send, U: Send>(
     items: Vec<T>,
     work: impl Fn(T) -> U + Sync,
-) -> Result<Vec<U>, ProjectionError> {
+) -> Vec<U> {
     let threads = std::thread::available_parallelism()
         .map_or(1, std::num::NonZeroUsize::get)
         .min(MAX_DECODE_THREADS);
     if threads < 2 || items.len() < MIN_PARALLEL_ITEMS {
-        return Ok(items.into_iter().map(work).collect());
+        return items.into_iter().map(work).collect();
     }
-    let chunk = items.len().div_ceil(threads);
-    let mut chunks = Vec::with_capacity(threads);
-    let mut rest = items.into_iter();
-    loop {
-        let next = rest.by_ref().take(chunk).collect::<Vec<_>>();
-        if next.is_empty() {
-            break;
-        }
-        chunks.push(next);
-    }
+    let total = items.len();
+    let chunks = chunk_queue(items, threads);
+    let chunk_count = chunks.len();
+    let queue = std::sync::Mutex::new(chunks);
     let work = &work;
+    let mut ordered: Vec<Option<Vec<U>>> = (0..chunk_count).map(|_| None).collect();
     std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(chunks.len());
-        for items in chunks {
-            handles.push(
-                std::thread::Builder::new()
-                    .name("clams-decode".to_owned())
-                    .spawn_scoped(scope, move || {
-                        items.into_iter().map(work).collect::<Vec<_>>()
-                    })
-                    .map_err(ProjectionError::invalid_because(
-                        "a record decoding thread could not start",
-                    ))?,
-            );
+        let worker_count = chunk_count.saturating_sub(1);
+        let mut handles = Vec::with_capacity(worker_count);
+        for _ in 0..worker_count {
+            let queue = &queue;
+            match std::thread::Builder::new()
+                .name("clams-decode".to_owned())
+                .spawn_scoped(scope, move || drain_chunks(queue, work))
+            {
+                Ok(handle) => handles.push(handle),
+                Err(error) => {
+                    tracing::warn!(error = %error, "decode thread spawn failed");
+                    break;
+                }
+            }
         }
-        let mut results = Vec::new();
+        place_parts(&mut ordered, drain_chunks(&queue, work));
         for handle in handles {
             match handle.join() {
-                Ok(decoded) => results.extend(decoded),
+                Ok(parts) => place_parts(&mut ordered, parts),
                 Err(payload) => std::panic::resume_unwind(payload),
             }
         }
-        Ok(results)
-    })
+    });
+    let mut out = Vec::with_capacity(total);
+    for part in ordered.into_iter().flatten() {
+        out.extend(part);
+    }
+    out
 }
 
 #[doc = r" Calls `visit` with each stored record of `kind` that `rows` selects, in provider-id order, after"]
@@ -228,13 +268,13 @@ pub(in crate::connections) fn visit_pages<R: Send>(
             return Ok(());
         };
         after = Some(last.provider_id.clone());
-        for decoded in map_in_order(page, &decode)? {
+        for decoded in par_map_in_order(page, &decode) {
             visit(decoded?)?;
         }
     }
 }
 
-#[doc = r" Reads the stored records with these provider ids and decodes them in parallel, in input order."]
+#[doc = r" Reads the stored records with these provider ids in batched queries and decodes them in parallel, in input order."]
 pub(in crate::connections) fn read_records<R: Send>(
     store: &SqliteStore,
     connection_id: ConnectionId,
@@ -242,15 +282,32 @@ pub(in crate::connections) fn read_records<R: Send>(
     provider_ids: &[Vec<u8>],
     decode: impl Fn(StoredLndRecord) -> Result<R, ProjectionError> + Sync,
 ) -> Result<Vec<Option<R>>, ProjectionError> {
+    let refs: Vec<&[u8]> = provider_ids.iter().map(Vec::as_slice).collect();
+    let fetched = store
+        .lnd_records_by_ids(connection_id, kind, &refs)
+        .map_err(ProjectionError::SourceStorage)?;
+    let mut by_id: std::collections::HashMap<Vec<u8>, StoredLndRecord> = fetched
+        .into_iter()
+        .map(|record| (record.provider_id.clone(), record))
+        .collect();
+    let mut remaining: std::collections::HashMap<&[u8], usize> =
+        std::collections::HashMap::with_capacity(provider_ids.len());
+    for id in provider_ids {
+        let count = remaining.entry(id.as_slice()).or_insert(0);
+        *count = count.saturating_add(1);
+    }
     let mut stored = Vec::with_capacity(provider_ids.len());
     for provider_id in provider_ids {
-        stored.push(
-            store
-                .lnd_record(connection_id, kind, provider_id)
-                .map_err(ProjectionError::SourceStorage)?,
-        );
+        let record = match remaining.get_mut(provider_id.as_slice()) {
+            Some(count) if *count > 1 => {
+                *count = count.saturating_sub(1);
+                by_id.get(provider_id).cloned()
+            }
+            _ => by_id.remove(provider_id),
+        };
+        stored.push(record);
     }
-    map_in_order(stored, |stored| stored.map(&decode).transpose())?
+    par_map_in_order(stored, |stored| stored.map(&decode).transpose())
         .into_iter()
         .collect()
 }

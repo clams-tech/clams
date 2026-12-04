@@ -9,17 +9,25 @@ use crate::{SqliteReadView, SqliteStorage};
 
 fn coverage(connection: &Connection, pair: &str) -> Result<RateCoverageRecord, StorageError> {
     validate_rate_pair(pair)?;
-    let (archive_through, latest) = connection
+    let archive: Option<(i64, Option<String>)> = connection
         .query_row(
-            "SELECT (SELECT archive_through FROM exchange_rate_archives WHERE pair = ?1),
-                    (SELECT max(at_seconds) FROM exchange_rates WHERE pair = ?1)",
+            "SELECT archive_through, etag FROM exchange_rate_archives WHERE pair = ?1",
             [pair],
             |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(sql)?;
+    let latest: Option<i64> = connection
+        .query_row(
+            "SELECT max(at_seconds) FROM exchange_rates WHERE pair = ?1",
+            [pair],
+            |row| row.get(0),
         )
         .map_err(sql)?;
     Ok(RateCoverageRecord {
         pair: pair.to_owned(),
-        archive_through,
+        archive_through: archive.as_ref().map(|(through, _)| *through),
+        archive_etag: archive.and_then(|(_, etag)| etag),
         latest,
     })
 }
@@ -30,7 +38,7 @@ fn at_or_before(
     at_unix_seconds: i64,
 ) -> Result<Option<ExchangeRateRecord>, StorageError> {
     validate_rate_pair(pair)?;
-    let row: Option<(i64, String, i64, i64)> = connection
+    let row: Option<(i64, String, i64, String)> = connection
         .query_row(
             "SELECT at_seconds, price, granularity, source FROM exchange_rates
              WHERE pair = ?1 AND at_seconds <= ?2 ORDER BY at_seconds DESC LIMIT 1",
@@ -39,7 +47,7 @@ fn at_or_before(
         )
         .optional()
         .map_err(sql)?;
-    row.map(|(at, price, granularity, source)| decode_rate(at, &price, granularity, source))
+    row.map(|(at, price, granularity, source)| decode_rate(at, &price, granularity, &source))
         .transpose()
 }
 

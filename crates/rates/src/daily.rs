@@ -5,6 +5,7 @@ use rust_decimal::Decimal;
 use crate::{ModelError, Rate, Source, UtcHour};
 
 #[doc = "Mean of the observations supplied for one UTC calendar day; missing hours are never filled."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DailyAverage {
     #[doc = "UTC midnight of the observed day."]
@@ -51,8 +52,8 @@ fn average(rates: &[Rate]) -> Result<DailyAverage, ModelError> {
         .ok_or(ModelError::InvalidPrice)?;
     let mut sources = Vec::new();
     for rate in rates {
-        if !sources.contains(&rate.source()) {
-            sources.push(rate.source());
+        if !sources.contains(rate.source()) {
+            sources.push(rate.source().clone());
         }
     }
     Ok(DailyAverage {

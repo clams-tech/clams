@@ -5,16 +5,17 @@ use super::report::{MAX_CURRENCIES, MAX_LOT_METHODS, ReportDataset};
 use super::{MAX_MANIFEST_BYTES, MAX_ORIGINS, MAX_PUBLISHER_BYTES};
 
 #[doc = r" Why a manifest was rejected."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ManifestError {
     #[doc = r" The manifest is larger than [`MAX_MANIFEST_BYTES`]."]
     #[error("a plugin manifest must be at most {MAX_MANIFEST_BYTES} bytes")]
     TooLarge,
-    #[doc = r" The manifest is not TOML with only the known keys."]
+    #[doc = r" The manifest is not valid TOML with the required keys and types."]
     #[error(
-        "a plugin manifest must be TOML with the keys id, version and world, optional name, description, author, homepage, publisher, component_sha256, component_url and [license] table with exactly server and scope, origins and optionally credential_file and credential_help for a connector plugin, or lot_methods and optionally selection_scopes, loss_deferral, holding_period, tax_year_start and options for a report plugin, mapping for a CSV template, and no others"
+        "a plugin manifest must be valid TOML with the keys id, version and world, and valid plugin keys: {0}"
     )]
-    Syntax(#[source] toml::de::Error),
+    Syntax(String),
     #[doc = r" The plugin identifier is invalid."]
     #[error("the plugin manifest id is invalid")]
     Id(#[source] clams_journal::plugin::PluginIdError),
@@ -23,13 +24,13 @@ pub enum ManifestError {
     Version,
     #[doc = r" The manifest names a world that is not a Clams plugin world."]
     #[error(
-        "the plugin targets world {0}, which is not a Clams plugin world; this clams runs {supported}",
+        "the plugin targets world {0}, which is not a Clams plugin world; supported worlds: {supported}",
         supported = super::world::supported_worlds()
     )]
     World(String),
     #[doc = r" The manifest names a Clams world at a version this host does not run."]
     #[error(
-        "the plugin targets world {world}, but this clams runs only {supported}; update clams, or install a plugin release built for a supported version"
+        "the plugin targets world {world}, which requires a newer or older host (supported: {supported}); update the host, or install a plugin release built for a supported version"
     )]
     UnsupportedWorld {
         #[doc = r" The world as written."]
@@ -79,11 +80,8 @@ pub enum ManifestError {
         "a report plugin manifest must list 1 to {MAX_LOT_METHODS} accepted cost methods in lot_methods"
     )]
     CostMethodCount,
-    #[doc = r" A `lot_methods` name is not a cost method Clams computes."]
-    #[error(
-        "report plugin lot method {0} is not a cost method this clams computes; use the names report realized-gains --json prints as cost_method: {names}",
-        names = clams_lots::CostMethod::NAMES.join(", ")
-    )]
+    #[doc = r" A `lot_methods` name is not a supported cost method."]
+    #[error("report plugin lot method {0} is not a supported cost method: {names}", names = clams_lots::CostMethod::NAMES.join(", "))]
     CostMethod(String),
     #[doc = r" A cost method appears twice."]
     #[error("report plugin lot method {0} appears twice")]
@@ -94,9 +92,9 @@ pub enum ManifestError {
         clams_lots::SelectionScope::NAMES.len()
     )]
     SelectionScopeCount,
-    #[doc = r" A `selection_scopes` name is not a selection scope Clams computes with."]
+    #[doc = r" A `selection_scopes` name is not a supported selection scope."]
     #[error(
-        "report plugin selection scope {0} is not one this clams computes with; use the names report realized-gains --json prints as gains_policy scope: {names}",
+        "report plugin selection scope {0} is not a supported selection scope: {names}",
         names = clams_lots::SelectionScope::NAMES.join(", ")
     )]
     SelectionScope(String),

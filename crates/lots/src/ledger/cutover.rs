@@ -16,7 +16,7 @@ pub(super) use holders::Holders;
 
 use std::collections::BTreeMap;
 
-use clams_ledger::{DateTime, Utc};
+use clams_ledger::Timestamp;
 
 use super::deferral::Deferred;
 use super::holdings::Holder;
@@ -38,7 +38,7 @@ impl GainsLedger {
     #[doc = r" Applies every cutover at or before `at`, returning the disposals each one settled."]
     pub(super) fn cut_over_through(
         &mut self,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<Vec<SettledDisposal>, LedgerError> {
         let mut settled = Vec::new();
         while self
@@ -91,7 +91,7 @@ impl GainsLedger {
         before: SelectionScope,
         active_lots: Vec<HeldLot>,
         gf_lots: Vec<HeldLot>,
-        at: DateTime<Utc>,
+        at: Timestamp,
         allocations: &[crate::CustodyAllocation],
     ) -> Result<ScopedLots, LedgerError> {
         if active_lots.is_empty() && gf_lots.is_empty() {

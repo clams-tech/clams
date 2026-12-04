@@ -1,7 +1,6 @@
 #![doc = r" Journal entries report errors."]
 
-use chrono::{DateTime, Utc};
-use clams_ledger::{AccountId, AssetId, ConnectionId, JournalId, LineId};
+use clams_ledger::{AccountId, AssetId, ConnectionId, JournalId, LineId, Timestamp};
 use thiserror::Error;
 
 #[doc = r" A failure to validate a report request or project selected postings."]
@@ -10,6 +9,7 @@ use thiserror::Error;
 #[doc = r" or incomplete metadata. Metadata errors concern selected journals only;"]
 #[doc = r" metadata referenced exclusively by journals outside the requested range is"]
 #[doc = r" deliberately not required."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ReportError {
     #[doc = r" An earlier rejected journal permanently invalidated this stream."]
@@ -24,11 +24,11 @@ pub enum ReportError {
     )]
     OutOfOrderJournal {
         #[doc = r" Timestamp of the last accepted journal."]
-        previous_timestamp: DateTime<Utc>,
+        previous_timestamp: Timestamp,
         #[doc = r" Identity of the last accepted journal."]
         previous_journal_id: JournalId,
         #[doc = r" Timestamp of the out-of-order journal."]
-        timestamp: DateTime<Utc>,
+        timestamp: Timestamp,
         #[doc = r" Identity of the out-of-order journal."]
         journal_id: JournalId,
     },

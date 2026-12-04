@@ -63,12 +63,11 @@ impl TimeWeightedReport {
     #[doc = "Source completeness with unknown opening capital retained."]
     #[must_use]
     pub fn status(&self) -> ReportStatus {
-        match self.coverage.status() {
-            ReportStatus::Complete if self.integral_minor_unit_nanoseconds.is_none() => {
-                ReportStatus::Unknown
-            }
+        let status = self.coverage.status();
+        if status == ReportStatus::Complete && self.integral_minor_unit_nanoseconds.is_none() {
+            ReportStatus::Unknown
+        } else {
             status
-            @ (ReportStatus::Complete | ReportStatus::Incomplete | ReportStatus::Unknown) => status,
         }
     }
 }

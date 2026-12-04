@@ -1,6 +1,6 @@
 #![doc = r" Get and replace a connection's optional accounting choices."]
 
-use clams_storage_sqlite::api::connection_policy::ConnectionPolicy;
+use clams_engine::api::connection_policy::ConnectionPolicy;
 use serde_json::json;
 
 use super::{config_file, selector};

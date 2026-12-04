@@ -29,6 +29,7 @@ type NativeDescriptor = ConfidentialDescriptor<DescriptorPublicKey>;
 
 #[doc = r" A validated half-open derivation range."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DerivationRange {
     start: u32,
     end_exclusive: u32,
@@ -73,14 +74,86 @@ impl DerivationRange {
     }
 }
 
+#[doc = r" Raw Elements locking script bytes."]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ScriptPubkey(Vec<u8>);
+
+impl ScriptPubkey {
+    #[doc = r" Wraps raw locking script bytes."]
+    #[must_use]
+    pub const fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    #[doc = r" Borrows the raw script bytes."]
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    #[doc = r" Consumes this wrapper and returns the raw script bytes."]
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.0
+    }
+}
+
+#[doc = r" Compressed 33-byte SLIP-77 public blinding key."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BlindingPublicKey([u8; 33]);
+
+impl BlindingPublicKey {
+    #[doc = r" Parses a compressed 33-byte secp256k1 public key slice."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r""]
+    #[doc = r" Returns [`DescriptorError::InvalidBlindingPublicKey`] if `bytes` is not a"]
+    #[doc = r" valid compressed public key."]
+    pub fn try_from_slice(bytes: &[u8]) -> Result<Self, DescriptorError> {
+        let key = PublicKey::from_slice(bytes)
+            .map_err(|error| DescriptorError::InvalidBlindingPublicKey(error.to_string()))?;
+        Ok(Self(key.serialize()))
+    }
+
+    #[doc = r" Borrows the 33-byte compressed SEC1 encoding."]
+    #[must_use]
+    pub const fn as_bytes(&self) -> &[u8; 33] {
+        &self.0
+    }
+
+    #[doc = r" Returns the 33-byte compressed SEC1 encoding."]
+    #[must_use]
+    pub const fn to_bytes(self) -> [u8; 33] {
+        self.0
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for BlindingPublicKey {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(&self.0)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for BlindingPublicKey {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let bytes: Vec<u8> = serde::Deserialize::deserialize(deserializer)?;
+        Self::try_from_slice(&bytes).map_err(serde::de::Error::custom)
+    }
+}
+
 #[doc = r" One public derivation result."]
 #[doc = r""]
 #[doc = r" Its script and blinding key are public wallet information and remain"]
 #[doc = r" sensitive even though they do not grant spending authority."]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DerivedScript {
     index: u32,
-    script_pubkey: Script,
-    blinding_public_key: PublicKey,
+    script_pubkey: ScriptPubkey,
+    blinding_public_key: BlindingPublicKey,
 }
 
 impl DerivedScript {
@@ -90,15 +163,15 @@ impl DerivedScript {
         self.index
     }
 
-    #[doc = r" Workspace Elements script pubkey."]
+    #[doc = r" Encoded Elements script pubkey."]
     #[must_use]
-    pub const fn script_pubkey(&self) -> &Script {
+    pub const fn script_pubkey(&self) -> &ScriptPubkey {
         &self.script_pubkey
     }
 
     #[doc = r" Public SLIP-77 blinding key for this script."]
     #[must_use]
-    pub const fn blinding_public_key(&self) -> &PublicKey {
+    pub const fn blinding_public_key(&self) -> &BlindingPublicKey {
         &self.blinding_public_key
     }
 }
@@ -187,7 +260,8 @@ impl Slip77Descriptor {
         derived: DerivedPublicScript,
     ) -> Result<DerivedScript, DescriptorError> {
         let (index, script_pubkey) = derived.into_parts();
-        let blinding_public_key = self.blinding_public_key_for(&script_pubkey)?;
+        let native_script = Script::from(script_pubkey.as_bytes().to_vec());
+        let blinding_public_key = self.blinding_public_key_for(&native_script)?;
         Ok(DerivedScript {
             index,
             script_pubkey,
@@ -196,18 +270,24 @@ impl Slip77Descriptor {
     }
 
     pub(crate) fn derive_script(&self, index: u32) -> Result<Script, DescriptorError> {
-        self.public.derive_script(index)
+        self.public
+            .derive_script(index)
+            .map(|script| Script::from(script.into_bytes()))
     }
 
-    fn blinding_public_key_for(&self, script: &Script) -> Result<PublicKey, DescriptorError> {
+    fn blinding_public_key_for(
+        &self,
+        script: &Script,
+    ) -> Result<BlindingPublicKey, DescriptorError> {
         let native_script = miniscript_elements::Script::from(script.as_bytes().to_vec());
         let native_private_key = slip77_private_key(&self.master_key, &native_script)?;
         let native_public_key = miniscript_elements::secp256k1_zkp::PublicKey::from_secret_key(
             &SECP,
             &native_private_key,
         );
-        PublicKey::from_slice(&native_public_key.serialize())
-            .map_err(DescriptorError::PublicKeyConversion)
+        let key = PublicKey::from_slice(&native_public_key.serialize())
+            .or(Err(DescriptorError::DerivationFailed))?;
+        Ok(BlindingPublicKey(key.serialize()))
     }
 
     pub(crate) fn private_key_for(
@@ -217,7 +297,7 @@ impl Slip77Descriptor {
         let native_script = miniscript_elements::Script::from(script.as_bytes().to_vec());
         let native_key = slip77_private_key(&self.master_key, &native_script)?;
         elements::secp256k1_zkp::SecretKey::from_slice(&native_key.secret_bytes())
-            .map_err(DescriptorError::SecretKeyConversion)
+            .or(Err(DescriptorError::DerivationFailed))
     }
 }
 
@@ -234,10 +314,11 @@ fn secret_key_from_hmac(
     scalar: [u8; 32],
 ) -> Result<miniscript_elements::secp256k1_zkp::SecretKey, DescriptorError> {
     miniscript_elements::secp256k1_zkp::SecretKey::from_slice(&scalar)
-        .map_err(DescriptorError::InvalidSlip77Derivation)
+        .or(Err(DescriptorError::InvalidSlip77Derivation))
 }
 
 #[doc = r" Sanitized descriptor and derivation failures."]
+#[non_exhaustive]
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum DescriptorError {
     #[doc = r" Input exceeded the pre-parse byte bound."]
@@ -280,20 +361,17 @@ pub enum DescriptorError {
     #[error("public descriptor derivation failed")]
     DerivationFailed,
     #[doc = r" Native public derivation rejected the validated request."]
-    #[error("public key derivation failed: {0}")]
-    PublicDerivation(#[source] elements_miniscript::bitcoin::bip32::Error),
+    #[error("public key derivation failed")]
+    PublicDerivation,
     #[doc = r" The derivation index is not a valid unhardened child number."]
-    #[error("derivation index is not an unhardened child number: {0}")]
-    ChildIndex(#[source] elements_miniscript::bitcoin::bip32::Error),
-    #[doc = r" A native public key could not cross the private dependency-version boundary."]
-    #[error("derived public key conversion failed: {0}")]
-    PublicKeyConversion(#[source] elements::secp256k1_zkp::UpstreamError),
-    #[doc = r" A native secret key could not cross the private dependency-version boundary."]
-    #[error("derived secret key conversion failed: {0}")]
-    SecretKeyConversion(#[source] elements::secp256k1_zkp::UpstreamError),
+    #[error("derivation index is not an unhardened child number")]
+    ChildIndex,
     #[doc = r" SLIP-77 HMAC output was zero or outside the secp256k1 scalar field."]
-    #[error("SLIP-77 derivation produced an invalid scalar: {0}")]
-    InvalidSlip77Derivation(#[source] elements::secp256k1_zkp::UpstreamError),
+    #[error("SLIP-77 derivation produced an invalid scalar")]
+    InvalidSlip77Derivation,
+    #[doc = r" Compressed 33-byte blinding public key encoding was invalid."]
+    #[error("invalid compressed blinding public key: {0}")]
+    InvalidBlindingPublicKey(String),
 }
 
 impl DescriptorError {

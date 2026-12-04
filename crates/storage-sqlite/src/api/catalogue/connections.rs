@@ -25,6 +25,7 @@ pub struct SourceOverride {
     pub source_id: String,
 }
 #[doc = r" Configuration fields; credentials remain owned by the embedding application."]
+#[non_exhaustive]
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectionConfiguration {
@@ -42,6 +43,36 @@ pub struct ConnectionConfiguration {
     pub settings: Option<ConnectionSettings>,
 }
 impl ConnectionConfiguration {
+    #[doc = r" Builds a connection configuration without a source override or typed settings."]
+    #[must_use]
+    pub fn new(
+        connection_id: ConnectionId,
+        label: impl Into<String>,
+        config_reference: impl Into<String>,
+    ) -> Self {
+        Self {
+            connection_id,
+            label: label.into(),
+            config_reference: config_reference.into(),
+            source_override: None,
+            settings: None,
+        }
+    }
+
+    #[doc = r" Sets the optional application-selected source override."]
+    #[must_use]
+    pub fn with_source_override(mut self, source_override: SourceOverride) -> Self {
+        self.source_override = Some(source_override);
+        self
+    }
+
+    #[doc = r" Sets the optional typed, credential-free connection settings."]
+    #[must_use]
+    pub fn with_settings(mut self, settings: ConnectionSettings) -> Self {
+        self.settings = Some(settings);
+        self
+    }
+
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns invalid-input errors for empty, oversized, or control-containing labels, configuration references, or source overrides."]
@@ -114,6 +145,7 @@ pub(crate) fn validate_configuration_reference(value: &str) -> Result<(), Storag
     )
 }
 #[doc = r" The configuration revision is independent of successful sync and source checkpoints."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ConnectionConfigurationRecord {
     #[doc = r" Current configuration for this connection."]
@@ -122,6 +154,15 @@ pub struct ConnectionConfigurationRecord {
     pub revision: Revision,
 }
 impl ConnectionConfigurationRecord {
+    #[doc = r" Pairs a connection configuration with its storage revision."]
+    #[must_use]
+    pub const fn new(configuration: ConnectionConfiguration, revision: Revision) -> Self {
+        Self {
+            configuration,
+            revision,
+        }
+    }
+
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r" Returns invalid-input errors for invalid configuration fields, revisions, or connection generations."]

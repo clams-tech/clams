@@ -144,7 +144,7 @@ pub fn decode_lnd_archived_closed_funding_record(
     let mut record = match payload.encoding {
         RecordEncoding::Json => super::decode_lnd_closed_funding_record(payload, max_bytes),
         RecordEncoding::Protobuf => decode_lnd_grpc_closed_funding_record(payload, max_bytes),
-        RecordEncoding::BitcoinConsensus | RecordEncoding::OpaqueBytes => {
+        RecordEncoding::BitcoinConsensus | RecordEncoding::Csv | RecordEncoding::OpaqueBytes => {
             Err(Error::UnsupportedEncoding)
         }
     }?;

@@ -5,9 +5,11 @@ pub(crate) use choices::asset as reporting_asset;
 mod prompt;
 
 use clams_chart::{StandardAccount, validate_standard_accounts};
-use clams_engine::{EngineRead, LocalEngine, LocalEngineFactory, Root};
+use clams_engine::{
+    Engine, EngineRead, LocalEngineFactory, Root,
+    api::catalogue::{CatalogueChangeSet, CatalogueMutation},
+};
 use clams_rates::FiatCode;
-use clams_storage_sqlite::api::catalogue::{CatalogueChangeSet, CatalogueMutation};
 use serde_json::json;
 
 use crate::{
@@ -33,7 +35,7 @@ pub(crate) fn run(args: &SetupArgs, json_output: bool) -> CliResult<Output> {
     } else {
         None
     };
-    let read = existing.as_ref().map(LocalEngine::read).transpose()?;
+    let read = existing.as_ref().map(Engine::read).transpose()?;
     if let Some(read) = &read {
         validate_chart(read)?;
     }
@@ -65,9 +67,7 @@ pub(crate) fn run(args: &SetupArgs, json_output: bool) -> CliResult<Output> {
     drop(read);
     let mut engine = match existing {
         Some(engine) => engine,
-        None => {
-            LocalEngine::open_or_create(&crate::args::data_root(), &LocalEngineFactory::default())?
-        }
+        None => Engine::open_or_create(&crate::args::data_root(), &LocalEngineFactory::default())?,
     };
     if !changes.is_empty() {
         engine.apply_catalogue(&CatalogueChangeSet { changes })?;

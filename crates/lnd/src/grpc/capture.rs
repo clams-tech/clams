@@ -308,6 +308,7 @@ impl CapturingBody {
                 Status::resource_exhausted("LND gRPC response exceeded its byte limit")
             }
             GrpcError::InvalidEndpoint
+            | GrpcError::TorProxyRequired
             | GrpcError::InvalidLimits
             | GrpcError::InvalidMacaroon
             | GrpcError::MacaroonAuthority(_)

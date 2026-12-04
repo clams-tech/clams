@@ -66,7 +66,7 @@ pub(super) fn decode(
     Ok(DecodedPage {
         newest_completed_at: payments
             .iter()
-            .filter_map(|payment| payment.completed_at)
+            .filter_map(|payment| payment.completed_at_ms)
             .max(),
         payments,
         fills_limit: page.fills_limit(),
@@ -77,16 +77,17 @@ fn typed(direction: PhoenixdDirection, row: &PaymentRow, original: &[u8]) -> Pho
     PhoenixdPayment {
         provider_id: match row.identity {
             PaymentIdentity::Incoming(hash) => hash.0.to_vec(),
-            PaymentIdentity::Outgoing(id) => id.as_bytes().to_vec(),
+            PaymentIdentity::Outgoing(id) => id.to_vec(),
+            _ => Sha256::digest(original).to_vec(),
         },
         direction,
         subtype: row.subtype.clone(),
         supported: true,
         payment_hash: row.payment_hash.map(|hash| hash.0),
-        amount_sat: row.amount_sat,
-        fees_sat: row.fees_msat.checked_div(MSAT_PER_SAT),
-        created_at: row.created_at,
-        completed_at: row.completed_at,
+        amount_msat: row.amount_sat.saturating_mul(MSAT_PER_SAT),
+        fees_msat: Some(row.fees_msat),
+        created_at_ms: row.created_at,
+        completed_at_ms: row.completed_at,
         record: original.to_vec(),
     }
 }
@@ -100,7 +101,7 @@ fn unsupported(direction: PhoenixdDirection, record: &ReviewRecord<'_>) -> Phoen
             hash.0.to_vec()
         }
         Some(PaymentIdentity::Outgoing(id)) if reason != PaymentReviewReason::DuplicateIdentity => {
-            id.as_bytes().to_vec()
+            id.to_vec()
         }
         _ => Sha256::digest(record.original()).to_vec(),
     };
@@ -110,10 +111,10 @@ fn unsupported(direction: PhoenixdDirection, record: &ReviewRecord<'_>) -> Phoen
         subtype: native_label(record.original(), reason),
         supported: false,
         payment_hash: None,
-        amount_sat: 0,
-        fees_sat: None,
-        created_at: 0,
-        completed_at: None,
+        amount_msat: 0,
+        fees_msat: None,
+        created_at_ms: 0,
+        completed_at_ms: None,
         record: record.original().to_vec(),
     }
 }
@@ -128,7 +129,6 @@ fn native_label(original: &[u8], reason: PaymentReviewReason) -> String {
         }
     }
     match reason {
-        PaymentReviewReason::LossyAmount => "unsupported",
         PaymentReviewReason::MalformedRecord => "malformed",
         PaymentReviewReason::MissingIdentity => "missing_identity",
         PaymentReviewReason::InvalidIdentity => "invalid_identity",
@@ -137,6 +137,7 @@ fn native_label(original: &[u8], reason: PaymentReviewReason) -> String {
         PaymentReviewReason::MissingSubtype => "missing_subtype",
         PaymentReviewReason::UnsupportedSubtype => "unsupported_subtype",
         PaymentReviewReason::DuplicateIdentity => "duplicate_identity",
+        PaymentReviewReason::LossyAmount | _ => "unsupported",
     }
     .to_owned()
 }

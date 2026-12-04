@@ -104,11 +104,6 @@ pub(super) fn bitcoind(error: &BitcoindSyncError) -> ConnectionSyncError {
         BitcoindSyncError::HttpStatus(status) => http_status(BITCOIND, *status),
         BitcoindSyncError::Rejected => rejected(BITCOIND),
         BitcoindSyncError::Decode(_) | BitcoindSyncError::OutOfRange(_) => unreadable(BITCOIND),
-        BitcoindSyncError::LimitExceeded {
-            resource,
-            limit: maximum,
-            ..
-        } => limit(resource, *maximum),
         BitcoindSyncError::Storage(_) | BitcoindSyncError::Cursor => ConnectionSyncError::Storage,
         BitcoindSyncError::Derive(_) | BitcoindSyncError::Derivation => {
             ConnectionSyncError::InvalidConfiguration

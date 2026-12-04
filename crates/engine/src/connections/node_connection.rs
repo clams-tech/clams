@@ -11,10 +11,19 @@ use clams_source::Timestamp;
 use clams_storage_sqlite::api::StorageError;
 
 #[doc = r" Explicit completion facts used only when the pending work is a local seal."]
+#[non_exhaustive]
 #[derive(Clone, Copy)]
 pub struct NodeSyncCompletion {
     #[doc = r" Local time at which successful partial traversal was recognized."]
     pub completed_at: Timestamp,
+}
+
+impl NodeSyncCompletion {
+    #[doc = r" Builds completion facts from the caller-observed local time."]
+    #[must_use]
+    pub const fn new(completed_at: Timestamp) -> Self {
+        Self { completed_at }
+    }
 }
 
 #[doc = r" Failures every Lightning node connection reports with the same meaning."]

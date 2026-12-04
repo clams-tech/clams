@@ -21,9 +21,6 @@ impl Engine {
         if !matches!(build, Scope::Full) {
             return self.write_record_movements(build);
         }
-        self.store
-            .drop_movement_link_key_index()
-            .map_err(ProjectionError::SourceStorage)?;
         self.write_record_movements(build)?;
         self.store
             .create_movement_link_key_index()
@@ -65,7 +62,8 @@ impl Engine {
                     | ConnectionKind::Address
                     | ConnectionKind::River
                     | ConnectionKind::Phoenix
-                    | ConnectionKind::Plugin => continue,
+                    | ConnectionKind::Plugin
+                    | _ => continue,
                 };
                 let refresh = build.movement_refresh(id);
                 if refresh == MovementRefresh::Skip {
@@ -144,7 +142,8 @@ impl Engine {
             | ConnectionKind::River
             | ConnectionKind::LiquidDescriptor
             | ConnectionKind::Phoenixd
-            | ConnectionKind::Plugin => Ok(Vec::new()),
+            | ConnectionKind::Plugin
+            | _ => Ok(Vec::new()),
         }
     }
 }

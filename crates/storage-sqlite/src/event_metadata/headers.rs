@@ -2,8 +2,8 @@
 
 use super::{
     BTreeMap, Connection, CustodialFeePayer, Decimal, EventBtcFiatOverride, EventCustody, EventId,
-    EventMetadata, EventTaxTreatment, Revision, StorageError, Value, decode_account,
-    decode_datetime, decode_i128, map_sql_error, params_from_iter,
+    EventMetadata, EventTaxTreatment, Revision, StorageError, Value, decode_account, decode_i128,
+    decode_timestamp, map_sql_error, params_from_iter,
 };
 use rusqlite::Row;
 
@@ -14,10 +14,10 @@ pub(super) fn read_headers(
 ) -> Result<BTreeMap<String, EventMetadata>, StorageError> {
     let mut records = BTreeMap::<String, EventMetadata>::new();
     let sql = format!(
-        "SELECT event_id, revision, note, excluded, btc_fiat_rate_mantissa, btc_fiat_rate_precision, btc_fiat_pair, tax_treatment, carryover_basis_mantissa, carryover_basis_precision, carryover_pair, carryover_acquired_seconds, carryover_acquired_nanos, carryover_loss_basis_mantissa, carryover_loss_basis_precision, custody_asset_account, custody_liability_account, custody_fee_payer FROM event_metadata WHERE event_id IN ({placeholders}) ORDER BY event_id"
+        "SELECT event_id, revision, note, excluded, rate_mantissa, rate_precision, rate_pair, tax_treatment, carryover_basis_mantissa, carryover_basis_precision, carryover_pair, carryover_acquired_seconds, carryover_acquired_nanos, carryover_loss_basis_mantissa, carryover_loss_basis_precision, custody_asset_account, custody_liability_account, custody_fee_payer FROM event_metadata WHERE event_id IN ({placeholders}) ORDER BY event_id"
     );
     let mut statement = connection
-        .prepare(&sql)
+        .prepare_cached(&sql)
         .map_err(|error| map_sql_error("preparing event metadata batch", error))?;
     let mut rows = statement
         .query(params_from_iter(values.iter()))
@@ -166,7 +166,7 @@ fn decode_carryover(row: &Row<'_>) -> Result<EventTaxTreatment, StorageError> {
         ));
     }
     let basis = Decimal::from_i128_with_scale(decode_i128(&bytes, "carryover basis")?, scale);
-    let acquired_at = decode_datetime(seconds, nanos, "carryover acquisition time")?;
+    let acquired_at = decode_timestamp(seconds, nanos, "carryover acquisition time")?;
     let loss_bytes: Option<Vec<u8>> = row
         .get(13)
         .map_err(|error| map_sql_error("decoding carryover loss basis mantissa", error))?;

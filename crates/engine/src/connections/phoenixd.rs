@@ -98,18 +98,21 @@ impl Engine {
         if config::source_owner(&read, configuration)?.is_some_and(|owner| owner != connection_id) {
             return Err(PhoenixdConnectionError::SourceScopeOwnershipConflict);
         }
+        let mut updated = ConnectionConfiguration::new(
+            connection_id,
+            current.configuration.label,
+            current.configuration.config_reference,
+        )
+        .with_settings(ConnectionSettings::Phoenixd(Box::new(
+            configuration.clone(),
+        )));
+        if let Some(source_override) = current.configuration.source_override {
+            updated = updated.with_source_override(source_override);
+        }
         Ok(ConfigurePlan {
             changes: CatalogueChangeSet {
                 changes: vec![CatalogueMutation::PutConnectionConfiguration {
-                    configuration: ConnectionConfiguration {
-                        connection_id,
-                        label: current.configuration.label,
-                        config_reference: current.configuration.config_reference,
-                        source_override: current.configuration.source_override,
-                        settings: Some(ConnectionSettings::Phoenixd(Box::new(
-                            configuration.clone(),
-                        ))),
-                    },
+                    configuration: updated,
                 }],
             },
             material: None,

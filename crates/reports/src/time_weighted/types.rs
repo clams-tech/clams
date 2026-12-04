@@ -1,13 +1,13 @@
 #![doc = "Time-weighted periods and signed native balance effects."]
-use clams_ledger::{Amount, DateTime, EntrySide, Utc};
+use clams_ledger::{Amount, EntrySide, Timestamp};
 use thiserror::Error;
 #[doc = "Half-open integration interval."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BalancePeriod {
     #[doc = "Inclusive start."]
-    pub start: DateTime<Utc>,
+    pub start: Timestamp,
     #[doc = "Exclusive end."]
-    pub end: DateTime<Utc>,
+    pub end: Timestamp,
 }
 #[doc = "A balance increase or decrease in the caller's native unit."]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,11 +21,12 @@ pub struct BalanceChange {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BalanceEvent {
     #[doc = "Booking time, in source order."]
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     #[doc = "Native balance effects."]
     pub changes: Vec<BalanceChange>,
 }
 #[doc = "A calculation could not represent the requested capital exposure."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum BalanceError {
     #[doc = "The period has negative elapsed time."]

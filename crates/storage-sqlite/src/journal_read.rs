@@ -8,8 +8,7 @@ use crate::api::journal::{
     JournalPostingPage, JournalReadLimits, JournalReportCursor, JournalReportMetadata,
     JournalReportQuery, JournalWindowCounts,
 };
-use clams_journal::JournalOrigin;
-use clams_ledger::{AccountId, AssetId, ConnectionId, JournalId, Uuid};
+use clams_ledger::{AccountId, AssetId, ConnectionId, JournalId};
 use rusqlite::{params, params_from_iter, types::Value};
 use sha2::{Digest as _, Sha256};
 
@@ -80,18 +79,14 @@ impl SqliteReadView {
 
 #[derive(Clone)]
 struct Candidate {
+    key: i64,
     id: String,
     event_id: clams_source::EventId,
+    canonical_kind: String,
     seconds: i64,
     nanos: u32,
     kind: String,
     rows: u64,
-}
-
-#[derive(Clone)]
-struct Detail {
-    kind: String,
-    origin: JournalOrigin,
 }
 
 struct SelectedJournal {
@@ -128,7 +123,8 @@ mod reports;
 mod selection;
 use metadata_decode::{
     decode_account_id, decode_asset_id, decode_connection_id, enforce_metadata_id_bound,
-    load_connection_catalogue_records, load_text_catalogue_records,
+    load_account_catalogue_records, load_asset_catalogue_records,
+    load_connection_catalogue_records,
 };
 mod candidate_decode;
 use candidate_decode::read_candidates;

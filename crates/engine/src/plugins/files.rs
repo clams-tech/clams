@@ -1,13 +1,14 @@
-#![doc = r" Bounded file reads, atomic file writes and the installed layout: one directory per plugin holding a complete version and its provenance."]
+#![doc = r" Bounded file reads, atomic durable file writes and the installed layout: one directory per plugin holding a complete version and its provenance."]
 
-use std::fs::{self, File};
-use std::io::Read as _;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use clams_journal::plugin::PluginId;
 use clams_plugin_host::{MAX_COMPONENT_BYTES, MAX_MANIFEST_BYTES, Manifest, PluginVersion};
 
 use super::PluginStoreError;
+use crate::seams::DurableFs;
 
 pub(super) const COMPONENT_EXTENSION: &str = "wasm";
 pub(super) const MANIFEST_EXTENSION: &str = "toml";
@@ -104,9 +105,61 @@ pub(super) fn installed_version(
     Ok(best)
 }
 
-#[doc = r" Writes `bytes` beside `path` and renames the file over it, so a reader never sees half a file."]
+#[doc = r" Writes `bytes` beside `path`, syncs the file, renames it over `path`, and syncs the parent directory."]
 pub(super) fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), PluginStoreError> {
+    replace_file(path, bytes, false)
+}
+
+#[doc = r" Atomically writes `bytes` with owner-only (`0o600` / owner-only DACL) permissions before publishing."]
+pub(super) fn write_private_replacing(path: &Path, bytes: &[u8]) -> Result<(), PluginStoreError> {
+    replace_file(path, bytes, true)
+}
+
+fn replace_file(path: &Path, bytes: &[u8], private: bool) -> Result<(), PluginStoreError> {
     let partial = path.with_extension("partial");
-    fs::write(&partial, bytes).map_err(PluginStoreError::io("write", &partial))?;
-    fs::rename(&partial, path).map_err(PluginStoreError::io("install", path))
+    if private {
+        match fs::remove_file(&partial) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(PluginStoreError::io("remove", &partial)(error)),
+        }
+    }
+    let mut options = OpenOptions::new();
+    options.write(true);
+    if private {
+        options.create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+    } else {
+        options.create(true).truncate(true);
+    }
+    let mut file = options
+        .open(&partial)
+        .map_err(PluginStoreError::io("write", &partial))?;
+    if private && let Err(error) = clams_storage_sqlite::restrict_database(&partial) {
+        drop(file);
+        drop(fs::remove_file(&partial));
+        return Err(PluginStoreError::io("restrict", &partial)(error));
+    }
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        drop(fs::remove_file(&partial));
+        return Err(PluginStoreError::io("write", &partial)(error));
+    }
+    drop(file);
+    if let Err(error) = fs::rename(&partial, path) {
+        drop(fs::remove_file(&partial));
+        return Err(PluginStoreError::io("install", path)(error));
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        DurableFs::os()
+            .sync_directory(parent)
+            .map_err(PluginStoreError::io("sync", parent))?;
+    }
+    Ok(())
 }

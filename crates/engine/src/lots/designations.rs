@@ -2,15 +2,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clams_ledger::{Amount, DateTime, Utc};
+use clams_ledger::Timestamp;
 use clams_lots::realized_gains::DisposalLeg;
 use clams_lots::{Designation, EventId, PolicyError};
 use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::api::lot_designations::{DesignationLeg, LotDesignation};
 
-use crate::{Engine, EngineRead};
+use crate::{Engine, EngineRead, WriteMode};
 
 #[doc = "Whether a saved lot designation's referenced disposal and acquisition journals exist in the published generation."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LotDesignationHealth {
     #[doc = "Every referenced disposal and acquisition journal is present in the published generation."]
@@ -27,6 +28,7 @@ pub enum LotDesignationHealth {
 }
 
 #[doc = "One saved lot designation paired with its health against the published journal generation."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LotDesignationStatus {
     #[doc = "Saved designation record."]
@@ -120,10 +122,10 @@ impl Engine {
     pub fn set_lot_designation(
         &mut self,
         designation: &LotDesignation,
-        dry_run: bool,
+        mode: WriteMode,
     ) -> Result<Option<LotDesignation>, StorageError> {
         policy(designation).map_err(|error| StorageError::InvalidInput(error.to_string()))?;
-        self.store.set_lot_designation(designation, dry_run)
+        self.store.set_lot_designation(designation, mode)
     }
 
     #[doc = "Removes one disposal leg's designation and returns it, or absent when none was saved."]
@@ -134,15 +136,15 @@ impl Engine {
         &mut self,
         disposal_lot_id: &str,
         leg: DesignationLeg,
-        dry_run: bool,
+        mode: WriteMode,
     ) -> Result<Option<LotDesignation>, StorageError> {
         self.store
-            .delete_lot_designation(disposal_lot_id, leg, dry_run)
+            .delete_lot_designation(disposal_lot_id, leg, mode)
     }
 }
 
 #[doc = "When each designated disposal leg's designation was recorded, by disposal lot identity and leg."]
-pub(super) type DesignatedTimes = BTreeMap<(EventId, DisposalLeg), DateTime<Utc>>;
+pub(super) type DesignatedTimes = BTreeMap<(EventId, DisposalLeg), Timestamp>;
 
 #[doc = "The lot library's validated form of one saved designation."]
 pub(super) fn policy(designation: &LotDesignation) -> Result<Designation, PolicyError> {
@@ -150,18 +152,17 @@ pub(super) fn policy(designation: &LotDesignation) -> Result<Designation, Policy
     let lots = designation
         .lots
         .iter()
-        .map(|lot| {
-            Ok((
-                identity(&lot.acquisition_lot_id)?,
-                Amount::from_msats(lot.quantity_msats),
-            ))
-        })
+        .map(|lot| Ok((identity(&lot.acquisition_lot_id)?, lot.quantity)))
         .collect::<Result<Vec<_>, PolicyError>>()?;
     Designation::try_new(
         identity(&designation.disposal_lot_id)?,
         match designation.leg {
             DesignationLeg::Principal => DisposalLeg::Principal,
             DesignationLeg::Fee => DisposalLeg::Fee,
+            _ => {
+                identity("")?;
+                DisposalLeg::Principal
+            }
         },
         lots,
     )

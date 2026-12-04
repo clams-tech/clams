@@ -192,6 +192,7 @@ impl OutputPurposeClaim {
 }
 
 #[doc = r" Borrowed evidence required to normalize one raw transaction."]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BitcoinNormalizationRequest<'a> {
     pub(super) allocation: Option<&'a super::AllocationClaim>,

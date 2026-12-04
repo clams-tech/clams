@@ -93,3 +93,92 @@ pub(super) fn read_keyed_one<T>(
         .map_err(read_error)?
         .transpose()
 }
+
+pub(super) fn read_keyed_by_ids<T>(
+    connection: &Connection,
+    select: &str,
+    connection_id: ConnectionId,
+    provider_ids: &[&[u8]],
+    maximum: usize,
+    decode: impl Fn(&Row<'_>) -> Result<T, StorageError>,
+) -> Result<Vec<T>, StorageError> {
+    check_bound("archive lookup ids", maximum, provider_ids.len())?;
+    let read_error = |error| map_sql_error("reading archive rows by id", error);
+    let conn = connection_blob(connection_id);
+    let mut found = Vec::with_capacity(provider_ids.len());
+    for chunk in provider_ids.chunks(500) {
+        let placeholders = std::iter::repeat_n("?", chunk.len())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "{select} WHERE connection_id = ? AND provider_id IN ({placeholders}) ORDER BY provider_id"
+        );
+        let mut statement = connection.prepare(&sql).map_err(read_error)?;
+        let mut params_vec: Vec<&dyn rusqlite::ToSql> =
+            Vec::with_capacity(chunk.len().saturating_add(1));
+        params_vec.push(&conn);
+        for id in chunk {
+            params_vec.push(id);
+        }
+        let mut rows = statement.query(params_vec.as_slice()).map_err(read_error)?;
+        while let Some(row) = rows.next().map_err(read_error)? {
+            found.push(decode(row)?);
+        }
+    }
+    Ok(found)
+}
+
+pub(super) struct KeyedTable<T: 'static> {
+    pub(super) select: &'static str,
+    pub(super) max_page: usize,
+    pub(super) decode: fn(&Row<'_>) -> Result<T, StorageError>,
+}
+
+impl<T: 'static> KeyedTable<T> {
+    pub(super) fn page(
+        &self,
+        connection: &Connection,
+        connection_id: ConnectionId,
+        rows: KeyedRows,
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<Vec<T>, StorageError> {
+        read_keyed_page(
+            connection,
+            (self.select, rows),
+            (connection_id, after, limit),
+            self.max_page,
+            self.decode,
+        )
+    }
+
+    pub(super) fn one(
+        &self,
+        connection: &Connection,
+        connection_id: ConnectionId,
+        provider_id: &[u8],
+    ) -> Result<Option<T>, StorageError> {
+        read_keyed_one(
+            connection,
+            self.select,
+            (connection_id, provider_id),
+            self.decode,
+        )
+    }
+
+    pub(super) fn by_ids(
+        &self,
+        connection: &Connection,
+        connection_id: ConnectionId,
+        provider_ids: &[&[u8]],
+    ) -> Result<Vec<T>, StorageError> {
+        read_keyed_by_ids(
+            connection,
+            self.select,
+            connection_id,
+            provider_ids,
+            self.max_page,
+            self.decode,
+        )
+    }
+}

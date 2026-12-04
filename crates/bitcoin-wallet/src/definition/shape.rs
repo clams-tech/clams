@@ -10,7 +10,9 @@ use miniscript::{
 };
 
 #[doc = "Standard receive and change suffixes, or the number of paths explicitly encoded by the exporter."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DescriptorPaths {
     #[doc = "Every extended key has the relative path `/0/*`."]
     Receive,
@@ -23,6 +25,9 @@ pub enum DescriptorPaths {
 }
 
 #[doc = "Scan properties read from the public keys and derivations in a descriptor."]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DescriptorShape {
     #[doc = "At least one key has a child-index wildcard."]
     pub ranged: bool,

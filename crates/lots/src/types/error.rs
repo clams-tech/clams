@@ -3,6 +3,7 @@
 use clams_ledger::AmountError;
 use thiserror::Error;
 #[doc = r" A validation or exact arithmetic failure; inventory events fail atomically."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LotError {
     #[doc = "The selection policy name is not supported."]
@@ -11,9 +12,6 @@ pub enum LotError {
     #[doc = r" Reference must be nonempty, trimmed, bounded and free of control characters."]
     #[error("reference must be nonempty, trimmed, bounded and free of control characters")]
     InvalidReference,
-    #[doc = r" Inventory limits must be positive."]
-    #[error("inventory limits must be positive")]
-    InvalidLimits,
     #[doc = r" Bitcoin and basis assets must differ and precision must be supported."]
     #[error("bitcoin and basis assets must differ and precision must be supported")]
     InvalidScope,
@@ -59,12 +57,6 @@ pub enum LotError {
     #[doc = r" Opening lot quantities differ from custody plus transit quantities."]
     #[error("opening lot quantities differ from custody plus transit quantities")]
     OpeningQuantityMismatch,
-    #[doc = r" Open lot limit exceeded."]
-    #[error("open lot limit exceeded")]
-    OpenLotLimit,
-    #[doc = r" Custody limit exceeded."]
-    #[error("custody limit exceeded")]
-    CustodyLimit,
     #[doc = r" Disposal selection limit exceeded."]
     #[error("disposal selection limit exceeded")]
     SelectionLimit,
@@ -83,9 +75,6 @@ pub enum LotError {
     #[doc = r" Active transfer identity is duplicated."]
     #[error("active transfer identity is duplicated")]
     DuplicateTransfer,
-    #[doc = r" Pending transfer limit exceeded."]
-    #[error("pending transfer limit exceeded")]
-    PendingTransferLimit,
     #[doc = r" Arrival has no matching active transfer."]
     #[error("arrival has no matching active transfer")]
     MissingTransfer,

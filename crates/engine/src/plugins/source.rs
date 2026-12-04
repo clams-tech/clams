@@ -3,7 +3,7 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use clams_http::{ApiRoot, Ceiling, Cleartext, Fetcher, Limits, Tls};
+use clams_http::{ApiRoot, Ceiling, Cleartext, Fetcher, Limits};
 use clams_journal::plugin::PluginId;
 use clams_plugin_host::{MAX_COMPONENT_BYTES, MAX_MANIFEST_BYTES, Manifest, PluginKind};
 
@@ -104,7 +104,7 @@ impl PluginSource {
             },
         )
         .map_err(|source| self.download_error(MANIFEST_EXTENSION, source))?;
-        let fetcher = Fetcher::new(self.directory.clone(), limits, Tls::WebPki);
+        let fetcher = super::fetcher(&self.text, self.directory.clone(), limits);
         let manifest_text = self.get(&fetcher, MANIFEST_EXTENSION, MAX_MANIFEST_BYTES)?;
         let manifest = super::files::parse_manifest(
             std::path::Path::new(&self.file(MANIFEST_EXTENSION)),
@@ -226,7 +226,7 @@ impl RemotePlugin {
             },
         )
         .map_err(|source| target.download_error(COMPONENT_EXTENSION, source))?;
-        let fetcher = Fetcher::new(target.directory.clone(), limits, Tls::WebPki);
+        let fetcher = super::fetcher(&target.text, target.directory.clone(), limits);
         target.get(&fetcher, COMPONENT_EXTENSION, MAX_COMPONENT_BYTES)
     }
 }

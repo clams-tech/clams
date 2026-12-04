@@ -16,9 +16,7 @@ use clams_source::{
         decode_lnd_closed_channel_record,
     },
 };
-use clams_storage_sqlite::{
-    LndChannelState, LndRecordBytes, LndRecordEncoding, LndRecordKind, SqliteStorage,
-};
+use clams_storage_sqlite::{LndChannelState, LndRecordBytes, LndRecordKind, SqliteStorage};
 
 use super::ChainFillError;
 
@@ -26,11 +24,7 @@ use super::ChainFillError;
 const PAGE_ROWS: usize = 1_000;
 
 fn payload(record: LndRecordBytes) -> OriginalPayload {
-    let encoding = match record.encoding {
-        LndRecordEncoding::Json => RecordEncoding::Json,
-        LndRecordEncoding::Protobuf => RecordEncoding::Protobuf,
-    };
-    OriginalPayload::new(record.bytes, encoding)
+    OriginalPayload::new(record.bytes, record.encoding)
 }
 
 fn visit(
@@ -65,7 +59,7 @@ fn closing(
     let record = match payload.encoding {
         RecordEncoding::Json => decode_lnd_closing_record(payload, max_bytes),
         RecordEncoding::Protobuf => decode_lnd_grpc_closing_record(payload, max_bytes),
-        RecordEncoding::BitcoinConsensus | RecordEncoding::OpaqueBytes => return Ok(()),
+        RecordEncoding::BitcoinConsensus | RecordEncoding::OpaqueBytes | _ => return Ok(()),
     }
     .map_err(ChainFillError::channel)?;
     if let Some(txid) = record
@@ -104,7 +98,7 @@ fn opening(
     let record = match payload.encoding {
         RecordEncoding::Json => decode_lnd_funding_record(payload, max_bytes),
         RecordEncoding::Protobuf => decode_lnd_grpc_funding_record(payload, max_bytes),
-        RecordEncoding::BitcoinConsensus | RecordEncoding::OpaqueBytes => return Ok(()),
+        RecordEncoding::BitcoinConsensus | RecordEncoding::OpaqueBytes | _ => return Ok(()),
     }
     .map_err(ChainFillError::channel)?;
     if record.pushed_by_peer() {

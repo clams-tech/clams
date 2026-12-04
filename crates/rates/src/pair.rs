@@ -3,23 +3,26 @@ use std::{fmt, str::FromStr};
 
 use crate::error::ModelError;
 
-#[doc = "Every fiat currency the Clams rates server serves against BTC, in serving order."]
+#[doc = "Default fiat currencies served by the Clams rates server against BTC, in serving order."]
 pub const SUPPORTED_FIAT_CODES: [&str; 19] = [
     "USD", "EUR", "JPY", "GBP", "CNY", "AUD", "CAD", "CHF", "HKD", "NZD", "SEK", "KRW", "SGD",
     "MXN", "INR", "BRL", "NOK", "ZAR", "DKK",
 ];
 
-#[doc = "A fiat currency code from [`SUPPORTED_FIAT_CODES`]."]
+#[doc = "A validated 3-uppercase-ASCII non-`BTC` fiat currency code."]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FiatCode(String);
 
 impl FiatCode {
-    #[doc = "Validate a fiat code."]
+    #[doc = "Validate a fiat currency code."]
     #[doc = ""]
     #[doc = "# Errors"]
-    #[doc = "Rejects any code outside [`SUPPORTED_FIAT_CODES`], including lowercase spellings."]
+    #[doc = "Rejects any value that is not three uppercase ASCII letters or is `BTC`."]
     pub fn parse(value: &str) -> Result<Self, ModelError> {
-        if !SUPPORTED_FIAT_CODES.contains(&value) {
+        if value.len() != 3
+            || !value.bytes().all(|byte| byte.is_ascii_uppercase())
+            || value == "BTC"
+        {
             return Err(ModelError::UnsupportedFiatCode);
         }
         Ok(Self(value.to_owned()))
@@ -29,6 +32,20 @@ impl FiatCode {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl FromStr for FiatCode {
+    type Err = ModelError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::parse(value)
+    }
+}
+
+impl fmt::Display for FiatCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

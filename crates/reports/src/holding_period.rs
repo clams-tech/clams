@@ -3,8 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
-use clams_ledger::Zone;
+use clams_ledger::{Timestamp, Zone};
 use clams_lots::{PeriodUnit, PolicyError, Threshold};
 
 #[doc = r" Most terms one [`HoldingPeriods`] may define above its base term."]
@@ -13,6 +12,7 @@ pub const MAX_HOLDING_TERMS: usize = 4;
 pub const MAX_TERM_LABEL_BYTES: usize = 32;
 
 #[doc = r" Why a holding-period definition was rejected."]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum HoldingPeriodError {
     #[doc = r" A label is empty, too long or not lowercase ASCII letters, digits, `-` and `_`."]
@@ -76,9 +76,10 @@ impl fmt::Display for TermLabel {
 
 #[doc = r" The length in months or days, for ordering terms of one unit."]
 const fn span(threshold: Threshold) -> u32 {
-    match threshold.unit() {
-        PeriodUnit::Years => threshold.length().saturating_mul(12),
-        PeriodUnit::Days | PeriodUnit::Months => threshold.length(),
+    if matches!(threshold.unit(), PeriodUnit::Years) {
+        threshold.length().saturating_mul(12)
+    } else {
+        threshold.length()
     }
 }
 
@@ -149,12 +150,7 @@ impl HoldingPeriods {
     #[doc = r" calendar dates in `zone`: the longest term whose threshold the holding meets, else"]
     #[doc = r" the base term. A disposal before its acquisition meets no threshold."]
     #[must_use]
-    pub fn classify(
-        &self,
-        acquired: DateTime<Utc>,
-        disposed: DateTime<Utc>,
-        zone: &Zone,
-    ) -> &TermLabel {
+    pub fn classify(&self, acquired: Timestamp, disposed: Timestamp, zone: &Zone) -> &TermLabel {
         self.terms
             .iter()
             .rev()

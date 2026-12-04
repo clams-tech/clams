@@ -1,6 +1,6 @@
 #![doc = r" Output unblinding for SLIP-77 descriptors with proof size bounds."]
 use elements::UnblindError as NativeUnblindError;
-use elements::{TxOut, TxOutSecrets};
+use elements::{TxOut, TxOutWitness};
 use thiserror::Error;
 
 use crate::{DescriptorError, Slip77Descriptor};
@@ -13,8 +13,44 @@ pub const MAX_SURJECTION_PROOF_BYTES: usize = 8_258;
 static SECP: std::sync::LazyLock<elements::secp256k1_zkp::Secp256k1<elements::secp256k1_zkp::All>> =
     std::sync::LazyLock::new(elements::secp256k1_zkp::Secp256k1::new);
 
+#[doc = r" Opened confidential Liquid output asset, value, and blinding factors."]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct UnblindedOutput {
+    asset: [u8; 32],
+    value: u64,
+    asset_blinding_factor: [u8; 32],
+    value_blinding_factor: [u8; 32],
+}
+
+impl UnblindedOutput {
+    #[doc = r" Returns the 32-byte native Liquid asset identifier."]
+    #[must_use]
+    pub const fn asset(self) -> [u8; 32] {
+        self.asset
+    }
+
+    #[doc = r" Returns the exact opened amount in satoshi-equivalent native units."]
+    #[must_use]
+    pub const fn value(self) -> u64 {
+        self.value
+    }
+
+    #[doc = r" Returns the 32-byte asset blinding factor."]
+    #[must_use]
+    pub const fn asset_blinding_factor(self) -> [u8; 32] {
+        self.asset_blinding_factor
+    }
+
+    #[doc = r" Returns the 32-byte value blinding factor."]
+    #[must_use]
+    pub const fn value_blinding_factor(self) -> [u8; 32] {
+        self.value_blinding_factor
+    }
+}
+
 impl Slip77Descriptor {
-    #[doc = r" Opens an output at an explicitly authorized descriptor index."]
+    #[doc = r" Opens a consensus-encoded Elements `TxOut` at an explicitly authorized descriptor index."]
     #[doc = r""]
     #[doc = r" The output script must match before private derivation or proof rewind."]
     #[doc = r" A successful result exposes exact sensitive opening material, but does"]
@@ -23,21 +59,36 @@ impl Slip77Descriptor {
     #[doc = r""]
     #[doc = r" # Errors"]
     #[doc = r""]
-    #[doc = r" Returns a distinct error for descriptor scope, script mismatch, proof"]
-    #[doc = r" bounds, absent confidential fields, malformed openings, and failed"]
-    #[doc = r" native proof rewind."]
-    pub fn unblind_output(&self, index: u32, output: &TxOut) -> Result<TxOutSecrets, UnblindError> {
+    #[doc = r" Returns a distinct error for malformed output encoding, descriptor scope,"]
+    #[doc = r" script mismatch, proof bounds, absent confidential fields, malformed"]
+    #[doc = r" openings, and failed native proof rewind."]
+    pub fn unblind_output(
+        &self,
+        index: u32,
+        encoded_output: &[u8],
+        encoded_witness: &[u8],
+    ) -> Result<UnblindedOutput, UnblindError> {
+        let mut output: TxOut =
+            elements::encode::deserialize(encoded_output).or(Err(UnblindError::InvalidOutput))?;
+        output.witness = elements::encode::deserialize::<TxOutWitness>(encoded_witness)
+            .or(Err(UnblindError::InvalidOutput))?;
         let script = self.derive_script(index).map_err(UnblindError::Scope)?;
         if script != output.script_pubkey {
             return Err(UnblindError::ScriptMismatch);
         }
-        validate_proof_bounds(output)?;
+        validate_proof_bounds(&output)?;
         let private_key = self
             .private_key_for(&script)
             .map_err(UnblindError::BlindingKeyDerivation)?;
-        output
+        let secrets = output
             .unblind(&SECP, private_key)
-            .map_err(|error| map_native_error(&error, output))
+            .map_err(|error| map_native_error(&error, &output))?;
+        Ok(UnblindedOutput {
+            asset: secrets.asset.into_inner().0,
+            value: secrets.value,
+            asset_blinding_factor: secrets.asset_bf.into_inner().as_ref().to_owned(),
+            value_blinding_factor: secrets.value_bf.into_inner().as_ref().to_owned(),
+        })
     }
 }
 
@@ -66,8 +117,12 @@ const fn map_native_error(error: &NativeUnblindError, output: &TxOut) -> Unblind
 }
 
 #[doc = r" Exact, sanitized opening failures."]
+#[non_exhaustive]
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum UnblindError {
+    #[doc = r" Supplied bytes were not a valid consensus-encoded Elements output."]
+    #[error("malformed Elements output encoding")]
+    InvalidOutput,
     #[doc = r" Descriptor scope or fallible public derivation rejected the index."]
     #[error("descriptor scope or public script derivation failed")]
     Scope(#[source] DescriptorError),

@@ -86,14 +86,12 @@ fn settings(descriptor: &ConnectionDescriptor) -> Option<&ConnectionSettings> {
 }
 
 fn unconfigured() -> StorageError {
-    StorageError::MissingDependency(
-        "connection network is not configured; run connection update".into(),
-    )
+    StorageError::MissingDependency("connection network is not configured".into())
 }
 
 fn unsupported(family: ConnectionKind, kind: ConnectionRecordKind) -> StorageError {
     StorageError::InvalidInput(format!(
-        "{} records are not retained for {} connections; run connection records list --help for supported collections",
+        "{} records are not retained for {} connections",
         kind.as_str(),
         family.as_str()
     ))

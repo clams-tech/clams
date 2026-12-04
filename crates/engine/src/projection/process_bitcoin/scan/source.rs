@@ -8,7 +8,7 @@ use super::{
 use crate::{
     Engine, ProjectionError,
     connections::{
-        chain_archive::{ChainArchiveScope, asserted, row_txid},
+        chain_archive::{ChainArchiveScope, OwnershipRule, asserted, row_txid},
         core_ln::archive::{native_archive, row_txid as native_row_txid},
     },
 };
@@ -17,7 +17,7 @@ use clams_bitcoin::archive::{ArchiveEvidence, BitcoinArchiveRecord};
 use clams_ledger::ConnectionId;
 use clams_storage_sqlite::api::ConnectionKind;
 use clams_storage_sqlite::{HistoryEntry, SqliteStorage};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 const PAGE_ROWS: usize = 500;
 
@@ -50,7 +50,6 @@ pub(super) struct SourceScan<'a> {
     pub(super) connection_id: ConnectionId,
     pub(super) statement_history: bool,
     pub(super) network: Network,
-    pub(super) owned: HashMap<Vec<u8>, Vec<(u32, u32)>>,
     pub(super) coverage: Option<BitcoinArchiveRecord>,
     pub(super) policy: PolicyIndex,
     pub(super) records: u64,
@@ -109,7 +108,6 @@ impl<'a> SourceScan<'a> {
             connection_id,
             statement_history: false,
             network,
-            owned: HashMap::new(),
             coverage: None,
             policy,
             records,
@@ -137,7 +135,6 @@ impl<'a> SourceScan<'a> {
             connection_id,
             statement_history: false,
             network,
-            owned: HashMap::new(),
             coverage: Some(coverage),
             policy,
             records,
@@ -156,7 +153,7 @@ impl<'a> SourceScan<'a> {
         policy: PolicyIndex,
     ) -> Result<Self, ProjectionError> {
         let archive_id = scope.archive_id();
-        let (owned, ownership_records) = watched_map(store, &scope)?;
+        let ownership_records = watched_count(store, &scope)?;
         let policy_records = u64::try_from(policy.len()).map_err(
             ProjectionError::invalid_because("policy record count exceeds u64"),
         )?;
@@ -172,7 +169,6 @@ impl<'a> SourceScan<'a> {
                 .map_err(ProjectionError::SourceStorage)?,
             network: scope.network,
             rows: Rows::Chain { scope, archive_id },
-            owned,
             coverage,
             policy,
             records,
@@ -308,13 +304,13 @@ impl<'a> SourceScan<'a> {
     }
 }
 
-type OwnedScripts = HashMap<Vec<u8>, Vec<(u32, u32)>>;
-
-fn watched_map(
-    store: &SqliteStorage,
-    scope: &ChainArchiveScope,
-) -> Result<(OwnedScripts, u64), ProjectionError> {
-    let mut owned = OwnedScripts::new();
+fn watched_count(store: &SqliteStorage, scope: &ChainArchiveScope) -> Result<u64, ProjectionError> {
+    if scope.ownership == OwnershipRule::EveryScript {
+        return store
+            .chain_archive_counts(scope.connection_id)
+            .map(|counts| counts.map_or(0, |row| row.watched_scripts))
+            .map_err(ProjectionError::SourceStorage);
+    }
     let mut count = 0_u64;
     let mut after = None;
     loop {
@@ -322,17 +318,13 @@ fn watched_map(
             .watched_scripts_page(scope.connection_id, after, PAGE_ROWS)
             .map_err(ProjectionError::SourceStorage)?;
         let Some(last) = page.last() else {
-            return Ok((owned, count));
+            return Ok(count);
         };
         after = Some((last.member, last.index));
-        for script in page
+        for _script in page
             .iter()
             .filter(|script| asserted(scope.ownership, script))
         {
-            owned
-                .entry(script.script.clone())
-                .or_default()
-                .push((script.member, script.index));
             count = count
                 .checked_add(1)
                 .ok_or(invalid("Bitcoin record count overflow"))?;

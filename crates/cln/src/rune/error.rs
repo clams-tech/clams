@@ -2,6 +2,7 @@
 use super::ClnAuthorityError;
 
 #[doc = r" Closed, credential-free rune validation failures."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ClnRuneError {
     #[doc = r" Encoded rune exceeded its bound."]

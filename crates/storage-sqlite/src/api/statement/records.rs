@@ -1,6 +1,6 @@
 #![doc = r" Statement cursor and event record validation."]
 
-use crate::api::StorageError;
+use crate::api::{RootId, StorageError};
 use clams_journal::statement::{StatementDisposition, StatementEventRecord};
 use clams_ledger::Revision;
 use serde::{Deserialize, Serialize};
@@ -10,8 +10,7 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct StatementCursor {
     #[doc = r" Root identity."]
-    #[serde(with = "crate::api::uuid_serde")]
-    pub root_id: clams_ledger::Uuid,
+    pub root_id: RootId,
     #[doc = r" Committed snapshot revision."]
     pub revision: Revision,
     #[doc = r" Exact collection filter."]

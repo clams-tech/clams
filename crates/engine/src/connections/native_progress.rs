@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 #[doc = r" Safe outcome of at most one network fetch and checkpoint."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NativeSyncProgress {

@@ -4,8 +4,8 @@ use http_body_util::Full;
 use hyper::{
     Response, StatusCode,
     header::{
-        ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, CACHE_CONTROL, CONTENT_TYPE, ETAG, HeaderName,
-        HeaderValue, LAST_MODIFIED, RETRY_AFTER,
+        ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG,
+        HeaderName, HeaderValue, LAST_MODIFIED, RETRY_AFTER,
     },
 };
 
@@ -65,10 +65,27 @@ impl Reply {
             .with(RETRY_AFTER, HeaderValue::from(retry_after_secs))
     }
 
-    #[doc = "A 405 reply naming the one allowed method."]
+    #[doc = "A 405 reply naming the allowed methods."]
     pub(crate) fn method_not_allowed() -> Self {
         Self::text(StatusCode::METHOD_NOT_ALLOWED, "method not allowed")
-            .with(ALLOW, HeaderValue::from_static("GET"))
+            .with(ALLOW, HeaderValue::from_static("GET, HEAD"))
+    }
+
+    #[doc = "Strip the message body for `HEAD` responses while keeping the matching `Content-Length`."]
+    #[must_use]
+    pub(crate) fn without_body(mut self) -> Self {
+        if self.status != StatusCode::NOT_MODIFIED {
+            let len = self.body.len();
+            if !self
+                .headers
+                .iter()
+                .any(|(name, _value)| *name == CONTENT_LENGTH)
+            {
+                self.headers.push((CONTENT_LENGTH, HeaderValue::from(len)));
+            }
+        }
+        self.body = Bytes::new();
+        self
     }
 
     #[doc = "Convert to a hyper response, adding headers every response carries."]

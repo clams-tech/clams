@@ -6,10 +6,10 @@ use crate::storage::CliResult;
 use clams_core::custom::CustomStatementContext;
 use clams_core::phoenix::PhoenixStatementContext;
 use clams_core::river::RiverStatementContext;
+use clams_engine::api::catalogue::ConnectionSettings;
 use clams_engine::{Engine, connections::UnregisteredBitcoinAsset};
 use clams_ledger::{ConnectionId, OnchainSourceId};
 use clams_source::csv_mapping::{CsvMapping, StatementMapping};
-use clams_storage_sqlite::api::catalogue::ConnectionSettings;
 
 use super::Target;
 
@@ -31,7 +31,7 @@ pub(in crate::connection::custom) fn target(
     let network = if matches!(format, StatementMapping::Onchain(_)) {
         wallet_network(&read, owner)?
     } else {
-        statement::network(&read, owner, args.network)?
+        statement::network(&read, owner, args.network.map(Into::into))?
     };
     let usd_trade = if matches!(format, StatementMapping::River(_)) {
         statement::usd_trade(&read)?
@@ -102,7 +102,7 @@ fn liquid(
             "--liquid-genesis must be a 64-digit Elements block hash",
         ))?
         .or(engine.read()?.liquid_csv_genesis(connection_id)?)
-        .unwrap_or_else(clams_storage_sqlite::api::catalogue::liquid_mainnet_genesis);
+        .unwrap_or_else(clams_engine::api::catalogue::liquid_mainnet_genesis);
     Ok(Target::Liquid {
         connection_id,
         genesis: network.to_string(),

@@ -3,7 +3,7 @@ use super::ChannelId;
 use super::node_wallet_legs::Legs;
 use crate::{AccountRole, ActivityKind, ChannelActivityKind, JournalPlan};
 use bitcoin::{Network, OutPoint, Txid};
-use clams_ledger::{AssetId, ConnectionId, DateTime, EntrySide, JournalId, Utc};
+use clams_ledger::{AssetId, ConnectionId, EntrySide, JournalId, Timestamp};
 
 #[doc = r" Maximum owned outputs one node-wallet close may deliver or leave as claims."]
 pub const MAX_NODE_WALLET_CLOSE_OUTPUTS: usize = 128;
@@ -53,7 +53,7 @@ pub struct NodeWalletCloseOutcome {
 pub fn plan_node_wallet_close(
     network: Network,
     txid: Txid,
-    timestamp: DateTime<Utc>,
+    timestamp: Timestamp,
     asset: AssetId,
     close: &NodeWalletClose,
 ) -> Result<NodeWalletCloseOutcome, String> {
@@ -179,7 +179,7 @@ pub(super) fn owned_close_legs(
 pub(super) fn close_plan(
     network: Network,
     txid: Txid,
-    timestamp: DateTime<Utc>,
+    timestamp: Timestamp,
     legs: Legs,
 ) -> Result<JournalPlan, String> {
     Ok(JournalPlan::new(

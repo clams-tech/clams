@@ -2,22 +2,30 @@
 
 use super::{Candidate, JournalPageOrder, StorageError, Value, map_sql_error, params_from_iter};
 
+pub(super) const CANDIDATE_COLUMNS: &str = "j.journal_id,j.timestamp_seconds,j.timestamp_nanos,j.kind,j.row_count,j.canonical_entity_id,j.journal_key,j.canonical_kind";
+
 pub(super) fn read_candidates(
     view: &crate::SqliteReadView,
     sql: &str,
     values: &[Value],
     operation: &'static str,
 ) -> Result<Vec<Candidate>, StorageError> {
-    let sql = format!(
-        "WITH RECURSIVE {} {sql}",
-        crate::read::transfer_links::adjustments_cte(
-            view.transfer_links()?,
-            view.custody_overlays()?
-        )
-    );
+    let owned_sql;
+    let query_sql = if sql.contains("effective_adjustments") {
+        owned_sql = format!(
+            "WITH RECURSIVE {} {sql}",
+            crate::read::transfer_links::adjustments_cte(
+                view.transfer_links()?,
+                view.custody_overlays()?
+            )
+        );
+        owned_sql.as_str()
+    } else {
+        sql
+    };
     let mut statement = view
         .connection
-        .prepare(&sql)
+        .prepare_cached(query_sql)
         .map_err(|error| map_sql_error(operation, error))?;
     statement
         .query_map(params_from_iter(values), |row| {
@@ -32,6 +40,8 @@ pub(super) fn read_candidates(
                         )
                     },
                 )?,
+                key: row.get(6)?,
+                canonical_kind: row.get(7)?,
                 seconds: row.get(1)?,
                 nanos: row.get(2)?,
                 kind: row.get(3)?,

@@ -3,8 +3,7 @@
 pub(super) mod json;
 
 use crate::storage::CliResult;
-use clams_engine::EngineRead;
-use clams_storage_sqlite::api::journal::JournalReadLimits;
+use clams_engine::{EngineRead, api::journal::JournalReadLimits};
 
 #[doc = r" Resolves an optional network selector against the generation's retained source contexts."]
 pub(super) fn report_networks(

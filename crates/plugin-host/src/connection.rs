@@ -6,7 +6,7 @@ use clams_http::{ApiRoot, Cleartext, Tls};
 use clams_journal::plugin::PluginId;
 use url::Url;
 
-use crate::manifest::{Manifest, OptionError, resolve_options};
+use crate::manifest::{Manifest, OptionError, PluginOption, resolve_options};
 
 #[doc = r" A connection's endpoint: an `https://` URL, or `http://` to a literal loopback address, and"]
 #[doc = r" the TLS trust its server needs. The plugin may reach its origin in addition to the manifest's."]
@@ -73,21 +73,31 @@ pub struct EndpointError {
 }
 
 #[doc = r" A connection's checked endpoint and every declared option with a value, given or default, in"]
-#[doc = r" declaration order, as `sync-page` receives them."]
+#[doc = r" declaration order, as plugin calls receive them."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConnectorInput {
     #[doc = r" The endpoint, exactly when the manifest sets `user_endpoint = true`."]
     pub endpoint: Option<String>,
-    #[doc = r" `(name, value)` pairs, each value spelled as [`crate::OptionValue::input_text`] spells it."]
-    pub options: Vec<(String, String)>,
+    #[doc = r" Every declared option with its resolved typed value."]
+    pub options: Vec<PluginOption>,
+}
+
+impl ConnectorInput {
+    #[doc = r" Constructs resolved connector input from an optional endpoint and resolved options."]
+    #[must_use]
+    pub const fn new(endpoint: Option<String>, options: Vec<PluginOption>) -> Self {
+        Self { endpoint, options }
+    }
 }
 
 #[doc = r" Why a connection's endpoint or options do not suit its connector's manifest."]
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectorSettingsError {
     #[doc = r" An endpoint was given for a connector whose manifest does not set `user_endpoint = true`."]
     #[error(
-        "plugin {plugin} contacts only the origins its manifest approves and takes no endpoint; remove --endpoint"
+        "plugin {plugin} contacts only the origins its manifest approves and takes no endpoint"
     )]
     EndpointNotAccepted {
         #[doc = r" The connector."]
@@ -95,14 +105,14 @@ pub enum ConnectorSettingsError {
     },
     #[doc = r" No endpoint was given for a connector whose manifest sets `user_endpoint = true`."]
     #[error(
-        "plugin {plugin} syncs from a server you run; pass --endpoint URL with its https:// address, or http:// to a literal loopback address"
+        "plugin {plugin} syncs from a configured server and requires an https:// endpoint URL, or http:// to a literal loopback address"
     )]
     EndpointRequired {
         #[doc = r" The connector."]
         plugin: PluginId,
     },
     #[doc = r" The endpoint is not a URL the host admits."]
-    #[error("plugin {plugin} cannot use that --endpoint: {source}")]
+    #[error("plugin {plugin} cannot use that endpoint: {source}")]
     Endpoint {
         #[doc = r" The connector."]
         plugin: PluginId,
@@ -137,13 +147,7 @@ impl Manifest {
             }
             (None, false) => {}
         }
-        let options = resolve_options(self.id().as_str(), self.connector_options(), options)?
-            .into_iter()
-            .map(|option| {
-                let text = option.value.input_text();
-                (option.name, text)
-            })
-            .collect();
+        let options = resolve_options(self.id().as_str(), self.connector_options(), options)?;
         Ok(ConnectorInput {
             endpoint: endpoint.map(str::to_owned),
             options,

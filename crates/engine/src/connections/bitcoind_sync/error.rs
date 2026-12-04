@@ -28,18 +28,10 @@ pub(crate) enum BitcoindSyncError {
     #[error("script derivation named an unknown member")]
     Derivation,
     #[doc = "The stored scan position could not be read back."]
-    #[error("the stored Bitcoin Core scan position is malformed; sync with --full to scan again")]
+    #[error(
+        "the stored Bitcoin Core scan position is malformed; start a full resync to scan again"
+    )]
     Cursor,
-    #[doc = "A single all-or-nothing checkpoint would exceed its row bound."]
-    #[error("{resource} exceeds the checkpoint limit of {limit} (got {actual})")]
-    LimitExceeded {
-        #[doc = "Name of the bounded resource."]
-        resource: &'static str,
-        #[doc = "Largest accepted count."]
-        limit: usize,
-        #[doc = "Count that was attempted."]
-        actual: usize,
-    },
     #[doc = "The archive refused a read or checkpoint."]
     #[error("archive storage failed: {0}")]
     Storage(#[from] StorageError),

@@ -227,12 +227,26 @@ impl SqliteStorage {
     #[doc = "Fails on database errors."]
     pub fn clear_movements(&mut self, connection_id: ConnectionId) -> Result<(), StorageError> {
         let transaction = begin_scoped(&mut self.connection, "clearing movements")?;
-        transaction
-            .execute(
-                "DELETE FROM movements WHERE connection_id = ?1",
-                params![connection_blob(connection_id)],
-            )
-            .map_err(|error| map_sql_error("clearing movements", error))?;
+        let connection = connection_blob(connection_id);
+        let any = transaction
+            .prepare_cached("SELECT 1 FROM movements WHERE connection_id = ?1 LIMIT 1")
+            .and_then(|mut statement| statement.exists(params![connection]))
+            .map_err(|error| map_sql_error("checking stored movements", error))?;
+        if any {
+            transaction
+                .execute(
+                    "DELETE FROM movement_link_keys WHERE movement_key IN \
+                     (SELECT movement_key FROM movements WHERE connection_id = ?1)",
+                    params![connection],
+                )
+                .map_err(|error| map_sql_error("clearing movement link keys", error))?;
+            transaction
+                .execute(
+                    "DELETE FROM movements WHERE connection_id = ?1",
+                    params![connection],
+                )
+                .map_err(|error| map_sql_error("clearing movements", error))?;
+        }
         commit_traced(transaction, 1)
             .map_err(|error| map_sql_error("committing cleared movements", error))
     }
@@ -248,6 +262,15 @@ impl SqliteStorage {
     ) -> Result<(), StorageError> {
         let transaction = begin_scoped(&mut self.connection, "removing movements")?;
         for id in movement_ids {
+            transaction
+                .prepare_cached(
+                    "DELETE FROM movement_link_keys WHERE movement_key IN \
+                     (SELECT movement_key FROM movements WHERE connection_id = ?1 AND movement_id = ?2)",
+                )
+                .and_then(|mut statement| {
+                    statement.execute(params![connection_blob(connection_id), id])
+                })
+                .map_err(|error| map_sql_error("removing movement link keys", error))?;
             transaction
                 .prepare_cached(
                     "DELETE FROM movements WHERE connection_id = ?1 AND movement_id = ?2",

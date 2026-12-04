@@ -10,6 +10,7 @@ use serde::Serialize;
 use std::fmt;
 
 #[doc = r" Exact credential-free replacement of one registered LND configuration."]
+#[non_exhaustive]
 #[derive(Clone)]
 pub struct ConfigureLndConnectionRequest {
     #[doc = r" Registered LND sync connection."]
@@ -18,10 +19,25 @@ pub struct ConfigureLndConnectionRequest {
     pub configuration: LndConnectionConfiguration,
 }
 
+impl ConfigureLndConnectionRequest {
+    #[doc = r" Builds a credential-free configuration replacement request."]
+    #[must_use]
+    pub const fn new(
+        connection_id: ConnectionId,
+        configuration: LndConnectionConfiguration,
+    ) -> Self {
+        Self {
+            connection_id,
+            configuration,
+        }
+    }
+}
+
 #[doc = r" Completion time the caller recognized for a traversal."]
 pub type LndSyncCompletion = NodeSyncCompletion;
 
 #[doc = r" Safe outcome of at most one bounded LND request or checkpoint."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LndSyncProgress {
@@ -36,6 +52,7 @@ pub enum LndSyncProgress {
 }
 
 #[doc = r" Safe current state without node identity, endpoint, response contents or credentials."]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct LndSyncStatus {
     #[doc = r" Current connection generation."]

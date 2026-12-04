@@ -4,18 +4,17 @@ mod read;
 pub(crate) mod selector;
 mod tls;
 
-use clams_engine::{CatalogueCommit, CatalogueWriteError, LocalEngine};
-use clams_ledger::Revision;
-use clams_ledger::{OnchainSourceId, Uuid};
-use clams_source::bitcoin_rpc::BitcoinRpcEndpoint;
-use clams_source::electrum::ElectrumEndpoint;
-use clams_source::esplora::EsploraEndpoint;
-use clams_storage_sqlite::api::StorageError;
-use clams_storage_sqlite::api::catalogue::{
+use clams_engine::api::StorageError;
+use clams_engine::api::catalogue::{
     BitcoinRpcSourceSettings, CatalogueChangeSet, CatalogueMutation,
     DEFAULT_ONCHAIN_SOURCE_TIMEOUT_SECONDS, OnchainChain, OnchainServerSettings,
     OnchainSourceDefinition, OnchainSourceKind, OnchainSourceSettings,
 };
+use clams_engine::{CatalogueCommit, CatalogueWriteError, Engine};
+use clams_ledger::{OnchainSourceId, Revision};
+use clams_source::bitcoin_rpc::BitcoinRpcEndpoint;
+use clams_source::electrum::ElectrumEndpoint;
+use clams_source::esplora::EsploraEndpoint;
 use serde_json::json;
 
 use crate::{
@@ -35,7 +34,7 @@ pub(crate) fn run(command: OnchainCommand) -> CliResult<Output> {
 }
 
 fn add(args: &AddArgs) -> CliResult<Output> {
-    let source = OnchainSourceId::try_from(Uuid::new_v4())?;
+    let source = OnchainSourceId::try_from(uuid::Uuid::new_v4().into_bytes())?;
     let chain = match args.chain {
         Chain::Bitcoin => OnchainChain::Bitcoin,
         Chain::Liquid => OnchainChain::Liquid,
@@ -67,7 +66,7 @@ fn update(args: &UpdateArgs) -> CliResult<Output> {
     let settings = &saved.settings;
     let saved_cookie = match settings {
         OnchainSourceSettings::BitcoinRpc(settings) => Some(settings.cookie_path.as_str()),
-        OnchainSourceSettings::Electrum(_) | OnchainSourceSettings::Esplora(_) => None,
+        OnchainSourceSettings::Electrum(_) | OnchainSourceSettings::Esplora(_) | _ => None,
     };
     let mut definition = definition(
         saved.id,
@@ -104,7 +103,7 @@ fn delete(args: &DeleteArgs) -> CliResult<Output> {
     };
     let committed = match commit {
         CatalogueCommit::Apply => engine.apply_catalogue(&changes),
-        CatalogueCommit::Preview => engine.preview_catalogue(&changes),
+        CatalogueCommit::Preview | _ => engine.preview_catalogue(&changes),
     };
     let root = unretired(&engine, source, committed)?;
     let status = status(commit, true);
@@ -119,7 +118,7 @@ fn delete(args: &DeleteArgs) -> CliResult<Output> {
 }
 
 fn put(
-    engine: &mut LocalEngine,
+    engine: &mut Engine,
     definition: &OnchainSourceDefinition,
     commit: CatalogueCommit,
     write: Write,
@@ -133,7 +132,7 @@ fn put(
     let (root, changed) = unretired(engine, source, committed)?;
     let revision = match stored {
         Some(stored) if !changed => stored,
-        Some(stored) => clams_storage_sqlite::api::next_revision(stored)?,
+        Some(stored) => clams_engine::api::next_revision(stored)?,
         None => Revision(1),
     };
     let kind = definition.settings.kind();
@@ -157,7 +156,7 @@ fn put(
 
 #[doc = "Names a deleted identity when a catalogue write fails, and passes the result through otherwise."]
 fn unretired<T>(
-    engine: &LocalEngine,
+    engine: &Engine,
     source: OnchainSourceId,
     committed: Result<T, StorageError>,
 ) -> CliResult<T> {
@@ -181,7 +180,7 @@ const fn commit_mode(dry_run: bool) -> CatalogueCommit {
 const fn status(commit: CatalogueCommit, changed: bool) -> WriteStatus {
     match commit {
         CatalogueCommit::Apply => WriteStatus::committed(changed),
-        CatalogueCommit::Preview => WriteStatus::DryRun {
+        CatalogueCommit::Preview | _ => WriteStatus::DryRun {
             would_change: changed,
         },
     }
@@ -242,32 +241,31 @@ pub(crate) fn definition(
                 return Err("Electrum sources do not accept --cookie".into());
             }
             let endpoint = ElectrumEndpoint::parse(url).map_err(|error| error.to_string())?;
-            OnchainSourceSettings::Electrum(OnchainServerSettings {
-                url: endpoint.as_str().to_owned(),
+            OnchainSourceSettings::Electrum(OnchainServerSettings::new(
+                endpoint.as_str(),
                 timeout_seconds,
-                tls: None,
-            })
+            ))
         }
         OnchainSourceKind::BitcoinRpc => {
             let cookie = cookie.ok_or("bitcoin-rpc sources require --cookie")?;
             let endpoint = BitcoinRpcEndpoint::parse(url).map_err(|error| error.to_string())?;
-            OnchainSourceSettings::BitcoinRpc(BitcoinRpcSourceSettings {
-                url: endpoint.as_str().to_owned(),
+            OnchainSourceSettings::BitcoinRpc(BitcoinRpcSourceSettings::new(
+                endpoint.as_str(),
                 timeout_seconds,
-                cookie_path: cookie.to_owned(),
-            })
+                cookie,
+            ))
         }
         OnchainSourceKind::Esplora => {
             if cookie.is_some() {
                 return Err("Esplora sources do not accept --cookie".into());
             }
             let endpoint = EsploraEndpoint::parse(url).map_err(|error| error.to_string())?;
-            OnchainSourceSettings::Esplora(OnchainServerSettings {
-                url: endpoint.as_str().to_owned(),
+            OnchainSourceSettings::Esplora(OnchainServerSettings::new(
+                endpoint.as_str(),
                 timeout_seconds,
-                tls: None,
-            })
+            ))
         }
+        _ => return Err("unsupported onchain source kind".into()),
     };
     let definition = OnchainSourceDefinition {
         id,

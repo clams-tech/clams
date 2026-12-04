@@ -24,6 +24,7 @@ use crate::connections::node_connection::offline_import::{
 pub type LndJsonImportPreview = NodeJsonImportPreview;
 
 #[doc = "One offline LND JSON export file and its target connection and dataset."]
+#[non_exhaustive]
 #[derive(Debug)]
 pub struct LndJsonImportRequest<'a> {
     #[doc = "Active LND connection that owns the exported records."]
@@ -38,7 +39,40 @@ pub struct LndJsonImportRequest<'a> {
     pub hydrate: Option<OnchainSourceId>,
 }
 
+impl<'a> LndJsonImportRequest<'a> {
+    #[doc = "Builds an offline LND JSON import request."]
+    #[must_use]
+    pub const fn new(
+        connection_id: ConnectionId,
+        dataset: LndImportDataset,
+        bytes: &'a [u8],
+    ) -> Self {
+        Self {
+            connection_id,
+            dataset,
+            network: None,
+            bytes,
+            hydrate: None,
+        }
+    }
+
+    #[doc = "Sets the fallback Bitcoin network for an unconfigured LND connection."]
+    #[must_use]
+    pub const fn with_network(mut self, network: Option<Network>) -> Self {
+        self.network = network;
+        self
+    }
+
+    #[doc = "Sets the Bitcoin onchain source used to hydrate missing channel funding or transaction bytes."]
+    #[must_use]
+    pub const fn with_hydrate(mut self, hydrate: Option<OnchainSourceId>) -> Self {
+        self.hydrate = hydrate;
+        self
+    }
+}
+
 #[doc = "Outcome of an applied offline LND JSON import."]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct LndJsonImportReceipt {
     #[doc = "Bitcoin network bound to the connection."]
@@ -51,13 +85,14 @@ pub struct LndJsonImportReceipt {
     pub skipped: usize,
     #[doc = "Rows stored for review or lacking raw transaction bytes."]
     pub review_rows: usize,
-    #[doc = "Missing channel transactions requested and committed when `--hydrate` ran."]
+    #[doc = "Missing channel transactions requested and committed when hydration ran."]
     pub chain_fill_requested: Option<u64>,
-    #[doc = "Confirmed channel transactions committed when `--hydrate` ran."]
+    #[doc = "Confirmed channel transactions committed when hydration ran."]
     pub chain_fill_committed: Option<u64>,
 }
 
 #[doc = "Why an offline LND JSON import was rejected."]
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum LndJsonImportError {
     #[doc = "Connection state, network, dataset or encoding constraint was violated."]
@@ -181,7 +216,7 @@ fn resolve_target(
         )
     {
         return Err(LndJsonImportError::Invalid(
-            "--hydrate applies only to LND transactions, open-channels and closed-channels imports",
+            "transaction hydration applies only to LND transactions, open-channels and closed-channels imports",
         ));
     }
     let settings = load_active_settings(
