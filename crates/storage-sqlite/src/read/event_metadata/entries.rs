@@ -238,6 +238,12 @@ fn filter_clause(filter: &EventMetadataFilter, after: Option<&EventId>) -> (Stri
     for field in &filter.fields {
         predicates.push(field_predicate(*field).to_owned());
     }
+    if let Some(note) = filter.note_contains.as_deref() {
+        predicates.push("instr(m.note_search, ?) > 0".to_owned());
+        values.push(Value::Text(
+            crate::api::event_metadata::normalize_event_note_search(note),
+        ));
+    }
     if let Some(connection_id) = filter.connection_id {
         let blob = connection_blob(connection_id).to_vec();
         predicates.push(

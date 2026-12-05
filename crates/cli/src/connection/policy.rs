@@ -93,13 +93,15 @@ fn set(args: &SetPolicyArgs) -> CliResult<Output> {
             revision.0
         )
     };
-    let next = (!args.dry_run && changed).then_some("clams journals process");
+    let journals_need_reprocessing = !args.dry_run && changed;
+    let next = journals_need_reprocessing.then_some("clams journals process");
     record_output(
         message,
         status.with(json!({
             "schema": "clams.connection-policy-set.v1",
             "connection_id": connection_id.to_string(),
             "revision": revision,
+            "journals_need_reprocessing": journals_need_reprocessing,
             "next_command": next,
         })),
     )

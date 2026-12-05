@@ -67,13 +67,19 @@ fn render(server: &str, receipt: &RateSyncReceipt) -> CliResult<Output> {
             .map(|(request, outcome)| request_text(request, outcome)),
     );
     lines.extend(receipt.coverage.iter().map(coverage_text));
+    let retry_command = retry_sync_command(&receipt.coverage);
+    let next_command = receipt.report.has_failures().then_some(retry_command);
+    if let Some(command) = next_command.as_deref() {
+        lines.push(format!("Next: {command}"));
+    }
     let mut rendered = output(
         lines.join("\n"),
         json!({
             "schema": "clams.rates-sync.v1",
             "server": server,
-            "planned_hour": receipt.now.unix_seconds(),
+            "planned_hour": super::hour_rfc3339(receipt.now),
             "has_failures": receipt.report.has_failures(),
+            "next_command": next_command,
             "requests": requests,
             "coverage": receipt.coverage.iter().map(coverage_json).collect::<Vec<_>>(),
         }),
@@ -101,8 +107,8 @@ fn request_json(request: &Request, outcome: &Outcome) -> Value {
     json!({
         "kind": kind,
         "pair": pair,
-        "from": window.map(|(from, _to)| from),
-        "to": window.map(|(_from, to)| to),
+        "from": window.as_ref().map(|(from, _to)| from),
+        "to": window.as_ref().map(|(_from, to)| to),
         "result": result,
     })
 }
@@ -126,13 +132,28 @@ fn request_text(request: &Request, outcome: &Outcome) -> String {
     format!("  {kind} {pair}{span}: {result}")
 }
 
-fn describe(request: &Request) -> (&'static str, String, Option<(i64, i64)>) {
+fn retry_sync_command(coverage: &[clams_engine::rates::RateCoverage]) -> String {
+    if coverage.is_empty() {
+        return "clams rates sync".to_owned();
+    }
+    let codes = coverage
+        .iter()
+        .map(|entry| entry.pair.quote().as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("clams rates sync --fiat {codes}")
+}
+
+fn describe(request: &Request) -> (&'static str, String, Option<(String, String)>) {
     match request {
         Request::Archive(archive) => ("archive", archive.pair().to_string(), None),
         Request::Recent(recent) => (
             "recent",
             recent.pair().to_string(),
-            Some((recent.start().unix_seconds(), recent.end().unix_seconds())),
+            Some((
+                super::hour_rfc3339(recent.start()),
+                super::hour_rfc3339(recent.end()),
+            )),
         ),
         _ => ("unknown", String::new(), None),
     }

@@ -13,6 +13,10 @@ pub enum CalendarInterval {
     Week,
     #[doc = r" Local midnight on the first of each month."]
     Month,
+    #[doc = r" Local midnight on the first day of each calendar quarter (Jan, Apr, Jul, Oct)."]
+    Quarter,
+    #[doc = r" Local midnight on January 1 of each year."]
+    Year,
 }
 
 impl CalendarInterval {
@@ -23,6 +27,8 @@ impl CalendarInterval {
             Self::Day => "day",
             Self::Week => "week",
             Self::Month => "month",
+            Self::Quarter => "quarter",
+            Self::Year => "year",
         }
     }
 }
@@ -162,6 +168,8 @@ fn is_boundary(date: LocalDate, interval: CalendarInterval) -> bool {
         CalendarInterval::Day => true,
         CalendarInterval::Week => date.is_monday(),
         CalendarInterval::Month => date.day() == 1,
+        CalendarInterval::Quarter => date.day() == 1 && matches!(date.month(), 1 | 4 | 7 | 10),
+        CalendarInterval::Year => date.day() == 1 && date.month() == 1,
     }
 }
 

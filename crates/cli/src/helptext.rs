@@ -42,7 +42,7 @@ Workflow notes:
   `connection policy set` replaces a connection's whole policy; an empty `{}` file clears it.
 
 Discovery:
-  `clams help COMMAND` explains a command. Use `clams config COMMAND` for input fields and editable examples or `clams spec COMMAND` for machine-readable flags and help. Add `-h` for concise help or `--help` for full details.
+  `clams help COMMAND` explains a command. Use `clams config COMMAND` for input fields and onboarding steps, `clams config guide` for optional book customizations, or `clams spec COMMAND` for machine-readable flags and help. Add `-h` for concise help or `--help` for full details.
   Issues: https://github.com/clams-tech/clams/issues
 
 Global options work before or after nested commands. --version and -V work at every depth.
@@ -58,7 +58,7 @@ Output:
   Records, receipts and reports print key<TAB>value lines
   of their JSON fields: nested keys are dotted, array elements use their
   index (networks.0.status), empty arrays and objects print [] and {}, and null is unset.
-  JSON results go to stdout; errors go to stderr with schema clams.error.v1, error and caused_by fields. A hint on errors gives the recovery or help command.
+  JSON results go to stdout; errors go to stderr with schema clams.error.v1, code, error and caused_by fields, plus next_command (an actionable recovery command when known), help (the invoked command's --help) and field (for input validation errors).
   Each JSON result names its versioned format in schema, such as clams.asset-add.v1.
   Paged JSON returns collection arrays in items and next (null on the last page); pass next unchanged as --cursor. Human pages end
   with the exact --cursor argument. Writes report status applied or unchanged; --dry-run (-n)

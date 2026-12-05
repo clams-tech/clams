@@ -1,7 +1,12 @@
 #![doc = r" CLI failure chain formatting and error context."]
 
+mod classify;
+
 use std::error::Error;
 use std::fmt;
+
+pub(crate) use classify::classify_headline;
+use classify::classify_storage;
 
 #[doc = r" A user-facing error that keeps the error it was raised from as its source."]
 #[derive(Debug)]
@@ -45,26 +50,95 @@ where
     move |source| chain(Box::new(outer), source.into())
 }
 
-#[doc = r" Maps engine and domain errors that no longer embed CLI syntax to an actionable command hint."]
-pub(crate) fn recovery_hint(error: &(dyn Error + 'static)) -> Option<&'static str> {
-    if let Some(hint) = lookup_and_setup_hint(error) {
-        return Some(hint);
+#[doc = r" Structured classification of a CLI failure for `clams.error.v1`."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ErrorClassification {
+    pub(crate) code: &'static str,
+    pub(crate) next_command: Option<&'static str>,
+}
+
+impl ErrorClassification {
+    pub(super) const fn new(code: &'static str, next_command: Option<&'static str>) -> Self {
+        Self { code, next_command }
     }
-    if let Some(hint) = plugin_and_license_hint(error) {
-        return Some(hint);
+}
+
+#[doc = r" Classifies a typed CLI, engine or storage error into a stable error code and optional recovery command."]
+pub(crate) fn classify(error: &(dyn Error + 'static)) -> Option<ErrorClassification> {
+    if error.is::<clap::Error>() {
+        return Some(ErrorClassification::new("invalid_arguments", None));
+    }
+    if let Some(found) = classify_lookup_and_setup(error) {
+        return Some(found);
+    }
+    if let Some(found) = classify_lots_and_journals(error) {
+        return Some(found);
+    }
+    if let Some(found) = classify_plugin_and_license(error) {
+        return Some(found);
+    }
+    if let Some(sync_error) = error.downcast_ref::<clams_engine::connections::ConnectionSyncError>()
+    {
+        return Some(classify_sync_error(*sync_error));
     }
     if let Some(storage) = error.downcast_ref::<clams_engine::api::StorageError>() {
-        return storage_hint(storage);
+        return Some(classify_storage(storage));
     }
     None
 }
 
-fn lookup_and_setup_hint(error: &(dyn Error + 'static)) -> Option<&'static str> {
-    if error.is::<clams_engine::JournalGenerationError>() {
-        return Some("clams journals process");
+fn classify_sync_error(
+    error: clams_engine::connections::ConnectionSyncError,
+) -> ErrorClassification {
+    use clams_engine::connections::ConnectionSyncError;
+    match error {
+        ConnectionSyncError::RuntimeAccessRequired
+        | ConnectionSyncError::InvalidMaterial
+        | ConnectionSyncError::CredentialAuthority(_) => {
+            ErrorClassification::new("credential_invalid", Some("clams connection update --help"))
+        }
+        ConnectionSyncError::AuthorizationRequired => ErrorClassification::new(
+            "authorization_required",
+            Some("clams connection authorize --help"),
+        ),
+        ConnectionSyncError::ProviderFailure(_) | ConnectionSyncError::OnchainSourceFailure => {
+            ErrorClassification::new("provider_error", None)
+        }
+        ConnectionSyncError::PluginFailure(_) => ErrorClassification::new("plugin_error", None),
+        ConnectionSyncError::InvalidRequest(_) | ConnectionSyncError::InvalidConfiguration => {
+            ErrorClassification::new("invalid_input", None)
+        }
+        ConnectionSyncError::ResourceLimit { .. } => {
+            ErrorClassification::new("limit_exceeded", None)
+        }
+        ConnectionSyncError::Storage => ErrorClassification::new("storage_error", None),
+        ConnectionSyncError::ChainChanged => {
+            ErrorClassification::new("chain_changed", Some("clams connection sync --full"))
+        }
+        ConnectionSyncError::StaleSource
+        | ConnectionSyncError::InvalidEvidence(_)
+        | ConnectionSyncError::Internal
+        | _ => ErrorClassification::new("sync_error", None),
     }
-    if error.is::<clams_engine::AccountLookupError>() {
-        return Some("clams chart list");
+}
+
+fn classify_generation(error: &clams_engine::JournalGenerationError) -> ErrorClassification {
+    match error {
+        clams_engine::JournalGenerationError::Missing => {
+            ErrorClassification::new("journals_missing", Some("clams journals process"))
+        }
+        clams_engine::JournalGenerationError::Stale | _ => {
+            ErrorClassification::new("journals_stale", Some("clams journals process"))
+        }
+    }
+}
+
+fn classify_lookup_and_setup(error: &(dyn Error + 'static)) -> Option<ErrorClassification> {
+    if let Some(generation) = error.downcast_ref::<clams_engine::JournalGenerationError>() {
+        return Some(classify_generation(generation));
+    }
+    if let Some(account) = error.downcast_ref::<clams_engine::AccountLookupError>() {
+        return Some(classify_account_lookup(account));
     }
     if error.is::<clams_engine::connections::UnregisteredBitcoinAsset>()
         || matches!(
@@ -74,10 +148,16 @@ fn lookup_and_setup_hint(error: &(dyn Error + 'static)) -> Option<&'static str> 
             ))
         )
     {
-        return Some("clams setup --help");
+        return Some(ErrorClassification::new(
+            "book_missing",
+            Some("clams setup"),
+        ));
     }
     if error.is::<clams_engine::connections::SyncCredentialAuthorityError>() {
-        return Some("clams connection update --help");
+        return Some(ErrorClassification::new(
+            "credential_invalid",
+            Some("clams connection update --help"),
+        ));
     }
     if matches!(
         error.downcast_ref::<clams_engine::connections::runtime_material::RuntimeMaterialError>(),
@@ -86,46 +166,104 @@ fn lookup_and_setup_hint(error: &(dyn Error + 'static)) -> Option<&'static str> 
                 | clams_engine::connections::runtime_material::RuntimeMaterialError::PairingCredential(_)
         )
     ) {
-        return Some("clams config connection add lnd --input lnc-pairing");
-    }
-    if let Some(lots) = error.downcast_ref::<clams_engine::LotsError>() {
-        return match lots {
-            clams_engine::LotsError::Bitcoin(_) => Some("clams setup --help"),
-            clams_engine::LotsError::Projection(clams_engine::ProjectionError::Generation(_)) => {
-                Some("clams journals process")
-            }
-            clams_engine::LotsError::Storage(storage) => storage_hint(storage),
-            clams_engine::LotsError::Cancelled
-            | clams_engine::LotsError::Calendar(_)
-            | clams_engine::LotsError::Identity(_)
-            | clams_engine::LotsError::Rates(_)
-            | clams_engine::LotsError::Projection(_)
-            | clams_engine::LotsError::Read(_)
-            | clams_engine::LotsError::Fold(_)
-            | clams_engine::LotsError::Lots(_)
-            | clams_engine::LotsError::Coverage(_)
-            | clams_engine::LotsError::Amount(_)
-            | clams_engine::LotsError::Holdings(_)
-            | clams_engine::LotsError::Policy(_)
-            | clams_engine::LotsError::Ledger(_)
-            | clams_engine::LotsError::Gains(_)
-            | clams_engine::LotsError::Custody { .. }
-            | _ => None,
-        };
-    }
-    if let Some(read) = error.downcast_ref::<clams_engine::JournalReadError>() {
-        return match read {
-            clams_engine::JournalReadError::Selection(
-                clams_engine::ProjectionError::Generation(_),
-            ) => Some("clams journals process"),
-            clams_engine::JournalReadError::Storage(storage) => storage_hint(storage),
-            clams_engine::JournalReadError::Selection(_) | _ => None,
-        };
+        return Some(ErrorClassification::new(
+            "invalid_input",
+            Some("clams config connection add lnd --input lnc-pairing"),
+        ));
     }
     None
 }
 
-fn plugin_and_license_hint(error: &(dyn Error + 'static)) -> Option<&'static str> {
+fn classify_account_lookup(error: &clams_engine::AccountLookupError) -> ErrorClassification {
+    match error {
+        clams_engine::AccountLookupError::InvalidSelector(_) => {
+            ErrorClassification::new("invalid_input", Some("clams chart list"))
+        }
+        clams_engine::AccountLookupError::NotFound(_) => {
+            ErrorClassification::new("not_found", Some("clams chart list"))
+        }
+        clams_engine::AccountLookupError::Ambiguous { .. } => {
+            ErrorClassification::new("ambiguous_selector", Some("clams chart list"))
+        }
+        clams_engine::AccountLookupError::Storage(storage) => classify_storage(storage),
+        _ => ErrorClassification::new("error", Some("clams chart list")),
+    }
+}
+
+fn classify_lots_and_journals(error: &(dyn Error + 'static)) -> Option<ErrorClassification> {
+    if let Some(lots) = error.downcast_ref::<clams_engine::LotsError>() {
+        return Some(classify_lots(lots));
+    }
+    if let Some(read) = error.downcast_ref::<clams_engine::JournalReadError>() {
+        return Some(match read {
+            clams_engine::JournalReadError::Selection(
+                clams_engine::ProjectionError::Generation(generation),
+            ) => classify_generation(generation),
+            clams_engine::JournalReadError::Storage(storage) => classify_storage(storage),
+            clams_engine::JournalReadError::Selection(_) | _ => {
+                ErrorClassification::new("invalid_input", None)
+            }
+        });
+    }
+    if let Some(flows) = error.downcast_ref::<clams_engine::flows::FlowsReadError>() {
+        return Some(match flows {
+            clams_engine::flows::FlowsReadError::Cancelled => {
+                ErrorClassification::new("cancelled", None)
+            }
+            clams_engine::flows::FlowsReadError::Projection(
+                clams_engine::ProjectionError::Generation(generation),
+            )
+            | clams_engine::flows::FlowsReadError::Read(
+                clams_engine::JournalReadError::Selection(
+                    clams_engine::ProjectionError::Generation(generation),
+                ),
+            ) => classify_generation(generation),
+            clams_engine::flows::FlowsReadError::Storage(storage)
+            | clams_engine::flows::FlowsReadError::Read(clams_engine::JournalReadError::Storage(
+                storage,
+            )) => classify_storage(storage),
+            clams_engine::flows::FlowsReadError::Projection(_)
+            | clams_engine::flows::FlowsReadError::Read(_)
+            | clams_engine::flows::FlowsReadError::Flow(_)
+            | _ => ErrorClassification::new("report_error", None),
+        });
+    }
+    None
+}
+
+fn classify_lots(lots: &clams_engine::LotsError) -> ErrorClassification {
+    match lots {
+        clams_engine::LotsError::Bitcoin(_) => {
+            ErrorClassification::new("book_missing", Some("clams setup"))
+        }
+        clams_engine::LotsError::Projection(clams_engine::ProjectionError::Generation(
+            generation,
+        )) => classify_generation(generation),
+        clams_engine::LotsError::Storage(storage) => classify_storage(storage),
+        clams_engine::LotsError::Cancelled => ErrorClassification::new("cancelled", None),
+        clams_engine::LotsError::Rates(_) => {
+            ErrorClassification::new("rates_error", Some("clams rates sync"))
+        }
+        clams_engine::LotsError::Calendar(_)
+        | clams_engine::LotsError::Identity(_)
+        | clams_engine::LotsError::Amount(_)
+        | clams_engine::LotsError::Policy(_)
+        | clams_engine::LotsError::Custody { .. } => {
+            ErrorClassification::new("invalid_input", None)
+        }
+        clams_engine::LotsError::Projection(_)
+        | clams_engine::LotsError::Read(_)
+        | clams_engine::LotsError::Fold(_)
+        | clams_engine::LotsError::Lots(_)
+        | clams_engine::LotsError::Coverage(_)
+        | clams_engine::LotsError::Holdings(_)
+        | clams_engine::LotsError::Ledger(_)
+        | clams_engine::LotsError::Gains(_)
+        | _ => ErrorClassification::new("report_error", None),
+    }
+}
+
+fn classify_plugin_and_license(error: &(dyn Error + 'static)) -> Option<ErrorClassification> {
     use clams_engine::connections::PluginAuthorizationError;
     use clams_engine::plugins::{LicenseFetchError, PluginStoreError, ReportExportError};
 
@@ -138,65 +276,36 @@ fn plugin_and_license_hint(error: &(dyn Error + 'static)) -> Option<&'static str
             PluginStoreError::LicenseRequired { .. }
         ))
     ) {
-        return Some("clams plugin license fetch --help");
+        return Some(ErrorClassification::new(
+            "license_required",
+            Some("clams plugin license fetch --help"),
+        ));
     }
     if error.is::<PluginAuthorizationError>() {
-        return Some("clams connection authorize --help");
+        return Some(ErrorClassification::new(
+            "authorization_required",
+            Some("clams connection authorize --help"),
+        ));
     }
     if let Some(fetch) = error.downcast_ref::<LicenseFetchError>() {
-        return Some(if matches!(fetch, LicenseFetchError::TimedOut) {
+        let next = if matches!(fetch, LicenseFetchError::TimedOut) {
             "clams plugin license login --help"
         } else {
             "clams plugin license fetch --help"
-        });
+        };
+        return Some(ErrorClassification::new("license_error", Some(next)));
     }
     if error.is::<PluginStoreError>() {
-        return Some("clams plugin list");
+        return Some(ErrorClassification::new(
+            "plugin_error",
+            Some("clams plugin list"),
+        ));
     }
     if error.is::<ReportExportError>() {
-        return Some("clams plugin get --help");
-    }
-    None
-}
-
-fn storage_hint(error: &clams_engine::api::StorageError) -> Option<&'static str> {
-    use clams_engine::api::StorageError;
-
-    if let StorageError::MissingDependency(msg) = error
-        && msg.contains("connection is not registered")
-    {
-        return Some("clams connection list");
-    }
-    if let StorageError::InvalidInput(msg) = error {
-        return storage_input_hint(msg);
-    }
-    None
-}
-
-fn storage_input_hint(msg: &str) -> Option<&'static str> {
-    if msg.contains("is not registered with native-fiat valuation")
-        || msg.contains("fiat basis asset")
-        || msg.contains("selected fiat currency")
-    {
-        return Some("clams asset add --help");
-    }
-    if msg.contains("registered BTC asset") || msg.contains("native BTC") {
-        return Some("clams asset get BTC");
-    }
-    if msg.contains("Bitcoin is not registered") {
-        return Some("clams setup --help");
-    }
-    if msg.contains("connection is not registered") {
-        return Some("clams connection list");
-    }
-    if msg.contains("is not a remedy this issue offers") {
-        return Some("clams journals issues resolve --help");
-    }
-    if msg.contains("transaction cursor must be HEIGHT:TXID") {
-        return Some("clams connection records list --help");
-    }
-    if msg.contains("multiple source networks are present") {
-        return Some("clams journals list");
+        return Some(ErrorClassification::new(
+            "plugin_error",
+            Some("clams plugin get --help"),
+        ));
     }
     None
 }

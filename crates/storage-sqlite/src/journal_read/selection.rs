@@ -107,7 +107,10 @@ impl SqliteJournalRead<'_> {
         let metadata = metadata.unwrap_or_else(|| {
             crate::api::event_metadata::EventMetadata::empty(candidate.event_id.clone())
         });
-        if !context.query.selects_event(&candidate.kind, &metadata) {
+        if !context
+            .query
+            .selects_event(&candidate.id, &candidate.kind, &metadata)
+        {
             selected.next = Some(self.cursor(&candidate, context.digest.to_owned()));
             return Ok(false);
         }

@@ -85,11 +85,16 @@ pub(super) fn mutation(
         message.push_str(" No retained assertion.");
     }
     let decision = link.map(|link| decision_json(link, eligibility));
+    let journals_need_reprocessing = matches!(status, WriteStatus::Applied);
+    let next_command = journals_need_reprocessing.then_some("clams journals process");
     record_output(
         message,
-        status.with(
-            json!({"schema":format!("clams.journals-transfer-{action}.v1"), "decision":decision}),
-        ),
+        status.with(json!({
+            "schema": format!("clams.journals-transfer-{action}.v1"),
+            "decision": decision,
+            "journals_need_reprocessing": journals_need_reprocessing,
+            "next_command": next_command,
+        })),
     )
 }
 

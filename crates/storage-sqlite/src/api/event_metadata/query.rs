@@ -75,6 +75,8 @@ pub struct EventMetadataFilter {
     pub fields: Vec<EventMetadataField>,
     #[doc = "Keep only records attached to a journal or issue referencing this connection."]
     pub connection_id: Option<ConnectionId>,
+    #[doc = "Case-insensitive substring that the event note must contain."]
+    pub note_contains: Option<String>,
 }
 
 #[doc = "One event metadata record paired with its attachment status and published journal IDs."]

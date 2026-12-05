@@ -21,8 +21,8 @@ mod summaries;
 
 use encoding::is_lower_hex;
 pub use filters::{
-    JournalPageCursor, JournalPageOrder, JournalPageQuery, MAX_JOURNAL_ASSET_FILTERS,
-    MAX_JOURNAL_READ_JOURNALS, MAX_JOURNAL_READ_ROWS,
+    JournalExcludedFilter, JournalPageCursor, JournalPageOrder, JournalPageQuery,
+    MAX_JOURNAL_ASSET_FILTERS, MAX_JOURNAL_READ_JOURNALS, MAX_JOURNAL_READ_ROWS,
 };
 pub use limits::{JournalEvent, JournalEventPage, JournalReadLimits};
 pub use movements::{JournalMovement, JournalWindow, JournalWindowCounts};

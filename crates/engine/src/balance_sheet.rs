@@ -26,6 +26,8 @@ use thiserror::Error;
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy)]
 pub struct BalanceSheetRequest<'a> {
+    #[doc = r" Optional inclusive UTC lower bound for period activity; when set without an opening snapshot, balances reflect movements in `[from, as_of]`."]
+    pub from: Option<Timestamp>,
     #[doc = r" Include every whole journal at or before this UTC instant."]
     pub as_of: Timestamp,
     #[doc = r" Known inception, an explicit prior opening, or unknown starting quantities."]
@@ -47,12 +49,20 @@ impl<'a> BalanceSheetRequest<'a> {
         account_options: AccountBalanceOptions,
     ) -> Self {
         Self {
+            from: None,
             as_of,
             basis,
             account_options,
             postings: PostingSelection::default(),
             read_limits: JournalReadLimits::default(),
         }
+    }
+
+    #[doc = "Restricts accumulated movements to journals at or after `from` (inclusive)."]
+    #[must_use]
+    pub const fn with_from(mut self, from: Option<Timestamp>) -> Self {
+        self.from = from;
+        self
     }
 
     #[doc = "Overrides the hierarchy and connection-breakdown options."]

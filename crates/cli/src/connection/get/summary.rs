@@ -1,12 +1,73 @@
-#![doc = "Safe existing sync and chain archive summaries selected by stored connection settings."]
+#![doc = "Safe existing sync, non-secret settings and chain archive summaries for stored connections."]
 
 use crate::storage::CliResult;
 use bitcoin::{BlockHash, hashes::Hash as _};
 use clams_engine::api::{ConnectionKind, catalogue::ConnectionSettings};
 use clams_engine::connections::chain_sync::Coverage;
 use clams_engine::{Engine, EngineRead};
-use clams_ledger::{ConnectionId, Timestamp};
+use clams_ledger::{ConnectionId, OnchainSourceId, Timestamp};
 use serde_json::{Value, json};
+
+#[doc = "Non-secret operational summary of stored settings; never exposes keys, descriptors, endpoints, relays, node IDs or credentials."]
+pub(super) fn safe_settings(
+    read: &EngineRead<'_>,
+    id: ConnectionId,
+    settings: &ConnectionSettings,
+) -> CliResult<Value> {
+    Ok(match settings {
+        ConnectionSettings::CoreLn(value) => json!({
+            "transport": value.transport,
+            "onchain_source_id": value.onchain_source_id.to_string(),
+            "onchain_source_label": onchain_source_label(read, value.onchain_source_id)?,
+        }),
+        ConnectionSettings::Lnd(value) => json!({
+            "transport": value.transport,
+            "onchain_source_id": value.onchain_source_id.to_string(),
+            "onchain_source_label": onchain_source_label(read, value.onchain_source_id)?,
+        }),
+        ConnectionSettings::Nwc(value) => json!({
+            "relay_count": value.relays.len(),
+        }),
+        ConnectionSettings::Phoenixd(value) => json!({
+            "history_from_millis": value.history_from_millis,
+        }),
+        ConnectionSettings::BitcoinAddress(value) => json!({
+            "source_id": value.source_id.to_string(),
+            "source_label": onchain_source_label(read, value.source_id)?,
+            "address_count": value.addresses.len(),
+        }),
+        ConnectionSettings::BitcoinXpub(value) => json!({
+            "source_id": value.source_id.to_string(),
+            "source_label": onchain_source_label(read, value.source_id)?,
+            "definition_count": value.definitions.len(),
+        }),
+        ConnectionSettings::BitcoinDescriptor(value) => json!({
+            "source_id": value.source_id.to_string(),
+            "source_label": onchain_source_label(read, value.source_id)?,
+            "definition_count": value.definitions.len(),
+        }),
+        ConnectionSettings::LiquidDescriptor(value) => json!({
+            "source_id": value.source_id.to_string(),
+            "source_label": onchain_source_label(read, value.source_id)?,
+            "member_count": value.members.len(),
+        }),
+        ConnectionSettings::Custom(value) => json!({
+            "mapping_bytes": value.mapping.len(),
+        }),
+        ConnectionSettings::Plugin(value) => json!({
+            "plugin_id": read.connection_plugin_id(id)?,
+            "endpoint_configured": value.endpoint.is_some(),
+            "option_keys": value.options.keys().collect::<Vec<_>>(),
+        }),
+        _ => Value::Null,
+    })
+}
+
+fn onchain_source_label(read: &EngineRead<'_>, id: OnchainSourceId) -> CliResult<Option<String>> {
+    Ok(read
+        .onchain_source(id)?
+        .map(|record| record.definition.label))
+}
 
 pub(super) fn sync_status(
     read: &EngineRead<'_>,

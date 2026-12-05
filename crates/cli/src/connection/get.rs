@@ -2,7 +2,7 @@
 
 mod summary;
 
-use clams_engine::api::ConnectionState;
+use clams_engine::api::{ConnectionKind, ConnectionState};
 use serde_json::{Value, json};
 
 use super::{display, selector};
@@ -31,11 +31,24 @@ pub(super) fn run(args: &GetArgs) -> CliResult<Output> {
         Some(settings) => summary::sync_status(&read, id, settings)?,
         None => Value::Null,
     };
+    let safe_settings = match settings {
+        Some(settings) => summary::safe_settings(&read, id, settings)?,
+        None => Value::Null,
+    };
+    let presence = read.connection_material_presence(id, descriptor.connection.kind)?;
     let archive = summary::archive(&engine, id, descriptor.connection.kind)?;
     let network = match settings {
         Some(settings) => summary::network(&read, id, settings)?,
         None => summary::unconfigured_network(&read, id, descriptor.connection.kind)?,
     };
+    let next_command = next_action(
+        id,
+        descriptor.connection.kind,
+        active,
+        settings.is_some(),
+        presence.credential_saved,
+        &last_sync,
+    );
     let value = json!({
         "schema": "clams.connection-get.v1",
         "connection_id": id.to_string(),
@@ -44,6 +57,10 @@ pub(super) fn run(args: &GetArgs) -> CliResult<Output> {
         "label": configuration.map(|record| &record.configuration.label),
         "configured": settings.is_some(),
         "network": network,
+        "settings": safe_settings,
+        "credentials_saved": presence.credential_saved,
+        "ca_saved": presence.ca_saved,
+        "rpc_cookie_saved": presence.rpc_cookie_saved,
         "binding": {
             "connection_generation": descriptor.connection.generation,
             "configuration_revision": configuration.map(|record| record.revision),
@@ -52,6 +69,7 @@ pub(super) fn run(args: &GetArgs) -> CliResult<Output> {
         "last_sync": last_sync.time().map(crate::display::source_rfc3339),
         "sync_status": sync_status,
         "archive": archive,
+        "next_command": next_command,
     });
     let bytes = u64::try_from(serde_json::to_vec(&value)?.len())?;
     if bytes > args.max_bytes {
@@ -68,9 +86,55 @@ pub(super) fn run(args: &GetArgs) -> CliResult<Output> {
         settings.is_some().to_string(),
     ]);
     rows.push(vec!["Network".into(), present(&network)]);
+    if let Some(saved) = presence.credential_saved {
+        rows.push(vec!["Credentials saved".into(), saved.to_string()]);
+    }
+    if presence.ca_saved {
+        rows.push(vec!["Custom CA saved".into(), "true".into()]);
+    }
+    append_summary(&mut rows, "Settings", &safe_settings);
     append_summary(&mut rows, "Sync", &sync_status);
     append_summary(&mut rows, "Archive", &archive);
+    if let Some(command) = next_command.as_deref() {
+        rows.push(vec!["Next".into(), command.to_owned()]);
+    }
     output(table::fields(&rows), value)
+}
+
+fn next_action(
+    id: clams_ledger::ConnectionId,
+    kind: ConnectionKind,
+    active: bool,
+    configured: bool,
+    credential_saved: Option<bool>,
+    last_sync: &clams_engine::connections::LastSync,
+) -> Option<String> {
+    if !active {
+        return None;
+    }
+    if !kind.has_configure_command() {
+        return Some(format!("clams connection import {id} --help"));
+    }
+    if !configured {
+        return Some(format!("clams connection update {id} --help"));
+    }
+    if kind == ConnectionKind::Plugin && credential_saved == Some(false) {
+        return Some(format!("clams connection authorize {id}"));
+    }
+    if matches!(
+        kind,
+        ConnectionKind::CoreLn
+            | ConnectionKind::Lnd
+            | ConnectionKind::Nwc
+            | ConnectionKind::Phoenixd
+    ) && credential_saved == Some(false)
+    {
+        return Some(format!("clams connection update {id} --help"));
+    }
+    if last_sync.time().is_none() {
+        return Some(format!("clams connection sync {id}"));
+    }
+    None
 }
 
 fn append_summary(rows: &mut Vec<Vec<String>>, label: &str, value: &Value) {

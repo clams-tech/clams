@@ -125,11 +125,16 @@ fn build_filter(args: &ListArgs, engine: &clams_engine::Engine) -> CliResult<Eve
         .as_deref()
         .map(|selector| resolve_connection(engine, selector))
         .transpose()?;
+    let note_contains = args.note_contains.clone();
+    if note_contains.as_ref().is_some_and(String::is_empty) {
+        return Err("--note-contains must not be empty".into());
+    }
     Ok(EventMetadataFilter {
         status,
         tags,
         fields,
         connection_id,
+        note_contains,
     })
 }
 

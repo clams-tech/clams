@@ -23,6 +23,8 @@ pub(in crate::connection) struct FamilySyncResult<'a> {
     pub row: ConnectionSyncRow,
     pub disposition: ConnectionSyncDisposition,
     pub execution: SyncExecution<'a>,
+    #[doc = r" The display label of the selected connection, when configured."]
+    pub connection_label: Option<String>,
     #[doc = r" The label of the onchain source the row's failure names, when it names one."]
     pub source_label: Option<String>,
     #[doc = r" The configure flag that saves this connection's credentials, when it has any."]
@@ -72,6 +74,10 @@ pub(super) fn run_one<'a>(
         ConnectionSyncError::InvalidRequest(SyncRequestReason::ConnectionNotFound),
     )?;
     flags::check(descriptor.connection.kind)?;
+    let connection_label = descriptor
+        .configuration
+        .as_ref()
+        .map(|record| record.configuration.label.clone());
     let configure_flag = super::configure_flag(&descriptor);
     let invocation = match invocation() {
         Ok(invocation) => invocation,
@@ -103,6 +109,7 @@ pub(super) fn run_one<'a>(
         row,
         disposition,
         execution,
+        connection_label,
         source_label,
         configure_flag,
     }))
@@ -174,8 +181,17 @@ pub(super) fn run_all(args: &SyncArgs, cancellation: &CancellationToken) -> CliR
     .with_tor_proxy(saved_proxy);
     match engine.sync_connections(&request, &mut execution, None) {
         Ok(summary) => {
-            let labels = super::source_label::of_rows(&engine.read()?, &summary.rows)?;
-            render::every_summary(&summary, args.full, &labels)
+            let read = engine.read()?;
+            let labels = super::source_label::of_rows(&read, &summary.rows)?;
+            let mut connection_labels = std::collections::BTreeMap::new();
+            for row in &summary.rows {
+                if let Some(descriptor) = read.connection_descriptor(row.connection_id)?
+                    && let Some(config) = descriptor.configuration
+                {
+                    connection_labels.insert(row.connection_id, config.configuration.label);
+                }
+            }
+            render::every_summary(&summary, args.full, &labels, &connection_labels)
         }
         Err(error) => {
             render::failed_output(render::engine_error(error, cancelled()), Box::new(error))

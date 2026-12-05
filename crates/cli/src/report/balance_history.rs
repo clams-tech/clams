@@ -14,8 +14,12 @@ use clams_reports::balance_history::{
     write_balance_history_csv,
 };
 
-use super::catalogue;
-use super::output_file::Destination;
+use super::{
+    catalogue,
+    lots::report_networks,
+    output_file::Destination,
+    pagination::{DEFAULT_SERIES_LIMIT, PageWindow},
+};
 use crate::{args::report::BalanceHistoryArgs, storage::CliResult};
 
 pub(super) fn run(
@@ -43,9 +47,15 @@ pub(super) fn run(
     let chart = crate::chart::persisted_chart_with_history(&read, &catalogue.account_definitions)?;
     let assets = catalogue::assets(&catalogue)?;
     let metadata = catalogue::balance_metadata(&catalogue, &assets, args.by)?;
-    let receipt = prepared
+    let mut receipt = prepared
         .calculate(&chart, &metadata, cancellation)
         .map_err(read_error)?;
+    if let Some(selected) = args.network.as_deref() {
+        let allowed = report_networks(&read, Some(selected))?;
+        receipt
+            .networks
+            .retain(|network| allowed.iter().any(|name| name == &network.network));
+    }
     let display = document::DisplayOptions {
         detail: args.detail,
         btc_unit: args.btc_unit,
@@ -61,28 +71,78 @@ pub(super) fn run(
             document::TITLE,
             document::sections(&receipt, &request, display)?,
         ),
-        None => display_report(&receipt, &request, &assets, display, json_output),
+        None => display_report(
+            &read,
+            &receipt,
+            &request,
+            &assets,
+            args,
+            display,
+            json_output,
+        ),
     }
 }
 
 fn display_report(
+    read: &clams_engine::EngineRead<'_>,
     receipt: &BalanceHistoryReceipt,
     request: &BalanceHistoryRequest,
     assets: &[clams_reports::AssetMetadata],
+    args: &BalanceHistoryArgs,
     display: document::DisplayOptions,
     json_output: bool,
 ) -> CliResult<String> {
+    let window = PageWindow::decode(
+        "balance history",
+        receipt.generation.generation.0,
+        receipt.root_revision.0,
+        args.limit,
+        Some(DEFAULT_SERIES_LIMIT),
+        args.cursor.as_deref(),
+    )?;
+    let max_samples = receipt
+        .networks
+        .iter()
+        .map(|network| network.samples.len())
+        .max()
+        .unwrap_or(0);
+    let next = window.next_cursor(
+        "balance history",
+        receipt.generation.generation.0,
+        receipt.root_revision.0,
+        max_samples,
+    )?;
     if json_output {
-        json::render(receipt, request, assets)
+        json::render(
+            read,
+            receipt,
+            request,
+            assets,
+            args.view,
+            window,
+            next.as_deref(),
+        )
     } else if crate::presentation::plain() {
-        let rendered = json::render(receipt, request, assets)?;
+        let rendered = json::render(
+            read,
+            receipt,
+            request,
+            assets,
+            args.view,
+            window,
+            next.as_deref(),
+        )?;
         let value: serde_json::Value = serde_json::from_str(&rendered)?;
         Ok(crate::presentation::plain_record(&value))
     } else {
-        super::document::text(
+        let mut text = super::document::text(
             document::TITLE,
             document::sections(receipt, request, display)?,
-        )
+        )?;
+        if let Some(cursor) = next.as_deref() {
+            crate::presentation::push_continuation(&mut text, cursor);
+        }
+        Ok(text)
     }
 }
 

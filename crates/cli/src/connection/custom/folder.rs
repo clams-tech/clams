@@ -288,7 +288,7 @@ fn render_import(
             "files_unchanged": files_unchanged,
             "event_count": event_count,
             "review_rows": review_rows,
-            "imported_at_millis": imported_at_millis,
+            "imported_at": crate::display::millis_rfc3339(imported_at_millis),
             "next_command": next,
             "files": json_files,
             "skipped_files": skipped_json(skipped),

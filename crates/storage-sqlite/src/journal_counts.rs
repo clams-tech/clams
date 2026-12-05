@@ -21,7 +21,7 @@ pub(crate) fn counts(
     if is_unfiltered(query) {
         return unfiltered_counts(view, limits);
     }
-    let (driver, predicate, parameters) = matched_query(query);
+    let (driver, predicate, parameters) = matched_query(&view.connection, query)?;
     let sql = grouped_counts_sql(
         &driver,
         &predicate,

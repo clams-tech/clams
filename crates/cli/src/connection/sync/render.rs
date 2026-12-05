@@ -17,12 +17,13 @@ use crate::{
 #[doc = r" The versioned JSON schema name of every connection sync result."]
 const SCHEMA: &str = "clams.connection-sync.v1";
 
-#[doc = r" Serializes a sync summary as `clams.connection-sync.v1`, attaching each row's family"]
-#[doc = r" `detail` and the top-level `next_command`."]
+#[doc = r" Serializes a sync summary as `clams.connection-sync.v1`, attaching each row's label,"]
+#[doc = r" family `detail`, per-row `next_command` and the top-level `next_command`."]
 pub(in crate::connection) fn summary_json(
     selected: usize,
     disposition: ConnectionSyncDisposition,
     rows: &[ConnectionSyncRow],
+    connection_labels: &BTreeMap<ConnectionId, String>,
     override_stop: Option<SyncStop>,
     next: Option<&str>,
 ) -> CliResult<Value> {
@@ -38,6 +39,14 @@ pub(in crate::connection) fn summary_json(
             object.insert("stop".to_owned(), json!(stop));
         }
         object.insert(
+            "label".to_owned(),
+            json!(connection_labels.get(&row.connection_id)),
+        );
+        object.insert(
+            "next_command".to_owned(),
+            json!(row_next_command(row, override_stop)),
+        );
+        object.insert(
             "detail".to_owned(),
             super::archive::detail_json(row.family_detail.as_ref()),
         );
@@ -50,6 +59,53 @@ pub(in crate::connection) fn summary_json(
         "next_command": next,
         "rows": encoded_rows,
     }))
+}
+
+#[doc = r" Executable recovery or follow-up command for one sync row, if any."]
+pub(in crate::connection) fn row_next_command(
+    row: &ConnectionSyncRow,
+    override_stop: Option<SyncStop>,
+) -> Option<String> {
+    let id = row.connection_id;
+    let stop = row.stop.or(override_stop);
+    match row.status {
+        ConnectionSyncStatus::Unconfigured => Some(format!("clams connection update {id} --help")),
+        ConnectionSyncStatus::ImportRequired => {
+            Some(format!("clams connection import {id} --help"))
+        }
+        ConnectionSyncStatus::Limited | ConnectionSyncStatus::AdvancedPartial
+            if stop != Some(SyncStop::Cancelled) && row.error_code.is_none() =>
+        {
+            Some(format!("clams connection sync {id}"))
+        }
+        ConnectionSyncStatus::NotAttempted
+            if stop.is_some() && stop != Some(SyncStop::Cancelled) && row.error_code.is_none() =>
+        {
+            Some(format!("clams connection sync {id}"))
+        }
+        ConnectionSyncStatus::Failed => Some(failed_row_next_command(row)),
+        ConnectionSyncStatus::NeedsReview => Some("clams journals process".to_owned()),
+        ConnectionSyncStatus::Completed
+        | ConnectionSyncStatus::Limited
+        | ConnectionSyncStatus::AdvancedPartial
+        | ConnectionSyncStatus::NotAttempted
+        | _ => None,
+    }
+}
+
+fn failed_row_next_command(row: &ConnectionSyncRow) -> String {
+    let id = row.connection_id;
+    if plugin_failure(row).is_some_and(|text| text.contains("authorize")) {
+        return format!("clams connection authorize {id}");
+    }
+    match row.error_code {
+        Some(
+            ConnectionSyncError::RuntimeAccessRequired
+            | ConnectionSyncError::CredentialAuthority(_),
+        ) => format!("clams connection update {id} --help"),
+        Some(ConnectionSyncError::ChainChanged) => format!("clams connection sync {id} --full"),
+        _ => format!("clams connection get {id}"),
+    }
 }
 
 #[doc = r" The next command a user or agent should run after this sync outcome."]
@@ -76,7 +132,8 @@ pub(in crate::connection) fn next_command(
     if rows.iter().any(|row| reached_provider(row.status)) {
         return Some("clams journals process".to_owned());
     }
-    None
+    rows.iter()
+        .find_map(|row| row_next_command(row, override_stop))
 }
 
 #[doc = r" Renders a sync of every connection: one line per connection, with what a `--full` sync did to"]
@@ -85,6 +142,7 @@ pub(super) fn every_summary(
     summary: &ConnectionSyncSummary,
     full: bool,
     source_labels: &BTreeMap<ConnectionId, String>,
+    connection_labels: &BTreeMap<ConnectionId, String>,
 ) -> CliResult<Output> {
     let (heading, exit_code, outcome) = disposition_summary(summary.disposition);
     let mut message = heading.to_owned();
@@ -108,14 +166,17 @@ pub(super) fn every_summary(
         message.push('\n');
         if command.starts_with("clams connection sync") {
             write!(message, "Next: run {command} to resume.")?;
-        } else {
+        } else if command == "clams journals process" {
             message.push_str(JOURNALS_NEXT);
+        } else {
+            write!(message, "Next: {command}")?;
         }
     }
     let value = summary_json(
         summary.selected,
         summary.disposition,
         &summary.rows,
+        connection_labels,
         None,
         next.as_deref(),
     )?;

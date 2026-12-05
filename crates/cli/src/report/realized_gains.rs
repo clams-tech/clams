@@ -2,6 +2,7 @@
 
 mod document;
 mod render;
+mod rows;
 
 use clams_engine::{
     CancellationToken, RealizedGainsCsvRequest, RealizedGainsRequest,
@@ -9,7 +10,7 @@ use clams_engine::{
 };
 use clams_reports::realized_gains::{GainsLimits, GainsRange};
 
-use super::output_file::Destination;
+use super::{output_file::Destination, pagination::PageWindow};
 use crate::{args::report::RealizedGainsArgs, storage::CliResult};
 
 const MAX_ROWS_PER_DISPOSAL: usize = 100_000;
@@ -75,16 +76,42 @@ pub(super) fn run(
             document::sections(&receipts, args.btc_unit)?,
         );
     }
+    let (generation, root_revision) = receipts.first().map_or((0, 0), |receipt| {
+        (receipt.generation.generation.0, receipt.root_revision.0)
+    });
+    let window = PageWindow::decode(
+        "realized gains",
+        generation,
+        root_revision,
+        args.limit,
+        None,
+        args.cursor.as_deref(),
+    )?;
+    let max_rows = receipts
+        .iter()
+        .map(|receipt| receipt.rows().len())
+        .max()
+        .unwrap_or(0);
+    let next = if args.summary_only {
+        None
+    } else {
+        window.next_cursor("realized gains", generation, root_revision, max_rows)?
+    };
     if json_output {
-        render::bounded_document(&receipts)
+        render::bounded_document(&receipts, args.summary_only, window, next.as_deref())
     } else if crate::presentation::plain() {
-        let rendered = render::bounded_document(&receipts)?;
+        let rendered =
+            render::bounded_document(&receipts, args.summary_only, window, next.as_deref())?;
         let value: serde_json::Value = serde_json::from_str(&rendered)?;
         Ok(crate::presentation::plain_record(&value))
     } else {
-        super::document::text(
+        let mut text = super::document::text(
             document::TITLE,
             document::sections(&receipts, args.btc_unit)?,
-        )
+        )?;
+        if let Some(cursor) = next.as_deref() {
+            crate::presentation::push_continuation(&mut text, cursor);
+        }
+        Ok(text)
     }
 }

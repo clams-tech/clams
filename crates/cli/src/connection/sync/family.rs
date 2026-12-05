@@ -65,6 +65,7 @@ pub(in crate::connection) fn early_stop_output(
         output: SyncOutput {
             message: early.message,
             row,
+            label: result.connection_label.as_deref(),
             disposition: result.disposition,
             progress: early.progress,
             stop: row.stop,
@@ -90,6 +91,7 @@ pub(in crate::connection) fn started_output(
     sync_output(SyncOutput {
         message: started.message,
         row: &result.row,
+        label: result.connection_label.as_deref(),
         disposition: result.disposition,
         progress: started.progress,
         stop: started.stop,

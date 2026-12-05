@@ -48,7 +48,18 @@ pub(super) fn range(args: &RateRangeArgs) -> CliResult<Output> {
     });
     let (items, rows, next) = if args.daily {
         let page = read.daily_rate_range(&pair, from..to, after, limit)?;
-        let items = page.items.iter().map(|day| json!({"day": day.day.unix_seconds(), "price": day.price.to_string(), "samples": day.samples, "sources": day.sources.iter().map(clams_rates::Source::as_str).collect::<Vec<_>>()})).collect::<Vec<_>>();
+        let items = page
+            .items
+            .iter()
+            .map(|day| {
+                json!({
+                    "day": super::day_text(day.day),
+                    "price": day.price.to_string(),
+                    "samples": day.samples,
+                    "sources": day.sources.iter().map(clams_rates::Source::as_str).collect::<Vec<_>>(),
+                })
+            })
+            .collect::<Vec<_>>();
         let rows = page
             .items
             .iter()

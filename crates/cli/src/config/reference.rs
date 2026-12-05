@@ -5,6 +5,7 @@ mod mapped;
 pub(super) use mapped::mapping;
 mod examples;
 mod nodes;
+mod onboarding;
 mod wallets;
 
 use crate::storage::CliResult;
@@ -17,6 +18,8 @@ pub(super) use custom::custom;
 #[derive(Serialize)]
 pub(super) struct Reference {
     pub(super) description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) onboarding: Option<onboarding::Onboarding>,
     pub(super) fields: Vec<Field>,
     pub(super) example_configuration: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -52,7 +55,7 @@ pub(super) fn connection(kind: &str, input: Option<&str>) -> CliResult<Reference
             _ => Err("--input is only supported for connection add lnd (--input lnc-pairing), connection import and journals issues resolve".into()),
         };
     }
-    Ok(match kind {
+    let mut result = match kind {
         Kind::CoreLn => nodes::core_ln(),
         Kind::Lnd => nodes::lnd(),
         Kind::Phoenixd => nodes::phoenixd(),
@@ -72,7 +75,9 @@ pub(super) fn connection(kind: &str, input: Option<&str>) -> CliResult<Reference
             "Register the connection, then import an exported CSV. Run clams connection import --help for its inputs.",
         ),
         _ => without_config("Unsupported connection kind."),
-    })
+    };
+    result.onboarding = onboarding::for_kind(kind);
+    Ok(result)
 }
 
 pub(super) fn connection_update() -> Reference {
@@ -88,6 +93,7 @@ fn without_config(description: &str) -> Reference {
 pub(super) fn reference(description: &str, fields: Vec<Field>, example: Value) -> Reference {
     Reference {
         description: description.to_owned(),
+        onboarding: None,
         fields,
         example_configuration: example,
         example_json_input: None,

@@ -91,7 +91,22 @@ pub(super) fn apply_edits(
             _ => return Err("unsupported event annotation outcome".into()),
         },
     };
-    let mut value = Map::from_iter([("schema".to_owned(), json!(schema))]);
+    let journals_need_reprocessing = matches!(
+        engine.read()?.fresh_generation(),
+        Err(clams_engine::ProjectionError::Generation(
+            clams_engine::JournalGenerationError::Stale
+        ))
+    );
+    let next_command = (journals_need_reprocessing && matches!(status, WriteStatus::Applied))
+        .then_some("clams journals process");
+    let mut value = Map::from_iter([
+        ("schema".to_owned(), json!(schema)),
+        (
+            "journals_need_reprocessing".to_owned(),
+            json!(journals_need_reprocessing),
+        ),
+        ("next_command".to_owned(), json!(next_command)),
+    ]);
     value.extend(metadata_json(&metadata));
     let action = match mode {
         WriteMode::Preview => format!("dry run (proposed revision {})", metadata.revision.0),

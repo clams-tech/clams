@@ -96,6 +96,14 @@ impl PreparedBalanceSheetRead<'_, '_, '_> {
         cancellation: &CancellationToken,
     ) -> Result<(Vec<BalanceMovement>, usize, usize), BalanceSheetReadError> {
         let request = &self.request;
+        if let Some(from) = request.from
+            && from > request.as_of
+        {
+            return Err(clams_storage_sqlite::api::StorageError::InvalidInput(
+                "balance sheet --from must not be after --as-of".to_owned(),
+            )
+            .into());
+        }
         let Some(window) = window(request) else {
             return Ok((Vec::new(), 0, 0));
         };
@@ -124,7 +132,7 @@ impl PreparedBalanceSheetRead<'_, '_, '_> {
 fn window(request: &BalanceSheetRequest<'_>) -> Option<JournalWindow> {
     let time_from = match request.basis {
         BalanceBasis::Opening(opening) => Some(opening.as_of().checked_add_nanos(1)?),
-        BalanceBasis::Inception | BalanceBasis::Unknown | _ => None,
+        BalanceBasis::Inception | BalanceBasis::Unknown | _ => request.from,
     };
     Some(JournalWindow {
         time_from,

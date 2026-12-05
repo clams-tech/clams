@@ -11,7 +11,7 @@ use clams_engine::{CancellationToken, api::LndChannelState, lightning_pnl::Light
 use clams_ledger::ExactRatio;
 use clams_reports::lightning_profitability::OperatingResult;
 use clams_reports::lightning_yield::{
-    NodeYieldReport, SignedYield, YieldOutcome, YieldUnavailable,
+    NodeYieldReport, SignedYield, YieldOutcome, YieldUnavailable, rounded, signed_ratio_decimal,
 };
 use serde_json::{Value, json};
 
@@ -55,6 +55,8 @@ pub(super) fn run(
         let document = json!({
             "schema": "clams.lightning-pnl.v1",
             "connection_id": connection.to_string(),
+            "connection_label": connection_label,
+            "unit": "sat",
             "range": {
                 "from": report.from.to_rfc3339(),
                 "to": report.to.to_rfc3339(),
@@ -96,7 +98,11 @@ fn summary(report: &NodeYieldReport) -> CliResult<Value> {
     let profit = report.profit();
     let totals = profit.totals();
     let (annualized, unavailable) = yield_fields(report)?;
-    let average = report.capital().definitive_average()?.map(exact_ratio_json);
+    let average = report
+        .capital()
+        .definitive_average()?
+        .map(exact_ratio_json)
+        .transpose()?;
     Ok(json!({
         "status": report.status().as_str(),
         "routing_income": amount_json(totals.routing_income),
@@ -114,11 +120,13 @@ fn summary(report: &NodeYieldReport) -> CliResult<Value> {
     }))
 }
 
-fn exact_ratio_json(ratio: ExactRatio) -> Value {
-    json!({
+fn exact_ratio_json(ratio: ExactRatio) -> CliResult<Value> {
+    let decimal = rounded(ratio, 3)?;
+    Ok(json!({
         "numerator": ratio.numerator().to_string(),
         "denominator": ratio.denominator().to_string(),
-    })
+        "decimal": decimal.to_string(),
+    }))
 }
 
 fn yield_fields(report: &NodeYieldReport) -> CliResult<(Option<Value>, Option<&'static str>)> {
@@ -130,11 +138,13 @@ fn yield_fields(report: &NodeYieldReport) -> CliResult<(Option<Value>, Option<&'
                 SignedYield::Negative(_) => "negative",
                 _ => "unknown",
             };
+            let decimal = signed_ratio_decimal(percent)?;
             (
                 Some(json!({
                     "sign": sign,
                     "numerator": percent.magnitude().numerator().to_string(),
                     "denominator": percent.magnitude().denominator().to_string(),
+                    "decimal": decimal.to_string(),
                 })),
                 None,
             )

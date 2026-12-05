@@ -106,7 +106,9 @@ mod adjustments;
 mod bitcoin_order;
 mod candidates;
 mod channel_facts;
+mod counterparts;
 mod cursors;
+mod flows;
 mod lightning_unit;
 pub use channel_facts::{JournalChannelFacts, LightningChannel};
 mod links;
@@ -129,6 +131,7 @@ use metadata_decode::{
 mod candidate_decode;
 use candidate_decode::read_candidates;
 mod query_identity;
+pub(crate) use query_identity::add_amount_clause;
 use query_identity::{add_asset_membership_clause, add_time_window_clauses, query_digest};
 mod errors;
 use errors::{artifact_error, limit};

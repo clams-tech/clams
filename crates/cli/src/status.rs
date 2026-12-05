@@ -1,56 +1,78 @@
-#![doc = "Read-only book readiness summary covering settings, connections, journals, rates and the next command."]
+#![doc = "Read-only book readiness summary covering settings, connections, journals, rates and next steps."]
 
-use std::{fmt::Write as _, num::NonZeroU32};
+mod collect;
+mod render;
 
 use clams_engine::{
-    Engine, EngineError, EngineRead, JournalGenerationError, LocalEngineFactory, ProjectionError,
-    RootError,
-    api::{ConnectionKind, ConnectionState, PageLimit, event_metadata::EventMetadataCounts},
-    connections::LastSync,
+    Engine, EngineError, LocalEngineFactory, RootError, api::event_metadata::EventMetadataCounts,
 };
-use clams_rates::{CurrencyPair, FiatCode, UtcHour};
+use clams_rates::{FiatCode, UtcHour};
 use clap::Args;
 use serde_json::{Value, json};
 
-use crate::{
-    storage::{CliResult, Output, record_output},
-    table,
-};
+use crate::storage::{CliResult, Output, record_output};
 
 const SCHEMA: &str = "clams.status.v1";
-const CONNECTION_PAGE_SIZE: u32 = 200;
 
 #[doc = "Arguments for `clams status`."]
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams status\n  clams status --json\n\nRead-only summary of book readiness, connections, journals, exchange rates and the next recommended command. Never creates a book or contacts a provider.",
-    after_long_help = "Examples:\n  clams status\n  clams status --json\n  clams status --root /path/to/book\n\nInspects the selected data root without creating it or contacting any provider. When no book exists yet, exits 0 with book=missing and next_command=\"clams setup\". When a book exists, reports settings, active connection sync states, journal generation freshness, reporting-currency rate coverage and the highest-priority next_command.\n\nJSON returns schema clams.status.v1. Exit 0 means the status was read (including a missing book); exit 1 means the root exists but cannot be opened or read."
+    after_help = "Examples:\n  clams status\n  clams status --json\n\nRead-only summary of book readiness, connections, journals, exchange rates, customizations and next steps. Never creates a book or contacts a provider.",
+    after_long_help = "Examples:\n  clams status\n  clams status --json\n  clams status --root /path/to/book\n\nInspects the selected data root without creating it or contacting any provider. When no book exists yet, exits 0 with book=missing and next_command=\"clams setup\". When a book exists, reports settings, active connection sync and credential states, journal generation freshness, reporting-currency rate coverage, book customizations, next_command and an ordered next_steps list.\n\nJSON returns schema clams.status.v1. Exit 0 means the status was read (including a missing book); exit 1 means the root exists but cannot be opened or read."
 )]
 pub(crate) struct StatusArgs {}
 
 #[derive(Default)]
-struct ConnectionSummary {
-    total: usize,
-    synced: usize,
-    never_synced: usize,
-    import_only: usize,
-    unconfigured: usize,
-    items: Vec<Value>,
+pub(super) struct ConnectionSummary {
+    pub total: usize,
+    pub synced: usize,
+    pub never_synced: usize,
+    pub needs_authorization: usize,
+    pub needs_credentials: usize,
+    pub import_only: usize,
+    pub unconfigured: usize,
+    pub connection_policy_count: usize,
+    pub first_auth_command: Option<String>,
+    pub first_credential_command: Option<String>,
+    pub items: Vec<Value>,
 }
 
-struct JournalSummary {
-    state: &'static str,
-    generation: Option<u64>,
-    journal_count: u64,
-    issue_count: u64,
+pub(super) struct JournalSummary {
+    pub state: &'static str,
+    pub generation: Option<u64>,
+    pub journal_count: u64,
+    pub issue_count: u64,
 }
 
-struct RatesSummary {
-    pair: String,
-    fiat: FiatCode,
-    status: &'static str,
-    archive_through: Option<UtcHour>,
-    latest: Option<UtcHour>,
+pub(super) struct RatesSummary {
+    pub pair: String,
+    pub fiat: FiatCode,
+    pub status: &'static str,
+    pub archive_through: Option<UtcHour>,
+    pub latest: Option<UtcHour>,
+}
+
+#[derive(Default)]
+pub(super) struct CustomizationsSummary {
+    pub gains_policy_count: usize,
+    pub custom_account_count: usize,
+    pub tor_proxy_configured: bool,
+    pub installed_plugin_count: usize,
+    pub connection_policy_count: usize,
+    pub designation_count: usize,
+}
+
+pub(super) struct BookSummary<'a> {
+    pub root: &'a std::path::Path,
+    pub reporting_fiat: Option<&'a str>,
+    pub method: &'a str,
+    pub connections: &'a ConnectionSummary,
+    pub journals: &'a JournalSummary,
+    pub rates: Option<&'a RatesSummary>,
+    pub metadata: EventMetadataCounts,
+    pub inactive_transfer_links: u64,
+    pub customizations: &'a CustomizationsSummary,
+    pub next: &'a str,
 }
 
 pub(crate) fn run() -> CliResult<Output> {
@@ -63,14 +85,25 @@ pub(crate) fn run() -> CliResult<Output> {
     let read = engine.read()?;
     let info = read.root_info()?;
     let settings = read.settings()?;
-    let reporting_fiat = reporting_fiat_code(&read, info.reporting_currency)?;
+    let reporting_fiat = collect::reporting_fiat_code(&read, info.reporting_currency)?;
     let method = settings.effective_method().as_str();
-    let connections = summarize_connections(&read)?;
-    let journals = summarize_journals(&read)?;
-    let rates = summarize_rates(&read, reporting_fiat.as_deref())?;
+    let connections = collect::summarize_connections(&read)?;
+    let journals = collect::summarize_journals(&read)?;
+    let rates = collect::summarize_rates(&read, reporting_fiat.as_deref())?;
     let metadata = read.event_metadata_counts()?;
     let inactive_transfer_links = read.inactive_transfer_link_count()?;
-    let next = next_command(&connections, &journals, rates.as_ref());
+    let customizations = collect::summarize_customizations(&read, &settings, &connections)?;
+    let steps = collect::next_steps(
+        &connections,
+        &journals,
+        rates.as_ref(),
+        metadata,
+        inactive_transfer_links,
+    );
+    let next = steps
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "clams report balance-sheet".to_owned());
     let summary = BookSummary {
         root: &root,
         reporting_fiat: reporting_fiat.as_deref(),
@@ -80,9 +113,10 @@ pub(crate) fn run() -> CliResult<Output> {
         rates: rates.as_ref(),
         metadata,
         inactive_transfer_links,
+        customizations: &customizations,
         next: &next,
     };
-    let message = render_human(&summary)?;
+    let message = render::human(&summary)?;
     record_output(
         message,
         json!({
@@ -96,6 +130,8 @@ pub(crate) fn run() -> CliResult<Output> {
                 "total": connections.total,
                 "synced": connections.synced,
                 "never_synced": connections.never_synced,
+                "needs_authorization": connections.needs_authorization,
+                "needs_credentials": connections.needs_credentials,
                 "import_only": connections.import_only,
                 "unconfigured": connections.unconfigured,
                 "items": connections.items,
@@ -108,6 +144,14 @@ pub(crate) fn run() -> CliResult<Output> {
             },
             "metadata": metadata,
             "inactive_transfer_links": inactive_transfer_links,
+            "customizations": {
+                "gains_policy_count": customizations.gains_policy_count,
+                "custom_account_count": customizations.custom_account_count,
+                "tor_proxy_configured": customizations.tor_proxy_configured,
+                "installed_plugin_count": customizations.installed_plugin_count,
+                "connection_policy_count": customizations.connection_policy_count,
+                "designation_count": customizations.designation_count,
+            },
             "rates": rates.as_ref().map(|rate| json!({
                 "pair": rate.pair,
                 "status": rate.status,
@@ -115,6 +159,7 @@ pub(crate) fn run() -> CliResult<Output> {
                 "latest": crate::rates::hour_json(rate.latest),
             })),
             "next_command": next,
+            "next_steps": steps,
         }),
     )
 }
@@ -135,6 +180,8 @@ fn missing_book(root: &std::path::Path) -> CliResult<Output> {
                 "total": 0,
                 "synced": 0,
                 "never_synced": 0,
+                "needs_authorization": 0,
+                "needs_credentials": 0,
                 "import_only": 0,
                 "unconfigured": 0,
                 "items": [],
@@ -151,241 +198,17 @@ fn missing_book(root: &std::path::Path) -> CliResult<Output> {
                 "orphaned": 0,
             },
             "inactive_transfer_links": 0,
+            "customizations": {
+                "gains_policy_count": 0,
+                "custom_account_count": 0,
+                "tor_proxy_configured": false,
+                "installed_plugin_count": collect::count_installed_plugins()?,
+                "connection_policy_count": 0,
+                "designation_count": 0,
+            },
             "rates": null,
             "next_command": next,
+            "next_steps": [next],
         }),
     )
-}
-
-fn reporting_fiat_code(
-    read: &EngineRead<'_>,
-    reporting_currency: Option<clams_ledger::AssetId>,
-) -> CliResult<Option<String>> {
-    match reporting_currency {
-        Some(id) => Ok(read.asset(id)?.map(|record| record.definition.code)),
-        None => Ok(None),
-    }
-}
-
-fn summarize_connections(read: &EngineRead<'_>) -> CliResult<ConnectionSummary> {
-    let limit = PageLimit::new(
-        NonZeroU32::new(CONNECTION_PAGE_SIZE).ok_or("status connection page size is zero")?,
-    )?;
-    let mut summary = ConnectionSummary::default();
-    let mut cursor = None;
-    loop {
-        let page =
-            read.connection_descriptors_by_label(ConnectionState::Active, cursor.as_ref(), limit)?;
-        for descriptor in &page.items {
-            record_connection(read, descriptor, &mut summary)?;
-        }
-        if page.next.is_none() {
-            break;
-        }
-        cursor = page.next;
-    }
-    Ok(summary)
-}
-
-fn record_connection(
-    read: &EngineRead<'_>,
-    descriptor: &clams_engine::connections::ConnectionDescriptor,
-    summary: &mut ConnectionSummary,
-) -> CliResult<()> {
-    let id = descriptor.connection.id;
-    let kind = descriptor.connection.kind;
-    let label = descriptor
-        .configuration
-        .as_ref()
-        .map_or("", |record| record.configuration.label.as_str());
-    let configured = descriptor
-        .configuration
-        .as_ref()
-        .is_some_and(|record| record.configuration.settings.is_some());
-    let last_sync = match descriptor.configuration.as_ref() {
-        Some(record) => crate::connection::display::last_sync(read, id, record)?,
-        None => LastSync::NotRecorded,
-    };
-    let state = if !kind.has_configure_command()
-        || (!configured
-            && matches!(kind, ConnectionKind::Lnd | ConnectionKind::CoreLn)
-            && read.has_node_archive_records(id)?)
-    {
-        summary.import_only = summary.import_only.saturating_add(1);
-        "import_only"
-    } else if !configured {
-        summary.unconfigured = summary.unconfigured.saturating_add(1);
-        "unconfigured"
-    } else if matches!(last_sync, LastSync::At(_)) {
-        summary.synced = summary.synced.saturating_add(1);
-        "synced"
-    } else {
-        summary.never_synced = summary.never_synced.saturating_add(1);
-        "never_synced"
-    };
-    summary.total = summary.total.saturating_add(1);
-    summary.items.push(json!({
-        "connection_id": id.to_string(),
-        "label": label,
-        "kind": kind.as_str(),
-        "state": state,
-        "last_sync": last_sync.time().map(crate::display::source_rfc3339),
-        "data_revision": read.connection_data_revision(id)?,
-    }));
-    Ok(())
-}
-
-fn summarize_journals(read: &EngineRead<'_>) -> CliResult<JournalSummary> {
-    match read.fresh_generation() {
-        Ok(fresh) => Ok(JournalSummary {
-            state: "fresh",
-            generation: Some(fresh.generation.0),
-            journal_count: fresh.journal_count,
-            issue_count: fresh.issue_count,
-        }),
-        Err(ProjectionError::Generation(JournalGenerationError::Missing)) => Ok(JournalSummary {
-            state: "missing",
-            generation: None,
-            journal_count: 0,
-            issue_count: 0,
-        }),
-        Err(ProjectionError::Generation(JournalGenerationError::Stale)) => {
-            let active = read.active_generation()?;
-            Ok(JournalSummary {
-                state: "stale",
-                generation: active.as_ref().map(|item| item.generation.0),
-                journal_count: active.as_ref().map_or(0, |item| item.journal_count),
-                issue_count: active.as_ref().map_or(0, |item| item.issue_count),
-            })
-        }
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn summarize_rates(
-    read: &EngineRead<'_>,
-    reporting_fiat: Option<&str>,
-) -> CliResult<Option<RatesSummary>> {
-    let Some(code) = reporting_fiat else {
-        return Ok(None);
-    };
-    let Ok(fiat) = FiatCode::parse(code) else {
-        return Ok(None);
-    };
-    let pair = CurrencyPair::btc_to(fiat.clone());
-    let coverage = read.rate_coverage(&pair)?;
-    let status = if coverage.latest.is_some() {
-        "available"
-    } else {
-        "missing"
-    };
-    Ok(Some(RatesSummary {
-        pair: pair.to_string(),
-        fiat,
-        status,
-        archive_through: coverage.archive_through,
-        latest: coverage.latest,
-    }))
-}
-
-fn next_command(
-    connections: &ConnectionSummary,
-    journals: &JournalSummary,
-    rates: Option<&RatesSummary>,
-) -> String {
-    if connections.total == 0 {
-        return "clams connection add --help".to_owned();
-    }
-    if connections.unconfigured > 0 {
-        return "clams connection update --help".to_owned();
-    }
-    if connections.never_synced > 0 {
-        return "clams connection sync".to_owned();
-    }
-    if journals.state != "fresh" {
-        return "clams journals process".to_owned();
-    }
-    if journals.issue_count > 0 {
-        return "clams journals issues list".to_owned();
-    }
-    if let Some(rates) = rates
-        && rates.status == "missing"
-    {
-        return crate::rates::sync_command(&rates.fiat);
-    }
-    "clams report balance-sheet".to_owned()
-}
-
-struct BookSummary<'a> {
-    root: &'a std::path::Path,
-    reporting_fiat: Option<&'a str>,
-    method: &'a str,
-    connections: &'a ConnectionSummary,
-    journals: &'a JournalSummary,
-    rates: Option<&'a RatesSummary>,
-    metadata: EventMetadataCounts,
-    inactive_transfer_links: u64,
-    next: &'a str,
-}
-
-fn render_human(summary: &BookSummary<'_>) -> CliResult<String> {
-    let connections_text = format!(
-        "{} active ({} synced, {} never synced, {} import-only, {} unconfigured)",
-        summary.connections.total,
-        summary.connections.synced,
-        summary.connections.never_synced,
-        summary.connections.import_only,
-        summary.connections.unconfigured,
-    );
-    let journals_text = match summary.journals.generation {
-        Some(generation) => format!(
-            "{} (generation {generation}, {} journal(s), {} issue(s))",
-            summary.journals.state, summary.journals.journal_count, summary.journals.issue_count,
-        ),
-        None => summary.journals.state.to_owned(),
-    };
-    let metadata_text = if summary.metadata.orphaned > 0 {
-        format!(
-            "{} event(s) ({} orphaned — inspect with `clams metadata list --orphaned`)",
-            summary.metadata.total, summary.metadata.orphaned
-        )
-    } else {
-        format!("{} event(s)", summary.metadata.total)
-    };
-    let rates_text = match summary.rates {
-        Some(rate) => format!(
-            "{} ({}; latest {})",
-            rate.pair,
-            rate.status,
-            crate::rates::hour_text(rate.latest),
-        ),
-        None => "unset".to_owned(),
-    };
-    let mut fields = vec![
-        vec![
-            "Book".to_owned(),
-            format!("ready ({})", summary.root.display()),
-        ],
-        vec![
-            "Reporting fiat".to_owned(),
-            summary.reporting_fiat.unwrap_or("unset").to_owned(),
-        ],
-        vec!["Lot method".to_owned(), summary.method.to_owned()],
-        vec!["Connections".to_owned(), connections_text],
-        vec!["Journals".to_owned(), journals_text],
-        vec!["Metadata".to_owned(), metadata_text],
-    ];
-    if summary.inactive_transfer_links > 0 {
-        fields.push(vec![
-            "Transfer links".to_owned(),
-            format!(
-                "{} inactive (inspect with `clams journals transfer list --inactive`)",
-                summary.inactive_transfer_links
-            ),
-        ]);
-    }
-    fields.push(vec!["Rates".to_owned(), rates_text]);
-    let mut text = table::fields(&fields);
-    write!(text, "\nNext: {}", summary.next)?;
-    Ok(text)
 }

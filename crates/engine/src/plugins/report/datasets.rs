@@ -167,6 +167,7 @@ pub(super) fn balance_sheet(
     let prepared = read
         .prepare_balance_sheet(
             &BalanceSheetRequest {
+                from: None,
                 as_of,
                 basis: BalanceBasis::Inception,
                 account_options: AccountBalanceOptions::new(ConnectionBreakdown::Omit),

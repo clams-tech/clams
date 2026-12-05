@@ -15,7 +15,7 @@ pub(crate) enum JournalsCommand {
     #[doc = "Assert, list and delete user transfer correspondences."]
     Transfer(TransferArgs),
     #[doc = "Browse whole journals (or count matches with --count) with live event metadata and account remaps."]
-    List(JournalListArgs),
+    List(Box<JournalListArgs>),
     #[doc = "Inspect a journal's original postings, effective accounts and event metadata."]
     Get(JournalGetArgs),
     #[doc = r" Process all retained source data into one journal generation."]

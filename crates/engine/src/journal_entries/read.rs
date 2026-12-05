@@ -311,7 +311,9 @@ fn visit_page(
             });
         }
         match effective_journal(event)? {
-            Some(journal) if selection.selects_event(&event.kind, &event.metadata) => {
+            Some(journal)
+                if selection.selects_event(journal.id().as_str(), &event.kind, &event.metadata) =>
+            {
                 let annotation = JournalAnnotation::new(
                     Some(event.metadata.event_id.to_string()),
                     event.metadata.tags.clone(),

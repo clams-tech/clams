@@ -33,7 +33,18 @@ impl SqliteJournalRead<'_> {
             values.push(Value::Text(kind.clone()));
             clauses.push(format!("j.kind=?{}", values.len()));
         }
+        if let Some(event_id) = &query.event_id {
+            values.push(Value::Text(event_id.clone()));
+            clauses.push(format!("j.canonical_entity_id=?{}", values.len()));
+        }
         add_asset_membership_clause(&query.asset_ids, &mut values, &mut clauses);
+        add_amount_clause(
+            &self.view.connection,
+            query.min_amount,
+            query.max_amount,
+            &mut values,
+            &mut clauses,
+        )?;
         if let Some(cursor) = &query.after {
             values.push(Value::Integer(cursor.timestamp_seconds));
             let seconds = values.len();

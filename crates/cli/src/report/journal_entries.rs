@@ -7,7 +7,7 @@ use clams_ledger::Timestamp;
 use clams_reports::journal_entries::{ReportRange, ReportStreamLimits};
 use serde_json::json;
 
-use super::output_file::Destination;
+use super::{output_file::Destination, pagination::PageWindow};
 use crate::{
     args::report::JournalEntriesArgs,
     limits::{MAX_JOURNALS, MAX_POSTINGS_PER_JOURNAL, MAX_ROWS},
@@ -40,47 +40,14 @@ pub(super) fn run(
     let read = engine.read()?;
     let selection = crate::journals::selection(&args.filters, &engine, &read)?;
     if let Some(Destination::Csv(output)) = destination {
-        let target = crate::presentation::OutputTarget::prepare(output)?;
-        let request = JournalEntriesCsvRequest::new(
+        return export_csv(
+            &read,
+            output,
             request,
-            target.path().to_path_buf(),
-            uuid::Uuid::new_v4(),
-            crate::limits::MAX_REPORT_FILE_BYTES,
+            &selection,
+            json_output,
+            cancellation,
         );
-        let receipt =
-            read.write_journal_entries_csv_selected(&request, &selection, cancellation)?;
-        let shown = target.commit()?;
-        let receipt_json = json!({
-            "schema": "clams.journal-entries-csv.v1",
-            "destination": shown,
-            "preserved_previous": receipt.csv.preserved_previous,
-            "generation": receipt.generation,
-            "root_revision": receipt.root_revision,
-            "published": receipt.published,
-            "status": receipt.csv.report_status.as_str(),
-            "input_coverage": coverage_name(receipt.coverage.input()),
-            "journal_count": receipt.csv.journal_count,
-            "row_count": receipt.csv.row_count,
-            "scanned_journals": receipt.scanned_journals,
-            "excluded_journals": receipt.excluded_journals,
-            "issue_count": receipt.csv.issue_count,
-            "issue_evidence_complete": receipt.csv.issue_evidence_complete,
-            "file_bytes": receipt.csv.file_bytes,
-        });
-        return if json_output {
-            Ok(crate::presentation::format_json(&receipt_json)?)
-        } else if crate::presentation::plain() {
-            Ok(crate::presentation::plain_record(&receipt_json))
-        } else {
-            Ok(format!(
-                "Exported {} journals and {} posting rows ({}; coverage {}) to {}",
-                receipt.csv.journal_count,
-                receipt.csv.row_count,
-                receipt.csv.report_status,
-                coverage_name(receipt.coverage.input()),
-                shown.display(),
-            ))
-        };
     }
 
     let receipt = match read.journal_entries_selected(&request, &selection, cancellation) {
@@ -101,17 +68,36 @@ pub(super) fn run(
             document::sections(&receipt, args.btc_unit)?,
         );
     }
+    let window = PageWindow::decode(
+        "journal entries",
+        receipt.generation.0,
+        receipt.root_revision.0,
+        args.limit,
+        None,
+        args.cursor.as_deref(),
+    )?;
+    let next = window.next_cursor(
+        "journal entries",
+        receipt.generation.0,
+        receipt.root_revision.0,
+        receipt.report.rows().len(),
+    )?;
     if json_output {
-        json_receipt(&receipt)
+        json_receipt(&read, &receipt, window, next.as_deref())
     } else if crate::presentation::plain() {
-        let document: serde_json::Value = serde_json::from_str(&json_receipt(&receipt)?)?;
+        let document: serde_json::Value =
+            serde_json::from_str(&json_receipt(&read, &receipt, window, next.as_deref())?)?;
         Ok(crate::presentation::plain_record(&document))
     } else {
-        super::document::text_within(
+        let mut text = super::document::text_within(
             document::TITLE,
             document::sections(&receipt, args.btc_unit)?,
             DISPLAY_BYTES,
-        )
+        )?;
+        if let Some(cursor) = next.as_deref() {
+            crate::presentation::push_continuation(&mut text, cursor);
+        }
+        Ok(text)
     }
 }
 
@@ -123,4 +109,54 @@ fn parse_range(args: &JournalEntriesArgs) -> CliResult<ReportRange> {
 
 pub(crate) fn parse_bound(name: &str, value: Option<&str>) -> CliResult<Option<Timestamp>> {
     crate::time_input::parse_optional(name, value, None)
+}
+
+fn export_csv(
+    read: &clams_engine::EngineRead<'_>,
+    output: &std::path::Path,
+    request: JournalEntriesRequest,
+    selection: &clams_engine::api::journal::JournalPageQuery,
+    json_output: bool,
+    cancellation: &CancellationToken,
+) -> CliResult<String> {
+    let target = crate::presentation::OutputTarget::prepare(output)?;
+    let request = JournalEntriesCsvRequest::new(
+        request,
+        target.path().to_path_buf(),
+        uuid::Uuid::new_v4(),
+        crate::limits::MAX_REPORT_FILE_BYTES,
+    );
+    let receipt = read.write_journal_entries_csv_selected(&request, selection, cancellation)?;
+    let shown = target.commit()?;
+    let receipt_json = json!({
+        "schema": "clams.journal-entries-csv.v1",
+        "destination": shown,
+        "preserved_previous": receipt.csv.preserved_previous,
+        "generation": receipt.generation,
+        "root_revision": receipt.root_revision,
+        "published": receipt.published,
+        "status": receipt.csv.report_status.as_str(),
+        "input_coverage": coverage_name(receipt.coverage.input()),
+        "journal_count": receipt.csv.journal_count,
+        "row_count": receipt.csv.row_count,
+        "scanned_journals": receipt.scanned_journals,
+        "excluded_journals": receipt.excluded_journals,
+        "issue_count": receipt.csv.issue_count,
+        "issue_evidence_complete": receipt.csv.issue_evidence_complete,
+        "file_bytes": receipt.csv.file_bytes,
+    });
+    if json_output {
+        Ok(crate::presentation::format_json(&receipt_json)?)
+    } else if crate::presentation::plain() {
+        Ok(crate::presentation::plain_record(&receipt_json))
+    } else {
+        Ok(format!(
+            "Exported {} journals and {} posting rows ({}; coverage {}) to {}",
+            receipt.csv.journal_count,
+            receipt.csv.row_count,
+            receipt.csv.report_status,
+            coverage_name(receipt.coverage.input()),
+            shown.display(),
+        ))
+    }
 }

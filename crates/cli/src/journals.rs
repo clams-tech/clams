@@ -23,7 +23,7 @@ use crate::{
 pub(crate) fn run(command: JournalsCommand) -> CliResult<Output> {
     match command {
         JournalsCommand::Transfer(args) => transfer::run(args),
-        JournalsCommand::List(args) if args.count => read::count(&args.filters),
+        JournalsCommand::List(args) if args.count => read::count(&args),
         JournalsCommand::List(args) => read::list(&args),
         JournalsCommand::Get(args) => read::get(&args),
         JournalsCommand::Process(args) => process(&args),
@@ -43,21 +43,27 @@ fn process(args: &ProcessArgs) -> CliResult<Output> {
         ProcessPublicationStatus::Unchanged => "unchanged",
         ProcessPublicationStatus::Published | _ => "published",
     };
+    let read = engine.read()?;
     let sources = receipt
         .sources
         .iter()
         .map(|outcome| {
-            json!({
+            let connection_label = outcome
+                .connection_id
+                .map(|id| crate::connection::selector::label(&read, id))
+                .transpose()?;
+            Ok(json!({
                 "source": outcome.source,
                 "connection_id": outcome.connection_id.map(|id| id.to_string()),
+                "connection_label": connection_label,
                 "status": outcome.status,
                 "record_count": outcome.record_count,
                 "journal_count": outcome.journal_count,
                 "issue_count": outcome.issue_count,
                 "coverage": outcome.coverage,
-            })
+            }))
         })
-        .collect::<Vec<_>>();
+        .collect::<CliResult<Vec<_>>>()?;
     let generation = receipt.published.generation.0;
     let journal_count = receipt.published.journal_count;
     let issue_count = receipt.published.issue_count;
@@ -79,7 +85,6 @@ fn process(args: &ProcessArgs) -> CliResult<Output> {
         )?;
     }
     message.push_str("\n\n");
-    let read = engine.read()?;
     let orphaned_metadata_count = read.event_metadata_counts()?.orphaned;
     message.push_str(&table::render(
         &["Source", "Connection", "Status", "Journals", "Issues"],
@@ -97,6 +102,8 @@ fn process(args: &ProcessArgs) -> CliResult<Output> {
     }
     let next = if issue_count > 0 {
         "clams journals issues list"
+    } else if unfinished_sync_count > 0 {
+        "clams connection sync"
     } else {
         "clams report balance-sheet"
     };

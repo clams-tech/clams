@@ -3,6 +3,7 @@ pub mod account_balances;
 pub mod balance_history;
 pub mod balance_sheet;
 pub mod document;
+pub mod flows;
 pub mod holding_period;
 pub mod journal_entries;
 pub mod lightning_profitability;

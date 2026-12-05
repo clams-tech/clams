@@ -5,7 +5,7 @@ mod present;
 use clams_engine::api::event_metadata::EventTag;
 use clams_engine::api::journal::{JournalPageQuery, JournalReadLimits};
 use clams_engine::{Engine, EngineRead};
-use clams_ledger::JournalId;
+use clams_ledger::{Decimal, JournalId};
 use serde_json::json;
 
 use crate::{
@@ -21,16 +21,24 @@ pub(super) fn list(args: &JournalListArgs) -> CliResult<Output> {
     let engine = crate::book::open()?;
     let read = engine.read()?;
     let mut query = selection(&args.filters, &engine, &read)?;
+    query.excluded = args.excluded.into();
+    query.order = args.order.into();
     query.after = crate::presentation::decode_optional_cursor(args.cursor.as_deref(), "journal")?;
     let limits = JournalReadLimits {
         max_journals: u64::from(limit.rows()),
         ..JournalReadLimits::default()
     };
     let page = read.journals(limits)?.page(&query)?;
+    let mut labels = present::LabelCache::default();
     let rows = page
         .items
         .iter()
-        .map(|event| present::summary_row(&read, event))
+        .map(|event| present::summary_row(&read, &mut labels, event))
+        .collect::<CliResult<Vec<_>>>()?;
+    let items = page
+        .items
+        .iter()
+        .map(|event| present::summary_json(&read, &mut labels, event))
         .collect::<CliResult<Vec<_>>>()?;
     let mut message = table::listing(
         &present::SUMMARY_HEADINGS,
@@ -45,7 +53,7 @@ pub(super) fn list(args: &JournalListArgs) -> CliResult<Output> {
         message,
         json!({
             "schema": "clams.journals-list.v1",
-            "items": page.items.iter().map(present::summary_json).collect::<Vec<_>>(),
+            "items": items,
             "next": next,
         }),
     )
@@ -59,27 +67,34 @@ pub(super) fn get(args: &JournalGetArgs) -> CliResult<Output> {
     let event = journals
         .get(&id)?
         .ok_or("journal was not found; run journals list to select an ID")?;
-    present::detail(&read, &event)
+    let counterparts = journals.transfer_counterparts(&id)?;
+    present::detail(&read, &event, &counterparts)
 }
 
-pub(super) fn count(args: &JournalFilters) -> CliResult<Output> {
+pub(super) fn count(args: &JournalListArgs) -> CliResult<Output> {
     let engine = crate::book::open()?;
     let read = engine.read()?;
-    let query = selection(args, &engine, &read)?;
+    let mut query = selection(&args.filters, &engine, &read)?;
+    query.excluded = args.excluded.into();
     let counts = read
         .journals(JournalReadLimits::default())?
         .counts(&query)?;
-    let rows = counts
-        .by_connection_kind
-        .iter()
-        .map(|item| {
-            Ok(vec![
-                crate::connection::selector::label(&read, item.connection_id)?,
-                item.kind.clone(),
-                item.count.to_string(),
-            ])
-        })
-        .collect::<CliResult<Vec<_>>>()?;
+    let mut rows = Vec::with_capacity(counts.by_connection_kind.len());
+    let mut by_connection_kind = Vec::with_capacity(counts.by_connection_kind.len());
+    for item in &counts.by_connection_kind {
+        let connection_label = crate::connection::selector::label(&read, item.connection_id)?;
+        rows.push(vec![
+            connection_label.clone(),
+            item.kind.clone(),
+            item.count.to_string(),
+        ]);
+        by_connection_kind.push(json!({
+            "connection_id": item.connection_id.to_string(),
+            "connection_label": connection_label,
+            "kind": item.kind,
+            "count": item.count,
+        }));
+    }
     let message = if crate::presentation::plain() {
         table::render(&["Connection", "Kind", "Count"], &rows)
     } else {
@@ -95,7 +110,7 @@ pub(super) fn count(args: &JournalFilters) -> CliResult<Output> {
         json!({
             "schema": "clams.journals-count.v1",
             "total": counts.total,
-            "by_connection_kind": counts.by_connection_kind.iter().map(|item| json!({"connection_id": item.connection_id.to_string(), "kind": item.kind, "count": item.count})).collect::<Vec<_>>(),
+            "by_connection_kind": by_connection_kind,
         }),
     )
 }
@@ -114,6 +129,17 @@ pub(crate) fn selection(
         .collect::<Result<Vec<_>, _>>()?;
     tags.sort();
     tags.dedup();
+    let mut tags_any = args
+        .tags_any
+        .iter()
+        .map(|tag| EventTag::parse(tag).map(|tag| tag.as_str().to_owned()))
+        .collect::<Result<Vec<_>, _>>()?;
+    tags_any.sort();
+    tags_any.dedup();
+    let mut has_fields: Vec<clams_engine::api::event_metadata::EventMetadataField> =
+        args.has_fields.iter().copied().map(Into::into).collect();
+    has_fields.sort();
+    has_fields.dedup();
     let mut asset_ids = args
         .assets
         .iter()
@@ -140,7 +166,32 @@ pub(crate) fn selection(
             .transpose()?,
         asset_ids,
         tags,
+        tags_any,
+        has_fields,
+        event_id: args.event_id.clone(),
         note_contains: args.note_contains.clone(),
+        search: args.search.clone(),
+        min_amount: parse_amount_bound("--min-amount", args.min_amount.as_deref())?,
+        max_amount: parse_amount_bound("--max-amount", args.max_amount.as_deref())?,
         ..JournalPageQuery::default()
     })
+}
+
+fn parse_amount_bound(flag: &str, raw: Option<&str>) -> CliResult<Option<Decimal>> {
+    let Some(text) = raw else {
+        return Ok(None);
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{flag} must be a non-negative plain decimal amount").into());
+    }
+    let parsed = Decimal::from_str_exact(trimmed).map_err(|source| {
+        crate::failure::context(format!(
+            "{flag} must be a non-negative plain decimal amount"
+        ))(source)
+    })?;
+    if parsed.is_sign_negative() {
+        return Err(format!("{flag} must not be negative").into());
+    }
+    Ok(Some(parsed))
 }

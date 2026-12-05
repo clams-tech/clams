@@ -137,6 +137,20 @@ fn put(
     };
     let kind = definition.settings.kind();
     let status = status(commit, changed);
+    let next_command = if write == Write::Add && matches!(commit, CatalogueCommit::Apply) {
+        let has_connections = !engine
+            .read()?
+            .connection_descriptors_by_label(
+                clams_engine::api::ConnectionState::Active,
+                None,
+                clams_engine::api::PageLimit::default(),
+            )?
+            .items
+            .is_empty();
+        (!has_connections).then_some("clams connection add --help")
+    } else {
+        None
+    };
     record_output(
         format!(
             "{} {} onchain source {source}",
@@ -150,6 +164,7 @@ fn put(
             "timeout_seconds": definition.settings.timeout_seconds(),
             "revision": revision.0,
             "root_revision": root,
+            "next_command": next_command,
         })),
     )
 }

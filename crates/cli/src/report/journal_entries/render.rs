@@ -8,8 +8,15 @@ use serde::Serialize;
 
 use crate::{report::journal_entries::DISPLAY_BYTES, storage::CliResult};
 
-pub(super) fn json_receipt(receipt: &JournalEntriesReceipt) -> CliResult<String> {
+pub(super) fn json_receipt(
+    read: &clams_engine::EngineRead<'_>,
+    receipt: &JournalEntriesReceipt,
+    window: crate::report::pagination::PageWindow,
+    next: Option<&str>,
+) -> CliResult<String> {
     let mut output = CappedBytes::new(DISPLAY_BYTES);
+    let sliced = window.slice(receipt.report.rows());
+    let next_command = (!receipt.issues.is_empty()).then_some("clams journals issues list");
     let header = ::serde_json::json!({
         "schema": "clams.journal-entries.v1",
         "status": receipt.report.status().as_str(),
@@ -29,7 +36,10 @@ pub(super) fn json_receipt(receipt: &JournalEntriesReceipt) -> CliResult<String>
             "endpoints_inclusive": false,
         },
         "journal_count": receipt.report.journal_count(),
-        "row_count": receipt.report.rows().len(),
+        "total_rows": receipt.report.rows().len(),
+        "row_count": sliced.len(),
+        "next": next,
+        "next_command": next_command,
         "provenance": {
             "generation": receipt.generation,
             "root_revision": receipt.root_revision,
@@ -42,14 +52,17 @@ pub(super) fn json_receipt(receipt: &JournalEntriesReceipt) -> CliResult<String>
     write_json(&mut output, &header)?;
     output.bytes.pop();
     write_display_bytes(&mut output, b",\"rows\":[")?;
-    for (index, row) in receipt.report.rows().iter().enumerate() {
+    for (index, row) in sliced.iter().enumerate() {
         if index != 0 {
             write_display_bytes(&mut output, b",")?;
         }
         write_json(&mut output, &ReportRow(row))?;
     }
     write_display_bytes(&mut output, b"],\"issues\":")?;
-    write_json(&mut output, &crate::report::issues_json(&receipt.issues)?)?;
+    write_json(
+        &mut output,
+        &crate::report::issues_json(read, &receipt.issues)?,
+    )?;
     write_display_bytes(&mut output, b"}")?;
     Ok(String::from_utf8(output.into_inner())?)
 }

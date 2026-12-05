@@ -89,18 +89,24 @@ pub(crate) fn write_json_error(error: &(dyn Error + 'static)) -> io::Result<()> 
 
 pub(super) fn error_text(error: &(dyn Error + 'static)) -> String {
     let failure = diagnostic(error);
-    let mut diagnostic = format!("error: {}", failure.error);
+    let mut text = format!("error: {}", failure.error);
     for reason in failure.caused_by {
-        diagnostic.push_str("\n  caused by: ");
-        diagnostic.push_str(&reason);
+        text.push_str("\n  caused by: ");
+        text.push_str(&reason);
     }
-    if let Some(command) = failure.hint
-        && !diagnostic.contains(&command)
+    if let Some(command) = failure.next_command
+        && !text.contains(&command)
     {
-        diagnostic.push_str("\nHelp: ");
-        diagnostic.push_str(&command);
+        text.push_str("\nNext: ");
+        text.push_str(&command);
     }
-    diagnostic
+    if let Some(help) = failure.help
+        && !text.contains(&help)
+    {
+        text.push_str("\nHelp: ");
+        text.push_str(&help);
+    }
+    text
 }
 
 #[doc = r" Streams a result to stdout as `write` produces it, through the pager when a person reads"]
@@ -201,10 +207,13 @@ fn split_command_words(value: &str) -> Vec<String> {
 #[derive(Serialize)]
 struct Diagnostic {
     schema: &'static str,
+    code: &'static str,
     error: String,
     caused_by: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    hint: Option<String>,
+    next_command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    help: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     field: Option<String>,
 }
@@ -212,18 +221,29 @@ struct Diagnostic {
 fn diagnostic(error: &(dyn Error + 'static)) -> Diagnostic {
     let headline = error.to_string();
     let mut caused_by = Vec::new();
-    let mut hint = super::session::help_command();
+    let mut code: Option<&'static str> = None;
+    let mut next_command: Option<String> = None;
     let mut field = None;
+    if let Some(found) = crate::failure::classify(error) {
+        code = Some(found.code);
+        if let Some(command) = found.next_command {
+            next_command = Some(command.to_owned());
+        }
+    }
     let mut cause = error.source();
     for _ in 0..16 {
         let Some(current) = cause else {
             break;
         };
         if let Some(fault) = current.downcast_ref::<crate::config::InputFault>() {
-            hint = Some(fault.hint.clone());
+            code = Some("invalid_input");
+            next_command = Some(fault.hint.clone());
             field = (!fault.field.is_empty()).then(|| fault.field.clone());
-        } else if let Some(cli_hint) = crate::failure::recovery_hint(current) {
-            hint = Some(cli_hint.to_owned());
+        } else if let Some(found) = crate::failure::classify(current) {
+            code = Some(found.code);
+            if let Some(command) = found.next_command {
+                next_command = Some(command.to_owned());
+            }
         }
         let detail = current.to_string();
         if !current.is::<clams_engine::JournalGenerationError>() || detail != headline {
@@ -231,16 +251,24 @@ fn diagnostic(error: &(dyn Error + 'static)) -> Diagnostic {
         }
         cause = current.source();
     }
-    if let Some(cli_hint) = crate::failure::recovery_hint(error)
-        && hint == super::session::help_command()
-    {
-        hint = Some(cli_hint.to_owned());
-    }
+    let final_code = if let Some(matched) = code {
+        matched
+    } else {
+        let fallback = crate::failure::classify_headline(&headline);
+        if next_command.is_none()
+            && let Some(command) = fallback.next_command
+        {
+            next_command = Some(command.to_owned());
+        }
+        fallback.code
+    };
     Diagnostic {
         schema: "clams.error.v1",
+        code: final_code,
         error: headline,
         caused_by,
-        hint,
+        next_command,
+        help: super::session::help_command(),
         field,
     }
 }
@@ -251,7 +279,7 @@ fn error_json(error: &(dyn Error + 'static)) -> String {
         Err(error) => {
             let detail = error.to_string().replace(['"', '\\', '\n', '\r'], " ");
             format!(
-                "{{\"schema\":\"clams.error.v1\",\"error\":\"could not encode the error: {detail}\",\"caused_by\":[]}}"
+                "{{\"schema\":\"clams.error.v1\",\"code\":\"output_error\",\"error\":\"could not encode the error: {detail}\",\"caused_by\":[]}}"
             )
         }
     }

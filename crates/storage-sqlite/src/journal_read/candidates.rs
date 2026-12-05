@@ -12,7 +12,7 @@ use super::candidate_decode::{
     CANDIDATE_COLUMNS, read_candidates, sort_and_deduplicate_candidates,
 };
 use super::query_identity::{
-    add_account_clause, add_asset_membership_clause, add_time_window_clauses,
+    add_account_clause, add_amount_clause, add_asset_membership_clause, add_time_window_clauses,
 };
 
 impl SqliteJournalRead<'_> {
@@ -44,7 +44,7 @@ impl SqliteJournalRead<'_> {
         maximum: u64,
         driven_tag: Option<&str>,
     ) -> Result<Vec<Candidate>, StorageError> {
-        let (sql, values) = page_sql(query, maximum, driven_tag);
+        let (sql, values) = page_sql(&self.view.connection, query, maximum, driven_tag)?;
         let mut candidates = read_candidates(self.view, &sql, &values, "journal page")?;
         if query.account_id.is_some() && query.connection_id.is_none() {
             candidates.extend(self.account_adjustment_candidates(query, maximum)?);
@@ -83,10 +83,11 @@ fn page_driver(
 }
 
 fn page_sql(
+    connection: &rusqlite::Connection,
     query: &JournalPageQuery,
     maximum: u64,
     driven_tag: Option<&str>,
-) -> (String, Vec<Value>) {
+) -> Result<(String, Vec<Value>), StorageError> {
     let (comparison, order) = match query.order {
         JournalPageOrder::Ascending => (">", "ASC"),
         JournalPageOrder::Descending => ("<", "DESC"),
@@ -105,6 +106,10 @@ fn page_sql(
         values.push(Value::Text(kind.clone()));
         clauses.push(format!("j.kind=?{}", values.len()));
     }
+    if let Some(event_id) = &query.event_id {
+        values.push(Value::Text(event_id.clone()));
+        clauses.push(format!("j.canonical_entity_id=?{}", values.len()));
+    }
     add_account_clause(
         query.account_id,
         query.connection_id.is_some(),
@@ -114,6 +119,13 @@ fn page_sql(
     if query.connection_id.is_some() || query.account_id.is_some() || query.asset_ids.len() != 1 {
         add_asset_membership_clause(&query.asset_ids, &mut values, &mut clauses);
     }
+    add_amount_clause(
+        connection,
+        query.min_amount,
+        query.max_amount,
+        &mut values,
+        &mut clauses,
+    )?;
     if let Some(cursor) = &query.after {
         let clause = cursor_clause(cursor, comparison, &mut values);
         clauses.push(clause);
@@ -136,7 +148,7 @@ fn page_sql(
         clauses.join(" AND "),
         ordered_columns
     );
-    (sql, values)
+    Ok((sql, values))
 }
 
 #[doc = r" Builds the keyset continuation clause after `cursor`."]

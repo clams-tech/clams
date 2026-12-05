@@ -92,6 +92,7 @@ fn list(engine: &Engine, args: &IssueListArgs) -> CliResult<Output> {
         json!({
             "schema": LIST_SCHEMA,
             "generation": active.generation,
+            "total_issues": active.issue_count,
             "items": rows,
             "next": next,
         }),
@@ -153,6 +154,7 @@ struct IssueRow {
     reason: String,
     connection_id: Option<String>,
     connection_label: Option<String>,
+    resolutions: Vec<String>,
 }
 
 impl IssueRow {
@@ -164,14 +166,14 @@ impl IssueRow {
     }
 }
 
-#[doc = "One retained issue as reports print it: its id, kind, source event and the reason `journals issues list` gives."]
-pub(crate) fn report_json(issue: &JournalIssue) -> CliResult<serde_json::Value> {
-    Ok(json!({
-        "id": issue.id,
-        "kind": issue.kind,
-        "event_id": issue.event_id.as_ref().map(ToString::to_string),
-        "reason": report_reason(issue)?,
-    }))
+#[doc = "One retained issue as reports print it: its id, kind, source event, connection, resolutions and reason."]
+pub(crate) fn report_json(
+    read: &EngineRead<'_>,
+    issue: &JournalIssue,
+) -> CliResult<serde_json::Value> {
+    let decoded = issue_detail::decode(issue)?;
+    let row = summary(read, issue, &decoded)?;
+    Ok(serde_json::to_value(row)?)
 }
 
 #[doc = "The reason `journals issues list` gives for one retained issue."]
@@ -192,6 +194,11 @@ fn summary(
     let reason = detail::summary(decoded, issue.statement_source.as_deref());
     let connection_label =
         descriptor.and_then(|value| value.configuration.map(|record| record.configuration.label));
+    let resolutions = read
+        .issue_resolutions(issue, decoded)?
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     Ok(IssueRow {
         id: issue.id.clone(),
         kind: issue.kind.clone(),
@@ -199,6 +206,7 @@ fn summary(
         reason,
         connection_id: issue.connection_id.map(|id| id.to_string()),
         connection_label,
+        resolutions,
     })
 }
 

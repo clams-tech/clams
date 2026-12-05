@@ -1,6 +1,7 @@
 #![doc = "Offline field references and editable examples for structured command inputs."]
 
 mod decode;
+mod guide;
 mod policy;
 pub(crate) use decode::{InputFault, decode};
 mod reference;
@@ -13,7 +14,7 @@ use std::fmt::Write as _;
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams config connection add xpub\n  clams config connection add lnd --input lnc-pairing --example\n  clams config connection import --example > mapping.json\n  clams config connection policy set --json\n  clams config journals issues resolve --input allocation\n  clams config asset add\n\nSupported paths are connection add KIND (add --input lnc-pairing for LND LNC pairing files), connection update, connection import, connection policy set, journals issues resolve, asset add and asset update. For command flags and defaults, use clams spec COMMAND. No book is needed. --json returns clams.config.v1. --example prints only the example input, ready to redirect to a file and edit. Replace placeholders before using it. For connection kinds, run clams connection add --help."
+    after_help = "Examples:\n  clams config guide\n  clams config connection add xpub\n  clams config connection add lnd --input lnc-pairing --example\n  clams config connection import --example > mapping.json\n  clams config connection policy set --json\n  clams config journals issues resolve --input allocation\n  clams config asset add\n\nSupported paths are guide (optional book customization features), connection add KIND (add --input lnc-pairing for LND LNC pairing files), connection update, connection import, connection policy set, journals issues resolve, asset add and asset update. For command flags and defaults, use clams spec COMMAND. No book is needed. --json returns clams.config.v1. --example prints only the example input, ready to redirect to a file and edit. Replace placeholders before using it. For connection kinds, run clams connection add --help."
 )]
 pub(crate) struct ConfigArgs {
     #[doc = "Command whose input you want to prepare, e.g. connection add xpub."]
@@ -29,6 +30,7 @@ pub(crate) struct ConfigArgs {
 
 #[derive(Clone, Copy)]
 enum Topic<'a> {
+    Guide,
     Connection(&'a str),
     ConnectionUpdate,
     Mapping,
@@ -39,6 +41,7 @@ enum Topic<'a> {
 
 fn topic<'a>(path: &[&'a str]) -> Option<Topic<'a>> {
     match path {
+        ["guide"] => Some(Topic::Guide),
         ["connection", "add", kind] => Some(Topic::Connection(kind)),
         ["connection", "update"] => Some(Topic::ConnectionUpdate),
         ["connection", "import"] => Some(Topic::Mapping),
@@ -107,6 +110,7 @@ struct GuideOutput<'a> {
 
 fn guide(topic: Topic<'_>, input: Option<&str>) -> CliResult<Reference> {
     Ok(match topic {
+        Topic::Guide => guide::customization_guide(),
         Topic::Connection(kind) => reference::connection(kind, input)?,
         Topic::ConnectionUpdate => reference::connection_update(),
         Topic::Mapping => reference::mapping(input)?,
@@ -118,6 +122,20 @@ fn guide(topic: Topic<'_>, input: Option<&str>) -> CliResult<Reference> {
 
 fn render(guide: &Reference) -> CliResult<String> {
     let mut text = guide.description.clone();
+    if let Some(onboarding) = &guide.onboarding {
+        write!(
+            text,
+            "\n\nRecommended command\n  {}",
+            onboarding.recommended_command
+        )?;
+        write_list(&mut text, "Prerequisites", onboarding.prerequisites)?;
+        write_list(&mut text, "Credentials", onboarding.credentials)?;
+        write_list(
+            &mut text,
+            "Optional customizations",
+            onboarding.optional_customizations,
+        )?;
+    }
     if let Some(csv) = guide.example_csv {
         write!(text, "\n\nExample CSV\n{csv}")?;
     }
@@ -154,4 +172,15 @@ fn render(guide: &Reference) -> CliResult<String> {
         }
     }
     Ok(text)
+}
+
+fn write_list(text: &mut String, heading: &str, items: &[&str]) -> CliResult<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    write!(text, "\n\n{heading}")?;
+    for item in items {
+        write!(text, "\n  - {item}")?;
+    }
+    Ok(())
 }

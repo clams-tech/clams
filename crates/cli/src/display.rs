@@ -229,3 +229,15 @@ pub(crate) fn source_rfc3339(time: clams_source::Timestamp) -> String {
         None => format!("Unix {}.{:09}", time.seconds(), time.nanoseconds()),
     }
 }
+
+#[doc = r" Formats signed Unix milliseconds as RFC 3339 UTC, falling back to Unix milliseconds when out of range."]
+pub(crate) fn millis_rfc3339(millis: i64) -> String {
+    let seconds = millis.div_euclid(1_000);
+    let subsec_nanos = u32::try_from(millis.rem_euclid(1_000))
+        .unwrap_or(0)
+        .saturating_mul(1_000_000);
+    match Timestamp::from_timestamp(seconds, subsec_nanos) {
+        Some(timestamp) => timestamp.to_rfc3339(),
+        None => format!("Unix {millis}ms"),
+    }
+}

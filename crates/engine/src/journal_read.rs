@@ -5,10 +5,10 @@ use clams_ledger::JournalId;
 use clams_storage_sqlite::SqliteJournalRead;
 use clams_storage_sqlite::api::StorageError;
 use clams_storage_sqlite::api::journal::{
-    JournalBatchItem, JournalConnectionMetadata, JournalCountSummary, JournalEvent,
-    JournalMovement, JournalPageQuery, JournalPostingPage, JournalReadLimits,
+    FlowTransferInputs, JournalBatchItem, JournalConnectionMetadata, JournalCountSummary,
+    JournalEvent, JournalMovement, JournalPageQuery, JournalPostingPage, JournalReadLimits,
     JournalReportMetadata, JournalReportPage, JournalReportQuery, JournalWindow,
-    JournalWindowCounts,
+    JournalWindowCounts, TransferCounterpart,
 };
 use thiserror::Error;
 
@@ -90,6 +90,27 @@ impl<'read> EngineJournalRead<'read> {
     #[doc = r" Returns a decoding, configured read-limit, or backend error while hydrating the journal and live metadata."]
     pub fn get(&self, id: &JournalId) -> Result<Option<JournalEvent>, JournalReadError> {
         self.reader.get(id).map_err(Into::into)
+    }
+
+    #[doc = r" Looks up paired transfer counterparts for one journal across user links, Lightning hashes and link keys."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns storage or decoding errors."]
+    pub fn transfer_counterparts(
+        &self,
+        id: &JournalId,
+    ) -> Result<Vec<TransferCounterpart>, JournalReadError> {
+        self.reader.transfer_counterparts(id).map_err(Into::into)
+    }
+
+    pub(crate) fn flow_transfer_inputs(
+        &self,
+        window: &JournalWindow,
+        owned_assets: &std::collections::BTreeSet<clams_ledger::AccountId>,
+    ) -> Result<FlowTransferInputs, JournalReadError> {
+        self.reader
+            .flow_transfer_inputs(window, owned_assets)
+            .map_err(Into::into)
     }
 
     pub(crate) fn lightning_unit(

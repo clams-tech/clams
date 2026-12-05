@@ -27,7 +27,7 @@ pub(crate) enum PortfolioMetric {
 
 Reads native Bitcoin economic inventory from a fresh accepted journal generation, offline in one committed read. BTC is selected automatically. --fiat defaults to the registered reporting currency selected by setup or settings; it never creates a missing asset. An explicit --method or gains-policy flag overrides the saved settings choice, with FIFO used when neither is set; realized-gains --help describes all nine cost methods and policy flags. This command does not sync, process journals, fetch rates or write the book.
 
---from and --to are optional RFC 3339 timestamps with timezones or YYYY-MM-DD calendar dates interpreted in --tz (midnight at the start of the day); omitted endpoints default to the book's earliest and latest published journals. Both endpoints are sampled inclusively and exactly once; equal bounds produce one point. All supporting inception history before --from contributes, and all source journals tied at a cutoff are included. Calendar interiors use local midnights, Monday weeks and first-of-month boundaries. --tz defaults to UTC and accepts UTC, a signed HH:MM fixed offset such as +10:00 or -04:00, or an IANA zone name such as Australia/Sydney, whose daylight-saving changes move local midnights. Cutoffs are shown in UTC. Market-pricing hours use the existing supported 2009-01-01 through 2100-01-01 UTC range; unsupported hours are rejected.
+--from and --to are optional RFC 3339 timestamps with timezones or YYYY-MM-DD calendar dates interpreted in --tz (midnight at the start of the day); omitted endpoints default to the book's earliest and latest published journals. Both endpoints are sampled inclusively and exactly once; equal bounds produce one point. All supporting inception history before --from contributes, and all source journals tied at a cutoff are included. Calendar interiors use local midnights, Monday weeks, first-of-month, calendar quarter (Jan/Apr/Jul/Oct 1) and calendar year (Jan 1) boundaries. --tz defaults to UTC and accepts UTC, a signed HH:MM fixed offset such as +10:00 or -04:00, or an IANA zone name such as Australia/Sydney, whose daylight-saving changes move local midnights. Cutoffs are shown in UTC. Market-pricing hours use the existing supported 2009-01-01 through 2100-01-01 UTC range; unsupported hours are rejected.
 
 --metric defaults to value in the registered fiat. Basis also uses fiat; quantity uses satoshis at precision 3. Fiat basis and value use precision 2. Each lot pool is reported separately; --network selects one pool. L-BTC stays in its Liquid network pool. A bound peg uses the Liquid confirmation price for both legs. Each leg keeps its own confirmation time, and the received asset gets a new basis.
 
@@ -35,7 +35,7 @@ Source completeness, unknown acquisition basis and missing market prices are sep
 
 Unpaired Lightning legs and inactive user links fold as separate unknowns with partial coverage. Later activity still contributes to every sample.
 
-Default human and PDF output show a top Summary (sample count, start and end values) for multi-cutoff ranges followed by a table per network with units in column headers, naming the selected metric explicitly and omitting Unknown basis when every sample is zero. Pass --btc-unit btc to format Bitcoin quantities in whole BTC in human and PDF output (default: sat); JSON, --plain and CSV retain exact satoshis. --plain prints the JSON fields as flattened key/value lines (including CSV and PDF receipts). --json emits clams.portfolio-history.v1 with the requested calendar and metric, each network's source generation and revision, and scalar samples with explicit coverage, quantities, basis and original price states. Amounts use exact {value,precision} objects; null means unavailable.
+Default human and PDF output show a top Summary (sample count, start and end values) for multi-cutoff ranges followed by a table per network with units in column headers, naming the selected metric explicitly and omitting Unknown basis when every sample is zero. Pass --btc-unit btc to format Bitcoin quantities in whole BTC in human and PDF output (default: sat); JSON, --plain and CSV retain exact satoshis. --plain prints the JSON fields as flattened key/value lines (including CSV and PDF receipts). --json emits clams.portfolio-history.v1 with the requested calendar and metric, each network's source generation, revision, total_samples and scalar samples with explicit coverage, quantities, basis and original price states, plus top-level next cursor and next_command. Display output returns up to --limit samples per page (default 200, max 1000); pass next unchanged to --cursor with the same selection. Amounts use exact {value,precision} objects; null means unavailable.
 
 --output FILE writes CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.portfolio-history-csv.v1. CSV has one record per network sample with every metric (quantity_sats, known_basis, unknown_basis_quantity_sats, basis, value) regardless of --metric, plus market_rate_status, market_price and market_rate_age_hours. Amounts are exact decimals; a blank field means unavailable, never zero.
 
@@ -74,6 +74,12 @@ pub(crate) struct PortfolioHistoryArgs {
     #[doc = "Display unit for Bitcoin quantities in human and PDF output (default: sat)."]
     #[arg(long, value_enum, value_name = "UNIT", default_value_t = BtcDisplayUnit::Sat)]
     pub btc_unit: BtcDisplayUnit,
+    #[doc = "Maximum samples per network returned in one display page, from 1 through 1000 (default 200)."]
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N", conflicts_with = "output")]
+    pub limit: Option<u32>,
+    #[doc = "Opaque continuation cursor returned as next by the preceding display page."]
+    #[arg(long, value_name = "CURSOR", conflicts_with = "output")]
+    pub cursor: Option<String>,
     #[command(flatten)]
     pub output: super::ReportOutputArgs,
 }

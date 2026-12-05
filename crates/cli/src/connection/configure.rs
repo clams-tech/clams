@@ -39,12 +39,15 @@ pub(super) fn render_update(
     write_status: WriteStatus,
     configured: Configured,
 ) -> CliResult<Output> {
+    let next_command = matches!(write_status, WriteStatus::Applied)
+        .then(|| format!("clams connection sync {connection}"));
     let mut value = json!({
         "schema": "clams.connection-update.v1",
         "connection_id": connection.to_string(),
         "label": label,
         "root_revision": serde_json::to_value(root_revision)?,
         "configuration": configured.status,
+        "next_command": next_command,
     });
     if let Some(object) = value.as_object_mut() {
         object.extend(

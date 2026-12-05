@@ -11,8 +11,12 @@ use clams_engine::{
 };
 use clams_reports::balance_history::CalendarError;
 
-use super::output_file::Destination;
-use super::{history, lots::report_networks};
+use super::{
+    history,
+    lots::report_networks,
+    output_file::Destination,
+    pagination::{DEFAULT_SERIES_LIMIT, PageWindow},
+};
 use crate::{args::report::PortfolioHistoryArgs, storage::CliResult};
 
 pub(super) fn run(
@@ -57,16 +61,46 @@ pub(super) fn run(
             document::TITLE,
             document::sections(&receipts, &request, args),
         ),
-        None if json_output => json::render(&receipts, &request, args),
-        None if crate::presentation::plain() => {
-            let rendered = json::render(&receipts, &request, args)?;
-            let value: serde_json::Value = serde_json::from_str(&rendered)?;
-            Ok(crate::presentation::plain_record(&value))
+        None => display_report(&receipts, &request, args, json_output),
+    }
+}
+
+fn display_report(
+    receipts: &[clams_engine::PortfolioHistoryReceipt],
+    request: &PortfolioHistoryRequest,
+    args: &PortfolioHistoryArgs,
+    json_output: bool,
+) -> CliResult<String> {
+    let (generation, root_revision) = receipts.first().map_or((0, 0), |receipt| {
+        (receipt.generation.generation.0, receipt.root_revision.0)
+    });
+    let window = PageWindow::decode(
+        "portfolio history",
+        generation,
+        root_revision,
+        args.limit,
+        Some(DEFAULT_SERIES_LIMIT),
+        args.cursor.as_deref(),
+    )?;
+    let max_samples = receipts
+        .iter()
+        .map(|receipt| receipt.report.samples.len())
+        .max()
+        .unwrap_or(0);
+    let next = window.next_cursor("portfolio history", generation, root_revision, max_samples)?;
+    if json_output {
+        json::render(receipts, request, args, window, next.as_deref())
+    } else if crate::presentation::plain() {
+        let rendered = json::render(receipts, request, args, window, next.as_deref())?;
+        let value: serde_json::Value = serde_json::from_str(&rendered)?;
+        Ok(crate::presentation::plain_record(&value))
+    } else {
+        let mut text =
+            super::document::text(document::TITLE, document::sections(receipts, request, args))?;
+        if let Some(cursor) = next.as_deref() {
+            crate::presentation::push_continuation(&mut text, cursor);
         }
-        None => super::document::text(
-            document::TITLE,
-            document::sections(&receipts, &request, args),
-        ),
+        Ok(text)
     }
 }
 

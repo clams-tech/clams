@@ -1,15 +1,31 @@
 #![doc = "Serializes typed holdings receipts with exact quantities and explicit unknown values."]
 
+use std::collections::BTreeMap;
+
+use clams_ledger::ConnectionId;
 use clams_reports::holdings::{HoldingGain, HoldingsValuation};
 use serde_json::{Value, json};
 
-use crate::report::lots::json::{
-    amount_json, basis_json, coverage_json, key_json, origin_json, scope_json, signed_json,
+use crate::report::{
+    lots::json::{
+        amount_json, basis_json, coverage_json, key_json, origin_json, scope_json, signed_json,
+    },
+    pagination::PageWindow,
 };
 
-pub(super) fn receipt(receipt: &clams_engine::HoldingsReceipt) -> Value {
+pub(super) fn receipt(
+    receipt: &clams_engine::HoldingsReceipt,
+    labels: &BTreeMap<ConnectionId, String>,
+    summary_only: bool,
+    window: PageWindow,
+) -> Value {
     let report = &receipt.report;
     let context = report.context();
+    let rows = if summary_only {
+        Vec::new()
+    } else {
+        window.slice(report.rows()).iter().map(row_json).collect()
+    };
     json!({
         "network": receipt.network,
         "fiat": receipt.fiat.as_str(),
@@ -28,13 +44,15 @@ pub(super) fn receipt(receipt: &clams_engine::HoldingsReceipt) -> Value {
         "coverage": coverage_json(&context.coverage),
         "root_revision": receipt.root_revision,
         "valuation": report.valuation().map(valuation_json),
-        "rows": report.rows().iter().map(row_json).collect::<Vec<_>>(),
+        "total_rows": report.rows().len(),
+        "rows": rows,
         "custody": report.custody().iter().map(|position| json!({
             "custody_id": position.custody_id.as_str(),
             "quantity": amount_json(position.quantity),
         })).collect::<Vec<_>>(),
         "connections": receipt.connections.iter().map(|connection| json!({
             "connection_id": connection.connection_id.to_string(),
+            "connection_label": labels.get(&connection.connection_id),
             "quantity": amount_json(connection.quantity),
         })).collect::<Vec<_>>(),
         "totals": totals_json(report.totals()),

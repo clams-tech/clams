@@ -50,6 +50,7 @@ fn stopped_output(
     sync_output(SyncOutput {
         message,
         row,
+        label: result.connection_label.as_deref(),
         disposition: result.disposition,
         progress,
         stop: row.stop,

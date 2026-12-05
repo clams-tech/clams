@@ -217,12 +217,14 @@ pub(super) fn authorize(args: &AuthorizeArgs) -> CliResult<Output> {
 }
 
 fn authorized(id: ConnectionId, label: &str) -> CliResult<Output> {
+    let next = format!("clams connection sync {id}");
     record_output(
-        format!("{label} is authorized; run `clams connection sync {id}`."),
+        format!("{label} is authorized; run `{next}`."),
         json!({
             "schema": "clams.connection-authorize.v1",
             "connection_id": id.to_string(),
             "status": "authorized",
+            "next_command": next,
         }),
     )
 }

@@ -190,7 +190,7 @@ impl SqliteJournalRead<'_> {
     }
 }
 
-fn window_clause(window: &JournalWindow) -> (String, Vec<Value>) {
+pub(super) fn window_clause(window: &JournalWindow) -> (String, Vec<Value>) {
     let mut values = vec![
         Value::Integer(window.time_to.timestamp()),
         Value::Integer(i64::from(window.time_to.timestamp_subsec_nanos())),

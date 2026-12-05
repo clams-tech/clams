@@ -18,7 +18,7 @@ pub(crate) enum AccountCommand {
     Clear(ClearAccountArgs),
 }
 
-const ACCOUNT_HELP: &str = "Examples:\n  clams metadata account set ID --line LINE --account '<UUID_OR_LABEL>' --dry-run --json\n  clams metadata account clear ID --line LINE --yes --json\n\nSelect a journal ID from journals list and a line ID from journals get in a fresh published generation. An account remap affects only the named journal line; it is stored with the journal's source event metadata and survives journal rebuilds. To clear an orphaned account remap after its source was deleted, use `clams metadata clear <EVENT_ID> --account <JOURNAL_ID>=<LINE_ID>` or `--all`.\n\nJSON returns the event metadata with status (applied, unchanged or dry_run) under schema clams.metadata-account-set.v1 or clams.metadata-account-clear.v1. --dry-run returns the proposed metadata with status=dry_run, dry_run=true and would_change without writing. Results go to stdout; errors go to stderr. Exit 0 means applied, unchanged or previewed; 1 means invalid values, unavailable/stale journals or a storage failure; 2 means invalid arguments.";
+const ACCOUNT_HELP: &str = "Examples:\n  clams metadata account set ID --line LINE --account '<UUID_OR_LABEL>' --dry-run --json\n  clams metadata account clear ID --line LINE --yes --json\n\nSelect a journal ID and posting line ID from journals list or journals get in a fresh published generation. An account remap affects only the named journal line; it is stored with the journal's source event metadata and survives journal rebuilds. To clear an orphaned account remap after its source was deleted, use `clams metadata clear <EVENT_ID> --account <JOURNAL_ID>=<LINE_ID>` or `--all`.\n\nJSON returns the event metadata with status (applied, unchanged or dry_run) under schema clams.metadata-account-set.v1 or clams.metadata-account-clear.v1. --dry-run returns the proposed metadata with status=dry_run, dry_run=true and would_change without writing. Results go to stdout; errors go to stderr. Exit 0 means applied, unchanged or previewed; 1 means invalid values, unavailable/stale journals or a storage failure; 2 means invalid arguments.";
 
 #[derive(Args)]
 pub(crate) struct SetAccountArgs {
@@ -45,7 +45,7 @@ pub(crate) struct JournalLineArgs {
     #[doc = "Journal ID from journals list."]
     #[arg(value_name = "JOURNAL_ID")]
     pub journal: String,
-    #[doc = "Stable posting line ID from journals get."]
+    #[doc = "Stable posting line ID from journals list or journals get."]
     #[arg(long, value_name = "ID")]
     pub line: String,
 }

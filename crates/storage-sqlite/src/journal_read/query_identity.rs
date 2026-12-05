@@ -1,7 +1,9 @@
 #![doc = r" Query digests and the SQL clauses of journal page filters."]
 
+use clams_ledger::Decimal;
+
 use super::*;
-use crate::codec::hex_lower;
+use crate::codec::{hex_lower, i128_blob};
 
 pub(super) fn query_digest(query: &JournalPageQuery) -> Result<String, StorageError> {
     let mut digest = Sha256::new();
@@ -21,7 +23,26 @@ pub(super) fn query_digest(query: &JournalPageQuery) -> Result<String, StorageEr
     for tag in &query.tags {
         hash_text(&mut digest, tag)?;
     }
+    hash_length(&mut digest, query.tags_any.len())?;
+    for tag in &query.tags_any {
+        hash_text(&mut digest, tag)?;
+    }
+    hash_length(&mut digest, query.has_fields.len())?;
+    for field in &query.has_fields {
+        hash_text(&mut digest, field.as_str())?;
+    }
+    digest.update([match query.excluded {
+        crate::api::journal::JournalExcludedFilter::Include => 0,
+        crate::api::journal::JournalExcludedFilter::Exclude => 1,
+        crate::api::journal::JournalExcludedFilter::Only => 2,
+    }]);
+    hash_optional_text(&mut digest, query.event_id.as_deref())?;
     hash_optional_text(&mut digest, query.note_contains.as_deref())?;
+    hash_optional_text(&mut digest, query.search.as_deref())?;
+    let min_text = query.min_amount.map(|value| value.normalize().to_string());
+    let max_text = query.max_amount.map(|value| value.normalize().to_string());
+    hash_optional_text(&mut digest, min_text.as_deref())?;
+    hash_optional_text(&mut digest, max_text.as_deref())?;
     digest.update([match query.order {
         JournalPageOrder::Ascending => 0,
         JournalPageOrder::Descending => 1,
@@ -111,6 +132,110 @@ pub(super) fn add_account_clause(
         1
     };
     clauses.push(format!("EXISTS(SELECT 1 FROM postings p LEFT JOIN effective_adjustments a ON a.journal_id=j.journal_id AND a.event_id=j.canonical_entity_id AND a.line_id=(SELECT l.line_id FROM posting_lines l WHERE l.line_key=p.line_key) WHERE p.journal_key=j.journal_key AND COALESCE(a.account_id,p.account_id)=?{parameter})"));
+}
+
+#[doc = r" Adds an exact SQL posting-amount range predicate across stored posting precisions."]
+pub(crate) fn add_amount_clause(
+    connection: &rusqlite::Connection,
+    min_amount: Option<Decimal>,
+    max_amount: Option<Decimal>,
+    values: &mut Vec<Value>,
+    clauses: &mut Vec<String>,
+) -> Result<(), StorageError> {
+    if min_amount.is_none() && max_amount.is_none() {
+        return Ok(());
+    }
+    let precisions = stored_posting_precisions(connection)?;
+    let mut branches = Vec::with_capacity(precisions.len());
+    for precision in precisions {
+        if let Some(branch) = precision_amount_branch(precision, min_amount, max_amount, values) {
+            branches.push(branch);
+        }
+    }
+    if branches.is_empty() {
+        clauses.push("0".to_owned());
+    } else {
+        clauses.push(format!(
+            "EXISTS(SELECT 1 FROM postings amt WHERE amt.journal_key=j.journal_key AND ({}))",
+            branches.join(" OR ")
+        ));
+    }
+    Ok(())
+}
+
+fn stored_posting_precisions(connection: &rusqlite::Connection) -> Result<Vec<u8>, StorageError> {
+    let mut statement = connection
+        .prepare("SELECT DISTINCT precision FROM postings ORDER BY precision")
+        .map_err(|error| map_sql_error("preparing posting precision lookup", error))?;
+    let mut rows = statement
+        .query([])
+        .map_err(|error| map_sql_error("querying posting precisions", error))?;
+    let mut precisions = Vec::new();
+    while let Some(row) = rows
+        .next()
+        .map_err(|error| map_sql_error("reading posting precision", error))?
+    {
+        let raw: i64 = row
+            .get(0)
+            .map_err(|error| map_sql_error("decoding posting precision", error))?;
+        let precision = u8::try_from(raw)
+            .map_err(|error| StorageError::Corruption(format!("invalid precision: {error}")))?;
+        precisions.push(precision);
+    }
+    Ok(precisions)
+}
+
+fn precision_amount_branch(
+    precision: u8,
+    min_amount: Option<Decimal>,
+    max_amount: Option<Decimal>,
+    values: &mut Vec<Value>,
+) -> Option<String> {
+    let min_scaled = match min_amount {
+        Some(value) => Some(scale_threshold(value, precision, true)?),
+        None => None,
+    };
+    let max_scaled = match max_amount {
+        Some(value) => scale_threshold(value, precision, false),
+        None => None,
+    };
+    if let (Some(min_value), Some(max_value)) = (min_scaled, max_scaled)
+        && min_value > max_value
+    {
+        return None;
+    }
+    values.push(Value::Integer(i64::from(precision)));
+    let mut parts = vec![format!("amt.precision=?{}", values.len())];
+    if let Some(min_value) = min_scaled {
+        values.push(Value::Blob(i128_blob(min_value).to_vec()));
+        parts.push(format!("amt.amount_mantissa>=?{}", values.len()));
+    }
+    if let Some(max_value) = max_scaled {
+        values.push(Value::Blob(i128_blob(max_value).to_vec()));
+        parts.push(format!("amt.amount_mantissa<=?{}", values.len()));
+    }
+    Some(format!("({})", parts.join(" AND ")))
+}
+
+fn scale_threshold(value: Decimal, target_precision: u8, ceil: bool) -> Option<i128> {
+    let mantissa = value.mantissa();
+    let scale = value.scale();
+    let target = u32::from(target_precision);
+    if target >= scale {
+        let diff = target.checked_sub(scale)?;
+        let factor = 10_i128.checked_pow(diff)?;
+        mantissa.checked_mul(factor)
+    } else {
+        let diff = scale.checked_sub(target)?;
+        let factor = 10_i128.checked_pow(diff)?;
+        let quotient = mantissa.checked_div(factor)?;
+        let remainder = mantissa.checked_rem(factor)?;
+        if ceil && remainder > 0 {
+            quotient.checked_add(1)
+        } else {
+            Some(quotient)
+        }
+    }
 }
 
 pub(super) fn hash_time(digest: &mut Sha256, value: Option<clams_ledger::Timestamp>) {

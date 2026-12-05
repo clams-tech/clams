@@ -57,7 +57,7 @@ pub(super) fn run(args: &GetRatesArgs) -> CliResult<Output> {
         json!({
             "schema": "clams.rates-get.v1",
             "pair": pair.to_string(),
-            "at": at.unix_seconds(),
+            "at": super::hour_rfc3339(at),
             "status": status,
             "next_command": next,
             "rate": rate.map_or(Value::Null, rate_json),

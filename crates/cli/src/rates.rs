@@ -39,8 +39,14 @@ fn now_unix_seconds() -> CliResult<i64> {
     Ok(i64::try_from(elapsed.as_secs())?)
 }
 
+#[doc = "Formats one UTC hour as RFC 3339, falling back to Unix seconds when out of range."]
+pub(crate) fn hour_rfc3339(hour: UtcHour) -> String {
+    Timestamp::from_timestamp(hour.unix_seconds(), 0)
+        .map_or_else(|| hour.unix_seconds().to_string(), Timestamp::to_rfc3339)
+}
+
 pub(crate) fn hour_json(hour: Option<UtcHour>) -> Value {
-    hour.map_or(Value::Null, |hour| json!(hour.unix_seconds()))
+    hour.map_or(Value::Null, |hour| json!(hour_rfc3339(hour)))
 }
 
 pub(crate) fn hour_text(hour: Option<UtcHour>) -> String {
@@ -83,7 +89,7 @@ fn coverage_text(coverage: &RateCoverage) -> String {
 #[doc = "Serializes one cached rate with its exact price and provider metadata."]
 pub(crate) fn rate_json(rate: &Rate) -> Value {
     json!({
-        "hour": rate.at().unix_seconds(),
+        "hour": hour_rfc3339(rate.at()),
         "price": rate.price().to_string(),
         "source": rate.source().as_str(),
         "granularity": rate.granularity().as_str(),

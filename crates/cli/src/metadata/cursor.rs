@@ -19,6 +19,7 @@ pub(super) enum Query {
         tags: Vec<String>,
         fields: Vec<EventMetadataField>,
         connection_id: Option<String>,
+        note_contains: Option<String>,
     },
     TagList,
 }
@@ -30,6 +31,7 @@ impl Query {
             tags: filter.tags.clone(),
             fields: filter.fields.clone(),
             connection_id: filter.connection_id.map(|id: ConnectionId| id.to_string()),
+            note_contains: filter.note_contains.clone(),
         }
     }
 }

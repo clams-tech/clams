@@ -102,7 +102,7 @@ pub(super) fn import_output(
             "archive_id": receipt.archive_id,
             "imported": receipt.imported,
             "revision": receipt.revision,
-            "imported_at_millis": imported_at_millis,
+            "imported_at": crate::display::millis_rfc3339(imported_at_millis),
             "event_ids": receipt.event_ids,
             "review_rows": receipt.review_rows,
             "outcomes": receipt.outcomes,

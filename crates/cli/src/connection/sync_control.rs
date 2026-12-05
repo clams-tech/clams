@@ -17,6 +17,7 @@ pub(super) const JOURNALS_NEXT: &str =
 pub(super) struct SyncOutput<'row> {
     pub message: String,
     pub row: &'row ConnectionSyncRow,
+    pub label: Option<&'row str>,
     pub disposition: ConnectionSyncDisposition,
     pub progress: SyncProgress,
     pub stop: Option<SyncStop>,
@@ -27,6 +28,7 @@ pub(super) fn sync_output(request: SyncOutput<'_>) -> CliResult<Output> {
     let SyncOutput {
         message,
         row,
+        label,
         disposition,
         progress,
         stop,
@@ -37,15 +39,23 @@ pub(super) fn sync_output(request: SyncOutput<'_>) -> CliResult<Output> {
         Some(command) if command.starts_with("clams connection sync") => {
             format!("{message}\nNext: run {command} to resume.")
         }
-        Some(_) if progress != SyncProgress::StoppedBeforeStart => {
+        Some("clams journals process") if progress != SyncProgress::StoppedBeforeStart => {
             format!("{message}\n{JOURNALS_NEXT}")
+        }
+        Some(command) if progress != SyncProgress::StoppedBeforeStart => {
+            format!("{message}\nNext: {command}")
         }
         Some(_) | None => message,
     };
+    let mut connection_labels = std::collections::BTreeMap::new();
+    if let Some(label) = label {
+        connection_labels.insert(row.connection_id, label.to_owned());
+    }
     let value = super::sync::render::summary_json(
         1,
         disposition,
         std::slice::from_ref(row),
+        &connection_labels,
         stop,
         next.as_deref(),
     )?;

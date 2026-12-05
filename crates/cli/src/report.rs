@@ -8,6 +8,7 @@ mod bounded;
 mod catalogue;
 mod document;
 mod export;
+mod flows;
 pub(crate) mod gains_policy;
 mod history;
 mod holdings;
@@ -15,6 +16,7 @@ pub(crate) mod journal_entries;
 mod lightning_pnl;
 mod lots;
 mod output_file;
+mod pagination;
 mod portfolio_history;
 mod postings;
 mod realized_gains;
@@ -55,6 +57,7 @@ pub(crate) fn run(
             portfolio_history::run(&args, json_output, cancellation)
         }
         ReportCommand::BalanceSheet(args) => balance_sheet(&args, json_output, cancellation),
+        ReportCommand::Flows(args) => flows::run(&args, json_output, cancellation),
         ReportCommand::JournalEntries(args) => {
             journal_entries::run(&args, json_output, cancellation)
         }
@@ -69,15 +72,22 @@ fn balance_sheet(
     json_output: bool,
     cancellation: &CancellationToken,
 ) -> CliResult<String> {
+    let from = crate::time_input::parse_optional("--from", args.from.as_deref(), None)?;
     let as_of = crate::time_input::parse_optional("--as-of", args.as_of.as_deref(), None)?
         .unwrap_or_else(crate::display::now_timestamp);
+    let basis = if from.is_some() {
+        BalanceBasis::Unknown
+    } else {
+        BalanceBasis::Inception
+    };
     let engine = crate::book::open()?;
     let read = engine.read()?;
     let request = clams_engine::balance_sheet::BalanceSheetRequest::new(
         as_of,
-        BalanceBasis::Inception,
+        basis,
         account_options(args.by),
     )
+    .with_from(from)
     .with_postings(postings::selection(&args.postings, &engine, &read)?)
     .with_read_limits(JournalReadLimits::default());
     let prepared = read.prepare_balance_sheet(&request, cancellation)?;
@@ -85,7 +95,13 @@ fn balance_sheet(
     let chart = persisted_chart_with_history(&read, &generation_metadata.account_definitions)?;
     let assets = catalogue::assets(&generation_metadata)?;
     let metadata = catalogue::balance_metadata(&generation_metadata, &assets, args.by)?;
-    let receipt = prepared.calculate(&chart, &metadata, cancellation)?;
+    let mut receipt = prepared.calculate(&chart, &metadata, cancellation)?;
+    if let Some(selected) = args.network.as_deref() {
+        let allowed = lots::report_networks(&read, Some(selected))?;
+        receipt
+            .networks
+            .retain(|network| allowed.iter().any(|name| name == &network.network));
+    }
     match output_file::destination(&args.output)? {
         Some(output_file::Destination::Csv(output)) => {
             let records = balance_sheet_csv::records(&receipt);
@@ -112,11 +128,11 @@ fn balance_sheet(
     }
     if json_output {
         Ok(crate::presentation::format_json(&json_receipt(
-            &receipt, &assets,
+            &read, &receipt, &assets, from,
         )?)?)
     } else if crate::presentation::plain() {
         Ok(crate::presentation::plain_record(&json_receipt(
-            &receipt, &assets,
+            &read, &receipt, &assets, from,
         )?))
     } else {
         document::text(
@@ -148,23 +164,41 @@ const fn account_options(by: Option<BalanceBy>) -> AccountBalanceOptions {
 }
 
 fn json_receipt(
+    read: &clams_engine::EngineRead<'_>,
     receipt: &clams_engine::balance_sheet::BalanceSheetReceipt,
     assets: &[AssetMetadata],
+    from: Option<clams_ledger::Timestamp>,
 ) -> CliResult<Value> {
+    let next_command = if !receipt.issues.is_empty() {
+        Some("clams journals issues list")
+    } else if receipt
+        .networks
+        .iter()
+        .any(|network| network.report.account_balances().coverage() == JournalCoverage::Partial)
+    {
+        Some("clams connection sync")
+    } else {
+        None
+    };
     Ok(json!({
         "schema": "clams.balance-sheet.v1",
+        "from": from.map(clams_ledger::Timestamp::to_rfc3339),
         "selection": catalogue::selection_json(assets),
         "networks": receipt.networks.iter().map(network_json).collect::<Vec<_>>(),
         "provenance": balance_sheet_provenance_json(receipt),
-        "issues": issues_json(&receipt.issues)?,
+        "issues": issues_json(read, &receipt.issues)?,
+        "next_command": next_command,
     }))
 }
 
-#[doc = "Retained report issues as JSON, each with the reason `journals issues list` gives."]
-pub(super) fn issues_json(issues: &[clams_engine::api::JournalIssue]) -> CliResult<Vec<Value>> {
+#[doc = "Retained report issues as JSON, each with its connection, resolutions and reason."]
+pub(super) fn issues_json(
+    read: &clams_engine::EngineRead<'_>,
+    issues: &[clams_engine::api::JournalIssue],
+) -> CliResult<Vec<Value>> {
     issues
         .iter()
-        .map(crate::journals::issue_report_json)
+        .map(|issue| crate::journals::issue_report_json(read, issue))
         .collect()
 }
 
@@ -185,46 +219,26 @@ fn network_json(section: &clams_engine::balance_sheet::NetworkBalanceSheet) -> V
 
 fn account_json(row: &AccountBalanceRow) -> Value {
     let account = row.account();
-    let id = account.id().to_string();
-    let key = account.key().as_str();
-    let label = account.label().as_str();
-    let kind = account_kind(account.kind());
-    let normal_balance = normal_balance(account.normal_balance());
-    let provenance = provenance(account.provenance());
-    let parent_id = account.parent_id().map(|id| id.to_string());
-    let assets = row
-        .assets()
-        .iter()
-        .map(account_asset_json)
-        .collect::<Vec<_>>();
-    ::serde_json::json!({
-        "id": id,
-        "key": key,
-        "label": label,
-        "kind": kind,
-        "normal_balance": normal_balance,
-        "provenance": provenance,
-        "parent_id": parent_id,
-        "assets": assets,
+    json!({
+        "id": account.id().to_string(),
+        "key": account.key().as_str(),
+        "label": account.label().as_str(),
+        "kind": account_kind(account.kind()),
+        "normal_balance": normal_balance(account.normal_balance()),
+        "provenance": provenance(account.provenance()),
+        "parent_id": account.parent_id().map(|id| id.to_string()),
+        "assets": row.assets().iter().map(account_asset_json).collect::<Vec<_>>(),
     })
 }
 
 fn account_asset_json(row: &AccountAssetRow) -> Value {
-    let asset = asset_json(row.asset());
-    let direct = row.direct().map(quantities_json);
-    let subtree = quantities_json(row.subtree());
-    let connections = row
-        .connections()
-        .iter()
-        .map(account_connection_json)
-        .collect::<Vec<_>>();
-    ::serde_json::json!({
-        "asset": asset,
+    json!({
+        "asset": asset_json(row.asset()),
         "views_overlap": true,
         "connection_rows_are_direct_alternatives": true,
-        "direct": direct,
-        "subtree": subtree,
-        "connections": connections,
+        "direct": row.direct().map(quantities_json),
+        "subtree": quantities_json(row.subtree()),
+        "connections": row.connections().iter().map(account_connection_json).collect::<Vec<_>>(),
     })
 }
 

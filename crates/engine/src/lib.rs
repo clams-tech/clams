@@ -15,6 +15,7 @@ mod backup;
 pub mod balance_history;
 pub mod balance_sheet;
 mod catalogue;
+pub mod flows;
 pub use catalogue::CatalogueCommit;
 mod cause;
 mod chart_edit;

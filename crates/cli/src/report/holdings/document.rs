@@ -27,6 +27,7 @@ pub(super) fn sections(
     receipts: &[HoldingsReceipt],
     labels: &BTreeMap<ConnectionId, String>,
     btc_unit: BtcDisplayUnit,
+    summary_only: bool,
 ) -> Vec<Section> {
     let unit = btc_unit_label(btc_unit);
     let custody_heading = format!("Quantity ({unit})");
@@ -68,7 +69,7 @@ pub(super) fn sections(
                 "Remaining lots: {}",
                 receipt.report.rows().len()
             )));
-            if !receipt.report.rows().is_empty() {
+            if !summary_only && !receipt.report.rows().is_empty() {
                 blocks.push(lot_table(receipt, btc_unit));
             }
             section(format!("Network: {}", receipt.network), blocks)

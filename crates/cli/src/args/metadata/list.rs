@@ -58,6 +58,9 @@ pub(crate) struct ListArgs {
     #[doc = "Keep metadata attached to this connection UUID or case-sensitive exact label."]
     #[arg(long, value_name = "UUID_OR_LABEL")]
     pub connection: Option<String>,
+    #[doc = "Case-insensitive substring that the event note must contain."]
+    #[arg(long, value_name = "TEXT")]
+    pub note_contains: Option<String>,
     #[doc = "Maximum matching records returned in this page; 1 through 1000."]
     #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N")]
     pub limit: u32,
