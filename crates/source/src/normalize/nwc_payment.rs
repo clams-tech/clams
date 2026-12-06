@@ -36,6 +36,9 @@ pub struct NwcPaymentFact {
     pub payment_hash: Option<[u8; 32]>,
     #[doc = r" Optional hash-checked BOLT11 preimage."]
     pub preimage: Option<[u8; 32]>,
+    #[doc = r" Optional invoice or payment description text from the wallet service."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 impl NwcPaymentFact {
@@ -125,6 +128,7 @@ pub(super) fn legacy_payment_fact(record: LegacyBolt11Record) -> NwcPaymentFact 
         settled_at: record.settled_at.map(crate::nwc::UnixSeconds::value),
         payment_hash: Some(record.payment_hash.to_byte_array()),
         preimage: record.preimage.map(crate::nwc::Preimage::to_byte_array),
+        description: None,
     }
 }
 
@@ -147,12 +151,13 @@ pub(super) fn payment_fact(record: PaymentRecord) -> NwcPaymentFact {
         PaymentType::Bolt11 => NwcPaymentType::Bolt11,
         PaymentType::Unsupported(value) => NwcPaymentType::Unsupported(value),
     };
-    let (payment_hash, preimage) = match record.details {
+    let (payment_hash, preimage, description) = match record.details {
         PaymentDetails::Bolt11(details) => (
             Some(details.payment_hash.to_byte_array()),
             details.preimage.map(crate::nwc::Preimage::to_byte_array),
+            details.description.filter(|text| !text.is_empty()),
         ),
-        PaymentDetails::Unsupported => (None, None),
+        PaymentDetails::Unsupported => (None, None, None),
     };
     let amount_msat = record.amount.value();
     let fees_paid_msat = record.fees_paid.map(crate::nwc::Millisatoshi::value);
@@ -170,6 +175,7 @@ pub(super) fn payment_fact(record: PaymentRecord) -> NwcPaymentFact {
         settled_at,
         payment_hash,
         preimage,
+        description,
     }
 }
 

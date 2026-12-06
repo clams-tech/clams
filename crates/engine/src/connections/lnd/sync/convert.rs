@@ -172,7 +172,7 @@ impl Converter {
 
     #[doc = r" The short channel id a closed-channel row reports, as HTLC and forward records write it."]
     #[doc = r" A row the closing decoder rejects names none; its close stays in review."]
-    fn closed_channel_id(self, original: &[u8]) -> Option<Vec<u8>> {
+    fn closed_channel_facts(self, original: &[u8]) -> (Option<Vec<u8>>, Option<bitcoin::Txid>) {
         let max_bytes = usize::try_from(self.limits.max_payload_bytes).unwrap_or(usize::MAX);
         let decoded = match self.transport {
             LndTransport::Rest => decode_lnd_closing_record(
@@ -183,12 +183,23 @@ impl Converter {
                 &OriginalPayload::new(original.to_vec(), RecordEncoding::Protobuf),
                 max_bytes,
             ),
-            _ => return None,
+            _ => return (None, None),
         };
-        decoded
-            .into_iter()
-            .find_map(|record| record.short_channel_id())
-            .map(|scid| scid.to_string().into_bytes())
+        match decoded {
+            Ok(record) => (
+                record
+                    .short_channel_id()
+                    .map(|scid| scid.to_string().into_bytes()),
+                record.closing_txid(),
+            ),
+            Err(error) => {
+                tracing::debug!(
+                    error = crate::logging::as_error(&error),
+                    "skipping LND closed channel facts that could not be decoded"
+                );
+                (None, None)
+            }
+        }
     }
 
     pub(in crate::connections::lnd) fn channel(
@@ -197,11 +208,13 @@ impl Converter {
         push_sat: Option<u64>,
         state: LndChannelState,
     ) -> LndChannel {
-        let channel_id = match state {
-            LndChannelState::Open => row
-                .short_channel_id
-                .map(|scid| scid.to_string().into_bytes()),
-            LndChannelState::Closed => self.closed_channel_id(&row.original),
+        let (channel_id, closing_txid) = match state {
+            LndChannelState::Open => (
+                row.short_channel_id
+                    .map(|scid| scid.to_string().into_bytes()),
+                None,
+            ),
+            LndChannelState::Closed => self.closed_channel_facts(&row.original),
         };
         LndChannel {
             provider_id: row.source_id.into_bytes(),
@@ -210,7 +223,7 @@ impl Converter {
             capacity_sat: None,
             opened_height: None,
             closed_height: None,
-            closing_txid: None,
+            closing_txid,
             push_sat,
             channel_id,
             remote_node: None,

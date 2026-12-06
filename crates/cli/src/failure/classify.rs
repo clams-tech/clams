@@ -5,7 +5,7 @@ use super::ErrorClassification;
 #[doc = "Fallback classification for untyped CLI string errors based on the headline message."]
 pub(crate) fn classify_headline(headline: &str) -> ErrorClassification {
     if headline.contains("requires --yes") {
-        return ErrorClassification::new("confirmation_required", None);
+        return ErrorClassification::new("confirmation_required", Some("re-run with --yes"));
     }
     if headline.contains("was not confirmed") || headline.contains("cancelled") {
         return ErrorClassification::new("cancelled", None);
@@ -53,6 +53,14 @@ fn classify_input_headline(headline: &str) -> Option<ErrorClassification> {
     if headline.contains("configuration is invalid")
         || headline.contains("must be a non-negative plain decimal")
         || headline.contains("must not be negative")
+        || headline.starts_with("invalid ")
+        || headline.starts_with("missing ")
+        || headline.starts_with("supply ")
+        || headline.starts_with("pass ")
+        || headline.starts_with("cannot ")
+        || headline.starts_with("unsupported ")
+        || headline.contains("requires --")
+        || headline.contains("expected ")
     {
         return Some(ErrorClassification::new("invalid_input", None));
     }

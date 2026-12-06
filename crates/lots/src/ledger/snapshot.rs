@@ -129,11 +129,13 @@ impl GainsLedger {
                 acquisition.quantity(),
             ),
             Entry::Disposed(pending) => {
-                sub_custody(
-                    &mut self.custody_balances,
-                    pending.input.disposal.custody_id(),
-                    pending.input.disposal.quantity(),
-                )?;
+                if !pending.funded.value().is_zero() {
+                    sub_custody(
+                        &mut self.custody_balances,
+                        pending.input.disposal.custody_id(),
+                        pending.funded,
+                    )?;
+                }
                 Ok(())
             }
             Entry::Moved { from, to, quantity } => {

@@ -54,3 +54,55 @@ pub struct ConnectionCustody {
     #[doc = r" Exact quantity across the connection's accounts."]
     pub quantity: Amount,
 }
+
+#[doc = r" Unfunded Bitcoin spends grouped by the connection whose history was incomplete."]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryGapWallet {
+    #[doc = r" The connection whose custody spent more than its recorded funding."]
+    pub connection_id: ConnectionId,
+    #[doc = r" Number of spending journals with missing prior funding."]
+    pub gap_count: u64,
+    #[doc = r" Total unfunded quantity across those journals."]
+    pub quantity: Amount,
+}
+
+#[doc = r" Sums history-gap quantities globally and per connection in connection order."]
+pub(super) fn gaps_by_connection(
+    gaps: &[clams_lots::Gap],
+) -> Result<(Amount, Vec<HistoryGapWallet>), LotsError> {
+    let mut total = Amount::from_msats(0);
+    let mut grouped = BTreeMap::<ConnectionId, (u64, Amount)>::new();
+    for gap in gaps {
+        total = total.checked_add(gap.quantity)?;
+        let connection = parse_connection(&gap.custody)?;
+        match grouped.get_mut(&connection) {
+            Some((count, qty)) => {
+                *count = count.saturating_add(1);
+                *qty = qty.checked_add(gap.quantity)?;
+            }
+            None => {
+                grouped.insert(connection, (1, gap.quantity));
+            }
+        }
+    }
+    let wallets = grouped
+        .into_iter()
+        .map(|(connection_id, (gap_count, quantity))| HistoryGapWallet {
+            connection_id,
+            gap_count,
+            quantity,
+        })
+        .collect();
+    Ok((total, wallets))
+}
+
+fn parse_connection(text: &str) -> Result<ConnectionId, LotsError> {
+    text.split_once(':')
+        .map_or(text, |(connection, _)| connection)
+        .parse::<ConnectionId>()
+        .map_err(|source| LotsError::Custody {
+            custody: text.to_owned(),
+            source,
+        })
+}

@@ -143,6 +143,9 @@ pub(super) fn run(
         Some(dirty) if !dirty.units.networks.contains(network_name) => {
             let selection =
                 super::incremental::select(engine, &scan, (network_name, group), dirty)?;
+            if selection.is_empty() {
+                return Ok(());
+            }
             scan.select(&selection)?;
             Some(selection)
         }

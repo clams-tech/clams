@@ -82,14 +82,12 @@ pub(super) fn public_configuration(
 ) -> Result<LiquidDescriptorConnectionConfiguration, LiquidDescriptorConnectionError> {
     let mut public = input.clone();
     for member in &mut public.members {
-        let viewing = clams_liquid_wallet::Slip77Descriptor::parse(&member.descriptor)
-            .map_err(LiquidDescriptorConnectionError::rejected)?;
+        let viewing = clams_liquid_wallet::Slip77Descriptor::parse(&member.descriptor)?;
         member.descriptor = viewing.public_descriptor();
     }
     public
         .check()
         .map_err(crate::connections::ConfigurationRejection::new)?;
-    public.derived_scripts()?;
     Ok(public)
 }
 
@@ -106,8 +104,7 @@ pub(crate) fn viewing_members(
         .iter()
         .zip(&public.members)
         .map(|(descriptor, expected)| {
-            let viewing = clams_liquid_wallet::Slip77Descriptor::parse(descriptor)
-                .map_err(LiquidDescriptorConnectionError::rejected)?;
+            let viewing = clams_liquid_wallet::Slip77Descriptor::parse(descriptor)?;
             if viewing.public_descriptor() != expected.descriptor {
                 return Err(LiquidDescriptorConnectionError::InvalidConfiguration);
             }

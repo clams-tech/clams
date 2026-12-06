@@ -2,13 +2,15 @@
 
 use clams_ledger::{Amount, Timestamp};
 use clams_lots::{
-    Basis, Disposed, EvidenceRef, FoldEvent, GainsLedger, LedgerSnapshot, Valuation, snapshot_basis,
+    Basis, CostMethod, Disposed, EvidenceRef, FeePolicy, FoldEvent, GainsLedger, GainsPolicy,
+    LedgerSnapshot, Valuation, snapshot_basis,
 };
 use clams_rates::UtcHour;
 use clams_reports::{ReportIssue, ReportIssueKind};
 
 use super::build::Stream;
 use super::types::{DisposalRate, PeriodInventorySummary, RealizedGainsError};
+use super::valuation::FeeMode;
 use crate::lots::{LotsError, rate_price};
 use crate::rates::{RateLookup, RatesError};
 
@@ -140,4 +142,33 @@ fn combine_basis(left: &Basis, right: &Basis) -> Result<Basis, clams_ledger::Amo
             })
         }
     }
+}
+
+pub(super) const fn fee_mode(policy: &GainsPolicy) -> FeeMode {
+    if matches!(policy.method(), CostMethod::PortfolioProportional) {
+        FeeMode::Portfolio
+    } else if matches!(policy.fee_policy(), FeePolicy::NonCession) {
+        FeeMode::NonCession
+    } else {
+        FeeMode::SeparateLeg
+    }
+}
+
+pub(super) fn range_overlaps_day(
+    range: clams_reports::realized_gains::GainsRange,
+    policy: &GainsPolicy,
+    at: Timestamp,
+) -> bool {
+    if let (Some(start), Some(end)) = (range.start(), range.end())
+        && start >= end
+    {
+        return false;
+    }
+    let day = policy.day(at);
+    let after_start = range.start().is_none_or(|start| day >= policy.day(start));
+    let before_end = range.end().is_none_or(|end| {
+        end.checked_add_nanos(-1)
+            .is_some_and(|last| day <= policy.day(last))
+    });
+    after_start && before_end
 }

@@ -24,6 +24,8 @@ const MSATS_PER_SAT: u128 = 1_000;
 pub(super) fn sections(
     connection: &str,
     report: &LightningPnlReport,
+    reasons: &[String],
+    next_command: Option<&str>,
     detail: bool,
     btc_unit: BtcDisplayUnit,
 ) -> CliResult<Vec<Section>> {
@@ -40,6 +42,15 @@ pub(super) fn sections(
             node_rows(&report.node, detail, btc_unit)?,
         ),
     ];
+    if !reasons.is_empty() {
+        node.push(Block::Heading("Incomplete reasons".to_owned()));
+        for reason in reasons {
+            node.push(Block::Paragraph(format!("- {reason}")));
+        }
+    }
+    if let Some(next) = next_command {
+        node.push(Block::Paragraph(format!("Next: {next}")));
+    }
     push_fractional_sat_note(&mut node, btc_unit, report_has_sub_satoshi(report));
     let Some(channels) = &report.channels else {
         return Ok(vec![section("Node", node)]);
@@ -56,6 +67,17 @@ pub(super) fn sections(
         btc_unit,
     )?);
     Ok(sections)
+}
+
+pub(super) fn formatted_average_capital_pub(
+    report: &NodeYieldReport,
+    btc_unit: BtcDisplayUnit,
+) -> CliResult<Option<String>> {
+    formatted_average_capital(report, btc_unit)
+}
+
+pub(super) fn signed_sat_pub(value: OperatingResult, btc_unit: BtcDisplayUnit) -> String {
+    signed_sat(value, btc_unit)
 }
 
 fn append_channels(

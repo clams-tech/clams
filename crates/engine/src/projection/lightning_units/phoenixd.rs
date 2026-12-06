@@ -31,6 +31,25 @@ fn msat(msats: u64) -> ExactAmount {
     ExactAmount::new(Amount::from_msats(msats))
 }
 
+fn phoenixd_record_details(record: &[u8]) -> (Option<String>, Option<String>) {
+    let value: serde_json::Value = match serde_json::from_slice(record) {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::trace!(%error, "ignoring non-JSON Phoenixd record while reading description");
+            return (None, None);
+        }
+    };
+    let field = |name: &str| {
+        value
+            .get(name)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    (field("description"), field("externalId"))
+}
+
 fn timestamp(millis: u64) -> Result<Timestamp, String> {
     let seconds =
         i64::try_from(millis.div_euclid(MILLIS_PER_SECOND)).map_err(|error| error.to_string())?;
@@ -62,6 +81,7 @@ fn build(connection: ConnectionId, payment: &PhoenixdPayment) -> Result<Built, S
     };
     let completed = timestamp(completed)?;
     let created = timestamp(payment.created_at_ms)?;
+    let (description, ext_label) = phoenixd_record_details(&payment.record);
     let (kind, fact) = if incoming {
         let fact = InvoiceFact {
             payment_hash: hash,
@@ -72,7 +92,8 @@ fn build(connection: ConnectionId, payment: &PhoenixdPayment) -> Result<Built, S
             settled_at: Some(completed),
             status: EntityStatus::Complete,
             settlement_rail: InvoiceSettlementRail::Lightning,
-            description: None,
+            description,
+            label: ext_label,
             htlcs: Vec::new(),
         };
         (
@@ -103,6 +124,8 @@ fn build(connection: ConnectionId, payment: &PhoenixdPayment) -> Result<Built, S
             status: EntityStatus::Complete,
             preimage: None,
             payment_request: None,
+            description,
+            label: ext_label,
             attempts: Vec::new(),
         };
         (

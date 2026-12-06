@@ -1,14 +1,16 @@
 #![doc = "Presents exact node operating profit, capital and yield without choosing accounting treatment."]
 
 mod document;
+mod fleet;
 
 use crate::{
     args::report::LightningPnlArgs,
-    report::lots::json::{amount_json, signed_json},
+    report::lots::json::{amount_json, coverage_json, signed_json},
     storage::CliResult,
 };
 use clams_engine::{CancellationToken, api::LndChannelState, lightning_pnl::LightningPnlRequest};
-use clams_ledger::ExactRatio;
+use clams_ledger::{ConnectionId, ExactRatio};
+use clams_reports::ReportStatus;
 use clams_reports::lightning_profitability::OperatingResult;
 use clams_reports::lightning_yield::{
     NodeYieldReport, SignedYield, YieldOutcome, YieldUnavailable, rounded, signed_ratio_decimal,
@@ -26,7 +28,10 @@ pub(super) fn run(
     let from = super::journal_entries::parse_bound("--from", args.from.as_deref())?;
     let to = super::journal_entries::parse_bound("--to", args.to.as_deref())?;
     let engine = crate::book::open()?;
-    let connection = crate::connection::selector::resolve_connection(&engine, &args.connection)?;
+    let Some(selector) = args.connection.as_deref() else {
+        return fleet::run(&engine, args, from, to, json_output, cancellation);
+    };
+    let connection = crate::connection::selector::resolve_connection(&engine, selector)?;
     let read = engine.read()?;
     let report = read.lightning_pnl(
         LightningPnlRequest::new(connection)
@@ -36,6 +41,8 @@ pub(super) fn run(
         cancellation,
     )?;
     let connection_label = crate::connection::selector::label(&read, connection)?;
+    let reasons = incomplete_reasons(connection, &report.node);
+    let next = next_command(connection, &report.node);
     if let Some((path, paper)) =
         super::output_file::pdf_destination(&args.output, "report lightning-pnl")?
     {
@@ -46,25 +53,25 @@ pub(super) fn run(
             "clams.lightning-pnl-pdf.v1",
             json_output,
             TITLE,
-            document::sections(&connection_label, &report, args.detail, args.btc_unit)?,
+            document::sections(
+                &connection_label,
+                &report,
+                &reasons,
+                next.as_deref(),
+                args.detail,
+                args.btc_unit,
+            )?,
         );
     }
     if json_output || crate::presentation::plain() {
-        let summary = summary(&report.node)?;
-        let channels = report.channels.as_ref().map(channel_summary).transpose()?;
-        let document = json!({
-            "schema": "clams.lightning-pnl.v1",
-            "connection_id": connection.to_string(),
-            "connection_label": connection_label,
-            "unit": "sat",
-            "range": {
-                "from": report.from.to_rfc3339(),
-                "to": report.to.to_rfc3339(),
-                "endpoints_inclusive": false,
-            },
-            "node": summary,
-            "channels": channels,
-        });
+        let document = node_json(
+            connection,
+            &connection_label,
+            &report,
+            &reasons,
+            next.as_deref(),
+            true,
+        )?;
         return if json_output {
             Ok(crate::presentation::format_json(&document)?)
         } else {
@@ -73,8 +80,102 @@ pub(super) fn run(
     }
     super::document::text(
         TITLE,
-        document::sections(&connection_label, &report, args.detail, args.btc_unit)?,
+        document::sections(
+            &connection_label,
+            &report,
+            &reasons,
+            next.as_deref(),
+            args.detail,
+            args.btc_unit,
+        )?,
     )
+}
+
+pub(super) fn node_json(
+    connection: ConnectionId,
+    connection_label: &str,
+    report: &clams_engine::lightning_pnl::LightningPnlReport,
+    reasons: &[String],
+    next_command: Option<&str>,
+    with_schema: bool,
+) -> CliResult<Value> {
+    let summary = summary(&report.node)?;
+    let channels = report.channels.as_ref().map(channel_summary).transpose()?;
+    let coverage = coverage_json(report.node.profit().coverage());
+    let mut map = serde_json::Map::new();
+    if with_schema {
+        map.insert("schema".to_owned(), json!("clams.lightning-pnl.v1"));
+    }
+    map.insert("connection_id".to_owned(), json!(connection.to_string()));
+    map.insert("connection_label".to_owned(), json!(connection_label));
+    map.insert("unit".to_owned(), json!("sat"));
+    map.insert(
+        "range".to_owned(),
+        json!({
+            "from": report.from.to_rfc3339(),
+            "to": report.to.to_rfc3339(),
+            "endpoints_inclusive": false,
+        }),
+    );
+    map.insert("coverage".to_owned(), coverage);
+    map.insert("incomplete_reasons".to_owned(), json!(reasons));
+    map.insert("next_command".to_owned(), json!(next_command));
+    map.insert("node".to_owned(), summary);
+    map.insert("channels".to_owned(), json!(channels));
+    Ok(Value::Object(map))
+}
+
+pub(super) fn incomplete_reasons(
+    connection: ConnectionId,
+    report: &NodeYieldReport,
+) -> Vec<String> {
+    let profit = report.profit();
+    let mut reasons: Vec<String> = profit
+        .coverage()
+        .issues()
+        .iter()
+        .map(|issue| issue.detail().to_owned())
+        .collect();
+    let totals = profit.totals();
+    if totals.unresolved_components > 0 {
+        reasons.push(format!(
+            "{} unresolved fee component(s) need fee policy classification (`clams config connection policy set {connection}`)",
+            totals.unresolved_components
+        ));
+    }
+    if !totals.unattributed_lifecycle_cost.value().is_zero() {
+        reasons.push(format!(
+            "unattributed on-chain lifecycle fees ({} sat) were paid on another connection",
+            totals.unattributed_lifecycle_cost
+        ));
+    }
+    if report.status() == ReportStatus::Incomplete && reasons.is_empty() {
+        reasons.push(format!(
+            "supporting node coverage is incomplete; inspect with `clams connection get {connection}`"
+        ));
+    }
+    reasons
+}
+
+pub(super) fn next_command(connection: ConnectionId, report: &NodeYieldReport) -> Option<String> {
+    if report.status() == ReportStatus::Complete {
+        return None;
+    }
+    let profit = report.profit();
+    for issue in profit.coverage().issues() {
+        if issue.detail().contains("journals issues list") {
+            return Some(format!(
+                "clams journals issues list --connection {connection}"
+            ));
+        }
+        if issue.detail().contains("connection sync") {
+            return Some(format!("clams connection sync {connection}"));
+        }
+    }
+    if profit.totals().unresolved_components > 0 {
+        return Some(format!("clams config connection policy set {connection}"));
+    }
+    Some(format!("clams connection get {connection}"))
 }
 
 fn channel_summary(channels: &clams_engine::lightning_pnl::ChannelBreakdown) -> CliResult<Value> {

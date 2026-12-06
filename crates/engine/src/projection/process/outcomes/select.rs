@@ -335,17 +335,6 @@ fn nwc(
         return Ok(None);
     }
     let mut row = Row::new(JournalSource::Nwc, id, JournalSourceCoverage::Partial);
-    if store
-        .nwc_cursor(id)
-        .map_err(ProjectionError::SourceStorage)?
-        .is_some()
-        && store
-            .nwc_backfill(id)
-            .map_err(ProjectionError::SourceStorage)?
-            .is_none()
-    {
-        row.outcome.coverage = JournalSourceCoverage::Complete;
-    }
     row.records = Records::Nwc;
     Ok(Some(row))
 }

@@ -93,6 +93,7 @@ impl SqliteJournalRead<'_> {
                 custody_accounts: custody.remove(journal.id()).unwrap_or_default(),
                 journal,
                 kind: candidate.kind.clone(),
+                details: candidate.details.clone(),
                 metadata,
                 origin,
             });

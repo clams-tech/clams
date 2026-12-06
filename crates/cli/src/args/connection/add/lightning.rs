@@ -17,6 +17,14 @@ pub(crate) struct NodeArgs {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum CoreLnApi {
+    #[doc = "Core Lightning's HTTPS REST service (clnrest), commonly on port 3010."]
+    Rest,
+    #[doc = "Core Lightning's direct Noise Commando interface (`node_id@host:port`), commonly on port 9735."]
+    Commando,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum LndApi {
     #[doc = "LND's gRPC service, commonly on port 10009."]
     Grpc,

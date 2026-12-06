@@ -214,6 +214,23 @@ impl JournalPageQuery {
     #[doc = r" Tags and metadata fields must already be sorted and unique, as [`Self::validate`] requires."]
     #[must_use]
     pub fn selects_event(&self, journal_id: &str, kind: &str, metadata: &EventMetadata) -> bool {
+        self.selects_event_with_details(
+            journal_id,
+            kind,
+            metadata,
+            &clams_journal::JournalSourceDetails::default(),
+        )
+    }
+
+    #[doc = r" Returns whether a candidate journal with source details and live metadata matches."]
+    #[must_use]
+    pub fn selects_event_with_details(
+        &self,
+        journal_id: &str,
+        kind: &str,
+        metadata: &EventMetadata,
+        details: &clams_journal::JournalSourceDetails,
+    ) -> bool {
         self.kind.as_ref().is_none_or(|wanted| wanted == kind)
             && self
                 .event_id
@@ -234,7 +251,7 @@ impl JournalPageQuery {
                 .iter()
                 .all(|field| has_metadata_field(metadata, *field))
             && matches_note(self.note_contains.as_deref(), metadata)
-            && matches_search(self.search.as_deref(), journal_id, metadata)
+            && matches_search(self.search.as_deref(), journal_id, metadata, details)
     }
 }
 
@@ -273,7 +290,12 @@ fn matches_note(needle: Option<&str>, metadata: &EventMetadata) -> bool {
     })
 }
 
-fn matches_search(needle: Option<&str>, journal_id: &str, metadata: &EventMetadata) -> bool {
+fn matches_search(
+    needle: Option<&str>,
+    journal_id: &str,
+    metadata: &EventMetadata,
+    details: &clams_journal::JournalSourceDetails,
+) -> bool {
     let Some(needle) = needle else {
         return true;
     };
@@ -286,7 +308,29 @@ fn matches_search(needle: Option<&str>, journal_id: &str, metadata: &EventMetada
     if metadata.tags.iter().any(|tag| tag.contains(&lower)) {
         return true;
     }
+    if details
+        .payment_hash
+        .as_deref()
+        .is_some_and(|text| text.to_lowercase().contains(&lower))
+        || details
+            .counterparty_address
+            .as_deref()
+            .is_some_and(|text| text.to_lowercase().contains(&lower))
+    {
+        return true;
+    }
     let normalized = normalize_event_note_search(needle);
+    if details
+        .memo
+        .as_deref()
+        .is_some_and(|text| normalize_event_note_search(text).contains(&normalized))
+        || details
+            .label
+            .as_deref()
+            .is_some_and(|text| normalize_event_note_search(text).contains(&normalized))
+    {
+        return true;
+    }
     metadata
         .note
         .as_ref()

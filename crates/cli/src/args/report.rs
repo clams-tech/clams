@@ -15,14 +15,16 @@ mod export;
 pub(crate) use export::ExportArgs;
 mod flows;
 pub(crate) use flows::FlowsArgs;
+mod income_statement;
+pub(crate) use income_statement::IncomeStatementArgs;
 mod lightning_pnl;
 pub(crate) use lightning_pnl::LightningPnlArgs;
 mod output;
 mod portfolio_history;
 mod postings;
-pub(crate) use balance_history::{BalanceHistoryArgs, BalanceView};
+pub(crate) use balance_history::{BalanceHistoryArgs, BalanceView, HistoryInterval};
 pub(crate) use output::{PdfOutputArgs, ReportFormat, ReportOutputArgs};
-pub(crate) use portfolio_history::{PortfolioHistoryArgs, PortfolioMetric};
+pub(crate) use portfolio_history::{PortfolioBy, PortfolioHistoryArgs, PortfolioMetric};
 pub(crate) use postings::PostingFilters;
 
 #[doc = r" Direct alternatives to account totals a balance report adds beneath each account and asset."]
@@ -99,6 +101,8 @@ pub(crate) enum ReportCommand {
     #[doc = r" Reports every asset the journals reference, with the code, unit and precision registered"]
     #[doc = r" in the asset catalogue."]
     BalanceSheet(BalanceSheetArgs),
+    #[doc = r" Show income, expenses and net income with optional transaction-time fiat valuations and period buckets."]
+    IncomeStatement(IncomeStatementArgs),
     #[doc = r" Show directed external inflows, pairwise wallet-to-wallet internal transfers and external outflows."]
     Flows(FlowsArgs),
     #[doc = r" Show complete whole-journal rows in a half-open timestamp range."]
@@ -156,9 +160,9 @@ pub(crate) struct RealizedGainsArgs {
     pub method: Option<GainsMethod>,
     #[command(flatten)]
     pub policy: GainsPolicyArgs,
-    #[doc = "Registered reporting currency for costs and proceeds."]
-    #[arg(long, value_name = "CODE")]
-    pub fiat: Option<String>,
+    #[doc = "Registered reporting currency code(s) for costs and proceeds (comma-separated, e.g. USD,EUR)."]
+    #[arg(long, value_delimiter = ',', value_name = "CODES")]
+    pub fiat: Vec<String>,
     #[doc = r" Inclusive RFC 3339 or YYYY-MM-DD lower bound on disposal recognition time."]
     #[arg(long, value_name = "TIMESTAMP")]
     pub from: Option<String>,
@@ -208,6 +212,9 @@ Exit 0 means the report was produced, including incomplete or unknown status; in
 pub(crate) struct JournalEntriesArgs {
     #[command(flatten)]
     pub filters: super::journals::JournalFilters,
+    #[doc = r" Optional comma-separated fiat currency codes (e.g. USD,EUR) to value BTC/L-BTC postings at each journal's timestamp."]
+    #[arg(long, value_delimiter = ',', value_name = "CODES")]
+    pub fiat: Vec<String>,
     #[doc = r" Display unit for Bitcoin quantities in human and PDF output (default: sat)."]
     #[arg(long, value_enum, value_name = "UNIT", default_value_t = BtcDisplayUnit::Sat)]
     pub btc_unit: BtcDisplayUnit,
@@ -229,11 +236,11 @@ pub(crate) struct JournalEntriesArgs {
   clams report holdings --as-of 2026-11-01T00:00:00Z --network bitcoin --method lifo
   clams report holdings --output holdings.csv
   clams report holdings --output - --json
-  clams report holdings --by connection --summary-only --json
-  clams report holdings --limit 100 --json
+  clams report holdings --by connection --json
+  clams report holdings --lots --limit 100 --json
   clams report holdings --output holdings.pdf
 
-Reads Bitcoin acquisition lots remaining at an inclusive cutoff in an existing book. Use setup to initialize a book and journals process to build or refresh its journals. BTC is selected automatically. --fiat defaults to the reporting currency selected by setup and selects the registered fiat asset by code. That asset must use currency units, precision 2 and native-fiat valuation; register it with asset add first. This read never creates a book or asset.
+Reads Bitcoin acquisition lots remaining at an inclusive cutoff in an existing book. Use setup to initialize a book and journals process to build or refresh its journals. BTC is selected automatically. --fiat defaults to the reporting currency selected by setup and works with any registered fiat asset or any fiat currency whose rates have been synced via `rates sync`. This read never creates a book or asset.
 
 --as-of defaults to the current UTC time. Explicit values accept RFC 3339 timestamps with a timezone or YYYY-MM-DD dates (00:00:00 UTC). Cached rate hours support 2009-01-01 through 2100-01-01. The resolved cutoff is printed in every network section. Without --network, each lot pool has its own holdings and totals. L-BTC stays in its Liquid network pool. A bound peg uses the Liquid confirmation price for both legs. The received asset gets that value as its basis and its own confirmation time as its acquisition date.
 
@@ -241,7 +248,7 @@ Reads Bitcoin acquisition lots remaining at an inclusive cutoff in an existing b
 
 Market value and unrealized gain use only a cached BTC-to-fiat rate whose coverage includes the cutoff hour. A missing or stale rate leaves market values unpriced; future rates are never substituted. When the price is missing or stale, next_command names the rate sync for the selected fiat. This command never contacts a server. Unknown cost basis and incomplete history remain explicit even when a market price is available.
 
-Human and PDF output show a top Summary (quantities with BTC equivalent alongside satoshis or in whole BTC with --btc-unit btc, cost basis, market value, unrealized gain and percentage return when basis is positive) and a Remaining lots table with a Total row, omitting zero diagnostic lines such as History gaps, In transit and Unknown cost basis. Pass --summary-only to omit individual lot rows and return only status, custody breakdown and totals, or --limit N / --cursor CURSOR to paginate lot rows. --json emits schema clams.holdings.v1 with network sections, fiat, cutoff, status, coverage, market_rate, valuation, total_rows, rows, connections (with connection_label), totals, next and next_command in exact native satoshis. --plain prints the same fields as key/value lines with numbered array elements (networks.0.totals.quantity.value). Market-rate status is found, stale or missing; unavailable values are null. Status describes history, so inspect unknown_basis_quantity and market_rate separately. Results go to stdout; errors go to stderr.
+Human and PDF output show a top Summary (quantities with BTC equivalent alongside satoshis or in whole BTC with --btc-unit btc, cost basis, market value, unrealized gain and percentage return when basis is positive), omitting zero diagnostic lines such as History gaps, In transit and Unknown cost basis. Display output is summary-first by default: individual acquisition lot rows are omitted unless --lots (or --limit N / --cursor CURSOR) is passed, which paginates up to 200 lots per page by default. --json emits schema clams.holdings.v1 with network sections, fiat, cutoff, status, coverage, market_rate, valuation, total_rows, rows, connections (with connection_label), totals, next and next_command in exact native satoshis. --plain prints the same fields as key/value lines with numbered array elements (networks.0.totals.quantity.value). Market-rate status is found, stale or missing; unavailable values are null. Status describes history, so inspect unknown_basis_quantity and market_rate separately. Results go to stdout; errors go to stderr.
 
 --output FILE writes CSV by atomic replacement and prints a receipt; an existing destination is preserved at the receipt's preserved_previous path. --output - sends CSV to stdout and the receipt to stderr; --json formats that receipt as clams.holdings-csv.v1. CSV has one lot record per remaining lot and one total record per network (record_type), each repeating network, fiat, cutoff_utc, status, coverage, selection_policy, market_rate_status and market_price. Amounts are exact decimals; a blank field means unavailable or not applicable (unknown cost basis, unpriced value, unknown gain), never zero. Losses are negative.
 
@@ -256,9 +263,9 @@ pub(crate) struct HoldingsArgs {
     #[doc = r" Time zone of calendar days and periods when a gains-policy flag is passed: UTC, signed HH:MM or IANA name [default: UTC]."]
     #[arg(long, allow_hyphen_values = true, value_name = "ZONE")]
     pub tz: Option<String>,
-    #[doc = "Registered fiat currency code used for cost basis and cached market prices."]
-    #[arg(long, value_name = "CODE")]
-    pub fiat: Option<String>,
+    #[doc = "Fiat currency code(s) used for cost basis and cached market prices (comma-separated, e.g. USD,EUR)."]
+    #[arg(long, value_delimiter = ',', value_name = "CODES")]
+    pub fiat: Vec<String>,
     #[doc = "Inclusive RFC 3339 or YYYY-MM-DD cutoff; defaults to the current UTC time."]
     #[arg(long, value_name = "TIMESTAMP")]
     pub as_of: Option<String>,
@@ -268,14 +275,14 @@ pub(crate) struct HoldingsArgs {
     #[doc = "Display unit for Bitcoin quantities in human and PDF output (default: sat)."]
     #[arg(long, value_enum, value_name = "UNIT", default_value_t = BtcDisplayUnit::Sat)]
     pub btc_unit: BtcDisplayUnit,
-    #[doc = "Omit individual remaining lot rows from JSON and human output, returning only status, custody breakdown and totals."]
-    #[arg(long, conflicts_with_all = ["limit", "cursor", "output"])]
-    pub summary_only: bool,
-    #[doc = "Maximum remaining lot rows per network returned in one display page, from 1 through 1000."]
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N", conflicts_with_all = ["summary_only", "output"])]
+    #[doc = "Include individual remaining acquisition lot rows in JSON and human output (paginated, 200 per page by default)."]
+    #[arg(long, conflicts_with = "output")]
+    pub lots: bool,
+    #[doc = "Maximum remaining lot rows per network returned in one display page, from 1 through 1000 (implies --lots)."]
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N", conflicts_with = "output")]
     pub limit: Option<u32>,
-    #[doc = "Opaque continuation cursor returned as next by the preceding display page."]
-    #[arg(long, value_name = "CURSOR", conflicts_with_all = ["summary_only", "output"])]
+    #[doc = "Opaque continuation cursor returned as next by the preceding display page (implies --lots)."]
+    #[arg(long, value_name = "CURSOR", conflicts_with = "output")]
     pub cursor: Option<String>,
     #[command(flatten)]
     pub output: ReportOutputArgs,
@@ -335,6 +342,9 @@ pub(crate) struct BalanceSheetArgs {
     #[doc = r" Include lifetime debits, credits, opening balances and the income and expense breakdown behind unclosed earnings."]
     #[arg(long)]
     pub detail: bool,
+    #[doc = r" Optional comma-separated fiat currency codes (e.g. USD,EUR) to value BTC/L-BTC balances at --as-of."]
+    #[arg(long, value_delimiter = ',', value_name = "CODES")]
+    pub fiat: Vec<String>,
     #[doc = r" Display unit for Bitcoin quantities in human and PDF output (default: sat)."]
     #[arg(long, value_enum, value_name = "UNIT", default_value_t = BtcDisplayUnit::Sat)]
     pub btc_unit: BtcDisplayUnit,

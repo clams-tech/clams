@@ -31,7 +31,6 @@ pub(super) const fn write_mode(dry_run: bool) -> WriteMode {
 }
 
 pub(super) fn set(args: &SetArgs) -> CliResult<Output> {
-    let event_id = EventId::new(&args.event_id)?;
     let explicit_fiat = args.fiat.as_deref().map(FiatCode::parse).transpose()?;
     if explicit_fiat.is_some()
         && args.rate.is_none()
@@ -39,8 +38,24 @@ pub(super) fn set(args: &SetArgs) -> CliResult<Output> {
     {
         return Err("--fiat applies only with --rate or --treatment carryover-basis".into());
     }
+    let Some(raw_id) = args.event_id.as_deref() else {
+        if !args.filters.any_active() {
+            return Err(
+                "supply an event/journal ID or at least one bulk filter (--connection, --account, --kind, --from, --to, --search, --match-tag, ...)"
+                    .into(),
+            );
+        }
+        let mut engine = crate::book::open()?;
+        let edits = build_set_edits(&engine.read()?, args, explicit_fiat.as_ref())?;
+        return super::bulk::run(&mut engine, args, &edits);
+    };
     let mut engine = crate::book::open()?;
-    let edits = build_set_edits(&engine.read()?, args, explicit_fiat.as_ref())?;
+    let (event_id, edits) = {
+        let read = engine.read()?;
+        let event_id = super::resolve::event_id(&read, raw_id)?;
+        let edits = build_set_edits(&read, args, explicit_fiat.as_ref())?;
+        (event_id, edits)
+    };
     apply_edits(
         &mut engine,
         &event_id,
@@ -51,13 +66,14 @@ pub(super) fn set(args: &SetArgs) -> CliResult<Output> {
 }
 
 pub(super) fn clear(args: &ClearArgs) -> CliResult<Output> {
-    let event_id = EventId::new(&args.event_id)?;
+    let raw = EventId::new(&args.event_id)?;
     let (edits, description) = build_clear_edits(args)?;
     crate::presentation::confirm_removal(
         args.removal,
-        &format!("clearing {description} on event {event_id}"),
+        &format!("clearing {description} on event {raw}"),
     )?;
     let mut engine = crate::book::open()?;
+    let event_id = super::resolve::event_id(&engine.read()?, raw.as_str())?;
     apply_edits(
         &mut engine,
         &event_id,
@@ -134,8 +150,13 @@ fn build_set_edits(
     for tag in &args.tags {
         edits.push(EventAnnotationEdit::AddTag(EventTag::parse(tag)?));
     }
+    for tag in &args.remove_tags {
+        edits.push(EventAnnotationEdit::RemoveTag(EventTag::parse(tag)?));
+    }
     if args.exclude {
         edits.push(EventAnnotationEdit::SetExcluded(true));
+    } else if args.include {
+        edits.push(EventAnnotationEdit::SetExcluded(false));
     }
     if let Some(rate_text) = &args.rate {
         let rate = Decimal::from_str_exact(&parse_price(rate_text)?.to_string())?;

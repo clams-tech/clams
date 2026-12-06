@@ -53,6 +53,12 @@ pub struct PaymentFact {
     pub preimage: Option<[u8; 32]>,
     #[doc = r" Static encoded payment request when exposed."]
     pub payment_request: Option<String>,
+    #[doc = r" Optional payment description or memo retained from the source record."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[doc = r" Optional source-assigned payment label retained from the source record."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     #[doc = r" Distinct payment attempts preserved in stable source order."]
     pub attempts: Vec<PaymentAttemptFact>,
 }
@@ -86,6 +92,9 @@ pub struct ObservedPaymentPartFact {
     pub preimage: Option<[u8; 32]>,
     #[doc = r" Description retained from the source record when exposed."]
     pub description: Option<String>,
+    #[doc = r" Source-assigned payment label when exposed."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[doc = r" One source payment attempt retained beneath its aggregate payment."]
@@ -152,6 +161,9 @@ pub struct InvoiceFact {
     pub settlement_rail: InvoiceSettlementRail,
     #[doc = r" Description or memo retained from the source record when exposed."]
     pub description: Option<String>,
+    #[doc = r" Source-assigned invoice label (e.g. CLN invoice label) when exposed."]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     #[doc = r" Distinct incoming HTLCs, including AMP set identity."]
     pub htlcs: Vec<InvoiceHtlcFact>,
 }

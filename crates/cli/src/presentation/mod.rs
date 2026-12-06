@@ -21,6 +21,6 @@ pub(crate) use record::plain_record;
 pub(crate) use session::{columns, explicit_root, install, json_mode, plain, status_on_stderr};
 pub(crate) use terminal::{prompt_secret_tty, restore_terminal};
 pub(crate) use write::{
-    concise_help_exit, format_json, notice, stream_stdout, write_error, write_json_error,
+    concise_help_exit, format_json, notice, stream_stdout, write_clap_json_error, write_error,
     write_stderr_text, write_stdout_text,
 };

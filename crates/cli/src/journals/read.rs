@@ -1,6 +1,12 @@
 #![doc = "Reads filtered journal pages, exact counts and original versus effective postings."]
 
+mod cache;
+mod net;
 mod present;
+pub(crate) use cache::LabelCache;
+pub(crate) use net::{
+    display_cell as net_display_cell, journal_net_amounts, to_json as net_to_json,
+};
 
 use clams_engine::api::event_metadata::EventTag;
 use clams_engine::api::journal::{JournalPageQuery, JournalReadLimits};
@@ -20,6 +26,7 @@ pub(super) fn list(args: &JournalListArgs) -> CliResult<Output> {
     let limit = page_limit(args.limit)?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
+    let fiats = crate::report::fiat::parse_optional(&args.fiat)?;
     let mut query = selection(&args.filters, &engine, &read)?;
     query.excluded = args.excluded.into();
     query.order = args.order.into();
@@ -29,22 +36,35 @@ pub(super) fn list(args: &JournalListArgs) -> CliResult<Output> {
         ..JournalReadLimits::default()
     };
     let page = read.journals(limits)?.page(&query)?;
-    let mut labels = present::LabelCache::default();
+    let mut labels = cache::LabelCache::new(&read)?;
+    let mut pricer = crate::report::fiat::FiatPricer::default();
+    let plain = crate::presentation::plain();
     let rows = page
         .items
         .iter()
-        .map(|event| present::summary_row(&read, &mut labels, event))
+        .map(|event| present::summary_row(&read, &mut labels, &mut pricer, event, &fiats, plain))
         .collect::<CliResult<Vec<_>>>()?;
     let items = page
         .items
         .iter()
-        .map(|event| present::summary_json(&read, &mut labels, event))
+        .map(|event| present::summary_json(&read, &mut labels, &mut pricer, event, &fiats))
         .collect::<CliResult<Vec<_>>>()?;
-    let mut message = table::listing(
-        &present::SUMMARY_HEADINGS,
-        &rows,
-        "No journals match these filters.",
-    );
+    let mut headings: Vec<String> = if plain {
+        present::PLAIN_SUMMARY_HEADINGS
+            .iter()
+            .map(|h| (*h).to_owned())
+            .collect()
+    } else {
+        present::HUMAN_SUMMARY_HEADINGS
+            .iter()
+            .map(|h| (*h).to_owned())
+            .collect()
+    };
+    if !fiats.is_empty() {
+        headings.insert(3, "Fiat".to_owned());
+    }
+    let heading_refs: Vec<&str> = headings.iter().map(String::as_str).collect();
+    let mut message = table::listing(&heading_refs, &rows, "No journals match these filters.");
     let next = crate::presentation::encode_optional_cursor(page.next.as_ref())?;
     if let Some(cursor) = next.as_deref() {
         crate::presentation::push_continuation(&mut message, cursor);
@@ -63,12 +83,13 @@ pub(super) fn get(args: &JournalGetArgs) -> CliResult<Output> {
     let id = JournalId::new(&args.journal)?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
+    let fiats = crate::report::fiat::parse_optional(&args.fiat)?;
     let journals = read.journals(JournalReadLimits::default())?;
     let event = journals
         .get(&id)?
         .ok_or("journal was not found; run journals list to select an ID")?;
     let counterparts = journals.transfer_counterparts(&id)?;
-    present::detail(&read, &event, &counterparts)
+    present::detail(&read, &event, &counterparts, &fiats)
 }
 
 pub(super) fn count(args: &JournalListArgs) -> CliResult<Output> {

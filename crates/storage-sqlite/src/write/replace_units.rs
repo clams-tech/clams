@@ -99,9 +99,10 @@ pub(super) fn insert_journal(
     let journal_id = journal.id().as_str();
     let entity = envelope.origin().canonical_entity_id();
     let canonical_kind = envelope.origin().canonical_kind();
+    let details = envelope.details();
     transaction
         .prepare_cached(
-            "INSERT INTO journals(journal_id,canonical_entity_id,canonical_kind,timestamp_seconds,timestamp_nanos,kind,encoded_bytes,row_count,unit_kind,unit_key,link_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+            "INSERT INTO journals(journal_id,canonical_entity_id,canonical_kind,timestamp_seconds,timestamp_nanos,kind,encoded_bytes,row_count,unit_kind,unit_key,link_key,memo,label,payment_hash,counterparty_address) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
         )
         .and_then(|mut statement| {
             statement.execute(params![
@@ -116,6 +117,10 @@ pub(super) fn insert_journal(
                 unit.kind,
                 unit.key.as_slice(),
                 link_key,
+                details.memo.as_deref(),
+                details.label.as_deref(),
+                details.payment_hash.as_deref(),
+                details.counterparty_address.as_deref(),
             ])
         })
         .map_err(|error| map_sql_error("writing journal header", error))?;

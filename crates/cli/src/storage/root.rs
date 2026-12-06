@@ -21,6 +21,7 @@ pub(super) fn backup(args: BackupArgs, cancellation: &CancellationToken) -> CliR
         format!("Created backup at {}", receipt.destination.display()),
         json!({
             "schema": "clams.backup.v1",
+            "status": "completed",
             "destination": receipt.destination, "root_id": receipt.root_id.to_string(),
             "data_revision": receipt.data_revision,
             "credentials_included": include_credentials,
@@ -46,8 +47,10 @@ pub(super) fn restore(args: RestoreArgs, cancellation: &CancellationToken) -> Cl
         ),
         json!({
             "schema": "clams.restore.v1",
+            "status": "completed",
             "root": receipt.root, "root_id": receipt.root_id.to_string(),
             "data_revision": receipt.data_revision,
+            "next_command": format!("clams journals process --root {quoted_root}"),
         }),
     )
 }

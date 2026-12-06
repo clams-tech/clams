@@ -94,15 +94,20 @@ pub enum EquityAccount {
     RetainedEarnings,
     #[doc = r" Independently balanced native-unit counterlegs of multi-currency trades."]
     CurrencyTrading,
+    #[doc = r" Equity contributed by the entity's owners."]
+    OwnerCapital,
+    #[doc = r" Equity distributed to or withdrawn by the entity's owners."]
+    OwnerDraws,
 }
 
 impl EquityAccount {
     pub(super) const fn parent(self) -> Option<StandardAccount> {
         match self {
             Self::Root => None,
-            Self::RetainedEarnings | Self::CurrencyTrading => {
-                Some(StandardAccount::Equity(Self::Root))
-            }
+            Self::RetainedEarnings
+            | Self::CurrencyTrading
+            | Self::OwnerCapital
+            | Self::OwnerDraws => Some(StandardAccount::Equity(Self::Root)),
         }
     }
 }
@@ -126,6 +131,8 @@ pub enum IncomeAccount {
     InterestIncome,
     #[doc = r" Block rewards and mining payouts."]
     MiningIncome,
+    #[doc = r" Revenue earned from selling goods or services."]
+    SalesRevenue,
 }
 
 impl IncomeAccount {
@@ -137,7 +144,8 @@ impl IncomeAccount {
             | Self::Tips
             | Self::UncategorizedIncome
             | Self::InterestIncome
-            | Self::MiningIncome => Some(StandardAccount::Income(Self::Root)),
+            | Self::MiningIncome
+            | Self::SalesRevenue => Some(StandardAccount::Income(Self::Root)),
         }
     }
 }
@@ -175,13 +183,15 @@ pub enum ExpenseAccount {
     BurnsAndLosses,
     #[doc = r" Expenses recognized without a more specific classification."]
     UncategorizedExpense,
+    #[doc = r" Ordinary expenses incurred while running the business."]
+    OperatingExpenses,
 }
 
 impl ExpenseAccount {
     pub(super) const fn parent(self) -> Option<StandardAccount> {
         match self {
             Self::Root => None,
-            Self::Fees | Self::Losses | Self::UncategorizedExpense => {
+            Self::Fees | Self::Losses | Self::UncategorizedExpense | Self::OperatingExpenses => {
                 Some(StandardAccount::Expense(Self::Root))
             }
             Self::OnChainFees

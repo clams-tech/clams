@@ -289,6 +289,7 @@ fn endpoint(
         network: network.or(row.get(18).map_err(error)?),
         side: posting.side(),
         asset: posting.asset_id(),
+        asset_code: row.get(26).map_err(error)?,
         amount: posting.amount(),
         ledger_role: posting.role(),
         excluded: row.get(13).map_err(error)?,

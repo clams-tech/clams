@@ -115,6 +115,9 @@ pub(crate) struct BalanceHistoryArgs {
     #[doc = "Show each connection's or instrument's direct contribution to each account and asset balance."]
     #[arg(long, value_enum, value_name = "DIMENSION")]
     pub by: Option<super::BalanceBy>,
+    #[doc = "Optional fiat currency code(s) to value each sample cutoff (comma-separated, e.g. USD,EUR)."]
+    #[arg(long, value_delimiter = ',', value_name = "CODES")]
+    pub fiat: Vec<String>,
     #[doc = "Include income and expense accounts alongside balance-sheet accounts in human and PDF output."]
     #[arg(long)]
     pub detail: bool,

@@ -16,6 +16,7 @@ use super::{Args, PathBuf};
     "lnc_pairing",
     "password",
     "ca",
+    "policy_asset",
 ])))]
 #[command(
     after_help = "Examples:\n  clams connection update 'My wallet' --label 'Savings wallet'\n  clams connection update 'My node' --rune-file new-rune.txt\n  clams connection update Home --option account=treasury --dry-run\n\nUpdates label, settings or saved credentials offline. Run `clams connection update --help` for per-kind details.",
@@ -40,6 +41,9 @@ pub(crate) struct UpdateArgs {
     #[doc = "plugin only: update or add a connector option as NAME=VALUE (omitted options keep their saved values)."]
     #[arg(long = "option", value_name = "NAME=VALUE", conflicts_with_all = ["config", "pairing_file", "mapping", "template"])]
     pub options: Vec<String>,
+    #[doc = "liquid-descriptor only: replace the native policy asset ID for a custom Liquid network (64 hex chars)."]
+    #[arg(long, value_name = "ASSET_ID", conflicts_with_all = ["config", "pairing_file", "endpoint", "options", "mapping", "template"])]
+    pub policy_asset: Option<String>,
     #[command(flatten)]
     pub mapping: super::custom::MappingArgs,
     #[command(flatten)]
@@ -83,6 +87,6 @@ address, xpub, descriptor:
   Settings JSON requires network, public definitions/addresses and optional source_id (defaults to the only live Bitcoin source).
 
 liquid-descriptor:
-  Settings JSON contains 1..=4 watch-only confidential ct(slip77(...),elwpkh(...)) descriptor members (include every receive and change member), optional source_id (liquid electrum or esplora) and optional policy_asset. Public settings and private viewing material are stored separately (excluded from backups unless --include-credentials is selected). The first sync reads the genesis block hash and registers L-BTC automatically unless already present."
+  Settings JSON contains 1..=4 watch-only confidential ct(slip77(...),elwpkh(...)), elsh(wpkh(...)) or eltr(...) descriptor members (include every receive and change member), optional source_id (liquid electrum or esplora) and optional policy_asset. Use --policy-asset ASSET_ID to update the policy asset without replacing descriptors. Public settings and private viewing material are stored separately (excluded from backups unless --include-credentials is selected). The first sync reads the genesis block hash and registers L-BTC automatically unless already present."
     )
 }

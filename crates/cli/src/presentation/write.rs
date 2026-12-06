@@ -78,6 +78,88 @@ pub(crate) fn write_error(error: &(dyn Error + 'static)) -> io::Result<()> {
     stderr.flush()
 }
 
+#[doc = "Writes one structured `clams.error.v1` JSON diagnostic for a clap parse error with field, help and `next_command`."]
+#[doc = "# Errors"]
+#[doc = "Returns the stderr write or flush error."]
+pub(crate) fn write_clap_json_error(
+    error: &clap::Error,
+    arguments: &[std::ffi::OsString],
+) -> io::Result<()> {
+    let field = clap_error_field(error);
+    let help = clap_help_command(arguments);
+    let diagnostic = Diagnostic {
+        schema: "clams.error.v1",
+        code: "invalid_arguments",
+        error: error.to_string(),
+        caused_by: Vec::new(),
+        next_command: Some(help.clone()),
+        help: Some(help),
+        field,
+    };
+    let line = match serde_json::to_string(&diagnostic) {
+        Ok(encoded) => encoded,
+        Err(err) => {
+            let detail = err.to_string().replace(['"', '\\', '\n', '\r'], " ");
+            format!(
+                "{{\"schema\":\"clams.error.v1\",\"code\":\"invalid_arguments\",\"error\":\"{detail}\",\"caused_by\":[]}}"
+            )
+        }
+    };
+    let mut stderr = io::stderr().lock();
+    writeln!(stderr, "{line}")?;
+    stderr.flush()
+}
+
+fn clap_error_field(error: &clap::Error) -> Option<String> {
+    use clap::error::ContextKind;
+    for kind in [
+        ContextKind::InvalidArg,
+        ContextKind::InvalidSubcommand,
+        ContextKind::InvalidValue,
+    ] {
+        if let Some(value) = error.get(kind) {
+            let text = value.to_string();
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
+fn clap_help_command(arguments: &[std::ffi::OsString]) -> String {
+    let mut path = vec!["clams".to_owned()];
+    let mut cmd = <crate::args::Cli as clap::CommandFactory>::command();
+    let mut skip_next = false;
+    for arg in arguments.iter().skip(1) {
+        let Some(text) = arg.to_str() else {
+            continue;
+        };
+        if text == "--" {
+            break;
+        }
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if text == "--root" {
+            skip_next = true;
+            continue;
+        }
+        if text.starts_with('-') {
+            continue;
+        }
+        if let Some(sub) = cmd.find_subcommand(text).cloned() {
+            path.push(text.to_owned());
+            cmd = sub;
+        } else {
+            break;
+        }
+    }
+    path.push("--help".to_owned());
+    path.join(" ")
+}
+
 #[doc = "Writes one `error`/`caused_by` JSON object to stderr without requiring a parsed session."]
 #[doc = "# Errors"]
 #[doc = "Returns the stderr write or flush error."]

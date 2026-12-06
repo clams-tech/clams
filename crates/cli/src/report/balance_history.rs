@@ -33,6 +33,7 @@ pub(super) fn run(
     let parsed_to = crate::time_input::parse_optional("--to", args.to.as_deref(), Some(timezone))?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
+    let fiats = super::fiat::parse_optional(&args.fiat)?;
     let (from, to) = super::history::resolve_range(&read, parsed_from, parsed_to)?;
     let mut request = request(args, from, to, timezone);
     let postings = super::postings::selection(&args.postings, &engine, &read)?;
@@ -71,36 +72,41 @@ pub(super) fn run(
             document::TITLE,
             document::sections(&receipt, &request, display)?,
         ),
-        None => display_report(
-            &read,
-            &receipt,
-            &request,
-            &assets,
+        None => display_report(&DisplayArgs {
+            read: &read,
+            receipt: &receipt,
+            request: &request,
+            assets: &assets,
+            fiats: &fiats,
             args,
             display,
             json_output,
-        ),
+        }),
     }
 }
 
-fn display_report(
-    read: &clams_engine::EngineRead<'_>,
-    receipt: &BalanceHistoryReceipt,
-    request: &BalanceHistoryRequest,
-    assets: &[clams_reports::AssetMetadata],
-    args: &BalanceHistoryArgs,
+struct DisplayArgs<'a> {
+    read: &'a clams_engine::EngineRead<'a>,
+    receipt: &'a BalanceHistoryReceipt,
+    request: &'a BalanceHistoryRequest,
+    assets: &'a [clams_reports::AssetMetadata],
+    fiats: &'a [clams_rates::FiatCode],
+    args: &'a BalanceHistoryArgs,
     display: document::DisplayOptions,
     json_output: bool,
-) -> CliResult<String> {
+}
+
+fn display_report(ctx: &DisplayArgs<'_>) -> CliResult<String> {
     let window = PageWindow::decode(
         "balance history",
-        receipt.generation.generation.0,
-        receipt.root_revision.0,
-        args.limit,
+        ctx.receipt.generation.generation.0,
+        ctx.receipt.root_revision.0,
+        ctx.args.limit,
         Some(DEFAULT_SERIES_LIMIT),
-        args.cursor.as_deref(),
+        ctx.args.cursor.as_deref(),
     )?;
-    let max_samples = receipt
+    let max_samples = ctx
+        .receipt
         .networks
         .iter()
         .map(|network| network.samples.len())
@@ -108,36 +114,30 @@ fn display_report(
         .unwrap_or(0);
     let next = window.next_cursor(
         "balance history",
-        receipt.generation.generation.0,
-        receipt.root_revision.0,
+        ctx.receipt.generation.generation.0,
+        ctx.receipt.root_revision.0,
         max_samples,
     )?;
-    if json_output {
-        json::render(
-            read,
-            receipt,
-            request,
-            assets,
-            args.view,
-            window,
-            next.as_deref(),
-        )
+    let render_req = json::RenderRequest {
+        read: ctx.read,
+        receipt: ctx.receipt,
+        request: ctx.request,
+        assets: ctx.assets,
+        fiats: ctx.fiats,
+        view: ctx.args.view,
+        window,
+        next: next.as_deref(),
+    };
+    if ctx.json_output {
+        json::render(&render_req)
     } else if crate::presentation::plain() {
-        let rendered = json::render(
-            read,
-            receipt,
-            request,
-            assets,
-            args.view,
-            window,
-            next.as_deref(),
-        )?;
+        let rendered = json::render(&render_req)?;
         let value: serde_json::Value = serde_json::from_str(&rendered)?;
         Ok(crate::presentation::plain_record(&value))
     } else {
         let mut text = super::document::text(
             document::TITLE,
-            document::sections(receipt, request, display)?,
+            document::sections(ctx.receipt, ctx.request, ctx.display)?,
         )?;
         if let Some(cursor) = next.as_deref() {
             crate::presentation::push_continuation(&mut text, cursor);

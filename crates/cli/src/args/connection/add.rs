@@ -76,9 +76,12 @@ pub(crate) enum AddKind {
     CoreLn {
         #[command(flatten)]
         node: lightning::NodeArgs,
-        #[doc = "HTTPS REST endpoint. Supply --node-id and --rune-file, plus --ca-file for a private CA."]
-        #[arg(long, requires_all = ["node_id", "rune_file"], value_name = "URL")]
+        #[doc = "HTTPS REST URL, or Commando `node_id@host:port` with --transport commando. Supply --rune-file (and --node-id for REST)."]
+        #[arg(long, requires = "rune_file", value_name = "ENDPOINT")]
         endpoint: Option<String>,
+        #[doc = "Transport for --endpoint. Omit for REST. Select commando for direct Noise connections (`node_id@host:port`)."]
+        #[arg(long, value_enum, requires = "endpoint")]
+        transport: Option<lightning::CoreLnApi>,
         #[doc = "Bitcoin onchain source UUID or exact label supplying the node wallet's chain history. Omit when exactly one Bitcoin source is registered."]
         #[arg(long, requires = "endpoint", value_name = "SOURCE")]
         source: Option<String>,

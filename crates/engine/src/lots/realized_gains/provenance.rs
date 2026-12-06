@@ -13,6 +13,9 @@ use crate::lots::folded::JournalSourceFacts;
 use crate::lots::{LotsError, LotsRequest};
 use crate::{EngineRead, effective_journal};
 
+#[doc = "Maximum journal IDs fetched per provenance batch so memory stays bounded per chunk."]
+const PROVENANCE_BATCH_SIZE: usize = 256;
+
 struct JournalSources {
     acquisition: RealizedGainsSource,
     disposal: RealizedGainsSource,
@@ -134,8 +137,10 @@ pub(super) fn rows(
             missing.push(id);
         }
     }
-    let batch_size = usize::try_from(request.read_limits.max_journals).unwrap_or(usize::MAX);
-    for batch in missing.chunks(batch_size.max(1)) {
+    let batch_size = usize::try_from(request.read_limits.max_journals)
+        .unwrap_or(PROVENANCE_BATCH_SIZE)
+        .clamp(1, PROVENANCE_BATCH_SIZE);
+    for batch in missing.chunks(batch_size) {
         for item in reader.get_many(batch)? {
             let event = item.event.ok_or_else(|| {
                 StorageError::Corruption(format!(

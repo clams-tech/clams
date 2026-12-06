@@ -117,6 +117,10 @@ fn add_metadata_predicates(
         clauses.push(format!(
             "(instr(lower(j.canonical_entity_id),?{lower})>0 \
               OR instr(lower(j.journal_id),?{lower})>0 \
+              OR instr(lower(COALESCE(j.memo,'')),?{lower})>0 \
+              OR instr(lower(COALESCE(j.label,'')),?{lower})>0 \
+              OR instr(lower(COALESCE(j.payment_hash,'')),?{lower})>0 \
+              OR instr(lower(COALESCE(j.counterparty_address,'')),?{lower})>0 \
               OR EXISTS(SELECT 1 FROM main.event_metadata m WHERE m.event_id=j.canonical_entity_id AND instr(m.note_search,?{normalized})>0) \
               OR EXISTS(SELECT 1 FROM main.event_metadata_tags t WHERE t.event_id=j.canonical_entity_id AND instr(t.tag,?{lower})>0))"
         ));

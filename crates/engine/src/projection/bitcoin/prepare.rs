@@ -25,9 +25,51 @@ pub(super) fn process_group(
     txid: &str,
     options: &BitcoinArchiveOptions,
     rules: &AccountRules,
-) -> Result<TransactionDisposition, String> {
+) -> Result<(TransactionDisposition, Option<String>), String> {
     let input = prepare_group(group, txid, options)?;
-    prepare_transaction(&input, options.asset, rules, options.preparation).map_err(display)
+    let recipient = primary_external_recipient(&input);
+    let disposition =
+        prepare_transaction(&input, options.asset, rules, options.preparation).map_err(display)?;
+    Ok((disposition, recipient))
+}
+
+fn primary_external_recipient(input: &PreparedTransactionEvidence) -> Option<String> {
+    let tx = &input.observations.first()?.transaction;
+    let mut owned_outpoints = std::collections::BTreeSet::new();
+    let mut owned_scripts = std::collections::BTreeSet::new();
+    for claim in &input.ownership {
+        if claim.assertion() != clams_bitcoin::OwnershipAssertion::Owned {
+            continue;
+        }
+        match claim.target() {
+            clams_bitcoin::OwnershipTarget::OutPoint(op) => {
+                owned_outpoints.insert(*op);
+            }
+            clams_bitcoin::OwnershipTarget::Script(script) => {
+                owned_scripts.insert(script.clone());
+            }
+        }
+    }
+    let network = input.scope.network();
+    for (index, output) in tx.output.iter().enumerate() {
+        let Ok(vout) = u32::try_from(index) else {
+            break;
+        };
+        if output.script_pubkey.is_op_return() {
+            continue;
+        }
+        let op = bitcoin::OutPoint::new(input.txid, vout);
+        if owned_outpoints.contains(&op) || owned_scripts.contains(&output.script_pubkey) {
+            continue;
+        }
+        match bitcoin::Address::from_script(&output.script_pubkey, network) {
+            Ok(address) => return Some(address.to_string()),
+            Err(error) => {
+                tracing::trace!(%error, "skipping non-addressable Bitcoin output script");
+            }
+        }
+    }
+    None
 }
 
 pub(crate) fn prepare_group(

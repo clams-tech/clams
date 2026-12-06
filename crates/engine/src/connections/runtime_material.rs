@@ -215,6 +215,53 @@ pub fn decode_lnc_pairing_file(
     .map_err(RuntimeMaterialError::PairingCredential)
 }
 
+pub(crate) fn normalize_lnc_pairing_file(bytes: &[u8]) -> Result<Vec<u8>, RuntimeMaterialError> {
+    check_size(bytes, "LNC pairing", MAX_LNC_PAIRING_FILE_BYTES)?;
+    let mut file: PairingFile = serde_json::from_slice(bytes)
+        .map_err(|parse_error| RuntimeMaterialError::PairingJson(parse_error.classify()))?;
+    let generated = file.local_key.trim().is_empty();
+    if generated {
+        file.local_key = generate_lnc_local_key()?;
+    }
+    drop(
+        LncPairingCredentials::new(
+            &file.server_host,
+            file.pairing_phrase.clone(),
+            file.local_key.clone(),
+            file.remote_key.clone(),
+        )
+        .map_err(RuntimeMaterialError::PairingCredential)?,
+    );
+    if !generated {
+        return Ok(bytes.to_vec());
+    }
+    let encoded = serde_json::to_vec(&file)
+        .map_err(|error| RuntimeMaterialError::PairingJson(error.classify()))?;
+    check_size(&encoded, "LNC pairing", MAX_LNC_PAIRING_FILE_BYTES)?;
+    Ok(encoded)
+}
+
+fn generate_lnc_local_key() -> Result<String, RuntimeMaterialError> {
+    use bitcoin::hex::DisplayHex as _;
+    use sha2::Digest as _;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(uuid::Uuid::new_v4().into_bytes());
+    hasher.update(uuid::Uuid::new_v4().into_bytes());
+    let digest: [u8; 32] = hasher.finalize().into();
+    match bitcoin::secp256k1::SecretKey::from_slice(&digest) {
+        Ok(secret) => Ok(secret.secret_bytes().as_hex().to_string()),
+        Err(source) => {
+            tracing::warn!(
+                error = crate::logging::as_error(&source),
+                "generated LNC local key digest fell outside secp256k1 order"
+            );
+            Err(RuntimeMaterialError::PairingCredential(
+                clams_lnd::grpc::GrpcError::InvalidLncCredentials,
+            ))
+        }
+    }
+}
+
 pub(crate) fn retain_lnc_pairing_peer(
     bytes: &[u8],
     peer: bitcoin::secp256k1::PublicKey,
@@ -245,6 +292,7 @@ const fn check_size(
 struct PairingFile {
     server_host: String,
     pairing_phrase: String,
+    #[serde(default)]
     local_key: String,
     #[serde(default)]
     remote_key: String,

@@ -42,29 +42,29 @@ pub(super) fn run(
         MAX_DISPOSALS,
         MAX_TOTAL_ROWS,
     )?;
-    let request = RealizedGainsRequest::new(
-        crate::setup::reporting_fiat(&engine.read()?, args.fiat.as_deref())?,
-        policy,
-        range,
-        limits,
-    )
-    .with_network(args.network.clone())
-    .with_read_limits(JournalReadLimits::default());
+    let fiats = super::fiat::parse_or_default(&engine.read()?, &args.fiat)?;
+    let primary_fiat = fiats
+        .first()
+        .cloned()
+        .ok_or("at least one fiat currency is required")?;
+    let request = RealizedGainsRequest::new(primary_fiat, policy.clone(), range, limits)
+        .with_network(args.network.clone())
+        .with_read_limits(JournalReadLimits::default());
     let destination = super::output_file::destination(&args.output)?;
     if let Some(Destination::Csv(output)) = destination {
-        let target = crate::presentation::OutputTarget::prepare(output)?;
-        let csv_request = RealizedGainsCsvRequest::new(
-            request,
-            target.path().to_path_buf(),
-            uuid::Uuid::new_v4(),
-            crate::limits::MAX_REPORT_FILE_BYTES,
-        );
-        let receipt = engine.write_realized_gains_csv(&csv_request, cancellation)?;
-        let destination = target.commit()?;
-        return render::csv_receipt(&receipt, &destination, json_output);
+        return write_csv(&mut engine, request, output, json_output, cancellation);
     }
     let read = engine.read()?;
-    let receipts = read.realized_gains(&request, cancellation)?;
+    let mut by_fiat = Vec::with_capacity(fiats.len());
+    for fiat in &fiats {
+        let req = RealizedGainsRequest::new(fiat.clone(), policy.clone(), range, limits)
+            .with_network(args.network.clone())
+            .with_read_limits(JournalReadLimits::default());
+        by_fiat.push(read.realized_gains(&req, cancellation)?);
+    }
+    let receipts = by_fiat
+        .first()
+        .ok_or("at least one fiat currency is required")?;
     if let Some(Destination::Pdf { path, paper }) = destination {
         return super::output_file::pdf(
             &read,
@@ -73,9 +73,37 @@ pub(super) fn run(
             "clams.realized-gains-pdf.v1",
             json_output,
             document::TITLE,
-            document::sections(&receipts, args.btc_unit, document::RowDisplay::All)?,
+            document::sections(receipts, args.btc_unit, document::RowDisplay::All)?,
         );
     }
+    render_display(&by_fiat, receipts, args, json_output)
+}
+
+fn write_csv(
+    engine: &mut clams_engine::Engine,
+    request: RealizedGainsRequest,
+    output: &std::path::Path,
+    json_output: bool,
+    cancellation: &CancellationToken,
+) -> CliResult<String> {
+    let target = crate::presentation::OutputTarget::prepare(output)?;
+    let csv_request = RealizedGainsCsvRequest::new(
+        request,
+        target.path().to_path_buf(),
+        uuid::Uuid::new_v4(),
+        crate::limits::MAX_REPORT_FILE_BYTES,
+    );
+    let receipt = engine.write_realized_gains_csv(&csv_request, cancellation)?;
+    let destination = target.commit()?;
+    render::csv_receipt(&receipt, &destination, json_output)
+}
+
+fn render_display(
+    by_fiat: &[Vec<clams_engine::RealizedGainsReceipt>],
+    receipts: &[clams_engine::RealizedGainsReceipt],
+    args: &RealizedGainsArgs,
+    json_output: bool,
+) -> CliResult<String> {
     let (generation, root_revision) = receipts.first().map_or((0, 0), |receipt| {
         (receipt.generation.generation.0, receipt.root_revision.0)
     });
@@ -97,26 +125,68 @@ pub(super) fn run(
     } else {
         window.next_cursor("realized gains", generation, root_revision, max_rows)?
     };
+    if json_output || crate::presentation::plain() {
+        return render_machine_output(
+            by_fiat,
+            receipts,
+            args.summary_only,
+            window,
+            next.as_deref(),
+            json_output,
+        );
+    }
+    let display = if args.summary_only {
+        document::RowDisplay::SummaryOnly
+    } else {
+        document::RowDisplay::Page(window)
+    };
+    let mut sections = Vec::new();
+    for set in by_fiat {
+        sections.extend(document::sections(set, args.btc_unit, display)?);
+    }
+    let mut text = super::document::text(document::TITLE, sections)?;
+    if let Some(cursor) = next.as_deref() {
+        crate::presentation::push_continuation(&mut text, cursor);
+    }
+    Ok(text)
+}
+
+fn render_machine_output(
+    by_fiat: &[Vec<clams_engine::RealizedGainsReceipt>],
+    receipts: &[clams_engine::RealizedGainsReceipt],
+    summary_only: bool,
+    window: PageWindow,
+    next: Option<&str>,
+    json_output: bool,
+) -> CliResult<String> {
+    let rendered = if by_fiat.len() == 1 {
+        render::bounded_document(receipts, summary_only, window, next)?
+    } else {
+        let mut primary_val: serde_json::Value = serde_json::from_str(&render::bounded_document(
+            receipts,
+            summary_only,
+            window,
+            next,
+        )?)?;
+        let mut currencies = Vec::with_capacity(by_fiat.len());
+        for set in by_fiat {
+            let doc: serde_json::Value =
+                serde_json::from_str(&render::bounded_document(set, summary_only, window, None)?)?;
+            let fiat = set.first().map_or("", |item| item.fiat.as_str());
+            currencies.push(serde_json::json!({
+                "fiat": fiat,
+                "networks": doc.get("networks"),
+            }));
+        }
+        if let Some(obj) = primary_val.as_object_mut() {
+            obj.insert("currencies".to_owned(), serde_json::json!(currencies));
+        }
+        super::bounded::bounded_render(&primary_val)?
+    };
     if json_output {
-        render::bounded_document(&receipts, args.summary_only, window, next.as_deref())
-    } else if crate::presentation::plain() {
-        let rendered =
-            render::bounded_document(&receipts, args.summary_only, window, next.as_deref())?;
+        Ok(rendered)
+    } else {
         let value: serde_json::Value = serde_json::from_str(&rendered)?;
         Ok(crate::presentation::plain_record(&value))
-    } else {
-        let display = if args.summary_only {
-            document::RowDisplay::SummaryOnly
-        } else {
-            document::RowDisplay::Page(window)
-        };
-        let mut text = super::document::text(
-            document::TITLE,
-            document::sections(&receipts, args.btc_unit, display)?,
-        )?;
-        if let Some(cursor) = next.as_deref() {
-            crate::presentation::push_continuation(&mut text, cursor);
-        }
-        Ok(text)
     }
 }

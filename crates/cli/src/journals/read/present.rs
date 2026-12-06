@@ -1,137 +1,95 @@
 #![doc = "Presents journal identities, metadata and engine-adjusted account decisions."]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use clams_engine::api::journal::{JournalEvent, TransferCounterpart};
 use clams_engine::{EngineRead, adjusted_journal};
-use clams_ledger::{AccountId, Amount, AssetId, ConnectionId};
+use clams_ledger::{Amount, ConnectionId};
+use clams_rates::FiatCode;
 use serde_json::{Map, Value, json};
 
+use super::cache::LabelCache;
 use crate::{
-    connection::selector::label,
+    report::fiat::FiatPricer,
     storage::{CliResult, Output, output},
     table,
 };
 
-#[doc = "Column headings of [`summary_row`]."]
-pub(super) const SUMMARY_HEADINGS: [&str; 6] = [
+#[doc = "Column headings of human `journals list` output."]
+pub(super) const HUMAN_SUMMARY_HEADINGS: [&str; 6] = [
     "Time",
     "Kind",
+    "Amount",
+    "Connections",
+    "Note/tags",
+    "Journal",
+];
+
+#[doc = "Column headings of `--plain` `journals list` output."]
+pub(super) const PLAIN_SUMMARY_HEADINGS: [&str; 7] = [
+    "Time",
+    "Kind",
+    "Amount",
     "Connections",
     "Note/tags",
     "Event",
     "Journal",
 ];
 
-#[doc = "Cached display labels for one page of journals so rendering avoids repeated SQLite reads."]
-#[derive(Default)]
-pub(super) struct LabelCache {
-    accounts: BTreeMap<AccountId, String>,
-    assets: BTreeMap<AssetId, AssetLabel>,
-    connections: BTreeMap<ConnectionId, String>,
-}
-
-#[derive(Clone)]
-struct AssetLabel {
-    code: Option<String>,
-    unit: Option<String>,
-    text: String,
-}
-
-impl LabelCache {
-    fn account(&mut self, read: &EngineRead<'_>, id: AccountId) -> CliResult<String> {
-        if let Some(cached) = self.accounts.get(&id) {
-            return Ok(cached.clone());
-        }
-        let resolved = read
-            .account(id)?
-            .map_or_else(|| id.to_string(), |record| record.definition.label);
-        self.accounts.insert(id, resolved.clone());
-        Ok(resolved)
-    }
-
-    fn asset(&mut self, read: &EngineRead<'_>, id: AssetId) -> CliResult<AssetLabel> {
-        if let Some(cached) = self.assets.get(&id) {
-            return Ok(cached.clone());
-        }
-        let resolved = read.asset(id)?.map_or_else(
-            || AssetLabel {
-                code: None,
-                unit: None,
-                text: id.to_string(),
-            },
-            |record| {
-                let text = crate::display::asset_unit(
-                    &record.definition.code,
-                    record.definition.unit.as_str(),
-                );
-                AssetLabel {
-                    code: Some(record.definition.code),
-                    unit: Some(record.definition.unit.as_str().to_owned()),
-                    text,
-                }
-            },
-        );
-        self.assets.insert(id, resolved.clone());
-        Ok(resolved)
-    }
-
-    fn connection(&mut self, read: &EngineRead<'_>, id: ConnectionId) -> CliResult<String> {
-        if let Some(cached) = self.connections.get(&id) {
-            return Ok(cached.clone());
-        }
-        let resolved = label(read, id)?;
-        self.connections.insert(id, resolved.clone());
-        Ok(resolved)
-    }
-}
-
-#[doc = "One journal under [`SUMMARY_HEADINGS`], naming its connections by label."]
+#[doc = "One journal under human or plain summary headings, naming its connections and signed net amount."]
 pub(super) fn summary_row(
     read: &EngineRead<'_>,
     cache: &mut LabelCache,
+    pricer: &mut FiatPricer,
     event: &JournalEvent,
+    fiats: &[FiatCode],
+    include_event: bool,
 ) -> CliResult<Vec<String>> {
     let connections = connections(event)
         .into_iter()
         .map(|id| cache.connection(read, id))
         .collect::<CliResult<Vec<_>>>()?;
-    Ok(vec![
+    let net = super::net::journal_net_amounts(read, cache, event)?;
+    let amount_cell = super::net::display_cell(&net);
+    let note_tags = super::cache::summary_note_cell(event);
+    let mut row = vec![
         crate::display::utc(event.journal.timestamp()),
         event.kind.clone(),
-        connections.join(", "),
-        [
-            event.metadata.note.clone().unwrap_or_default(),
-            if event.metadata.tags.is_empty() {
-                String::new()
-            } else {
-                format!("[{}]", event.metadata.tags.join(", "))
-            },
-        ]
-        .into_iter()
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join(" "),
-        event.metadata.event_id.to_string(),
-        event.journal.id().to_string(),
-    ])
+        amount_cell,
+    ];
+    if !fiats.is_empty() {
+        row.push(fiat_cell(read, pricer, event, &net, fiats)?);
+    }
+    row.push(connections.join(", "));
+    row.push(note_tags);
+    if include_event {
+        row.push(event.metadata.event_id.to_string());
+    }
+    row.push(event.journal.id().to_string());
+    Ok(row)
 }
 
-#[doc = "One journal list entry with resolved connection labels and effective postings."]
+#[doc = "One journal list entry with resolved connection labels, signed net amounts and effective postings."]
 pub(super) fn summary_json(
     read: &EngineRead<'_>,
     cache: &mut LabelCache,
+    pricer: &mut FiatPricer,
     event: &JournalEvent,
+    fiats: &[FiatCode],
 ) -> CliResult<Value> {
     let mut map = base_json(read, cache, event)?;
     let effective = adjusted_journal(event)?;
+    let net = super::net::net_amounts_from_group(read, cache, &effective)?;
     let mut postings = Vec::with_capacity(effective.postings().len());
     for posting in effective.postings() {
+        let account = cache.account(read, posting.account_id())?;
         let asset = cache.asset(read, posting.asset_id())?;
         postings.push(json!({
             "line_id": posting.line_id().as_str(),
             "account_id": posting.account_id().to_string(),
-            "account_label": cache.account(read, posting.account_id())?,
+            "account_label": account.label,
+            "account_key": account.key,
+            "account_kind": account.kind,
             "side": posting.side().as_str(),
             "amount": amount_json(posting.amount()),
             "asset_id": posting.asset_id().to_string(),
@@ -141,8 +99,56 @@ pub(super) fn summary_json(
             "connection_label": cache.connection(read, posting.connection_id())?,
         }));
     }
+    map.insert("net_amounts".to_owned(), json!(super::net::to_json(&net)));
+    if !fiats.is_empty() {
+        let items: Vec<_> = net
+            .iter()
+            .map(|n| (n.asset_code.as_deref(), n.signed_decimal))
+            .collect();
+        let valued = pricer.value_items(
+            read,
+            fiats,
+            event.journal.timestamp(),
+            &items,
+            event.metadata.btc_fiat_override.as_ref(),
+        )?;
+        map.insert("fiat_valuations".to_owned(), Value::Object(valued));
+    }
     map.insert("postings".to_owned(), json!(postings));
     Ok(Value::Object(map))
+}
+
+fn fiat_cell(
+    read: &EngineRead<'_>,
+    pricer: &mut FiatPricer,
+    event: &JournalEvent,
+    net: &[super::net::NetAmount],
+    fiats: &[FiatCode],
+) -> CliResult<String> {
+    let items: Vec<_> = net
+        .iter()
+        .map(|n| (n.asset_code.as_deref(), n.signed_decimal))
+        .collect();
+    let valued = pricer.value_items(
+        read,
+        fiats,
+        event.journal.timestamp(),
+        &items,
+        event.metadata.btc_fiat_override.as_ref(),
+    )?;
+    let mut parts = Vec::with_capacity(fiats.len());
+    for fiat in fiats {
+        let code = fiat.as_str();
+        let text = valued
+            .get(code)
+            .and_then(|val| val.get("value").and_then(Value::as_str))
+            .map_or_else(
+                || format!("unpriced {code}"),
+                |raw| format!("{} {code}", crate::display::decimal_text(raw)),
+            );
+        parts.push(text);
+    }
+    Ok(parts.join(", "))
 }
 
 fn base_json(
@@ -166,6 +172,13 @@ fn base_json(
             json!(event.journal.timestamp().to_rfc3339()),
         ),
         ("kind".to_owned(), json!(event.kind)),
+        ("memo".to_owned(), json!(event.details.memo)),
+        ("label".to_owned(), json!(event.details.label)),
+        ("payment_hash".to_owned(), json!(event.details.payment_hash)),
+        (
+            "counterparty_address".to_owned(),
+            json!(event.details.counterparty_address),
+        ),
         (
             "connections".to_owned(),
             json!(ids.iter().map(ToString::to_string).collect::<Vec<_>>()),
@@ -195,23 +208,26 @@ pub(super) fn detail(
     read: &EngineRead<'_>,
     event: &JournalEvent,
     counterparts: &[TransferCounterpart],
+    fiats: &[FiatCode],
 ) -> CliResult<Output> {
-    let mut cache = LabelCache::default();
+    let mut cache = LabelCache::new(read)?;
+    let mut pricer = FiatPricer::default();
     let effective = adjusted_journal(event)?;
+    let net = super::net::net_amounts_from_group(read, &mut cache, &effective)?;
     let mut rows = Vec::new();
     let mut postings = Vec::new();
     for (original, posting) in event.journal.postings().iter().zip(effective.postings()) {
         let account = cache.account(read, posting.account_id())?;
-        let original_account_label = cache.account(read, original.account_id())?;
+        let original_account = cache.account(read, original.account_id())?;
         let original_account_cell = if original.account_id() == posting.account_id() {
             String::new()
         } else {
-            original_account_label.clone()
+            original_account.label.clone()
         };
         let asset = cache.asset(read, posting.asset_id())?;
         let connection_label = cache.connection(read, posting.connection_id())?;
         rows.push(vec![
-            account.clone(),
+            account.label.clone(),
             original_account_cell,
             posting.side().as_str().to_owned(),
             crate::display::amount(posting.amount()),
@@ -222,9 +238,13 @@ pub(super) fn detail(
         postings.push(json!({
             "line_id": posting.line_id().as_str(),
             "effective_account_id": posting.account_id().to_string(),
-            "effective_account_label": account,
+            "effective_account_label": account.label,
+            "effective_account_key": account.key,
+            "effective_account_kind": account.kind,
             "original_account_id": original.account_id().to_string(),
-            "original_account_label": original_account_label,
+            "original_account_label": original_account.label,
+            "original_account_key": original_account.key,
+            "original_account_kind": original_account.kind,
             "side": posting.side().as_str(),
             "amount": amount_json(posting.amount()),
             "asset_id": posting.asset_id().to_string(),
@@ -236,10 +256,29 @@ pub(super) fn detail(
     }
     let (counterpart_json, counterpart_text) = render_counterparts(read, &mut cache, counterparts)?;
     let mut value = base_json(read, &mut cache, event)?;
+    value.insert("net_amounts".to_owned(), json!(super::net::to_json(&net)));
+    let mut fields = super::cache::detail_fields(read, event)?;
+    if !fiats.is_empty() {
+        let items: Vec<_> = net
+            .iter()
+            .map(|n| (n.asset_code.as_deref(), n.signed_decimal))
+            .collect();
+        let valued = pricer.value_items(
+            read,
+            fiats,
+            event.journal.timestamp(),
+            &items,
+            event.metadata.btc_fiat_override.as_ref(),
+        )?;
+        value.insert("fiat_valuations".to_owned(), Value::Object(valued));
+        fields.push(vec![
+            "Fiat value".to_owned(),
+            fiat_cell(read, &mut pricer, event, &net, fiats)?,
+        ]);
+    }
     value.insert("postings".to_owned(), json!(postings));
     value.insert("transfer_counterparts".to_owned(), json!(counterpart_json));
     value.insert("schema".to_owned(), json!("clams.journals-get.v1"));
-    let mut fields = detail_fields(read, event)?;
     if !counterpart_text.is_empty() {
         fields.push(vec![
             "Transfer counterparts".to_owned(),
@@ -289,48 +328,4 @@ fn render_counterparts(
         }));
     }
     Ok((json_rows, text_rows))
-}
-
-fn detail_fields(read: &EngineRead<'_>, event: &JournalEvent) -> CliResult<Vec<Vec<String>>> {
-    Ok(vec![
-        vec!["Journal".to_owned(), event.journal.id().to_string()],
-        vec![
-            "Time".to_owned(),
-            crate::display::utc(event.journal.timestamp()),
-        ],
-        vec!["Kind".to_owned(), event.kind.clone()],
-        vec!["Event".to_owned(), event.metadata.event_id.to_string()],
-        vec!["Excluded".to_owned(), event.metadata.excluded.to_string()],
-        vec![
-            "Note".to_owned(),
-            event
-                .metadata
-                .note
-                .clone()
-                .unwrap_or_else(|| "none".to_owned()),
-        ],
-        vec![
-            "Tags".to_owned(),
-            if event.metadata.tags.is_empty() {
-                "none".to_owned()
-            } else {
-                event.metadata.tags.join(", ")
-            },
-        ],
-        vec![
-            "Rate override".to_owned(),
-            event.metadata.btc_fiat_override.as_ref().map_or_else(
-                || "none".to_owned(),
-                |value| format!("{} {}", value.pair, value.rate),
-            ),
-        ],
-        vec![
-            "Tax treatment".to_owned(),
-            crate::metadata::tax_treatment_text(event.metadata.tax_treatment.as_ref()),
-        ],
-        vec![
-            "Custody".to_owned(),
-            crate::metadata::custody_text(read, event.metadata.custody.as_ref())?,
-        ],
-    ])
 }

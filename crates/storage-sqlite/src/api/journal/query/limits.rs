@@ -53,6 +53,8 @@ pub struct JournalEvent {
     pub kind: String,
     #[doc = r" Explicit canonical event identity and type persisted by the generation."]
     pub origin: JournalOrigin,
+    #[doc = r" Searchable source-derived details (memo, label, payment hash, counterparty address)."]
+    pub details: clams_journal::JournalSourceDetails,
     #[doc = r" Live presentation and report metadata."]
     pub metadata: EventMetadata,
 }

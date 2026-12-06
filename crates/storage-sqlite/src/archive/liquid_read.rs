@@ -208,6 +208,24 @@ impl crate::SqliteReadView {
             .ok_or_else(|| StorageError::MissingDependency("connection".into()))
     }
 
+    #[doc = r" Returns up to `limit` Liquid watched scripts ordered by `(member, index)`, after `after`."]
+    #[doc = r" # Errors"]
+    #[doc = r" Rejects a zero or oversized `limit`."]
+    pub fn liquid_watched_scripts_page(
+        &self,
+        connection_id: ConnectionId,
+        after: Option<(u32, u32)>,
+        limit: usize,
+    ) -> Result<Vec<WatchedScript>, StorageError> {
+        super::chain_read::scripts_page_on(
+            &self.connection,
+            "liquid_watched_scripts",
+            connection_id,
+            after,
+            limit,
+        )
+    }
+
     #[doc = r" Returns where a Liquid connection's archive stands, or `None` for an unknown connection."]
     #[doc = r" # Errors"]
     #[doc = r" Fails when the backend cannot read the archive."]

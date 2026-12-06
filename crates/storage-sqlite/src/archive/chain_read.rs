@@ -163,45 +163,56 @@ impl SqliteStorage {
         after: Option<(u32, u32)>,
         limit: usize,
     ) -> Result<Vec<WatchedScript>, StorageError> {
-        let limit = page_limit(limit)?;
-        let (member, index) = after.map_or((-1_i64, -1_i64), |(m, i)| (i64::from(m), i64::from(i)));
-        let mut statement = self
-            .connection
-            .prepare_cached(&format!(
-                "SELECT member, idx, script_hash, script, status FROM {table} \
-                 WHERE connection_id = ?1 AND (member, idx) > (?2, ?3) ORDER BY member, idx LIMIT ?4"
-            ))
-            .map_err(|error| map_sql_error("reading watched scripts", error))?;
-        let mut rows = statement
-            .query(params![
-                connection_blob(connection_id),
-                member,
-                index,
-                limit
-            ])
-            .map_err(|error| map_sql_error("reading watched scripts", error))?;
-        let mut scripts = Vec::new();
-        while let Some(row) = rows
-            .next()
-            .map_err(|error| map_sql_error("reading watched scripts", error))?
-        {
-            scripts.push(WatchedScript {
-                member: read_u32(row, 0, "watched member")?,
-                index: read_u32(row, 1, "watched index")?,
-                script_hash: row
-                    .get(2)
-                    .map_err(|error| map_sql_error("reading watched scripts", error))?,
-                script: row
-                    .get(3)
-                    .map_err(|error| map_sql_error("reading watched scripts", error))?,
-                status: row
-                    .get(4)
-                    .map_err(|error| map_sql_error("reading watched scripts", error))?,
-            });
-        }
-        Ok(scripts)
+        scripts_page_on(&self.connection, table, connection_id, after, limit)
     }
+}
 
+pub(super) fn scripts_page_on(
+    connection: &rusqlite::Connection,
+    table: &'static str,
+    connection_id: ConnectionId,
+    after: Option<(u32, u32)>,
+    limit: usize,
+) -> Result<Vec<WatchedScript>, StorageError> {
+    let limit = page_limit(limit)?;
+    let (member, index) = after.map_or((-1_i64, -1_i64), |(m, i)| (i64::from(m), i64::from(i)));
+    let mut statement = connection
+        .prepare_cached(&format!(
+            "SELECT member, idx, script_hash, script, status FROM {table} \
+             WHERE connection_id = ?1 AND (member, idx) > (?2, ?3) ORDER BY member, idx LIMIT ?4"
+        ))
+        .map_err(|error| map_sql_error("reading watched scripts", error))?;
+    let mut rows = statement
+        .query(params![
+            connection_blob(connection_id),
+            member,
+            index,
+            limit
+        ])
+        .map_err(|error| map_sql_error("reading watched scripts", error))?;
+    let mut scripts = Vec::new();
+    while let Some(row) = rows
+        .next()
+        .map_err(|error| map_sql_error("reading watched scripts", error))?
+    {
+        scripts.push(WatchedScript {
+            member: read_u32(row, 0, "watched member")?,
+            index: read_u32(row, 1, "watched index")?,
+            script_hash: row
+                .get(2)
+                .map_err(|error| map_sql_error("reading watched scripts", error))?,
+            script: row
+                .get(3)
+                .map_err(|error| map_sql_error("reading watched scripts", error))?,
+            status: row
+                .get(4)
+                .map_err(|error| map_sql_error("reading watched scripts", error))?,
+        });
+    }
+    Ok(scripts)
+}
+
+impl SqliteStorage {
     #[doc = "Returns which of `txids` already have stored bytes for `network`."]
     #[doc = ""]
     #[doc = "# Errors"]

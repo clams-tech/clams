@@ -109,9 +109,15 @@ fn decision_json(link: &TransferLink, status: Option<TransferLinkStatus>) -> Val
 fn eligibility_json(status: TransferLinkStatus) -> Value {
     match status {
         TransferLinkStatus::Active(terms) => {
-            json!({"status":"active","asset_id":terms.asset.to_string(),
-            "principal":terms.principal.to_string(),"precision":terms.principal.precision(),
-            "clearing_account_id":terms.clearing_account.to_string()})
+            json!({
+                "status": "active",
+                "asset_id": terms.asset.to_string(),
+                "arrival_asset_id": terms.arrival_asset.to_string(),
+                "principal": terms.principal.to_string(),
+                "fee": terms.fee.to_string(),
+                "precision": terms.principal.precision(),
+                "clearing_account_id": terms.clearing_account.to_string(),
+            })
         }
         TransferLinkStatus::Inactive(reason) => {
             json!({"status":"inactive","reason":reason,"message":reason.to_string()})

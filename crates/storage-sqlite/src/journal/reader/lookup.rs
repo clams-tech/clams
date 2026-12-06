@@ -64,7 +64,7 @@ pub(super) fn load_envelope_keys(
         let bucket = in_list_bucket(chunk.len(), SQLITE_VARIABLE_CHUNK);
         let placeholders = placeholders(bucket);
         let sql = format!(
-            "SELECT j.journal_key,j.journal_id,j.timestamp_seconds,j.timestamp_nanos,j.kind,j.canonical_entity_id,j.canonical_kind,l.line_id,p.account_id,i.connection_id,i.kind,i.provider_key,p.asset_id,p.side,p.amount_mantissa,p.precision,p.role FROM journals j CROSS JOIN postings p ON p.journal_key=j.journal_key CROSS JOIN instruments i ON i.instrument_key=p.instrument_key CROSS JOIN posting_lines l ON l.line_key=p.line_key WHERE j.journal_key IN ({placeholders})"
+            "SELECT j.journal_key,j.journal_id,j.timestamp_seconds,j.timestamp_nanos,j.kind,j.canonical_entity_id,j.canonical_kind,j.memo,j.label,j.payment_hash,j.counterparty_address,l.line_id,p.account_id,i.connection_id,i.kind,i.provider_key,p.asset_id,p.side,p.amount_mantissa,p.precision,p.role FROM journals j CROSS JOIN postings p ON p.journal_key=j.journal_key CROSS JOIN instruments i ON i.instrument_key=p.instrument_key CROSS JOIN posting_lines l ON l.line_key=p.line_key WHERE j.journal_key IN ({placeholders})"
         );
         let mut statement = connection.prepare_cached(&sql).map_err(adapter)?;
         let mut rows = statement
@@ -72,7 +72,7 @@ pub(super) fn load_envelope_keys(
             .map_err(adapter)?;
         while let Some(row) = rows.next().map_err(adapter)? {
             let key: i64 = row.get(0).map_err(adapter)?;
-            let posting = super::decode_posting(row, 7)?;
+            let posting = super::decode_posting(row, 11)?;
             match pending.entry(key) {
                 std::collections::hash_map::Entry::Occupied(mut entry) => {
                     entry.get_mut().postings.push(posting);
@@ -100,6 +100,7 @@ struct PendingEnvelope {
     timestamp: clams_ledger::Timestamp,
     kind: clams_journal::JournalKind,
     origin: clams_journal::JournalOrigin,
+    details: clams_journal::JournalSourceDetails,
     postings: Vec<clams_ledger::Posting>,
 }
 
@@ -116,13 +117,19 @@ impl PendingEnvelope {
                 row.get(5).map_err(adapter)?,
                 row.get(6).map_err(adapter)?,
             )?,
+            details: clams_journal::JournalSourceDetails {
+                memo: row.get(7).map_err(adapter)?,
+                label: row.get(8).map_err(adapter)?,
+                payment_hash: row.get(9).map_err(adapter)?,
+                counterparty_address: row.get(10).map_err(adapter)?,
+            },
             postings: Vec::new(),
         })
     }
 
     fn finish(self) -> Result<JournalEnvelope, ArtifactError> {
         let journal = JournalGroup::try_new(self.id, self.timestamp, self.postings)?;
-        Ok(JournalEnvelope::new(journal, self.kind, self.origin))
+        Ok(JournalEnvelope::new(journal, self.kind, self.origin).with_details(self.details))
     }
 }
 

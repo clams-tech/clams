@@ -10,7 +10,11 @@ CREATE TABLE journals (
     row_count INTEGER NOT NULL CHECK(row_count>0),
     unit_kind INTEGER NOT NULL,
     unit_key BLOB NOT NULL,
-    link_key BLOB
+    link_key BLOB,
+    memo TEXT,
+    label TEXT,
+    payment_hash TEXT,
+    counterparty_address TEXT
 ) STRICT;
 CREATE TABLE issues (
     issue_key TEXT PRIMARY KEY,

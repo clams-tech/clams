@@ -1,7 +1,7 @@
 #![doc = r" Liquid descriptor connection update and status."]
 
 mod configure;
-pub(super) use configure::{configured, setup};
+pub(super) use configure::{configured, setup, update_policy_asset};
 
 use clams_engine::{Engine, connections::LiquidDescriptorSyncStatus};
 use clams_ledger::ConnectionId;

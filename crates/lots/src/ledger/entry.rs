@@ -35,7 +35,7 @@ impl Entry {
     pub(super) fn holdings_change(&self) -> (Amount, Amount) {
         match self {
             Self::Acquired(acquisition) => (acquisition.quantity(), Amount::from_msats(0)),
-            Self::Disposed(pending) => (Amount::from_msats(0), pending.input.disposal.quantity()),
+            Self::Disposed(pending) => (Amount::from_msats(0), pending.funded),
             Self::Moved { .. } | Self::Departed { .. } | Self::Arrived { .. } => {
                 (Amount::from_msats(0), Amount::from_msats(0))
             }
@@ -47,6 +47,7 @@ impl Entry {
 #[derive(Debug, Clone)]
 pub(super) struct Pending {
     pub(super) input: LedgerDisposal,
+    pub(super) funded: Amount,
     pub(super) unmatched: Amount,
     pub(super) selected: Vec<Selected>,
 }

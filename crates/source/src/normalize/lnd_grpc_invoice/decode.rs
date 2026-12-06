@@ -100,6 +100,7 @@ pub(super) fn decode_row(
             status: entity_status,
             settlement_rail: InvoiceSettlementRail::Lightning,
             description,
+            label: None,
             htlcs,
         }),
     })

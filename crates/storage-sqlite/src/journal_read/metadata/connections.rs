@@ -58,7 +58,9 @@ pub(crate) fn connection_network(
         ConnectionSettings::CoreLn(value) => value.network.to_string(),
         ConnectionSettings::Lnd(value) => value.network.to_string(),
         ConnectionSettings::Phoenixd(value) => value.network.to_string(),
-        ConnectionSettings::LiquidDescriptor(_) => format!("liquid:{}", reported?),
+        ConnectionSettings::LiquidDescriptor(_) => {
+            crate::api::catalogue::liquid_network_name(&reported?)
+        }
         ConnectionSettings::BitcoinAddress(value) => value.network.to_string(),
         ConnectionSettings::BitcoinXpub(value) => value.network.to_string(),
         ConnectionSettings::BitcoinDescriptor(value) => value.network.to_string(),

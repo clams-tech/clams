@@ -3,10 +3,15 @@
 use super::{RateCoverage, RatesError, lookup::coverage_of, store::SqliteRateStore};
 use crate::progress::{OperationProgress, ProgressObserver, ProgressStage, notify};
 use crate::{CancellationToken, Engine};
+use clams_ledger::AssetId;
 use clams_rates::{
     Client, CurrencyPair, Endpoints, Limits, Outcome, Request, SyncError, SyncReport, UtcHour,
 };
 use clams_source::proxy::TorProxy;
+use clams_storage_sqlite::api::{
+    StorageError,
+    catalogue::{AssetDefinition, AssetReference, CatalogueChangeSet, CatalogueMutation},
+};
 
 #[doc = r" Explicit inputs for one rate sync. Nothing here derives from transactions."]
 #[non_exhaustive]
@@ -136,6 +141,7 @@ impl Engine {
             .iter()
             .map(|pair| coverage_of(&self.store.rate_coverage(&pair.to_string())?, pair))
             .collect::<Result<Vec<_>, _>>()?;
+        register_synced_fiats(self, &coverage)?;
         notify(
             &mut progress,
             OperationProgress::new(ProgressStage::Completed).with_counts(
@@ -177,4 +183,31 @@ fn log_outcomes(report: &SyncReport) {
             _ => {}
         }
     }
+}
+
+#[doc = "Registers a reporting fiat asset for each synced quote currency that is absent from the catalogue."]
+fn register_synced_fiats(engine: &mut Engine, coverage: &[RateCoverage]) -> Result<(), RatesError> {
+    let read = engine.read()?;
+    let mut changes = Vec::new();
+    for item in coverage {
+        if item.latest.is_none() {
+            continue;
+        }
+        let code = item.pair.quote().as_str();
+        let reference = AssetReference::Fiat {
+            code: code.to_owned(),
+        };
+        if read.asset_by_code(code)?.is_some() || read.asset_by_reference(&reference)?.is_some() {
+            continue;
+        }
+        let id = AssetId::try_from_bytes(uuid::Uuid::new_v4().into_bytes())
+            .map_err(|error| StorageError::InvalidInput(error.to_string()))?;
+        let definition = AssetDefinition::reporting_fiat(id, code)?;
+        changes.push(CatalogueMutation::PutAsset { definition });
+    }
+    drop(read);
+    if !changes.is_empty() {
+        engine.apply_catalogue(&CatalogueChangeSet { changes })?;
+    }
+    Ok(())
 }

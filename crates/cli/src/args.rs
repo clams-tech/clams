@@ -39,7 +39,13 @@ pub(crate) struct Cli {
     #[doc = r" Local data-root directory."]
     #[doc = r""]
     #[doc = r" Defaults to `$CLAMS_ROOT`, then `$CLAMS_HOME/data` (`$HOME/.clams/data` by default), then `./.clams/data`."]
-    #[arg(long, global = true, value_name = "DIR")]
+    #[arg(
+        long,
+        global = true,
+        value_name = "DIR",
+        help_heading = "Global Options",
+        display_order = 900
+    )]
     pub root: Option<PathBuf>,
     #[command(flatten)]
     pub output: OutputFlags,
@@ -82,27 +88,54 @@ impl Cli {
 #[derive(Args)]
 pub(crate) struct OutputFlags {
     #[doc = r" Print results and errors as JSON; conflicts with --plain. Help and version remain text."]
-    #[arg(long, global = true)]
+    #[arg(
+        long,
+        global = true,
+        help_heading = "Global Options",
+        display_order = 901
+    )]
     pub json: bool,
     #[doc = r" Print tables as tab-separated columns and other results as key/value lines; conflicts with --json."]
-    #[arg(long, global = true)]
+    #[arg(
+        long,
+        global = true,
+        help_heading = "Global Options",
+        display_order = 902
+    )]
     pub plain: bool,
     #[doc = r" Suppress progress notices and automatic paging. Results and errors are still printed."]
-    #[arg(short, long, global = true)]
+    #[arg(
+        short,
+        long,
+        global = true,
+        help_heading = "Global Options",
+        display_order = 903
+    )]
     pub quiet: bool,
 }
 
 #[derive(Args)]
 pub(crate) struct LogFlags {
     #[doc = r" Also print this command's log lines to stderr; ignored with --json. `CLAMS_LOG` sets the level."]
-    #[arg(short, long, global = true)]
+    #[arg(
+        short,
+        long,
+        global = true,
+        help_heading = "Global Options",
+        display_order = 904
+    )]
     pub verbose: bool,
 }
 
 #[derive(Args)]
 pub(crate) struct StyleFlags {
     #[doc = r" Disable colored error text."]
-    #[arg(long, global = true)]
+    #[arg(
+        long,
+        global = true,
+        help_heading = "Global Options",
+        display_order = 905
+    )]
     pub no_color: bool,
 }
 

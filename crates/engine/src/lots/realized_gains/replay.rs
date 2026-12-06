@@ -5,14 +5,14 @@ use std::collections::BTreeMap;
 use clams_ledger::{Amount, Timestamp};
 use clams_lots::realized_gains::DisposalLeg;
 use clams_lots::{
-    CostMethod, DisposalTreatment, Disposed, EventId, EventKey, FeePolicy, FoldEvent, GainsLedger,
+    CostMethod, DisposalTreatment, Disposed, EventId, EventKey, FoldEvent, GainsLedger,
     GainsPolicy, LedgerDisposal, Leg, SettledDisposal, Settlement, Valuation,
 };
 use clams_reports::{ReportIssue, ReportIssueKind};
 
 use super::build::Stream;
 use super::cross_custody::{CrossCustodyFees, attached_expense};
-use super::summary::event_time;
+use super::summary::{event_time, fee_mode, range_overlaps_day};
 use super::types::{DisposalRate, PeriodInventorySummary, RealizedGainsError, ValuedDisposal};
 use super::valuation::{
     FeeMode, non_cession_fee_valuation, non_realization_valuation, treat_fees, unreported_proceeds,
@@ -76,6 +76,15 @@ impl Stream<'_, '_> {
                     }
                     FoldEvent::Disposed(disposed) => {
                         let fee = attached_fee(&mut events, disposed);
+                        for leg in std::iter::once(disposed).chain(fee) {
+                            if let Some(gap) = &leg.history_gap {
+                                self.record_period_acquisition(
+                                    gap.recognized_at(),
+                                    gap.quantity(),
+                                    gap.basis(),
+                                )?;
+                            }
+                        }
                         self.dispose(&mut ledger, Some(&mut rates), disposed, fee, &cross, run)?
                     }
                     FoldEvent::Moved {
@@ -298,6 +307,7 @@ impl Stream<'_, '_> {
             selling_expense,
             market,
             treatment: disposed.treatment,
+            history_gap: disposed.history_gap.clone(),
         })?)
     }
 
@@ -321,6 +331,7 @@ impl Stream<'_, '_> {
                 selling_expense: None,
                 market: None,
                 treatment: disposed.treatment,
+                history_gap: disposed.history_gap.clone(),
             })?);
         }
         Ok(settled)
@@ -364,33 +375,4 @@ impl Stream<'_, '_> {
         });
         Ok(())
     }
-}
-
-const fn fee_mode(policy: &GainsPolicy) -> FeeMode {
-    if matches!(policy.method(), CostMethod::PortfolioProportional) {
-        FeeMode::Portfolio
-    } else if matches!(policy.fee_policy(), FeePolicy::NonCession) {
-        FeeMode::NonCession
-    } else {
-        FeeMode::SeparateLeg
-    }
-}
-
-fn range_overlaps_day(
-    range: clams_reports::realized_gains::GainsRange,
-    policy: &GainsPolicy,
-    at: Timestamp,
-) -> bool {
-    if let (Some(start), Some(end)) = (range.start(), range.end())
-        && start >= end
-    {
-        return false;
-    }
-    let day = policy.day(at);
-    let after_start = range.start().is_none_or(|start| day >= policy.day(start));
-    let before_end = range.end().is_none_or(|end| {
-        end.checked_add_nanos(-1)
-            .is_some_and(|last| day <= policy.day(last))
-    });
-    after_start && before_end
 }

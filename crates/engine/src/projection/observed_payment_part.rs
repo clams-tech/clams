@@ -53,10 +53,20 @@ pub(super) fn project(
             .map_err(|error| error.to_string())
     });
     match result {
-        Ok(activity) => ArchivedLightningProjection {
-            journals: vec![activity.into_envelope(origin.clone())],
-            issues: Vec::new(),
-        },
+        Ok(activity) => {
+            let details = clams_journal::JournalSourceDetails {
+                memo: fact.description.clone(),
+                label: fact.label.clone(),
+                payment_hash: Some(bitcoin::hex::DisplayHex::to_lower_hex_string(
+                    &fact.payment_hash,
+                )),
+                counterparty_address: None,
+            };
+            ArchivedLightningProjection {
+                journals: vec![activity.into_envelope(origin.clone()).with_details(details)],
+                issues: Vec::new(),
+            }
+        }
         Err(detail) => failed_projection(
             Some(origin.canonical_entity_id().to_owned()),
             observation,
@@ -118,6 +128,8 @@ pub(crate) fn as_payment(
         status: EntityStatus::Complete,
         preimage: fact.preimage,
         payment_request: None,
+        description: fact.description.clone(),
+        label: fact.label.clone(),
         attempts: Vec::new(),
     }))
 }

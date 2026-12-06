@@ -9,6 +9,7 @@ use bitcoin::{OutPoint, Txid, hashes::Hash as _};
 use clams_ledger::ConnectionId;
 use clams_source::{
     OriginalPayload, RecordEncoding,
+    closing::{decode_lnd_closing_record, decode_lnd_grpc_closing_record},
     routing::{ChannelRecordKind, decode_channel_record},
 };
 use rusqlite::params;
@@ -57,9 +58,13 @@ impl SqliteReadView {
                 .into_iter()
                 .collect::<Vec<_>>();
             let mut transactions = vec![funding.txid];
-            if let Some(closing) = row.get::<_, Option<Vec<u8>>>(4).map_err(read)? {
-                transactions.push(txid(&closing)?);
-            }
+            let has_closing_col =
+                if let Some(closing) = row.get::<_, Option<Vec<u8>>>(4).map_err(read)? {
+                    transactions.push(txid(&closing)?);
+                    true
+                } else {
+                    false
+                };
             if cln {
                 let bytes: Vec<u8> = row.get(5).map_err(read)?;
                 let record = crate::archive::decode_record(&bytes)?;
@@ -83,6 +88,12 @@ impl SqliteReadView {
                     );
                 }
                 transactions.extend(native.transaction_ids());
+            } else if state == LndChannelState::Closed && !has_closing_col {
+                let bytes: Vec<u8> = row.get(5).map_err(read)?;
+                let record = crate::archive::decode_record(&bytes)?;
+                if let Some(closing) = decode_lnd_closing_txid(record.encoding, record.bytes) {
+                    transactions.push(closing);
+                }
             }
             channels.push(LightningChannel {
                 funding,
@@ -102,4 +113,29 @@ pub(super) fn txid(bytes: &[u8]) -> Result<Txid, StorageError> {
 }
 fn read(error: rusqlite::Error) -> StorageError {
     map_sql_error("reading native channel catalogue", error)
+}
+
+fn decode_lnd_closing_txid(encoding: RecordEncoding, bytes: Vec<u8>) -> Option<Txid> {
+    let length = bytes.len();
+    let payload = OriginalPayload::new(bytes, encoding);
+    let decoded = match encoding {
+        RecordEncoding::Json => decode_lnd_closing_record(&payload, length),
+        RecordEncoding::Protobuf => decode_lnd_grpc_closing_record(&payload, length),
+        RecordEncoding::Csv
+        | RecordEncoding::BitcoinConsensus
+        | RecordEncoding::OpaqueBytes
+        | _ => {
+            return None;
+        }
+    };
+    match decoded {
+        Ok(native) => native.closing_txid(),
+        Err(error) => {
+            tracing::debug!(
+                error = %error,
+                "could not decode closing_txid from stored LND closed channel record"
+            );
+            None
+        }
+    }
 }

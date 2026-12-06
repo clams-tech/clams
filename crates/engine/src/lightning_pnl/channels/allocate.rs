@@ -45,6 +45,7 @@ pub(super) fn capital(
     event: &BalanceEvent,
     legs: &JournalChannelFacts,
     transaction: Option<OutPoint>,
+    direct_capitals: &BTreeMap<OutPoint, i128>,
 ) -> Result<BTreeMap<Target, i128>, JournalReadError> {
     let mut result = BTreeMap::new();
     if event.changes.is_empty() {
@@ -62,8 +63,17 @@ pub(super) fn capital(
             },
         )?;
     }
+    for (outpoint, amount) in direct_capitals {
+        if *amount != 0 {
+            add(result.entry(Some(*outpoint)).or_default(), *amount)?;
+            add(&mut remainder, amount.checked_neg().ok_or_else(overflow)?)?;
+        }
+    }
+    if remainder == 0 {
+        return Ok(result);
+    }
     if let Some(target) = transaction {
-        result.insert(Some(target), remainder);
+        add(result.entry(Some(target)).or_default(), remainder)?;
         return Ok(result);
     }
     for (side, legs) in [(1_i128, &legs.incoming), (-1, &legs.outgoing)] {

@@ -91,7 +91,7 @@ impl Engine {
         let entries = match reader {
             Reader::Lightning(kind) => native_keys(
                 self.store
-                    .lnd_records_page(connection, kind, hex_key(after)?.as_deref(), limit)?
+                    .lnd_records_browse_page(connection, kind, hex_key(after)?.as_deref(), limit)?
                     .into_iter()
                     .map(|record| record.provider_id),
             ),
@@ -174,21 +174,26 @@ impl Engine {
         id: &str,
     ) -> Result<Option<ConnectionSourceRecord>, StorageError> {
         match self.record_reader(connection, kind)? {
-            Reader::Lightning(kind) => Ok(self
-                .store
-                .lnd_record(connection, kind, &hex_id(id)?)?
-                .map(|row| ConnectionSourceRecord::Bytes {
-                    encoding: row.record.encoding,
-                    bytes: row.record.bytes,
-                })),
-            Reader::Nwc => Ok(self
-                .store
-                .nwc_transaction(connection, &hex_id(id)?)?
-                .map(|row| json_record(row.record))),
-            Reader::Phoenixd => Ok(self
-                .store
-                .phoenixd_payment(connection, &hex_id(id)?)?
-                .map(|row| json_record(row.record))),
+            Reader::Lightning(kind) => lookup_by_id(id, |bytes| {
+                Ok(self.store.lnd_record(connection, kind, bytes)?.map(|row| {
+                    ConnectionSourceRecord::Bytes {
+                        encoding: row.record.encoding,
+                        bytes: row.record.bytes,
+                    }
+                }))
+            }),
+            Reader::Nwc => lookup_by_id(id, |bytes| {
+                Ok(self
+                    .store
+                    .nwc_transaction(connection, bytes)?
+                    .map(|row| json_record(row.record)))
+            }),
+            Reader::Phoenixd => lookup_by_id(id, |bytes| {
+                Ok(self
+                    .store
+                    .phoenixd_payment(connection, bytes)?
+                    .map(|row| json_record(row.record)))
+            }),
             Reader::LndOutputs => Ok(self
                 .store
                 .lnd_output_assertion(
@@ -249,10 +254,40 @@ impl Engine {
 
 fn native_keys(ids: impl Iterator<Item = Vec<u8>>) -> Vec<(String, String)> {
     ids.map(|id| {
-        let key = id.as_hex().to_string();
-        (key.clone(), key)
+        let cursor = id.as_hex().to_string();
+        let display = format_provider_id(&id);
+        (display, cursor)
     })
     .collect()
+}
+
+fn format_provider_id(bytes: &[u8]) -> String {
+    if !bytes.is_empty()
+        && bytes.iter().all(|byte| (0x21..=0x7E).contains(byte))
+        && let Ok(text) = std::str::from_utf8(bytes)
+    {
+        return text.to_owned();
+    }
+    bytes.as_hex().to_string()
+}
+
+fn lookup_by_id<T>(
+    id: &str,
+    mut fetch: impl FnMut(&[u8]) -> Result<Option<T>, StorageError>,
+) -> Result<Option<T>, StorageError> {
+    if id.is_empty() {
+        return Err(StorageError::InvalidInput(
+            "record ID must not be empty".to_owned(),
+        ));
+    }
+    if let Some(found) = fetch(id.as_bytes())? {
+        return Ok(Some(found));
+    }
+    if id.len().is_multiple_of(2) && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        let decoded = hex_id(id)?;
+        return fetch(&decoded);
+    }
+    Ok(None)
 }
 
 fn hex_key(value: Option<&str>) -> Result<Option<Vec<u8>>, StorageError> {

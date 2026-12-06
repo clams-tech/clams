@@ -1,12 +1,13 @@
 #![doc = "Human report sections for directed external inflows, pairwise internal transfers and external outflows."]
 
 use clams_engine::flows::{FlowsReceipt, NetworkFlows};
-use clams_ledger::{Amount, AssetId, Timestamp};
+use clams_ledger::{Amount, AssetId, Timestamp, Zone};
 use clams_reports::document::{Block, Section};
 
 use super::FlowLabels;
+use super::periods::PeriodFlows;
 use crate::args::report::BtcDisplayUnit;
-use crate::display::has_sub_satoshi;
+use crate::display::{has_sub_satoshi, zoned};
 use crate::report::balance_text::{asset_amount, asset_label, is_satoshi_asset};
 use crate::report::document::{fields, issues, push_fractional_sat_note, section, table};
 use crate::report::journal_coverage;
@@ -16,9 +17,11 @@ pub(super) const TITLE: &str = "Fund flows";
 
 pub(super) fn sections(
     receipt: &FlowsReceipt,
+    periods: &[PeriodFlows],
     labels: &FlowLabels,
     from: Option<Timestamp>,
     to: Timestamp,
+    timezone: Zone,
     btc_unit: BtcDisplayUnit,
 ) -> CliResult<Vec<Section>> {
     let mut out = receipt
@@ -26,6 +29,9 @@ pub(super) fn sections(
         .iter()
         .map(|network| network_section(network, labels, from, to, btc_unit))
         .collect::<Vec<_>>();
+    if !periods.is_empty() {
+        out.push(periods_section(periods, timezone));
+    }
     if !receipt.issues.is_empty()
         || receipt.generation.issue_count != 0
         || !receipt.issue_evidence_complete
@@ -37,6 +43,40 @@ pub(super) fn sections(
         )?);
     }
     Ok(out)
+}
+
+fn periods_section(periods: &[PeriodFlows], timezone: Zone) -> Section {
+    let mut rows = Vec::new();
+    for period in periods {
+        if period.receipt.networks.is_empty() {
+            rows.push(vec![
+                zoned(period.from, timezone),
+                zoned(period.to, timezone),
+                "-".to_owned(),
+                "0".to_owned(),
+                "0".to_owned(),
+                "0".to_owned(),
+            ]);
+            continue;
+        }
+        for net in &period.receipt.networks {
+            rows.push(vec![
+                zoned(period.from, timezone),
+                zoned(period.to, timezone),
+                net.network.clone(),
+                net.report.external_inflows.len().to_string(),
+                net.report.internal_transfers.len().to_string(),
+                net.report.external_outflows.len().to_string(),
+            ]);
+        }
+    }
+    section(
+        "Periods",
+        vec![table(
+            &["From", "To", "Network", "Inflows", "Transfers", "Outflows"],
+            rows,
+        )],
+    )
 }
 
 fn network_section(

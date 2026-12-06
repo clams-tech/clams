@@ -2,7 +2,7 @@
 
 use super::{Candidate, JournalPageOrder, StorageError, Value, map_sql_error, params_from_iter};
 
-pub(super) const CANDIDATE_COLUMNS: &str = "j.journal_id,j.timestamp_seconds,j.timestamp_nanos,j.kind,j.row_count,j.canonical_entity_id,j.journal_key,j.canonical_kind";
+pub(super) const CANDIDATE_COLUMNS: &str = "j.journal_id,j.timestamp_seconds,j.timestamp_nanos,j.kind,j.row_count,j.canonical_entity_id,j.journal_key,j.canonical_kind,j.memo,j.label,j.payment_hash,j.counterparty_address";
 
 pub(super) fn read_candidates(
     view: &crate::SqliteReadView,
@@ -46,6 +46,12 @@ pub(super) fn read_candidates(
                 nanos: row.get(2)?,
                 kind: row.get(3)?,
                 rows: row.get(4)?,
+                details: clams_journal::JournalSourceDetails {
+                    memo: row.get(8)?,
+                    label: row.get(9)?,
+                    payment_hash: row.get(10)?,
+                    counterparty_address: row.get(11)?,
+                },
             })
         })
         .map_err(|error| map_sql_error(operation, error))?

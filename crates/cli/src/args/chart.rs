@@ -16,7 +16,7 @@ pub(crate) enum ChartCommand {
     List(ListAccountsArgs),
     #[doc = "Get an account by UUID or case-sensitive exact label. Ambiguous labels are rejected."]
     Get(GetAccountArgs),
-    #[doc = "Add a custom account beneath a required parent; journals then need reprocessing."]
+    #[doc = "Add a custom account beneath a required parent."]
     Add(AddAccountArgs),
     #[doc = "Update an account's label or description without reprocessing journals. Its parent cannot change."]
     Update(UpdateAccountArgs),
@@ -67,12 +67,12 @@ impl From<BalanceArg> for NormalBalance {
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams chart add --key expenses.travel --label \"Travel\" --parent \"Expenses\"\n  clams chart add --key income.consulting --label \"Consulting\" --parent \"Income\" --dry-run --json\n\nKeys must start with a lowercase ASCII letter and contain lowercase alphanumeric segments separated by single '.', '-' or '_' characters. JSON uses schema clams.chart-add.v1 with account_id, key, label, description, revision, journals_need_reprocessing, root_revision, next_command and status (applied or dry_run)."
+    after_help = "Examples:\n  clams chart add --label \"Travel\" --parent \"Expenses\"\n  clams chart add --key expenses.travel --label \"Travel\" --parent \"Expenses\"\n  clams chart add --key income.consulting --label \"Consulting\" --parent \"Income\" --dry-run --json\n\nWhen --key is omitted, Clams derives `<parent.key>.<slug(label)>`. Explicit keys must start with a lowercase ASCII letter and contain lowercase alphanumeric segments separated by single '.', '-' or '_' characters. Adding a new account does not require reprocessing journals. JSON uses schema clams.chart-add.v1 with account_id, key, label, description, revision, journals_need_reprocessing, root_revision, next_command and status (applied or dry_run)."
 )]
 pub(crate) struct AddAccountArgs {
-    #[doc = "Unique machine-readable key (starts with a lowercase letter; lowercase alphanumeric segments separated by single '.', '-' or '_'); it cannot be edited later."]
+    #[doc = "Unique machine-readable key (optional; defaults to `<parent.key>.<slug(label)>`); cannot be edited later."]
     #[arg(long)]
-    pub key: String,
+    pub key: Option<String>,
     #[doc = "Display label, unique among siblings."]
     #[arg(long)]
     pub label: String,

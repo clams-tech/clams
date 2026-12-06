@@ -49,10 +49,23 @@ pub(crate) fn metadata_json(metadata: &EventMetadata) -> Map<String, Value> {
     ])
 }
 
-#[doc = "JSON representation of one listed metadata entry with attachment status and journal IDs."]
-pub(super) fn entry_json(entry: &EventMetadataEntry) -> Value {
+#[doc = "Summary context loaded from an entry's attached journal for `metadata list`."]
+#[derive(Default)]
+pub(super) struct EntryContext {
+    pub(super) timestamp: Option<String>,
+    pub(super) time_display: String,
+    pub(super) connections: Vec<String>,
+    pub(super) amount_display: String,
+    pub(super) net_amounts: Vec<Value>,
+}
+
+#[doc = "JSON representation of one listed metadata entry with attachment status, journal IDs and context."]
+pub(super) fn entry_json(entry: &EventMetadataEntry, context: &EntryContext) -> Value {
     let mut map = metadata_json(&entry.metadata);
     map.insert("status".to_owned(), json!(entry.status.as_str()));
+    map.insert("timestamp".to_owned(), json!(context.timestamp));
+    map.insert("connections".to_owned(), json!(context.connections));
+    map.insert("net_amounts".to_owned(), json!(context.net_amounts));
     map.insert(
         "journal_ids".to_owned(),
         json!(

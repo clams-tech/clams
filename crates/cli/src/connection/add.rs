@@ -86,13 +86,18 @@ pub(super) fn run(args: AddKind) -> CliResult<Output> {
         AddKind::CoreLn {
             node,
             endpoint,
+            transport,
             source,
             rune_file,
             ca_file,
         } => {
             credentials.rune = rune_file;
             credentials.ca = ca_file;
-            lightning::registration(node, endpoint, lightning::Service::CoreLn(source))?
+            lightning::registration(
+                node,
+                endpoint,
+                lightning::Service::CoreLn(transport, source),
+            )?
         }
         AddKind::Lnd {
             node,

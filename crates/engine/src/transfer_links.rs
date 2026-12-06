@@ -102,3 +102,18 @@ pub(crate) fn relevant(
             && query.time_to.is_none_or(|to| facts.at < to)
     })
 }
+
+pub(crate) fn same_pool(
+    link: &ResolvedTransferLink,
+    terms: clams_journal::decisions::TransferTerms,
+    network: &str,
+) -> bool {
+    terms.asset == terms.arrival_asset
+        && link.endpoints.iter().flatten().all(|facts| {
+            facts
+                .network
+                .as_deref()
+                .unwrap_or(clams_reports::UNSCOPED_NETWORK)
+                == network
+        })
+}

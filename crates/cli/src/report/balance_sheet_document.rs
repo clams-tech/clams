@@ -4,15 +4,19 @@ mod detail;
 mod statement;
 
 use clams_chart::NormalBalance;
+use clams_engine::EngineRead;
 use clams_engine::balance_sheet::{BalanceSheetReceipt, NetworkBalanceSheet};
+use clams_rates::FiatCode;
 use clams_reports::{
     AssetMetadata,
     balance_sheet::BalanceSheetAssetTotals,
     document::{Block, Section},
 };
 
+use super::balance_sheet_json::network_fiat_valuations;
 use super::balance_text::{asset_balance, asset_label, origin_text, rows_have_sub_satoshi};
 use super::document::{fields, issues, push_fractional_sat_note, section, table};
+use super::fiat::FiatPricer;
 use super::{balance_status, journal_coverage};
 use crate::args::report::BtcDisplayUnit;
 use crate::storage::CliResult;
@@ -47,15 +51,18 @@ pub(super) struct BalanceSheetDisplay {
 
 #[doc = "The sections of a balance sheet."]
 pub(super) fn sections(
+    read: &EngineRead<'_>,
     receipt: &BalanceSheetReceipt,
     assets: &[AssetMetadata],
+    fiats: &[FiatCode],
     display: BalanceSheetDisplay,
 ) -> CliResult<Vec<Section>> {
+    let mut pricer = FiatPricer::default();
     let mut sections = receipt
         .networks
         .iter()
-        .map(|network| network_section(receipt, assets, network, display))
-        .collect::<Vec<_>>();
+        .map(|network| network_section(read, &mut pricer, receipt, assets, network, fiats, display))
+        .collect::<CliResult<Vec<_>>>()?;
     sections.push(issues_section(receipt)?);
     Ok(sections)
 }
@@ -78,11 +85,14 @@ fn issues_section(receipt: &BalanceSheetReceipt) -> CliResult<Section> {
 }
 
 fn network_section(
+    read: &EngineRead<'_>,
+    pricer: &mut FiatPricer,
     receipt: &BalanceSheetReceipt,
     assets: &[AssetMetadata],
     network: &NetworkBalanceSheet,
+    fiats: &[FiatCode],
     display: BalanceSheetDisplay,
-) -> Section {
+) -> CliResult<Section> {
     let balances = network.report.account_balances();
     let totals = network.report.totals();
     let summary_fields = header_fields(receipt, assets, balances, totals, display.btc_unit);
@@ -91,6 +101,15 @@ fn network_section(
         Block::Heading("Summary".to_owned()),
         summary_table(totals, display),
     ];
+    if !fiats.is_empty() {
+        let valuations = network_fiat_valuations(read, pricer, balances.as_of(), totals, fiats)?;
+        blocks.push(Block::Heading("Fiat valuation".to_owned()));
+        blocks.push(fiat_summary_table(&valuations, fiats));
+    }
+    if !network.warnings.is_empty() {
+        blocks.push(Block::Heading("Warnings".to_owned()));
+        blocks.push(warnings_table(&network.warnings));
+    }
     match display.mode {
         BalanceSheetMode::Standard => {
             statement::append_blocks(&mut blocks, balances, totals, display.btc_unit);
@@ -104,7 +123,54 @@ fn network_section(
         display.btc_unit,
         rows_have_sub_satoshi(balances.accounts()),
     );
-    section(format!("Network: {}", network.network), blocks)
+    Ok(section(format!("Network: {}", network.network), blocks))
+}
+
+fn fiat_summary_table(
+    valuations: &serde_json::Map<String, serde_json::Value>,
+    fiats: &[FiatCode],
+) -> Block {
+    let mut headings = vec!["Line".to_owned()];
+    for fiat in fiats {
+        headings.push(fiat.as_str().to_owned());
+    }
+    let heading_refs: Vec<&str> = headings.iter().map(String::as_str).collect();
+    let lines = [
+        ("Assets", "assets"),
+        ("Liabilities", "liabilities"),
+        ("Equity", "equity"),
+        ("Unclosed Earnings", "unclosed_earnings"),
+        ("Total Equity", "total_equity"),
+    ];
+    let mut rows = Vec::with_capacity(lines.len());
+    for (label, field) in lines {
+        let mut row = vec![label.to_owned()];
+        for fiat in fiats {
+            let cell = valuations
+                .get(fiat.as_str())
+                .and_then(|entry| entry.get(field))
+                .map_or_else(
+                    || "unpriced".to_owned(),
+                    |val| {
+                        val.get("value")
+                            .and_then(serde_json::Value::as_str)
+                            .map_or_else(
+                                || {
+                                    let status = val
+                                        .get("status")
+                                        .and_then(serde_json::Value::as_str)
+                                        .unwrap_or("missing");
+                                    format!("unpriced ({status})")
+                                },
+                                crate::display::decimal_text,
+                            )
+                    },
+                );
+            row.push(cell);
+        }
+        rows.push(row);
+    }
+    table(&heading_refs, rows)
 }
 
 fn header_fields(
@@ -209,4 +275,21 @@ fn summary_row(
         ));
     }
     cells
+}
+
+fn warnings_table(warnings: &[clams_engine::balance_sheet::BalanceSheetWarning]) -> Block {
+    let rows = warnings
+        .iter()
+        .map(|warning| {
+            vec![
+                warning
+                    .connection_label
+                    .clone()
+                    .unwrap_or_else(|| "-".to_owned()),
+                warning.detail.clone(),
+                warning.next_action.clone(),
+            ]
+        })
+        .collect();
+    table(&["Wallet", "Reason", "Next step"], rows)
 }

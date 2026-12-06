@@ -25,7 +25,7 @@ pub(super) struct Session<'a> {
     #[doc = "The network's L-BTC, carried by the first checkpoint this first sync commits."]
     pub(super) policy_asset: Option<clams_storage_sqlite::api::catalogue::AssetDefinition>,
     pub(super) stats: SyncStats,
-    pub(super) scripts: &'a [super::fold::LiquidScript],
+    pub(super) scripts: Vec<super::fold::LiquidScript>,
     pub(super) viewing: &'a [clams_liquid_wallet::Slip77Descriptor],
     #[doc = "The root revision a full resync started at; `None` resumes the stored scan."]
     pub(super) full: Option<clams_ledger::Revision>,

@@ -38,6 +38,7 @@ pub(super) fn run(
     let request = JournalEntriesRequest::new(range, limits, DISPLAY_MATERIALIZED_BYTES);
     let engine = crate::book::open()?;
     let read = engine.read()?;
+    let fiats = super::fiat::parse_optional(&args.fiat)?;
     let selection = crate::journals::selection(&args.filters, &engine, &read)?;
     if let Some(Destination::Csv(output)) = destination {
         return export_csv(
@@ -83,10 +84,15 @@ pub(super) fn run(
         receipt.report.rows().len(),
     )?;
     if json_output {
-        json_receipt(&read, &receipt, window, next.as_deref())
+        json_receipt(&read, &receipt, &fiats, window, next.as_deref())
     } else if crate::presentation::plain() {
-        let document: serde_json::Value =
-            serde_json::from_str(&json_receipt(&read, &receipt, window, next.as_deref())?)?;
+        let document: serde_json::Value = serde_json::from_str(&json_receipt(
+            &read,
+            &receipt,
+            &fiats,
+            window,
+            next.as_deref(),
+        )?)?;
         Ok(crate::presentation::plain_record(&document))
     } else {
         let mut text = super::document::text_within(

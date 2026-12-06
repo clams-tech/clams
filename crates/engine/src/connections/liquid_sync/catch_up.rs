@@ -8,6 +8,7 @@ use clams_storage_sqlite::{
 };
 
 use super::{
+    discover::Discovered,
     error::LiquidSyncError,
     fold::{Confirmed, LiquidScript},
     session::Session,
@@ -64,20 +65,42 @@ impl Session<'_> {
             );
             watched.push(script.watched(history.status));
         }
+        let frontier = members(&self.scripts);
+        self.commit_discovered(
+            spec,
+            stop,
+            tip,
+            Discovered {
+                confirmed,
+                watched,
+                frontier,
+            },
+            kind,
+        )
+    }
+
+    pub(super) fn commit_discovered(
+        &mut self,
+        spec: &LiquidSyncSpec<'_>,
+        stop: &mut impl FnMut() -> Option<StopReason>,
+        tip: &LiquidHeader,
+        mut discovered: Discovered,
+        kind: ChainSyncKind,
+    ) -> Result<ChainSyncOutcome, LiquidSyncError> {
         let reorg = kind == ChainSyncKind::Reorg;
-        if reorg && confirmed.len() > MAX_CHECKPOINT_ITEMS {
+        if reorg && discovered.confirmed.len() > MAX_CHECKPOINT_ITEMS {
             return Err(LiquidSyncError::LimitExceeded {
                 resource: "reorg rescan transactions",
                 limit: MAX_CHECKPOINT_ITEMS,
-                actual: confirmed.len(),
+                actual: discovered.confirmed.len(),
             });
         }
         let removed = if reorg {
-            self.vanished(&confirmed)?
+            self.vanished(&discovered.confirmed)?
         } else {
             Vec::new()
         };
-        let mut pairs: Vec<_> = confirmed.into_iter().collect();
+        let mut pairs: Vec<_> = discovered.confirmed.into_iter().collect();
         pairs.sort_by_key(|(txid, height)| (*height, *txid));
         let mut batches: Vec<&[_]> = if reorg {
             vec![pairs.as_slice()]
@@ -105,10 +128,10 @@ impl Session<'_> {
                 })
                 .collect();
             if position == last {
-                checkpoint.watched_scripts = std::mem::take(&mut watched);
+                checkpoint.watched_scripts = std::mem::take(&mut discovered.watched);
                 checkpoint.removed_transactions.clone_from(&removed);
                 checkpoint.frontier = Some(FrontierUpdate {
-                    members: members(spec.scripts),
+                    members: std::mem::take(&mut discovered.frontier),
                     tip: Some(chain_tip(tip)),
                     coverage: Coverage::Complete,
                     stop_reason: StopReason::Completed,

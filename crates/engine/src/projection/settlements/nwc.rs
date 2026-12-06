@@ -73,12 +73,14 @@ fn project_incoming(
             );
         }
     };
-    collect_lightning_outcomes(
+    let mut projection = collect_lightning_outcomes(
         &record.observation_id,
         &origin,
         journalize_lightning(&[], &[invoice], &[], options.asset, &options.rules),
         record.source_authority.as_ref(),
-    )
+    );
+    attach_nwc_details(&mut projection, fact);
+    projection
 }
 
 fn project_outgoing(
@@ -127,12 +129,32 @@ fn project_outgoing(
         Ok(payment) => payment,
         Err(detail) => return issue(record, ArchivedJournalIssueKind::Failed, detail, authority),
     };
-    collect_lightning_outcomes(
+    let mut projection = collect_lightning_outcomes(
         &record.observation_id,
         &origin,
         journalize_lightning(&[payment], &[], &[], options.asset, &options.rules),
         record.source_authority.as_ref(),
-    )
+    );
+    attach_nwc_details(&mut projection, fact);
+    projection
+}
+
+fn attach_nwc_details(
+    projection: &mut ArchivedLightningProjection,
+    fact: &clams_source::NwcPaymentFact,
+) {
+    let details = clams_journal::JournalSourceDetails {
+        memo: fact.description.clone(),
+        label: None,
+        payment_hash: fact
+            .payment_hash
+            .map(|bytes| bitcoin::hex::DisplayHex::to_lower_hex_string(&bytes)),
+        counterparty_address: None,
+    };
+    projection.journals = std::mem::take(&mut projection.journals)
+        .into_iter()
+        .map(|env| env.with_details(details.clone()))
+        .collect();
 }
 
 fn issue(

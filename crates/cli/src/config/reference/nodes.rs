@@ -15,9 +15,9 @@ fn node_id() -> Field {
 fn onchain() -> Field {
     conditional(
         "onchain_source_id",
-        "UUID",
+        "UUID or label",
         "several registered Bitcoin onchain sources exist",
-        "Select the Bitcoin backend from clams onchain list that supplies the node wallet's chain history. Omit to use the only Bitcoin source. If none exists, run clams onchain add --chain bitcoin first.",
+        "Select the Bitcoin backend from clams onchain list (by UUID or exact label) that supplies the node wallet's chain history. Omit to use the only Bitcoin source. If none exists, run clams onchain add --chain bitcoin first.",
     )
 }
 
@@ -92,8 +92,8 @@ pub(super) fn lnc_pairing() -> Reference {
             field(
                 "local_key",
                 "hex string",
-                true,
-                "Client secp256k1 private key as 64 hexadecimal characters used to authenticate the LNC Noise session.",
+                false,
+                "Optional client secp256k1 private key (64 hexadecimal characters). Omit or leave empty and Clams generates and stores one automatically.",
             ),
             field(
                 "remote_key",
@@ -104,9 +104,7 @@ pub(super) fn lnc_pairing() -> Reference {
         ],
         serde_json::json!({
             "server_host": "mailbox.terminal.lightning.today:443",
-            "pairing_phrase": "<ten-word-lnc-pairing-phrase>",
-            "local_key": "<64-hex-char-secp256k1-private-key>",
-            "remote_key": ""
+            "pairing_phrase": "<ten-word-lnc-pairing-phrase>"
         }),
     )
 }

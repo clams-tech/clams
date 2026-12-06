@@ -9,6 +9,16 @@ pub use types::{
     LiquidDescriptorSyncStatus,
 };
 
+#[doc = "Parses a confidential SLIP-77 Liquid descriptor and reports whether it has a wildcard range."]
+#[doc = ""]
+#[doc = "# Errors"]
+#[doc = "Returns a sanitized descriptor error if the descriptor is malformed or unsupported."]
+pub fn inspect_liquid_descriptor(
+    descriptor: &str,
+) -> Result<bool, LiquidDescriptorConnectionError> {
+    Ok(clams_liquid_wallet::Slip77Descriptor::parse(descriptor)?.is_ranged())
+}
+
 use crate::connections::configuring::{ConfigurePlan, Configuring};
 use crate::{Engine, EngineRead};
 use clams_ledger::ConnectionId;
@@ -108,6 +118,67 @@ impl Engine {
                 }],
             },
             material: Some(material),
+        })
+    }
+
+    #[doc = "Validates updating a Liquid connection's `policy_asset` without modifying stored viewing material."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns wrong kind, inactive lifecycle, missing settings, or storage errors."]
+    pub fn preview_liquid_policy_asset(
+        &mut self,
+        connection_id: ConnectionId,
+        policy_asset: Option<elements::AssetId>,
+    ) -> Result<Revision, LiquidDescriptorConnectionError> {
+        let plan = self.plan_liquid_policy_asset(connection_id, policy_asset)?;
+        Ok(self.preview_catalogue(&plan.changes)?)
+    }
+
+    #[doc = "Updates a Liquid connection's `policy_asset` in place while preserving its stored viewing material."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns wrong kind, inactive lifecycle, missing settings, or storage errors."]
+    pub fn update_liquid_policy_asset(
+        &mut self,
+        connection_id: ConnectionId,
+        policy_asset: Option<elements::AssetId>,
+    ) -> Result<Revision, LiquidDescriptorConnectionError> {
+        let plan = self.plan_liquid_policy_asset(connection_id, policy_asset)?;
+        self.store_configuration(Configuring::Saved(connection_id), &plan)
+            .map_err(LiquidDescriptorConnectionError::from)
+    }
+
+    fn plan_liquid_policy_asset(
+        &self,
+        connection_id: ConnectionId,
+        policy_asset: Option<elements::AssetId>,
+    ) -> Result<ConfigurePlan, LiquidDescriptorConnectionError> {
+        let descriptor = self
+            .read()?
+            .connection_descriptor(connection_id)?
+            .ok_or(LiquidDescriptorConnectionError::MissingConnection)?;
+        let (_connection, current) = require_liquid(descriptor)?;
+        let mut settings = config::settings(&current)?.clone();
+        settings.policy_asset = policy_asset;
+        settings
+            .check()
+            .map_err(crate::connections::ConfigurationRejection::new)?;
+        let mut updated = ConnectionConfiguration::new(
+            connection_id,
+            current.configuration.label,
+            current.configuration.config_reference,
+        )
+        .with_settings(ConnectionSettings::LiquidDescriptor(Box::new(settings)));
+        if let Some(source_override) = current.configuration.source_override {
+            updated = updated.with_source_override(source_override);
+        }
+        Ok(ConfigurePlan {
+            changes: CatalogueChangeSet {
+                changes: vec![CatalogueMutation::PutConnectionConfiguration {
+                    configuration: updated,
+                }],
+            },
+            material: None,
         })
     }
 }

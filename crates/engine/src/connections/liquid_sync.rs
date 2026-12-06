@@ -1,5 +1,6 @@
 #![doc = "Liquid Electrum sync onto the compact archive: one session, pipelined requests, one checkpoint per batch."]
 mod catch_up;
+mod discover;
 mod error;
 mod esplora_rpc;
 mod fold;

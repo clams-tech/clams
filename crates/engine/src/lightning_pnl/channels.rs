@@ -4,16 +4,17 @@ mod allocate;
 
 use super::calculation;
 use crate::JournalReadError;
-use bitcoin::{OutPoint, Txid};
-use clams_ledger::{Amount, EntrySide};
+use bitcoin::{OutPoint, Txid, hashes::Hash as _};
+use clams_chart::{AssetAccount, ChartOfAccounts, StandardAccount};
+use clams_journal::lightning_policy::CapitalUse;
+use clams_ledger::{Amount, EntrySide, Instrument, InstrumentKind, JournalGroup};
 use clams_reports::ReportStatus;
-use clams_reports::lightning_profitability::ProfitEvent;
-use clams_reports::lightning_profitability::ProfitProjector;
+use clams_reports::lightning_profitability::{ProfitEvent, ProfitProjector, ProfitScope};
 use clams_reports::lightning_yield::{Annualization, NodeYieldReport};
 use clams_reports::time_weighted::{BalanceChange, BalanceEvent};
 use clams_reports::time_weighted::{BalanceError, TimeWeightedProjector};
 use clams_storage_sqlite::{JournalChannelFacts, LightningChannel, LndChannelState};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[doc = "One channel's retained funding identity, state and exact operating result."]
 #[non_exhaustive]
@@ -39,12 +40,25 @@ pub struct ChannelBreakdown {
 
 pub(super) struct Channels {
     rows: BTreeMap<OutPoint, (LndChannelState, ProfitProjector, TimeWeightedProjector)>,
+    template_profit: ProfitProjector,
+    template_capital: TimeWeightedProjector,
     aliases: BTreeMap<Vec<u8>, Option<OutPoint>>,
     transactions: BTreeMap<Txid, Option<OutPoint>>,
     unattributed: (ProfitProjector, TimeWeightedProjector),
     partial: bool,
     period: clams_reports::lightning_profitability::ProfitPeriod,
 }
+pub(super) struct ChannelPushInput<'a> {
+    pub(super) event_kind: &'a str,
+    pub(super) journal: &'a JournalGroup,
+    pub(super) scope: ProfitScope,
+    pub(super) chart: &'a ChartOfAccounts,
+    pub(super) capital_choice: Option<CapitalUse>,
+    pub(super) profit: Option<&'a ProfitEvent>,
+    pub(super) capital: &'a BalanceEvent,
+    pub(super) facts: &'a JournalChannelFacts,
+}
+
 impl Channels {
     pub(super) fn new(
         catalogue: Vec<LightningChannel>,
@@ -68,6 +82,8 @@ impl Channels {
         }
         Self {
             rows,
+            template_profit: profit.clone(),
+            template_capital: capital.clone(),
             aliases,
             transactions,
             period: profit.period(),
@@ -78,20 +94,55 @@ impl Channels {
     fn alias(&self, alias: &[u8]) -> Option<OutPoint> {
         self.aliases.get(alias).copied().flatten()
     }
-    pub(super) fn push(
-        &mut self,
-        profit: Option<&ProfitEvent>,
-        capital: &BalanceEvent,
-        facts: &JournalChannelFacts,
-    ) -> Result<(), JournalReadError> {
-        let transaction = facts
-            .transaction
-            .and_then(|txid| self.transactions.get(&txid).copied().flatten());
-        let mut profits = profit
-            .map(|event| allocate::profit(self, event, facts, transaction))
+    fn register_channel_instrument(&mut self, outpoint: OutPoint, closed: bool) {
+        let state = if closed {
+            LndChannelState::Closed
+        } else {
+            LndChannelState::Open
+        };
+        insert(&mut self.transactions, outpoint.txid, outpoint);
+        self.rows
+            .entry(outpoint)
+            .and_modify(|row| {
+                if closed {
+                    row.0 = LndChannelState::Closed;
+                }
+            })
+            .or_insert_with(|| {
+                (
+                    state,
+                    self.template_profit.clone(),
+                    self.template_capital.clone(),
+                )
+            });
+    }
+    pub(super) fn push(&mut self, input: &ChannelPushInput<'_>) -> Result<(), JournalReadError> {
+        let closed = input.event_kind == "channel.close";
+        let (journal_channel, direct_capitals) = self.extract_channel_instruments(
+            input.journal,
+            input.scope,
+            input.chart,
+            input.capital_choice,
+            closed,
+        )?;
+        let transaction = journal_channel.or_else(|| {
+            input
+                .facts
+                .transaction
+                .and_then(|txid| self.transactions.get(&txid).copied().flatten())
+        });
+        let mut profits = input
+            .profit
+            .map(|event| allocate::profit(self, event, input.facts, transaction))
             .unwrap_or_default();
-        let mut capitals = allocate::capital(self, capital, facts, transaction)?;
-        self.partial |= (profit.is_some_and(|event| {
+        let mut capitals = allocate::capital(
+            self,
+            input.capital,
+            input.facts,
+            transaction,
+            &direct_capitals,
+        )?;
+        self.partial |= (input.profit.is_some_and(|event| {
             event.timestamp >= self.period.start && event.timestamp < self.period.end
         }) && profits.contains_key(&None))
             || capitals.get(&None).is_some_and(|amount| *amount != 0);
@@ -109,7 +160,7 @@ impl Channels {
                 Some(row) => (&mut row.1, &mut row.2),
                 None => (&mut self.unattributed.0, &mut self.unattributed.1),
             };
-            if let Some(event) = profit
+            if let Some(event) = input.profit
                 && let Some(components) = profits.remove(&target)
             {
                 bucket
@@ -121,10 +172,45 @@ impl Channels {
                     .map_err(calculation)?;
             }
             if let Some(amount) = capitals.remove(&target).filter(|amount| *amount != 0) {
-                push_capital(bucket.1, &balance(capital, amount)?)?;
+                push_capital(bucket.1, &balance(input.capital, amount)?)?;
             }
         }
         Ok(())
+    }
+
+    fn extract_channel_instruments(
+        &mut self,
+        journal: &JournalGroup,
+        scope: ProfitScope,
+        chart: &ChartOfAccounts,
+        capital_choice: Option<CapitalUse>,
+        closed: bool,
+    ) -> Result<(Option<OutPoint>, BTreeMap<OutPoint, i128>), JournalReadError> {
+        let mut touched = BTreeSet::new();
+        let mut direct_capitals: BTreeMap<OutPoint, i128> = BTreeMap::new();
+        for posting in journal.postings() {
+            if posting.connection_id() != scope.node || posting.asset_id() != scope.bitcoin_asset {
+                continue;
+            }
+            let Some(outpoint) = channel_outpoint(posting.instrument()) else {
+                continue;
+            };
+            self.register_channel_instrument(outpoint, closed);
+            touched.insert(outpoint);
+            if capital_choice != Some(CapitalUse::OutsideOperatingCapital)
+                && is_operating_capital_account(chart, posting.account_id())
+            {
+                let signed = signed_msats(posting.side(), posting.amount())?;
+                let slot = direct_capitals.entry(outpoint).or_default();
+                *slot = slot
+                    .checked_add(signed)
+                    .ok_or_else(|| calculation(BalanceError::Overflow))?;
+            }
+        }
+        let unique = (touched.len() == 1)
+            .then(|| touched.into_iter().next())
+            .flatten();
+        Ok((unique, direct_capitals))
     }
     pub(super) fn finish(mut self) -> Result<ChannelBreakdown, JournalReadError> {
         let end = BalanceEvent {
@@ -206,5 +292,44 @@ fn push_capital(
             Ok(())
         }
         Err(error) => Err(calculation(error)),
+    }
+}
+
+fn channel_outpoint(instrument: Instrument) -> Option<OutPoint> {
+    if instrument.kind() != InstrumentKind::Channel {
+        return None;
+    }
+    let key = instrument.provider_key();
+    let (txid_bytes, rest) = key.split_first_chunk::<32>()?;
+    let (vout_bytes, trailing) = rest.split_first_chunk::<4>()?;
+    if !trailing.is_empty() {
+        return None;
+    }
+    Some(OutPoint::new(
+        Txid::from_byte_array(*txid_bytes),
+        u32::from_be_bytes(*vout_bytes),
+    ))
+}
+
+fn is_operating_capital_account(
+    chart: &ChartOfAccounts,
+    account_id: clams_ledger::AccountId,
+) -> bool {
+    chart.path(account_id).is_some_and(|path| {
+        path.iter().any(|account| {
+            account.id() == StandardAccount::Asset(AssetAccount::Lightning).id()
+                || account.id() == StandardAccount::Asset(AssetAccount::ChannelClaims).id()
+        })
+    })
+}
+
+fn signed_msats(side: EntrySide, amount: Amount) -> Result<i128, JournalReadError> {
+    let magnitude = amount.value().mantissa();
+    if side == EntrySide::Debit {
+        Ok(magnitude)
+    } else {
+        magnitude
+            .checked_neg()
+            .ok_or_else(|| calculation(BalanceError::Overflow))
     }
 }

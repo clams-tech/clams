@@ -151,6 +151,13 @@ impl Inventory {
         Ok(())
     }
 
+    #[doc = r" Advances the causal cursor for an event whose entire disposal was a history gap."]
+    pub(crate) fn advance_cursor(&mut self, pool: &PoolId, key: &EventKey) -> Result<(), LotError> {
+        self.validate_event(pool, key)?;
+        self.cursor = Some(key.clone());
+        Ok(())
+    }
+
     fn validate_acquisition(&self, acquisition: &Acquisition) -> Result<(), LotError> {
         if acquisition.pool() != self.scope.id() {
             return Err(LotError::PoolMismatch);

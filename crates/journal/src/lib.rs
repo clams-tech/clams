@@ -37,6 +37,7 @@ pub use activity::{
 pub(crate) use envelope::PlanEventKind;
 pub use envelope::{
     JournalEnvelope, JournalKind, JournalKindError, JournalOrigin, JournalOriginError,
+    JournalSourceDetails,
 };
 pub use index::{IndexConversionError, serialized_index, slice_position};
 pub use journalize::{

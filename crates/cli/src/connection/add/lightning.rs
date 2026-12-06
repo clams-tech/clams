@@ -12,14 +12,19 @@ use clams_engine::{Engine, connections::ConnectionSetup};
 
 use super::{Input, Named, file};
 use crate::{
-    args::connection::add::lightning::{LndApi, NodeArgs},
+    args::connection::add::lightning::{CoreLnApi, LndApi, NodeArgs},
     storage::CliResult,
 };
 
 pub(super) enum Service {
-    CoreLn(Option<String>),
+    CoreLn(Option<CoreLnApi>, Option<String>),
     Lnd(Option<LndApi>, Option<String>),
     Phoenixd(Option<u64>),
+}
+
+enum PendingTransport {
+    CoreLn(CoreLnTransport),
+    Lnd(LndTransport),
 }
 
 #[doc = "Core Lightning or LND flag settings waiting for their onchain source to be chosen."]
@@ -27,7 +32,7 @@ pub(super) struct PendingNode {
     endpoint: String,
     network: Network,
     node_id: PublicKey,
-    lnd_transport: Option<LndTransport>,
+    transport: PendingTransport,
     onchain_source_id: Option<String>,
 }
 
@@ -42,15 +47,17 @@ impl PendingNode {
             self.onchain_source_id.as_deref(),
             "--source",
         )?;
-        Ok(match self.lnd_transport {
-            None => ConnectionSetup::CoreLn(CoreLnConnectionConfiguration {
-                endpoint: self.endpoint,
-                network: self.network,
-                node_id: self.node_id,
-                transport: CoreLnTransport::Rest,
-                onchain_source_id,
-            }),
-            Some(transport) => ConnectionSetup::Lnd(LndConnectionConfiguration {
+        Ok(match self.transport {
+            PendingTransport::CoreLn(transport) => {
+                ConnectionSetup::CoreLn(CoreLnConnectionConfiguration {
+                    endpoint: self.endpoint,
+                    network: self.network,
+                    node_id: self.node_id,
+                    transport,
+                    onchain_source_id,
+                })
+            }
+            PendingTransport::Lnd(transport) => ConnectionSetup::Lnd(LndConnectionConfiguration {
                 endpoint: self.endpoint,
                 network: self.network,
                 node_id: self.node_id,
@@ -89,29 +96,48 @@ pub(super) fn registration(
 ) -> CliResult<(ConnectionKind, Named, Input)> {
     let Some(endpoint) = endpoint else {
         let kind = match service {
-            Service::CoreLn(_) => ConnectionKind::CoreLn,
+            Service::CoreLn(..) => ConnectionKind::CoreLn,
             Service::Lnd(..) => ConnectionKind::Lnd,
             Service::Phoenixd(_) => ConnectionKind::Phoenixd,
         };
         return Ok(file(kind, args.file));
     };
-    let node_id: PublicKey = args
+    let commando_node_id = if matches!(service, Service::CoreLn(Some(CoreLnApi::Commando), _)) {
+        endpoint.split_once('@').map(|(pubkey, _)| pubkey)
+    } else {
+        None
+    };
+    let raw_node_id = args
         .node_id
         .as_deref()
-        .ok_or("supply --node-id with --endpoint")?
-        .parse()
-        .map_err(crate::failure::context(
-            "invalid --node-id; copy the node identity public key from getinfo",
-        ))?;
+        .or(commando_node_id)
+        .ok_or("supply --node-id with --endpoint")?;
+    let node_id: PublicKey = raw_node_id.parse().map_err(crate::failure::context(
+        "invalid --node-id; copy the node identity public key from getinfo",
+    ))?;
     let network = args.network.map_or(Network::Bitcoin, Into::into);
-    let (kind, lnd_transport, onchain_source_id) = match service {
-        Service::CoreLn(source) => (ConnectionKind::CoreLn, None, source),
+    let (kind, transport, onchain_source_id) = match service {
+        Service::CoreLn(api, source) => {
+            let transport = match api.unwrap_or(CoreLnApi::Rest) {
+                CoreLnApi::Rest => CoreLnTransport::Rest,
+                CoreLnApi::Commando => CoreLnTransport::Commando,
+            };
+            (
+                ConnectionKind::CoreLn,
+                PendingTransport::CoreLn(transport),
+                source,
+            )
+        }
         Service::Lnd(api, source) => {
             let transport = match api.unwrap_or(LndApi::Grpc) {
                 LndApi::Grpc => LndTransport::Grpc,
                 LndApi::Rest => LndTransport::Rest,
             };
-            (ConnectionKind::Lnd, Some(transport), source)
+            (
+                ConnectionKind::Lnd,
+                PendingTransport::Lnd(transport),
+                source,
+            )
         }
         Service::Phoenixd(start) => {
             let setup = ConnectionSetup::Phoenixd(PhoenixdConnectionConfiguration {
@@ -127,7 +153,7 @@ pub(super) fn registration(
         endpoint,
         network,
         node_id,
-        lnd_transport,
+        transport,
         onchain_source_id,
     };
     Ok((kind, args.file.name, Input::Node(node)))

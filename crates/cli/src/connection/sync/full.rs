@@ -58,16 +58,26 @@ pub(super) fn preflight(args: &SyncArgs) -> CliResult<Option<Output>> {
         targets.len()
     );
     for target in &targets {
+        let label = target.configuration.as_ref().map_or_else(
+            || target.connection.id.to_string(),
+            |cfg| cfg.configuration.label.clone(),
+        );
         message.push('\n');
-        message.push_str(&target.connection.id.to_string());
-        message.push(' ');
+        message.push_str(&label);
+        message.push_str(" (");
         message.push_str(target.connection.kind.as_str());
+        message.push(')');
     }
     let connections = targets
         .iter()
         .map(|target| {
+            let label = target
+                .configuration
+                .as_ref()
+                .map(|cfg| cfg.configuration.label.as_str());
             json!({
                 "connection_id": target.connection.id.to_string(),
+                "label": label,
                 "kind": target.connection.kind.as_str(),
             })
         })

@@ -171,12 +171,17 @@ pub fn match_linked_transfers(
             EntrySide::Debit => (*stmt, *settlement),
             EntrySide::Credit => (*settlement, *stmt),
         };
+        let Ok(zero_fee) = clams_ledger::Amount::zero(departure.amount.precision()) else {
+            continue;
+        };
         matches.push(LinkedTransferMatch {
             departure: departure.line.clone(),
             arrival: arrival.line.clone(),
             terms: TransferTerms {
                 asset: departure.asset,
+                arrival_asset: arrival.asset,
                 principal: departure.amount,
+                fee: zero_fee,
                 clearing_account: clearing,
                 departure_custody: departure.custody,
                 arrival_custody: arrival.custody,

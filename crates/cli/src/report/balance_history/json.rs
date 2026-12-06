@@ -2,11 +2,15 @@
 
 use std::collections::BTreeMap;
 
+use clams_chart::NormalBalance;
 use clams_engine::balance_history::{BalanceHistoryReceipt, BalanceHistoryRequest};
-use clams_ledger::balances::JournalCoverage;
+use clams_ledger::{Timestamp, balances::JournalCoverage};
+use clams_rates::FiatCode;
 use clams_reports::{
     AssetMetadata,
-    account_balances::{AccountAssetRow, AccountBalanceRow},
+    account_balances::{
+        AccountAssetRow, AccountBalanceRow, AccountConnectionRow, BalanceQuantities,
+    },
     balance_history::{AccountSelection, BalanceHistorySample},
 };
 use serde_json::{Map, Value, json};
@@ -14,48 +18,75 @@ use serde_json::{Map, Value, json};
 use crate::{
     args::report::BalanceView,
     report::{
-        account_connection_json, account_kind, bounded::bounded_render, catalogue,
-        journal_coverage, normal_balance, origin_json, pagination::PageWindow, provenance,
-        quantities_json,
+        account_connection_json, account_kind,
+        bounded::bounded_render,
+        catalogue,
+        fiat::{FiatPricer, signed_net},
+        journal_coverage, normal_balance, origin_json,
+        pagination::PageWindow,
+        provenance, quantities_json,
     },
     storage::CliResult,
 };
 
-pub(super) fn render(
-    read: &clams_engine::EngineRead<'_>,
-    receipt: &BalanceHistoryReceipt,
-    request: &BalanceHistoryRequest,
-    assets: &[AssetMetadata],
-    view: BalanceView,
-    window: PageWindow,
-    next: Option<&str>,
-) -> CliResult<String> {
-    let hoisted_accounts = collect_accounts(receipt, window);
-    let next_command = next_action(receipt);
+pub(super) struct RenderRequest<'a> {
+    pub read: &'a clams_engine::EngineRead<'a>,
+    pub receipt: &'a BalanceHistoryReceipt,
+    pub request: &'a BalanceHistoryRequest,
+    pub assets: &'a [AssetMetadata],
+    pub fiats: &'a [FiatCode],
+    pub view: BalanceView,
+    pub window: PageWindow,
+    pub next: Option<&'a str>,
+}
+
+struct FiatCtx<'a> {
+    read: &'a clams_engine::EngineRead<'a>,
+    pricer: &'a mut FiatPricer,
+    fiats: &'a [FiatCode],
+    as_of: Timestamp,
+}
+
+pub(super) fn render(req: &RenderRequest<'_>) -> CliResult<String> {
+    let hoisted_accounts = collect_accounts(req.receipt, req.window);
+    let next_command = next_action(req.receipt);
+    let mut pricer = FiatPricer::default();
+    let mut networks = Vec::with_capacity(req.receipt.networks.len());
+    for network in &req.receipt.networks {
+        let sliced = req.window.slice(&network.samples);
+        let mut samples = Vec::with_capacity(sliced.len());
+        for item in sliced {
+            let mut fctx = FiatCtx {
+                read: req.read,
+                pricer: &mut pricer,
+                fiats: req.fiats,
+                as_of: item.as_of(),
+            };
+            samples.push(sample_json(item, req.view, &mut fctx)?);
+        }
+        networks.push(json!({
+            "network": network.network,
+            "total_samples": network.samples.len(),
+            "samples": samples,
+        }));
+    }
     bounded_render(&json!({
         "schema": "clams.balance-history.v1",
-        "selection": catalogue::selection_json(assets),
+        "selection": catalogue::selection_json(req.assets),
         "accounts": hoisted_accounts,
-        "account_selection": match request.options.selection {
+        "account_selection": match req.request.options.selection {
             AccountSelection::Subtree(id) => json!({"kind": "subtree", "account_id": id.to_string()}),
             AccountSelection::All | _ => json!({"kind": "all"}),
         },
-        "view": view.as_str(),
-        "range": {"from": request.from.to_rfc3339(), "to": request.to.to_rfc3339(), "endpoints_inclusive": true},
-        "interval": request.interval.as_str(),
-        "timezone": request.timezone.to_string(),
-        "networks": receipt.networks.iter().map(|network| {
-            let sliced = window.slice(&network.samples);
-            json!({
-                "network": network.network,
-                "total_samples": network.samples.len(),
-                "samples": sliced.iter().map(|item| sample_json(item, view)).collect::<Vec<_>>(),
-            })
-        }).collect::<Vec<_>>(),
-        "next": next,
+        "view": req.view.as_str(),
+        "range": {"from": req.request.from.to_rfc3339(), "to": req.request.to.to_rfc3339(), "endpoints_inclusive": true},
+        "interval": req.request.interval.as_str(),
+        "timezone": req.request.timezone.to_string(),
+        "networks": networks,
+        "next": req.next,
         "next_command": next_command,
-        "provenance": {"generation": receipt.generation, "root_revision": receipt.root_revision, "scanned_journals": receipt.scanned_journals, "excluded_journals": receipt.excluded_journals, "issue_evidence_complete": receipt.issue_evidence_complete},
-        "issues": crate::report::issues_json(read, &receipt.issues)?,
+        "provenance": {"generation": req.receipt.generation, "root_revision": req.receipt.root_revision, "scanned_journals": req.receipt.scanned_journals, "excluded_journals": req.receipt.excluded_journals, "issue_evidence_complete": req.receipt.issue_evidence_complete},
+        "issues": crate::report::issues_json(req.read, &req.receipt.issues)?,
     })).map_err(crate::failure::context("balance history output is too large or could not be encoded; reduce the range, use a coarser interval, pass a smaller --limit or select an account subtree"))
 }
 
@@ -102,37 +133,52 @@ fn insert_account_meta(seen: &mut BTreeMap<String, Value>, row: &AccountBalanceR
     });
 }
 
-fn sample_json(sample: &BalanceHistorySample, view: BalanceView) -> Value {
-    json!({
+fn sample_json(
+    sample: &BalanceHistorySample,
+    view: BalanceView,
+    fctx: &mut FiatCtx<'_>,
+) -> CliResult<Value> {
+    Ok(json!({
         "as_of": sample.as_of().to_rfc3339(),
         "status": sample.status().as_str(),
         "coverage": journal_coverage(sample.coverage()),
         "origin": origin_json(sample.origin()),
         "views_overlap": view == BalanceView::Both,
         "closing_balances_available": sample.closing_accounts().is_some(),
-        "accounts": compact_accounts(sample.accounts(), view),
-    })
+        "accounts": compact_accounts(sample.accounts(), view, fctx)?,
+    }))
 }
 
-fn compact_accounts(rows: &[AccountBalanceRow], view: BalanceView) -> Vec<Value> {
-    rows.iter()
-        .filter(|row| !row.assets().is_empty())
-        .map(|row| {
-            let account = row.account();
-            json!({
-                "id": account.id().to_string(),
-                "key": account.key().as_str(),
-                "assets": row
-                    .assets()
-                    .iter()
-                    .map(|asset| compact_asset(asset, view))
-                    .collect::<Vec<_>>(),
-            })
-        })
-        .collect()
+fn compact_accounts(
+    rows: &[AccountBalanceRow],
+    view: BalanceView,
+    fctx: &mut FiatCtx<'_>,
+) -> CliResult<Vec<Value>> {
+    let mut out = Vec::new();
+    for row in rows {
+        if row.assets().is_empty() {
+            continue;
+        }
+        let account = row.account();
+        let mut assets = Vec::with_capacity(row.assets().len());
+        for asset in row.assets() {
+            assets.push(compact_asset(asset, account.normal_balance(), view, fctx)?);
+        }
+        out.push(json!({
+            "id": account.id().to_string(),
+            "key": account.key().as_str(),
+            "assets": assets,
+        }));
+    }
+    Ok(out)
 }
 
-fn compact_asset(row: &AccountAssetRow, view: BalanceView) -> Value {
+fn compact_asset(
+    row: &AccountAssetRow,
+    normal: NormalBalance,
+    view: BalanceView,
+    fctx: &mut FiatCtx<'_>,
+) -> CliResult<Value> {
     let mut map = Map::new();
     map.insert("asset_id".to_owned(), json!(row.asset().id().to_string()));
     map.insert("asset_code".to_owned(), json!(row.asset().code()));
@@ -146,20 +192,59 @@ fn compact_asset(row: &AccountAssetRow, view: BalanceView) -> Value {
     if matches!(view, BalanceView::Both | BalanceView::Subtree) {
         map.insert("subtree".to_owned(), quantities_json(row.subtree()));
     }
+    if !fctx.fiats.is_empty() {
+        let code = Some(row.asset().code());
+        let qty = row.direct().unwrap_or_else(|| row.subtree());
+        let valued = value_quantities(qty, normal, code, fctx)?;
+        map.insert("fiat_valuations".to_owned(), Value::Object(valued));
+    }
     if !row.connections().is_empty() {
         map.insert(
             "connection_rows_are_direct_alternatives".to_owned(),
             json!(true),
         );
-        map.insert(
-            "connections".to_owned(),
-            json!(
-                row.connections()
-                    .iter()
-                    .map(account_connection_json)
-                    .collect::<Vec<_>>()
-            ),
-        );
+        let mut connections = Vec::with_capacity(row.connections().len());
+        for conn in row.connections() {
+            connections.push(connection_with_fiat(
+                conn,
+                normal,
+                row.asset().code(),
+                fctx,
+            )?);
+        }
+        map.insert("connections".to_owned(), Value::Array(connections));
     }
-    Value::Object(map)
+    Ok(Value::Object(map))
+}
+
+fn connection_with_fiat(
+    row: &AccountConnectionRow,
+    normal: NormalBalance,
+    asset_code: &str,
+    fctx: &mut FiatCtx<'_>,
+) -> CliResult<Value> {
+    let mut val = account_connection_json(row);
+    if !fctx.fiats.is_empty()
+        && let Some(obj) = val.as_object_mut()
+    {
+        let valued = value_quantities(row.quantities(), normal, Some(asset_code), fctx)?;
+        obj.insert("fiat_valuations".to_owned(), Value::Object(valued));
+    }
+    Ok(val)
+}
+
+fn value_quantities(
+    quantities: BalanceQuantities,
+    normal: NormalBalance,
+    asset_code: Option<&str>,
+    fctx: &mut FiatCtx<'_>,
+) -> CliResult<Map<String, Value>> {
+    let signed = signed_net(quantities.observed_net(), normal)?;
+    fctx.pricer.value_items(
+        fctx.read,
+        fctx.fiats,
+        fctx.as_of,
+        &[(asset_code, signed)],
+        None,
+    )
 }

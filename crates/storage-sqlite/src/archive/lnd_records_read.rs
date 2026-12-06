@@ -77,7 +77,21 @@ impl SqliteStorage {
         after: Option<&[u8]>,
         limit: usize,
     ) -> Result<Vec<StoredLndRecord>, StorageError> {
-        self.records_page(connection_id, kind, after, limit, None)
+        self.records_page(connection_id, kind, after, limit, None, false)
+    }
+
+    #[doc = "Reads up to `limit` records of `kind` ordered by `(LENGTH(provider_id), provider_id)` for natural index sorting."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects a `limit` of zero or above the archive page maximum, and malformed stored records."]
+    pub fn lnd_records_browse_page(
+        &self,
+        connection_id: ConnectionId,
+        kind: LndRecordKind,
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<Vec<StoredLndRecord>, StorageError> {
+        self.records_page(connection_id, kind, after, limit, None, true)
     }
 
     #[doc = "Like [`Self::lnd_records_page`], but leaves out the invoices and payments whose movement exposes a"]
@@ -102,7 +116,7 @@ impl SqliteStorage {
             | LndRecordKind::ChainMoves
             | LndRecordKind::WalletOutputs => None,
         };
-        self.records_page(connection_id, kind, after, limit, origin)
+        self.records_page(connection_id, kind, after, limit, origin, false)
     }
 
     #[doc = "Counts the connection's stored records of `kind`."]
@@ -137,6 +151,7 @@ impl SqliteStorage {
         after: Option<&[u8]>,
         limit: usize,
         unlinked_origin: Option<u32>,
+        natural_order: bool,
     ) -> Result<Vec<StoredLndRecord>, StorageError> {
         if limit == 0 {
             return Err(StorageError::InvalidInput(
@@ -153,13 +168,21 @@ impl SqliteStorage {
                     )
                 })
                 .transpose()?;
+        let (after_clause, order_clause) = if natural_order {
+            (
+                "(LENGTH(provider_id) > LENGTH(?2) OR (LENGTH(provider_id) = LENGTH(?2) AND provider_id > ?2))",
+                "LENGTH(provider_id), provider_id",
+            )
+        } else {
+            ("provider_id > ?2", "provider_id")
+        };
         let mut statement = self
             .connection
             .prepare_cached(&format!(
-                "SELECT provider_id, record FROM {table} WHERE connection_id = ?1 AND provider_id > ?2 \
+                "SELECT provider_id, record FROM {table} WHERE connection_id = ?1 AND {after_clause} \
                  AND (?3 IS NULL OR {column} = ?3) AND (?5 IS NULL OR NOT EXISTS (SELECT 1 FROM movements m JOIN movement_link_keys k ON k.movement_key = m.movement_key \
                  WHERE m.connection_id = ?1 AND k.key_kind = {} AND m.movement_id = CAST(?5 || provider_id AS BLOB))) \
-                 ORDER BY provider_id LIMIT ?4",
+                 ORDER BY {order_clause} LIMIT ?4",
                 super::movements::MovementLinkKind::PaymentHash.code()
             ))
             .map_err(|error| map_sql_error("reading LND records", error))?;

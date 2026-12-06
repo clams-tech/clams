@@ -164,6 +164,22 @@ pub(super) fn merge(
     material
 }
 
+#[doc = "Fills in an auto-generated client private key when an LNC pairing omits `local_key`."]
+pub(super) fn normalize_lnc_pairing(
+    settings: &ConnectionSettings,
+    material: &mut ConnectionMaterial,
+) -> Result<(), ConnectionSetupError> {
+    if let ConnectionSettings::Lnd(lnd) = settings
+        && lnd.transport == LndTransport::Lnc
+        && let Some(bytes) = material.lnc_pairing.as_deref()
+    {
+        let normalized = runtime_material::normalize_lnc_pairing_file(bytes)
+            .map_err(invalid(CredentialFile::LncPairing))?;
+        material.lnc_pairing = Some(normalized);
+    }
+    Ok(())
+}
+
 #[doc = "Checks saved `material` against `settings` locally, the same checks sync makes before it"]
 #[doc = "contacts the provider."]
 pub(super) fn check(

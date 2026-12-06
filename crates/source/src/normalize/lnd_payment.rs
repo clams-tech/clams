@@ -77,6 +77,8 @@ pub(super) fn validate_lnd_payment_native(
             status,
             preimage: semantics.preimage,
             payment_request,
+            description: None,
+            label: None,
             attempts: attempts.into_iter().map(|attempt| attempt.fact).collect(),
         }),
     };

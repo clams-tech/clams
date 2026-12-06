@@ -38,6 +38,23 @@ pub fn liquid_mainnet_genesis() -> BlockHash {
     BlockHash::from_byte_array(LIQUID_MAINNET_GENESIS)
 }
 
+const LIQUID_MAINNET_GENESIS_HEX: &str =
+    "1466275836220db2944ca059a3a10ef6fd2ea684b0688d2c379296888a206003";
+const LIQUID_TESTNET_GENESIS_HEX: &str =
+    "a771da8e52ee6ad581ed1e9a99825e5b3b7992225534eaa2ae23244fe26ab1c1";
+
+#[doc = r" Friendly display name for Liquid mainnet/testnet genesis hashes, falling back to `liquid:<hash>`."]
+#[must_use]
+pub fn liquid_network_name(genesis_hex: &str) -> String {
+    if genesis_hex.eq_ignore_ascii_case(LIQUID_MAINNET_GENESIS_HEX) {
+        "liquid".to_owned()
+    } else if genesis_hex.eq_ignore_ascii_case(LIQUID_TESTNET_GENESIS_HEX) {
+        "liquid-testnet".to_owned()
+    } else {
+        format!("liquid:{genesis_hex}")
+    }
+}
+
 #[doc = r" The policy asset of Liquid mainnet or testnet, or `None` for any other genesis."]
 #[must_use]
 pub(super) fn known_policy_asset(genesis: &BlockHash) -> Option<AssetId> {

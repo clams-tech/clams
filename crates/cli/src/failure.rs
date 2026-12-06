@@ -84,6 +84,27 @@ pub(crate) fn classify(error: &(dyn Error + 'static)) -> Option<ErrorClassificat
     if let Some(storage) = error.downcast_ref::<clams_engine::api::StorageError>() {
         return Some(classify_storage(storage));
     }
+    if error.is::<clams_rates::ModelError>() || error.is::<clams_rates::ParseError>() {
+        return Some(ErrorClassification::new(
+            "invalid_input",
+            Some("clams rates sync --help"),
+        ));
+    }
+    if error.is::<clams_engine::rates::RatesError>() {
+        return Some(ErrorClassification::new(
+            "rates_error",
+            Some("clams rates sync --help"),
+        ));
+    }
+    if error.is::<clams_engine::connections::LiquidDescriptorConnectionError>() {
+        return Some(ErrorClassification::new(
+            "invalid_input",
+            Some("clams config connection add liquid-descriptor"),
+        ));
+    }
+    if error.is::<std::io::Error>() {
+        return Some(ErrorClassification::new("io_error", None));
+    }
     None
 }
 

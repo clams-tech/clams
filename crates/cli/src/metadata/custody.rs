@@ -4,7 +4,6 @@ use clams_chart::{AssetAccount, LiabilityAccount, StandardAccount};
 use clams_engine::api::event_metadata::{EventCustody, EventNote, EventTag};
 use clams_engine::{Engine, EventAnnotationEdit};
 use clams_ledger::AccountId;
-use clams_source::EventId;
 
 use super::edit::{apply_edits, write_mode};
 use crate::args::metadata::custody::{ClearCustodyArgs, CustodyCommand, SetCustodyArgs};
@@ -18,7 +17,6 @@ pub(super) fn run(command: CustodyCommand) -> CliResult<Output> {
 }
 
 fn set(args: &SetCustodyArgs) -> CliResult<Output> {
-    let event_id = EventId::new(&args.event_id)?;
     let note = args.note.as_deref().map(EventNote::parse).transpose()?;
     let tags = args
         .tags
@@ -26,6 +24,7 @@ fn set(args: &SetCustodyArgs) -> CliResult<Output> {
         .map(|text| EventTag::parse(text))
         .collect::<Result<Vec<_>, _>>()?;
     let mut engine = crate::book::open()?;
+    let event_id = super::resolve::event_id(&engine.read()?, &args.event_id)?;
     let asset_account = resolve_account(
         &engine,
         args.asset.as_deref(),
@@ -57,12 +56,13 @@ fn set(args: &SetCustodyArgs) -> CliResult<Output> {
 }
 
 fn clear(args: &ClearCustodyArgs) -> CliResult<Output> {
-    let event_id = EventId::new(&args.event_id)?;
+    let raw = clams_source::EventId::new(&args.event_id)?;
     crate::presentation::confirm_removal(
         args.removal,
-        &format!("clearing third-party custody on event {event_id}"),
+        &format!("clearing third-party custody on event {raw}"),
     )?;
     let mut engine = crate::book::open()?;
+    let event_id = super::resolve::event_id(&engine.read()?, raw.as_str())?;
     apply_edits(
         &mut engine,
         &event_id,

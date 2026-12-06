@@ -19,18 +19,22 @@ use crate::{
     report::{
         document::{fields, push_fractional_sat_note, section, table},
         lots::json::input_coverage_name,
+        pagination::PageWindow,
     },
 };
+
+const MISSING_HISTORY_DETAIL: &str = "earlier acquisition history is missing";
 
 #[doc = "The title of the holdings report."]
 pub(super) const TITLE: &str = "Bitcoin holdings";
 
-#[doc = "One section per network; `labels` names the connections that hold custody."]
+#[doc = "One section per network; `labels` names the connections that hold custody or have gaps."]
 pub(super) fn sections(
     receipts: &[HoldingsReceipt],
     labels: &BTreeMap<ConnectionId, String>,
     btc_unit: BtcDisplayUnit,
     summary_only: bool,
+    window: Option<PageWindow>,
 ) -> Vec<Section> {
     let unit = btc_unit_label(btc_unit);
     let custody_heading = format!("Quantity ({unit})");
@@ -38,15 +42,7 @@ pub(super) fn sections(
         .iter()
         .map(|receipt| {
             let mut blocks = vec![fields(status_fields(receipt))];
-            blocks.extend(
-                receipt
-                    .report
-                    .context()
-                    .coverage
-                    .issues()
-                    .iter()
-                    .map(|issue| Block::Paragraph(issue.detail().to_owned())),
-            );
+            append_issues(&mut blocks, receipt, labels, btc_unit);
             blocks.push(Block::Heading("Summary".to_owned()));
             blocks.push(fields(total_fields(receipt, btc_unit)));
             if !receipt.connections.is_empty() {
@@ -72,14 +68,21 @@ pub(super) fn sections(
                 "Remaining lots: {}",
                 receipt.report.rows().len()
             )));
-            if !summary_only && !receipt.report.rows().is_empty() {
-                blocks.push(lot_table(receipt, btc_unit));
+            if !receipt.report.rows().is_empty() {
+                if summary_only {
+                    blocks.push(Block::Paragraph(
+                        "Pass --lots to show individual acquisition lots.".to_owned(),
+                    ));
+                } else {
+                    blocks.push(lot_table(receipt, btc_unit, window));
+                }
             }
             let totals = receipt.report.totals();
             let has_fraction = has_sub_satoshi(totals.quantity())
                 || has_sub_satoshi(totals.custody_quantity())
                 || has_sub_satoshi(totals.in_transit_quantity())
                 || has_sub_satoshi(totals.unknown_basis_quantity())
+                || has_sub_satoshi(receipt.history_gap_quantity)
                 || receipt
                     .report
                     .rows()
@@ -93,6 +96,68 @@ pub(super) fn sections(
             section(format!("Network: {}", receipt.network), blocks)
         })
         .collect()
+}
+
+fn append_issues(
+    blocks: &mut Vec<Block>,
+    receipt: &HoldingsReceipt,
+    labels: &BTreeMap<ConnectionId, String>,
+    btc_unit: BtcDisplayUnit,
+) {
+    let mut gap_issue_count = 0_usize;
+    for issue in receipt.report.context().coverage.issues() {
+        if issue.detail() == MISSING_HISTORY_DETAIL {
+            gap_issue_count = gap_issue_count.saturating_add(1);
+        } else {
+            blocks.push(Block::Paragraph(issue.detail().to_owned()));
+        }
+    }
+    if receipt.history_gaps > 0 || gap_issue_count > 0 {
+        let unit = btc_unit_label(btc_unit);
+        let qty = receipt.report.totals().quantity();
+        let gap = receipt.history_gap_quantity;
+        let net_text = if qty.value() >= gap.value() {
+            match qty.checked_sub(gap) {
+                Ok(net) => sat_amount(net, btc_unit),
+                Err(error) => error.to_string(),
+            }
+        } else {
+            match gap.checked_sub(qty) {
+                Ok(net) => format!("-{}", sat_amount(net, btc_unit)),
+                Err(error) => error.to_string(),
+            }
+        };
+        blocks.push(Block::Heading("History gaps & reconciliation".to_owned()));
+        blocks.push(Block::Paragraph(format!(
+            "{} unfunded spends ({} {unit}) had no earlier funding record. Holdings reflects {} {unit} in funded open lots; subtracting unfunded spends reconciles to {} {unit} net owned BTC (matching the balance sheet).",
+            receipt.history_gaps,
+            sat_amount(gap, btc_unit),
+            sat_amount(qty, btc_unit),
+            net_text,
+        )));
+        if !receipt.history_gap_wallets.is_empty() {
+            let rows = receipt
+                .history_gap_wallets
+                .iter()
+                .map(|wallet| {
+                    let name = labels
+                        .get(&wallet.connection_id)
+                        .cloned()
+                        .unwrap_or_else(|| wallet.connection_id.to_string());
+                    vec![
+                        name,
+                        wallet.gap_count.to_string(),
+                        format!("{} {unit}", sat_amount(wallet.quantity, btc_unit)),
+                        format!("clams connection get {}", wallet.connection_id),
+                    ]
+                })
+                .collect();
+            blocks.push(table(
+                &["Wallet", "Gaps", "Unfunded amount", "Next step"],
+                rows,
+            ));
+        }
+    }
 }
 
 #[doc = "The cutoff and history status of one network."]
@@ -218,13 +283,19 @@ fn price_text(lookup: &RateLookup, fiat: &clams_rates::FiatCode) -> String {
 }
 
 #[doc = "The remaining lots, one row each, followed by a Total row from the precomputed network totals."]
-fn lot_table(receipt: &HoldingsReceipt, btc_unit: BtcDisplayUnit) -> Block {
+fn lot_table(
+    receipt: &HoldingsReceipt,
+    btc_unit: BtcDisplayUnit,
+    window: Option<PageWindow>,
+) -> Block {
     let fiat = receipt.fiat.as_str();
     let unit = btc_unit_label(btc_unit);
     let totals = receipt.report.totals();
-    let mut rows: Vec<Vec<String>> = receipt
-        .report
-        .rows()
+    let visible = match window {
+        Some(window) => window.slice(receipt.report.rows()),
+        None => receipt.report.rows(),
+    };
+    let mut rows: Vec<Vec<String>> = visible
         .iter()
         .map(|row| {
             let basis = match row.basis() {

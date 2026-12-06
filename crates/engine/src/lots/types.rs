@@ -125,17 +125,28 @@ impl LotsRequest {
         let bitcoin_asset = read
             .native_bitcoin_asset()?
             .ok_or(crate::connections::UnregisteredBitcoinAsset)?;
-        let basis = read.asset_by_code(fiat.as_str())?.ok_or_else(|| {
-            clams_storage_sqlite::api::StorageError::InvalidInput(format!(
-                "fiat asset {} is not registered with native-fiat valuation",
-                fiat.as_str(),
-            ))
-        })?;
+        let (basis_asset, fixed_quotes) = if let Some(basis) = read.asset_by_code(fiat.as_str())? {
+            (
+                basis.definition.id,
+                load_fixed_quotes(read, basis.definition.id)?,
+            )
+        } else {
+            let pair = clams_rates::CurrencyPair::btc_to(fiat.clone());
+            if read.rate_coverage(&pair)?.latest.is_some() {
+                (virtual_fiat_asset_id(fiat)?, BTreeMap::new())
+            } else {
+                return Err(clams_storage_sqlite::api::StorageError::InvalidInput(format!(
+                    "fiat asset {} is not registered with native-fiat valuation and has no synced rates; run `clams rates sync --fiat {}`",
+                    fiat.as_str(),
+                    fiat.as_str(),
+                ))
+                .into());
+            }
+        };
         let chart = crate::chart_edit::read_chart(read)?;
-        let fixed_quotes = load_fixed_quotes(read, basis.definition.id)?;
         Ok(Self {
             bitcoin_asset,
-            basis_asset: basis.definition.id,
+            basis_asset,
             fixed_quotes,
             fiat: fiat.clone(),
             method,
@@ -145,6 +156,19 @@ impl LotsRequest {
             read_limits,
         })
     }
+}
+
+fn virtual_fiat_asset_id(fiat: &FiatCode) -> Result<AssetId, LotsError> {
+    let code = fiat.as_str().as_bytes();
+    let [b0, b1, b2] = [
+        *code.first().unwrap_or(&0),
+        *code.get(1).unwrap_or(&0),
+        *code.get(2).unwrap_or(&0),
+    ];
+    let bytes = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x80, 0x00, 0x00, 0x00, b0, b1, b2, 0x01,
+    ];
+    Ok(AssetId::try_from_bytes(bytes)?)
 }
 
 fn load_fixed_quotes(

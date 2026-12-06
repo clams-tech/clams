@@ -210,7 +210,7 @@ fn run(
         policy_asset,
         stats,
         full: spec.full_resync,
-        scripts: spec.scripts,
+        scripts: spec.scripts.to_vec(),
         viewing: spec.viewing,
     };
     let complete = stored
@@ -227,16 +227,34 @@ fn run(
         return Ok(outcome);
     }
     let tip = session.rpc.tip()?;
-    let all: Vec<&LiquidScript> = spec.scripts.iter().collect();
+    let use_dynamic = spec.scripts.is_empty()
+        || spec.settings.members.iter().any(|member| {
+            matches!(
+                member.policy,
+                clams_storage_sqlite::api::catalogue::WalletDiscoveryPolicy::GapLimited { .. }
+            )
+        });
     let Some(complete) = complete else {
+        if use_dynamic {
+            return session.scan(spec, &mut stop, &tip, ChainSyncKind::Scan);
+        }
+        let all: Vec<&LiquidScript> = spec.scripts.iter().collect();
         return session.catch_up(spec, &mut stop, &tip, &all, ChainSyncKind::Scan);
     };
     let relation = liquid_tip_relation(&mut session, complete.frontier.tip, &tip, rows_above_tip)?;
     if relation == TipRelation::Reorged {
+        if use_dynamic {
+            return session.scan(spec, &mut stop, &tip, ChainSyncKind::Reorg);
+        }
+        let all: Vec<&LiquidScript> = spec.scripts.iter().collect();
         return session.catch_up(spec, &mut stop, &tip, &all, ChainSyncKind::Reorg);
     }
     match session.refresh(spec, &mut stop, &tip, complete)? {
         Some(outcome) => Ok(outcome),
-        None => session.catch_up(spec, &mut stop, &tip, &all, ChainSyncKind::Scan),
+        None if use_dynamic => session.scan(spec, &mut stop, &tip, ChainSyncKind::Scan),
+        None => {
+            let all: Vec<&LiquidScript> = spec.scripts.iter().collect();
+            session.catch_up(spec, &mut stop, &tip, &all, ChainSyncKind::Scan)
+        }
     }
 }

@@ -178,14 +178,22 @@ fn require_assets(read: &EngineRead<'_>, request: &LotsRequest) -> Result<(), Lo
         )
         .into());
     }
-    let basis = read.asset(request.basis_asset)?.ok_or_else(|| {
-        StorageError::InvalidInput("lot reports require a registered fiat basis asset".to_owned())
-    })?;
-    let definition = basis.definition;
-    if !definition.is_reporting_fiat() || definition.code != request.fiat.as_str() {
-        return Err(StorageError::InvalidInput(
-            "lot report basis must be the selected fiat currency in currency units at precision 2 with native-fiat valuation".to_owned(),
-        ).into());
+    if let Some(basis) = read.asset(request.basis_asset)? {
+        let definition = basis.definition;
+        if !definition.is_reporting_fiat() || definition.code != request.fiat.as_str() {
+            return Err(StorageError::InvalidInput(
+                "lot report basis must be the selected fiat currency in currency units at precision 2 with native-fiat valuation".to_owned(),
+            )
+            .into());
+        }
+    } else {
+        let pair = clams_rates::CurrencyPair::btc_to(request.fiat.clone());
+        if read.rate_coverage(&pair)?.latest.is_none() {
+            return Err(StorageError::InvalidInput(
+                "lot reports require a registered fiat basis asset".to_owned(),
+            )
+            .into());
+        }
     }
     Ok(())
 }

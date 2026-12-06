@@ -66,6 +66,9 @@ impl ManualTransfers {
             }
             match resolved.status {
                 TransferLinkStatus::Active(terms) => {
+                    if !crate::transfer_links::same_pool(resolved, terms, network) {
+                        continue;
+                    }
                     let id = Uuid::from_bytes(resolved.link.id.to_bytes());
                     transfers.insert_scheduled(
                         view,

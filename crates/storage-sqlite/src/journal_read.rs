@@ -87,6 +87,7 @@ struct Candidate {
     nanos: u32,
     kind: String,
     rows: u64,
+    details: clams_journal::JournalSourceDetails,
 }
 
 struct SelectedJournal {

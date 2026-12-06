@@ -82,12 +82,17 @@ fn join(journals: Vec<JournalEnvelope>) -> Result<Vec<JournalEnvelope>, String> 
         let existing = joined.remove(index);
         let timestamp = existing.timestamp().min(journal.timestamp());
         let (kind, origin) = (existing.kind().clone(), existing.origin().clone());
+        let mut details = existing.details().clone();
+        details.merge_missing(journal.details());
         let id = existing.id().clone();
         let mut postings = existing.into_journal().postings().to_vec();
         postings.extend_from_slice(journal.postings());
         let group = JournalGroup::try_new(id, timestamp, postings)
             .map_err(|error| format!("node legs do not join into one journal: {error}"))?;
-        joined.insert(index, JournalEnvelope::new(group, kind, origin));
+        joined.insert(
+            index,
+            JournalEnvelope::new(group, kind, origin).with_details(details),
+        );
     }
     Ok(joined)
 }

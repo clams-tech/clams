@@ -105,16 +105,25 @@ pub(in crate::connections::sync) fn prepare(
         ))?;
     let viewing = crate::connections::liquid_descriptor::viewing_members(&settings, bytes)
         .or(Err(ConnectionSyncError::InvalidMaterial))?;
-    let scripts = settings
-        .derived_scripts()
-        .or(Err(ConnectionSyncError::InvalidConfiguration))?
-        .into_iter()
-        .map(|derived| LiquidScript {
-            member: derived.member,
-            index: derived.index,
-            script: derived.script.into_bytes(),
-        })
-        .collect();
+    let scripts = if settings.members.iter().any(|member| {
+        matches!(
+            member.policy,
+            clams_storage_sqlite::api::catalogue::WalletDiscoveryPolicy::GapLimited { .. }
+        )
+    }) {
+        Vec::new()
+    } else {
+        settings
+            .derived_scripts()
+            .or(Err(ConnectionSyncError::InvalidConfiguration))?
+            .into_iter()
+            .map(|derived| LiquidScript {
+                member: derived.member,
+                index: derived.index,
+                script: derived.script.into_bytes(),
+            })
+            .collect()
+    };
     let source = liquid_source(
         &engine.read().or(Err(ConnectionSyncError::Storage))?,
         &settings,

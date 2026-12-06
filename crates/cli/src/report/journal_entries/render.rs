@@ -3,18 +3,24 @@
 use std::{io, io::Write as _};
 
 use clams_engine::JournalEntriesReceipt;
+use clams_rates::FiatCode;
 use clams_reports::journal_entries::JournalEntryRow;
 use serde::Serialize;
 
-use crate::{report::journal_entries::DISPLAY_BYTES, storage::CliResult};
+use crate::{
+    report::{fiat::FiatPricer, journal_entries::DISPLAY_BYTES},
+    storage::CliResult,
+};
 
 pub(super) fn json_receipt(
     read: &clams_engine::EngineRead<'_>,
     receipt: &JournalEntriesReceipt,
+    fiats: &[FiatCode],
     window: crate::report::pagination::PageWindow,
     next: Option<&str>,
 ) -> CliResult<String> {
     let mut output = CappedBytes::new(DISPLAY_BYTES);
+    let mut pricer = FiatPricer::default();
     let sliced = window.slice(receipt.report.rows());
     let next_command = (!receipt.issues.is_empty()).then_some("clams journals issues list");
     let header = ::serde_json::json!({
@@ -56,7 +62,19 @@ pub(super) fn json_receipt(
         if index != 0 {
             write_display_bytes(&mut output, b",")?;
         }
-        write_json(&mut output, &ReportRow(row))?;
+        let valuations = if fiats.is_empty() {
+            None
+        } else {
+            let items = [(Some(row.asset_code()), row.amount().value())];
+            Some(pricer.value_items(read, fiats, row.timestamp(), &items, None)?)
+        };
+        write_json(
+            &mut output,
+            &ReportRow {
+                row,
+                fiat_valuations: valuations.as_ref(),
+            },
+        )?;
     }
     write_display_bytes(&mut output, b"],\"issues\":")?;
     write_json(
@@ -87,7 +105,10 @@ fn write_display_bytes(output: &mut CappedBytes, bytes: &[u8]) -> CliResult<()> 
     Ok(())
 }
 
-struct ReportRow<'a>(&'a JournalEntryRow);
+struct ReportRow<'a> {
+    row: &'a JournalEntryRow,
+    fiat_valuations: Option<&'a serde_json::Map<String, serde_json::Value>>,
+}
 
 impl Serialize for ReportRow<'_> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -95,8 +116,13 @@ impl Serialize for ReportRow<'_> {
         S: serde::Serializer,
     {
         use serde::ser::SerializeStruct as _;
-        let row = self.0;
-        let mut record = serializer.serialize_struct("JournalEntry", 22)?;
+        let row = self.row;
+        let field_count = if self.fiat_valuations.is_some() {
+            23
+        } else {
+            22
+        };
+        let mut record = serializer.serialize_struct("JournalEntry", field_count)?;
         record.serialize_field("timestamp", &row.timestamp().to_rfc3339())?;
         record.serialize_field("journal_id", row.journal_id().as_str())?;
         record.serialize_field("event_id", &row.event_id())?;
@@ -125,6 +151,9 @@ impl Serialize for ReportRow<'_> {
         record.serialize_field("posting_role", row.role().as_str())?;
         record.serialize_field("tags", row.tags())?;
         record.serialize_field("note", &row.note())?;
+        if let Some(valuations) = self.fiat_valuations {
+            record.serialize_field("fiat_valuations", valuations)?;
+        }
         record.end()
     }
 }

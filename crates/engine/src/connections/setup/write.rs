@@ -100,10 +100,11 @@ impl Engine {
         let mut plan = self.plan_setup(target, setup)?;
         if !supplied.is_empty() {
             let base = plan.material.take();
-            let material = credentials::merge(&binding(&descriptor)?, base, supplied);
+            let mut material = credentials::merge(&binding(&descriptor)?, base, supplied);
             let settings = plan
                 .settings()
                 .ok_or(ConnectionSetupError::Unconfigured(target.id()))?;
+            credentials::normalize_lnc_pairing(settings, &mut material)?;
             credentials::check(settings, &material)?;
             plan.material = Some(material);
         }
@@ -126,7 +127,8 @@ impl Engine {
             .as_ref()
             .and_then(|record| record.configuration.settings.as_ref())
             .ok_or(ConnectionSetupError::Unconfigured(id))?;
-        let material = credentials::merge(&binding(descriptor)?, saved, supplied);
+        let mut material = credentials::merge(&binding(descriptor)?, saved, supplied);
+        credentials::normalize_lnc_pairing(settings, &mut material)?;
         credentials::check(settings, &material)?;
         if !dry_run {
             self.store

@@ -7,11 +7,12 @@ use clams_reports::{
     portfolio_history::{PortfolioPrice, PortfolioSample},
 };
 
-use super::selection;
+use super::{CurrencySeries, breakdown::BreakdownMap, selection};
 use crate::{
-    args::report::{BtcDisplayUnit, PortfolioHistoryArgs, PortfolioMetric},
-    display::{amount, btc_unit_label, has_sub_satoshi, sat_amount, zoned},
+    args::report::{BtcDisplayUnit, PortfolioBy, PortfolioHistoryArgs, PortfolioMetric},
+    display::{amount, btc_unit_label, decimal_text, has_sub_satoshi, sat_amount, zoned},
     report::document::{fields, push_fractional_sat_note, section, table},
+    storage::CliResult,
 };
 
 #[doc = "The document title of portfolio history."]
@@ -19,10 +20,11 @@ pub(super) const TITLE: &str = "Bitcoin portfolio history";
 
 #[doc = "The sections of portfolio history."]
 pub(super) fn sections(
-    receipts: &[PortfolioHistoryReceipt],
+    series: &[CurrencySeries],
     request: &PortfolioHistoryRequest,
     args: &PortfolioHistoryArgs,
-) -> Vec<Section> {
+    breakdowns: Option<&BreakdownMap>,
+) -> CliResult<Vec<Section>> {
     let mut sections = vec![section(
         "Calendar",
         vec![fields([
@@ -33,47 +35,126 @@ pub(super) fn sections(
             ("Timezone", request.timezone.to_string()),
         ])],
     )];
-    sections.extend(receipts.iter().map(|receipt| {
-        let show_unknown_basis = receipt
-            .report
-            .samples
-            .iter()
-            .any(|sample| !sample.totals.unknown_basis_quantity.value().is_zero());
-        let headings = row_headings(receipt, args, show_unknown_basis);
-        let heading_refs = headings.iter().map(String::as_str).collect::<Vec<_>>();
-        let rows = receipt
-            .report
-            .samples
-            .iter()
-            .map(|sample| row(sample, args, request.timezone, show_unknown_basis))
-            .collect();
-        let mut blocks = vec![fields([
-            ("Fiat", receipt.fiat.as_str().to_owned()),
-            (
-                "Lot method",
-                crate::report::gains_policy::schedule_text(&receipt.policy),
-            ),
-            (
-                "Source coverage",
-                receipt.generation.coverage.as_str().to_owned(),
-            ),
-        ])];
-        blocks.extend(selection::rate_hint(receipt).map(|command| {
-            Block::Paragraph(format!("Some samples lack a usable price. Run {command}"))
-        }));
-        if let Some(summary) = summary_fields(receipt, args, request.timezone) {
-            blocks.push(Block::Heading("Summary".to_owned()));
-            blocks.push(fields(summary));
+    let multi_fiat = series.len() > 1;
+    for entry in series {
+        for receipt in &entry.receipts {
+            sections.push(network_section(
+                receipt, request, args, breakdowns, multi_fiat,
+            )?);
         }
-        blocks.push(table(&heading_refs, rows));
-        let has_fraction = receipt.report.samples.iter().any(|sample| {
-            has_sub_satoshi(sample.totals.quantity)
-                || has_sub_satoshi(sample.totals.unknown_basis_quantity)
-        });
-        push_fractional_sat_note(&mut blocks, args.btc_unit, has_fraction);
-        section(format!("Network: {}", receipt.network), blocks)
+    }
+    Ok(sections)
+}
+
+fn network_section(
+    receipt: &PortfolioHistoryReceipt,
+    request: &PortfolioHistoryRequest,
+    args: &PortfolioHistoryArgs,
+    breakdowns: Option<&BreakdownMap>,
+    multi_fiat: bool,
+) -> CliResult<Section> {
+    let show_unknown_basis = receipt
+        .report
+        .samples
+        .iter()
+        .any(|sample| !sample.totals.unknown_basis_quantity.value().is_zero());
+    let headings = row_headings(receipt, args, show_unknown_basis);
+    let heading_refs = headings.iter().map(String::as_str).collect::<Vec<_>>();
+    let rows = receipt
+        .report
+        .samples
+        .iter()
+        .map(|sample| row(sample, args, request.timezone, show_unknown_basis))
+        .collect();
+    let mut blocks = vec![fields([
+        ("Fiat", receipt.fiat.as_str().to_owned()),
+        (
+            "Lot method",
+            crate::report::gains_policy::schedule_text(&receipt.policy),
+        ),
+        (
+            "Source coverage",
+            receipt.generation.coverage.as_str().to_owned(),
+        ),
+    ])];
+    blocks.extend(selection::rate_hint(receipt).map(|command| {
+        Block::Paragraph(format!("Some samples lack a usable price. Run {command}"))
     }));
-    sections
+    if let Some(summary) = summary_fields(receipt, args, request.timezone) {
+        blocks.push(Block::Heading("Summary".to_owned()));
+        blocks.push(fields(summary));
+    }
+    blocks.push(table(&heading_refs, rows));
+    if let (Some(by), Some(map)) = (args.by, breakdowns)
+        && let Some(block) = breakdown_block(receipt, request.timezone, by, map, args.btc_unit)?
+    {
+        blocks.push(Block::Heading(format!("Breakdown by {}", by.as_str())));
+        blocks.push(block);
+    }
+    let has_fraction = receipt.report.samples.iter().any(|sample| {
+        has_sub_satoshi(sample.totals.quantity)
+            || has_sub_satoshi(sample.totals.unknown_basis_quantity)
+    });
+    push_fractional_sat_note(&mut blocks, args.btc_unit, has_fraction);
+    let title = if multi_fiat {
+        format!("Network: {} ({})", receipt.network, receipt.fiat.as_str())
+    } else {
+        format!("Network: {}", receipt.network)
+    };
+    Ok(section(title, blocks))
+}
+
+fn breakdown_block(
+    receipt: &PortfolioHistoryReceipt,
+    zone: Zone,
+    by: PortfolioBy,
+    map: &BreakdownMap,
+    btc_unit: BtcDisplayUnit,
+) -> CliResult<Option<Block>> {
+    let fiat_code = receipt.fiat.as_str();
+    let mut rows = Vec::new();
+    for sample in &receipt.report.samples {
+        let Some(items) = map.get(&(receipt.network.clone(), sample.as_of)) else {
+            continue;
+        };
+        for item in items {
+            let amt = clams_ledger::Amount::new(item.quantity_sats.abs(), 3)?;
+            let rendered = sat_amount(amt, btc_unit);
+            let qty_text = if item.quantity_sats.is_sign_negative() && !item.quantity_sats.is_zero()
+            {
+                format!("-{rendered}")
+            } else {
+                rendered
+            };
+            let fiat_text = item
+                .fiat_valuations
+                .get(fiat_code)
+                .and_then(|v| v.get("value").and_then(serde_json::Value::as_str))
+                .map_or_else(
+                    || "unpriced".to_owned(),
+                    |raw| format!("{} {fiat_code}", decimal_text(raw)),
+                );
+            rows.push(vec![
+                zoned(sample.as_of, zone),
+                item.label.clone(),
+                qty_text,
+                fiat_text,
+            ]);
+        }
+    }
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let dim_heading = match by {
+        PortfolioBy::Connection => "Connection",
+        PortfolioBy::Account => "Account",
+    };
+    let qty_heading = format!("Quantity ({})", btc_unit_label(btc_unit));
+    let fiat_heading = format!("Value ({fiat_code})");
+    Ok(Some(table(
+        &["Cutoff", dim_heading, &qty_heading, &fiat_heading],
+        rows,
+    )))
 }
 
 fn summary_fields(

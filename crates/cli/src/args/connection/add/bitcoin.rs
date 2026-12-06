@@ -12,8 +12,8 @@ pub(crate) struct AddressArgs {
     #[doc = "Network for these addresses. Supply when several test networks share an encoding."]
     #[arg(long, value_enum, requires = "address")]
     pub network: Option<NetworkArg>,
-    #[doc = "Bitcoin source UUID from onchain list; omit when exactly one source serves Bitcoin."]
-    #[arg(long, requires = "address", value_name = "UUID")]
+    #[doc = "Registered Bitcoin onchain source UUID or exact label; omit when exactly one source serves Bitcoin."]
+    #[arg(long, requires = "address", value_name = "SOURCE")]
     pub source: Option<String>,
 }
 
@@ -29,8 +29,8 @@ pub(crate) struct DescriptorArgs {
     #[doc = "Bitcoin network. A mainnet extended public key selects bitcoin; supply --network for test keys or network-independent keys."]
     #[arg(long, value_enum, requires = "receive")]
     pub network: Option<NetworkArg>,
-    #[doc = "Bitcoin source UUID from onchain list; omit when exactly one source serves Bitcoin."]
-    #[arg(long, requires = "receive", value_name = "UUID")]
+    #[doc = "Registered Bitcoin onchain source UUID or exact label; omit when exactly one source serves Bitcoin."]
+    #[arg(long, requires = "receive", value_name = "SOURCE")]
     pub source: Option<String>,
     #[doc = "First included child index for each supplied descriptor (default 0)."]
     #[arg(long, requires = "receive", value_name = "INDEX")]

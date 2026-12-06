@@ -72,14 +72,21 @@ impl Layout {
     }
 }
 
-#[doc = r" A table of `headers` and `rows`, with number columns aligned right."]
+#[doc = r" A table of `headers` and `rows`, with number columns aligned right and mixed decimals padded consistently."]
 pub(crate) fn render(headers: &[impl AsRef<str>], rows: &[Vec<String>]) -> String {
     if headers.is_empty() {
         return String::new();
     }
-    let layout = Layout::table(headers, rows);
+    if plain() {
+        let layout = Layout::table(headers, rows);
+        let mut lines = layout.lines(headers);
+        lines.extend(rows.iter().flat_map(|row| layout.lines(row)));
+        return lines.join("\n");
+    }
+    let normalized = align_numeric_decimals(headers.len(), rows);
+    let layout = Layout::table(headers, &normalized);
     let mut lines = layout.lines(headers);
-    lines.extend(rows.iter().flat_map(|row| layout.lines(row)));
+    lines.extend(normalized.iter().flat_map(|row| layout.lines(row)));
     lines.join("\n")
 }
 
@@ -255,4 +262,68 @@ fn is_number(cell: &str) -> bool {
             .chars()
             .all(|character| character.is_ascii_digit() || character == ',')
         && fraction.chars().all(|character| character.is_ascii_digit())
+}
+
+fn align_numeric_decimals(column_count: usize, rows: &[Vec<String>]) -> Vec<Vec<String>> {
+    let mut out = rows.to_vec();
+    for col in 0..column_count {
+        if !numeric_column(&out, col) {
+            continue;
+        }
+        let Some(max_places) = mixed_decimal_places(&out, col) else {
+            continue;
+        };
+        for row in &mut out {
+            if let Some(cell) = row.get_mut(col) {
+                *cell = pad_decimal_cell(cell, max_places);
+            }
+        }
+    }
+    out
+}
+
+fn mixed_decimal_places(rows: &[Vec<String>], col: usize) -> Option<usize> {
+    let mut min_places = usize::MAX;
+    let mut max_places = 0_usize;
+    let mut shared_unit: Option<&str> = None;
+    for row in rows {
+        let Some(cell) = row.get(col).filter(|cell| !cell.is_empty()) else {
+            continue;
+        };
+        let (number, unit) = cell.split_once(' ').unwrap_or((cell, ""));
+        if number.ends_with('%') {
+            return None;
+        }
+        if let Some(prev) = shared_unit {
+            if prev != unit {
+                return None;
+            }
+        } else {
+            shared_unit = Some(unit);
+        }
+        let places = number.split_once('.').map_or(0, |(_, frac)| frac.len());
+        min_places = min_places.min(places);
+        max_places = max_places.max(places);
+    }
+    (max_places > 0 && min_places < max_places).then_some(max_places)
+}
+
+fn pad_decimal_cell(cell: &str, target: usize) -> String {
+    if cell.is_empty() {
+        return String::new();
+    }
+    let (number, unit) = cell.split_once(' ').unwrap_or((cell, ""));
+    let padded = match number.split_once('.') {
+        Some((_, frac)) if frac.len() >= target => number.to_owned(),
+        Some((_, frac)) => {
+            let extra = target.saturating_sub(frac.len());
+            format!("{number}{}", "0".repeat(extra))
+        }
+        None => format!("{number}.{}", "0".repeat(target)),
+    };
+    if unit.is_empty() {
+        padded
+    } else {
+        format!("{padded} {unit}")
+    }
 }

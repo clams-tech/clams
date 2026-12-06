@@ -47,17 +47,46 @@ pub(super) fn owned_scripts(
             if genesis.is_some_and(|genesis| genesis != network) {
                 continue;
             }
-            for script in settings
-                .derived_scripts()
-                .map_err(ProjectionError::SourceStorage)?
-            {
-                if owned
-                    .insert(script.script.into_bytes(), descriptor.connection.id)
-                    .is_some()
+            let mut watched_any = false;
+            let mut after = None;
+            loop {
+                let watched_page = read
+                    .view()
+                    .liquid_watched_scripts_page(
+                        descriptor.connection.id,
+                        after,
+                        clams_storage_sqlite::MAX_PAGE_ROWS,
+                    )
+                    .map_err(ProjectionError::SourceStorage)?;
+                let Some(last) = watched_page.last() else {
+                    break;
+                };
+                watched_any = true;
+                after = Some((last.member, last.index));
+                for watched in watched_page {
+                    if owned
+                        .insert(watched.script, descriptor.connection.id)
+                        .is_some()
+                    {
+                        return Err(invalid(
+                            "Liquid wallet descriptors overlap; configure non-overlapping wallets",
+                        ));
+                    }
+                }
+            }
+            if !watched_any {
+                for script in settings
+                    .derived_scripts()
+                    .map_err(ProjectionError::SourceStorage)?
                 {
-                    return Err(invalid(
-                        "Liquid wallet descriptors overlap; configure non-overlapping wallets",
-                    ));
+                    if owned
+                        .insert(script.script.into_bytes(), descriptor.connection.id)
+                        .is_some()
+                    {
+                        return Err(invalid(
+                            "Liquid wallet descriptors overlap; configure non-overlapping wallets",
+                        ));
+                    }
                 }
             }
         }

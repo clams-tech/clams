@@ -5,22 +5,20 @@ use std::path::PathBuf;
 
 #[derive(Args)]
 pub(crate) struct MemberArgs {
-    #[doc = "UTF-8 file of confidential watch-only descriptors, one per nonempty line. Use - to read stdin. Repeat for other branches. Each file accepts up to 64 KiB. The combined ranges cover up to four members and 100 scripts."]
-    #[arg(
-        long,
-        value_name = "FILE",
-        requires = "end_exclusive",
-        conflicts_with = "config"
-    )]
+    #[doc = "UTF-8 file of confidential watch-only descriptors (elwpkh, elsh(wpkh), or eltr), one per nonempty line. Use - to read stdin. Repeat for other branches. Each file accepts up to 64 KiB (up to four members total)."]
+    #[arg(long, value_name = "FILE", conflicts_with = "config")]
     pub descriptor_file: Vec<PathBuf>,
     #[doc = "First included derivation index for each member. Defaults to 0."]
     #[arg(long, requires = "descriptor_file", value_name = "INDEX")]
     pub start: Option<u32>,
-    #[doc = "First excluded derivation index for each member. Required with --descriptor-file. Use 1 for a fixed key."]
+    #[doc = "First excluded derivation index for each member (finite range). Omit for gap-limit discovery on ranged descriptors, or 0..1 on fixed descriptors."]
     #[arg(long, requires = "descriptor_file", value_name = "INDEX")]
     pub end_exclusive: Option<u32>,
-    #[doc = "Registered Liquid onchain source UUID. Omit when exactly one Liquid source is registered."]
-    #[arg(long, requires = "descriptor_file", value_name = "UUID")]
+    #[doc = "Consecutive unused addresses that stop discovery on ranged descriptors. Defaults to 20 when --end-exclusive is omitted."]
+    #[arg(long, requires = "descriptor_file", value_name = "COUNT")]
+    pub gap_limit: Option<u32>,
+    #[doc = "Registered Liquid onchain source UUID or exact label. Omit when exactly one Liquid source is registered."]
+    #[arg(long, requires = "descriptor_file", value_name = "SOURCE")]
     pub source: Option<String>,
     #[doc = "Native policy asset ID for a custom Liquid network. Sync infers this for mainnet and testnet."]
     #[arg(long, requires = "descriptor_file", value_name = "ASSET_ID")]

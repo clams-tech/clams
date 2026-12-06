@@ -1,14 +1,16 @@
 #![doc = "Runs bounded Bitcoin portfolio samples for separate networks in one offline read."]
 
+mod breakdown;
 mod csv;
 mod document;
 mod json;
 mod selection;
 
 use clams_engine::{
-    CancellationToken, EngineRead, LotsError, PortfolioHistoryRequest,
+    CancellationToken, EngineRead, LotsError, PortfolioHistoryReceipt, PortfolioHistoryRequest,
     api::journal::JournalReadLimits,
 };
+use clams_rates::FiatCode;
 use clams_reports::balance_history::CalendarError;
 
 use super::{
@@ -18,6 +20,11 @@ use super::{
     pagination::{DEFAULT_SERIES_LIMIT, PageWindow},
 };
 use crate::{args::report::PortfolioHistoryArgs, storage::CliResult};
+
+pub(super) struct CurrencySeries {
+    pub fiat: FiatCode,
+    pub receipts: Vec<PortfolioHistoryReceipt>,
+}
 
 pub(super) fn run(
     args: &PortfolioHistoryArgs,
@@ -30,20 +37,51 @@ pub(super) fn run(
     let parsed_to = crate::time_input::parse_optional("--to", args.to.as_deref(), Some(timezone))?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
-    let request = request(args, &read, parsed_from, parsed_to, timezone)?;
+    let fiats = super::fiat::parse_or_default(&read, &args.fiat)?;
+    let primary_fiat = fiats
+        .first()
+        .ok_or("at least one fiat currency is required")?;
+    let base_request = request(args, &read, primary_fiat, parsed_from, parsed_to, timezone)?;
     let networks = report_networks(&read, args.selection.network.as_deref())?;
-    let mut receipts = Vec::with_capacity(networks.len());
-    for network in networks {
-        let mut selected = request.clone();
-        selected.network = Some(network);
-        let receipt = read
-            .portfolio_history(&selected, cancellation)
-            .map_err(read_error)?;
-        receipts.push(receipt);
+    let mut series = Vec::with_capacity(fiats.len());
+    for fiat in &fiats {
+        let mut req = base_request.clone();
+        req.fiat = fiat.clone();
+        let mut receipts = Vec::with_capacity(networks.len());
+        for network in &networks {
+            let mut selected = req.clone();
+            selected.network = Some(network.clone());
+            let receipt = read
+                .portfolio_history(&selected, cancellation)
+                .map_err(read_error)?;
+            receipts.push(receipt);
+        }
+        series.push(CurrencySeries {
+            fiat: fiat.clone(),
+            receipts,
+        });
     }
+    let breakdowns = match args.by {
+        Some(by) => Some(breakdown::compute(&breakdown::BreakdownRequest {
+            read: &read,
+            from: base_request.from,
+            to: base_request.to,
+            timezone,
+            interval: args.interval,
+            by,
+            fiats: &fiats,
+            allowed_networks: &networks,
+            cancellation,
+        })?),
+        None => None,
+    };
+    let primary = &series
+        .first()
+        .ok_or("at least one fiat currency is required")?
+        .receipts;
     match super::output_file::destination(&args.output)? {
         Some(Destination::Csv(output)) => {
-            let records = csv::records(&receipts);
+            let records = csv::records(primary);
             super::output_file::csv(
                 &read,
                 output,
@@ -59,19 +97,30 @@ pub(super) fn run(
             "clams.portfolio-history-pdf.v1",
             json_output,
             document::TITLE,
-            document::sections(&receipts, &request, args),
+            document::sections(&series, &base_request, args, breakdowns.as_ref())?,
         ),
-        None => display_report(&receipts, &request, args, json_output),
+        None => display_report(
+            &series,
+            &base_request,
+            args,
+            breakdowns.as_ref(),
+            json_output,
+        ),
     }
 }
 
 fn display_report(
-    receipts: &[clams_engine::PortfolioHistoryReceipt],
+    series: &[CurrencySeries],
     request: &PortfolioHistoryRequest,
     args: &PortfolioHistoryArgs,
+    breakdowns: Option<&breakdown::BreakdownMap>,
     json_output: bool,
 ) -> CliResult<String> {
-    let (generation, root_revision) = receipts.first().map_or((0, 0), |receipt| {
+    let primary = &series
+        .first()
+        .ok_or("at least one fiat currency is required")?
+        .receipts;
+    let (generation, root_revision) = primary.first().map_or((0, 0), |receipt| {
         (receipt.generation.generation.0, receipt.root_revision.0)
     });
     let window = PageWindow::decode(
@@ -82,21 +131,31 @@ fn display_report(
         Some(DEFAULT_SERIES_LIMIT),
         args.cursor.as_deref(),
     )?;
-    let max_samples = receipts
+    let max_samples = primary
         .iter()
         .map(|receipt| receipt.report.samples.len())
         .max()
         .unwrap_or(0);
     let next = window.next_cursor("portfolio history", generation, root_revision, max_samples)?;
+    let render_req = json::RenderRequest {
+        series,
+        request,
+        args,
+        breakdowns,
+        window,
+        next: next.as_deref(),
+    };
     if json_output {
-        json::render(receipts, request, args, window, next.as_deref())
+        json::render(&render_req)
     } else if crate::presentation::plain() {
-        let rendered = json::render(receipts, request, args, window, next.as_deref())?;
+        let rendered = json::render(&render_req)?;
         let value: serde_json::Value = serde_json::from_str(&rendered)?;
         Ok(crate::presentation::plain_record(&value))
     } else {
-        let mut text =
-            super::document::text(document::TITLE, document::sections(receipts, request, args))?;
+        let mut text = super::document::text(
+            document::TITLE,
+            document::sections(series, request, args, breakdowns)?,
+        )?;
         if let Some(cursor) = next.as_deref() {
             crate::presentation::push_continuation(&mut text, cursor);
         }
@@ -107,6 +166,7 @@ fn display_report(
 fn request(
     args: &PortfolioHistoryArgs,
     read: &EngineRead<'_>,
+    fiat: &FiatCode,
     parsed_from: Option<clams_ledger::Timestamp>,
     parsed_to: Option<clams_ledger::Timestamp>,
     timezone: clams_ledger::Zone,
@@ -120,7 +180,7 @@ fn request(
         super::gains_policy::effective(&read.settings()?, args.selection.method, &policy_args)?;
     let (from, to) = history::resolve_range(read, parsed_from, parsed_to)?;
     Ok(PortfolioHistoryRequest::new(
-        crate::setup::reporting_fiat(read, args.fiat.as_deref())?,
+        fiat.clone(),
         policy,
         from,
         to,

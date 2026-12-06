@@ -3,7 +3,10 @@
 mod issues;
 pub(crate) use issues::{report_json as issue_report_json, report_reason as issue_report_reason};
 mod read;
-pub(crate) use read::{selection, selection_with_account};
+pub(crate) use read::{
+    LabelCache, journal_net_amounts, net_display_cell, net_to_json, selection,
+    selection_with_account,
+};
 mod transfer;
 
 use clams_engine::{
@@ -112,6 +115,7 @@ fn process(args: &ProcessArgs) -> CliResult<Output> {
         message,
         json!({
             "schema": "clams.journals-process.v1",
+            "status": publication,
             "publication": publication,
             "generation": generation,
             "journal_count": journal_count,

@@ -43,7 +43,7 @@ fn lightning_onboarding(kind: ConnectionKind) -> Option<Onboarding> {
                 "Optional custom TLS CA via `--ca-file FILE` for self-signed REST certificates.",
             ],
             optional_customizations: &[
-                "Resolve channel/wallet accounting questions via `clams connection policy set <id> POLICY_FILE` (see `clams config connection policy set`).",
+                "Resolve channel/wallet accounting questions via `clams connection policy set <id> --policy-file POLICY_FILE` (see `clams config connection policy set`).",
                 "Route sync over Tor with `clams settings set --tor-proxy socks5h://127.0.0.1:9050`.",
                 "Measure routing yield with `clams report lightning-pnl <id>`.",
             ],
@@ -59,7 +59,7 @@ fn lightning_onboarding(kind: ConnectionKind) -> Option<Onboarding> {
                 "For LNC (`transport: \"lnc\"`): pairing JSON via `--lnc-pairing-file FILE` (see `clams config connection add lnd --input lnc-pairing`).",
             ],
             optional_customizations: &[
-                "Customize channel/wallet accounting choices via `clams connection policy set <id> POLICY_FILE`.",
+                "Customize channel/wallet accounting choices via `clams connection policy set <id> --policy-file POLICY_FILE`.",
                 "Route sync over Tor with `clams settings set --tor-proxy socks5h://127.0.0.1:9050`.",
                 "Measure routing yield with `clams report lightning-pnl <id>`.",
             ],
@@ -75,7 +75,7 @@ fn lightning_onboarding(kind: ConnectionKind) -> Option<Onboarding> {
             ],
             optional_customizations: &[
                 "Restrict start time with `--history-from-millis <MS>`.",
-                "Import CSV exports via `clams connection import <id> FILE` when millisatoshi-exact fee accounting is required.",
+                "For millisatoshi-exact CSV fees, register a separate import-only connection (`clams connection add phoenixd --label \"Phoenixd CSV\"`) and import with `clams connection import <id> FILE`.",
             ],
         },
         ConnectionKind::Nwc => Onboarding {
@@ -116,12 +116,12 @@ fn wallet_onboarding(kind: ConnectionKind) -> Option<Onboarding> {
                 "None (watch-only public addresses; no private keys are ever accepted).",
             ],
             optional_customizations: &[
-                "Customize spend/receive classification with `clams connection policy set <id> POLICY_FILE`.",
+                "Customize spend/receive classification with `clams connection policy set <id> --policy-file POLICY_FILE`.",
                 "Assign specific lots or third-party custody with `clams designation set` or `clams metadata custody set`.",
             ],
         },
         ConnectionKind::XPub => Onboarding {
-            recommended_command: "clams connection add xpub --label \"Cold Storage\" --xpub '<xpub>' --script-type wpkh",
+            recommended_command: "clams connection add xpub --label \"Cold Storage\" --xpub-file xpub.txt --script-type wpkh",
             prerequisites: &[
                 "An active Bitcoin onchain source (check `clams onchain list` or add one with `clams onchain add`).",
                 "Account extended public key (xpub/ypub/zpub or standard xpub with `--script-type pkh|sh-wpkh|wpkh|tr`).",
@@ -138,19 +138,19 @@ fn wallet_onboarding(kind: ConnectionKind) -> Option<Onboarding> {
             recommended_command: "clams connection add descriptor --label \"Multisig\" --descriptor-file wallet.txt",
             prerequisites: &[
                 "An active Bitcoin onchain source (check `clams onchain list` or add one with `clams onchain add`).",
-                "Public output descriptor(s) (receive and change branches; repeat `--descriptor-file` or pass `--config FILE`).",
+                "Public output descriptor(s) (receive via `--descriptor-file` and optional change via `--change-descriptor-file`, or pass `--config FILE`).",
             ],
             credentials: &["None (watch-only public descriptors only; never supply private keys)."],
             optional_customizations: &[
-                "Adjust discovery range/gap limits via `--config FILE` (run `clams config connection add descriptor --example`).",
-                "Apply connection policy rules via `clams connection policy set <id> POLICY_FILE`.",
+                "Adjust discovery range/gap limits via `--gap-limit` / `--end-exclusive` or `--config FILE` (run `clams config connection add descriptor --example`).",
+                "Apply connection policy rules via `clams connection policy set <id> --policy-file POLICY_FILE`.",
             ],
         },
         ConnectionKind::LiquidDescriptor => Onboarding {
-            recommended_command: "clams connection add liquid-descriptor --label \"Liquid\" --descriptor-file receive.txt --descriptor-file change.txt --end-exclusive 100",
+            recommended_command: "clams connection add liquid-descriptor --label \"Liquid\" --descriptor-file receive.txt --descriptor-file change.txt",
             prerequisites: &[
                 "An active Liquid onchain source (`clams onchain add --chain liquid --kind esplora --label \"Liquid\" --url https://blockstream.info/liquid/api`).",
-                "Watch-only Liquid confidential descriptor(s) `ct(slip77(...),elwpkh(...))`.",
+                "Watch-only Liquid confidential descriptor(s) `ct(slip77(...),elwpkh(...))`, `elsh(wpkh(...))` or `eltr(...)`.",
             ],
             credentials: &[
                 "The SLIP-77 viewing key inside the descriptor lets Clams unblind confidential amounts locally without spending authority.",
@@ -197,9 +197,18 @@ fn import_and_plugin_onboarding(kind: ConnectionKind) -> Option<Onboarding> {
                 "Import whole folders of monthly CSV exports by passing a directory path to `clams connection import <id> DIR`.",
             ],
         },
-        ConnectionKind::Phoenix | ConnectionKind::River => Onboarding {
+        ConnectionKind::Phoenix => Onboarding {
+            recommended_command: "clams connection add phoenix --label \"Phoenix\"",
+            prerequisites: &["An exported CSV statement file from the Phoenix mobile wallet."],
+            credentials: &["None (offline file import)."],
+            optional_customizations: &[
+                "Preview before importing with `clams connection import <id> FILE --dry-run`.",
+                "Correct previously imported statement rows using `--correction EVENT_ID=REVISION`.",
+            ],
+        },
+        ConnectionKind::River => Onboarding {
             recommended_command: "clams connection add river --label \"River\"",
-            prerequisites: &["An exported CSV statement file from the wallet or exchange."],
+            prerequisites: &["An exported CSV statement file from River."],
             credentials: &["None (offline file import)."],
             optional_customizations: &[
                 "Preview before importing with `clams connection import <id> FILE --dry-run`.",

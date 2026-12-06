@@ -15,6 +15,25 @@ pub(crate) enum PortfolioMetric {
     Quantity,
 }
 
+#[doc = "Optional per-sample balance breakdown dimension for portfolio history."]
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum PortfolioBy {
+    #[doc = "Break each cutoff's Bitcoin holdings down by connection (wallet or node)."]
+    Connection,
+    #[doc = "Break each cutoff's Bitcoin holdings down by asset account."]
+    Account,
+}
+
+impl PortfolioBy {
+    #[doc = "Stable lowercase dimension name emitted in JSON."]
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Connection => "connection",
+            Self::Account => "account",
+        }
+    }
+}
+
 #[derive(Args)]
 #[command(after_help = r#"Examples:
   clams report portfolio-history --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --interval day
@@ -48,9 +67,12 @@ Exit 0 means a report was produced, including partial, unknown or unpriced resul
 pub(crate) struct PortfolioHistoryArgs {
     #[command(flatten)]
     pub selection: LotSelectionArgs,
-    #[doc = "Registered reporting currency for acquisition basis and fiat value."]
-    #[arg(long, value_name = "CODE")]
-    pub fiat: Option<String>,
+    #[doc = "Registered reporting currency code(s) for basis and value (comma-separated, e.g. USD,EUR)."]
+    #[arg(long, value_delimiter = ',', value_name = "CODES")]
+    pub fiat: Vec<String>,
+    #[doc = "Optional per-sample breakdown by connection (wallet/node) or account."]
+    #[arg(long, value_enum, value_name = "DIMENSION")]
+    pub by: Option<PortfolioBy>,
     #[doc = "First inclusive sample instant (RFC 3339 or YYYY-MM-DD); defaults to the earliest journal."]
     #[arg(long, value_name = "TIMESTAMP")]
     pub from: Option<String>,

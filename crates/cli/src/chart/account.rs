@@ -31,11 +31,15 @@ pub(super) fn run(command: ChartCommand) -> CliResult<Output> {
 fn add(args: &AddAccountArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
     let parent = engine.read()?.account_by_selector(&args.parent)?;
+    let key = match &args.key {
+        Some(key) => key.clone(),
+        None => derive_account_key(&parent.definition.key, &args.label)?,
+    };
     let id = AccountId::try_from(uuid::Uuid::new_v4().into_bytes())?;
     let edit = ChartEdit::Add(
         NewAccount::new(
             id,
-            args.key.clone(),
+            key,
             args.label.clone(),
             parent.definition.id,
             args.order,
@@ -44,6 +48,27 @@ fn add(args: &AddAccountArgs) -> CliResult<Output> {
         .with_normal_balance(args.normal_balance.map(Into::into)),
     );
     apply(&mut engine, args.dry_run, "add", id, &edit)
+}
+
+fn derive_account_key(parent_key: &str, label: &str) -> CliResult<String> {
+    let mut slug = String::new();
+    let mut prev_sep = false;
+    for ch in label.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_sep = false;
+        } else if !slug.is_empty() && !prev_sep {
+            slug.push('_');
+            prev_sep = true;
+        }
+    }
+    let trimmed = slug.trim_end_matches('_');
+    if trimmed.is_empty() {
+        return Err(
+            "could not derive an ASCII semantic key from --label; pass --key explicitly".into(),
+        );
+    }
+    Ok(format!("{parent_key}.{trimmed}"))
 }
 
 fn update(args: &UpdateAccountArgs) -> CliResult<Output> {

@@ -153,7 +153,11 @@ impl GroupEmitter<'_, '_> {
             correlation: self.correlation.as_bytes(),
         }
         .identity();
-        (self.sink.journals)(journalized.into_envelope(origin), Some(unit))?;
+        let details = settlement_details(source_records);
+        (self.sink.journals)(
+            journalized.into_envelope(origin).with_details(details),
+            Some(unit),
+        )?;
         Ok(())
     }
 
@@ -230,4 +234,47 @@ fn activity_identity(activity: &LightningActivity) -> NativeIdentity {
             source_id: forward.id().as_str().to_owned(),
         },
     }
+}
+
+fn settlement_details(
+    source_records: &[&ArchivedSettlementRecord],
+) -> clams_journal::JournalSourceDetails {
+    let mut details = clams_journal::JournalSourceDetails::default();
+    for record in source_records {
+        let candidate = match &record.fact {
+            crate::projection::ArchivedSettlementFact::Invoice(fact) => {
+                clams_journal::JournalSourceDetails {
+                    memo: fact.description.clone(),
+                    label: fact.label.clone(),
+                    payment_hash: Some(bitcoin::hex::DisplayHex::to_lower_hex_string(
+                        &fact.payment_hash,
+                    )),
+                    counterparty_address: None,
+                }
+            }
+            crate::projection::ArchivedSettlementFact::Payment(fact) => {
+                clams_journal::JournalSourceDetails {
+                    memo: fact.description.clone(),
+                    label: fact.label.clone(),
+                    payment_hash: Some(bitcoin::hex::DisplayHex::to_lower_hex_string(
+                        &fact.payment_hash,
+                    )),
+                    counterparty_address: None,
+                }
+            }
+            crate::projection::ArchivedSettlementFact::NwcPayment(fact)
+            | crate::projection::ArchivedSettlementFact::NwcIncomingReceipt { fact, .. } => {
+                clams_journal::JournalSourceDetails {
+                    memo: fact.description.clone(),
+                    label: None,
+                    payment_hash: fact
+                        .payment_hash
+                        .map(|bytes| bitcoin::hex::DisplayHex::to_lower_hex_string(&bytes)),
+                    counterparty_address: None,
+                }
+            }
+        };
+        details.merge_missing(&candidate);
+    }
+    details
 }

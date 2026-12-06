@@ -53,19 +53,36 @@ pub(super) fn project_decoded_lightning_with_origin(
             Ok(authority) => authority,
             Err(failed) => return failed,
         };
-    let outcomes = match decoded.fact {
+    let (outcomes, details) = match decoded.fact {
         DecodedFact::PaymentPart(fact) => {
             return super::observed_payment_part::project(record, &fact, origin, options);
         }
         DecodedFact::Payment(fact) if fact.status == EntityStatus::Complete => {
-            project_payment(record, &fact, options)
+            let details = clams_journal::JournalSourceDetails {
+                memo: fact.description.clone(),
+                label: fact.label.clone(),
+                payment_hash: Some(bitcoin::hex::DisplayHex::to_lower_hex_string(
+                    &fact.payment_hash,
+                )),
+                counterparty_address: None,
+            };
+            (project_payment(record, &fact, options), details)
         }
         DecodedFact::Invoice(fact) if fact.status == EntityStatus::Complete => {
-            project_invoice(record, &fact, options)
+            let details = clams_journal::JournalSourceDetails {
+                memo: fact.description.clone(),
+                label: fact.label.clone(),
+                payment_hash: Some(bitcoin::hex::DisplayHex::to_lower_hex_string(
+                    &fact.payment_hash,
+                )),
+                counterparty_address: None,
+            };
+            (project_invoice(record, &fact, options), details)
         }
-        DecodedFact::Forward(fact) if fact.status == EntityStatus::Complete => {
-            project_forward(record, &fact, options)
-        }
+        DecodedFact::Forward(fact) if fact.status == EntityStatus::Complete => (
+            project_forward(record, &fact, options),
+            clams_journal::JournalSourceDetails::default(),
+        ),
         DecodedFact::Payment(_) | DecodedFact::Invoice(_) | DecodedFact::Forward(_) => {
             return ArchivedLightningProjection {
                 journals: Vec::new(),
@@ -94,7 +111,20 @@ pub(super) fn project_decoded_lightning_with_origin(
     };
     match outcomes {
         Ok(outcomes) => {
-            collect_lightning_outcomes(&observation_id, origin, outcomes, source_authority.as_ref())
+            let mut projection = collect_lightning_outcomes(
+                &observation_id,
+                origin,
+                outcomes,
+                source_authority.as_ref(),
+            );
+            if !details.is_empty() {
+                projection.journals = projection
+                    .journals
+                    .into_iter()
+                    .map(|env| env.with_details(details.clone()))
+                    .collect();
+            }
+            projection
         }
         Err(detail) => ArchivedLightningProjection {
             journals: Vec::new(),

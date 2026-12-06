@@ -112,6 +112,8 @@ pub(super) fn decode_row(
             status,
             preimage: semantics.preimage,
             payment_request,
+            description: None,
+            label: None,
             attempts: attempts.into_iter().map(|attempt| attempt.fact).collect(),
         }),
     })

@@ -1,21 +1,21 @@
 #![doc = "Runs directed fund-flows reports over one accepted journal generation and live metadata view."]
 
 mod document;
+mod periods;
 
 use std::collections::BTreeMap;
 
 use clams_chart::ChartOfAccounts;
 use clams_engine::api::journal::{JournalReadLimits, JournalReportMetadata};
-use clams_engine::flows::{FlowsReceipt, FlowsRequest, NetworkFlows};
+use clams_engine::flows::{FlowsReceipt, FlowsRequest};
 use clams_engine::{CancellationToken, EngineRead};
-use clams_ledger::{
-    AccountId, Amount, AssetId, ConnectionId, Timestamp, balances::JournalCoverage,
-};
+use clams_ledger::{AccountId, AssetId, ConnectionId, Timestamp, Zone, balances::JournalCoverage};
+use clams_rates::FiatCode;
 use clams_reports::AssetMetadata;
-use clams_reports::flows::{ExternalFlow, InternalTransferFlow, UnmatchedClearingFlow};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use super::{catalogue, issues_json, journal_coverage, lots::report_networks};
+use super::fiat::FiatPricer;
+use super::{catalogue, history, issues_json, lots::report_networks};
 use crate::args::report::FlowsArgs;
 use crate::chart::persisted_chart_with_history;
 use crate::storage::CliResult;
@@ -67,7 +67,7 @@ impl FlowLabels {
             .map_or_else(|| id.to_string(), |(_, label)| label.clone())
     }
 
-    fn account_key(&self, id: AccountId) -> Option<&str> {
+    pub(super) fn account_key(&self, id: AccountId) -> Option<&str> {
         self.accounts.get(&id).map(|(key, _)| key.as_str())
     }
 
@@ -88,11 +88,13 @@ pub(super) fn run(
     json_output: bool,
     cancellation: &CancellationToken,
 ) -> CliResult<String> {
-    let from = crate::time_input::parse_optional("--from", args.from.as_deref(), None)?;
-    let to = crate::time_input::parse_optional("--to", args.to.as_deref(), None)?
+    let timezone = history::timezone(&args.tz)?;
+    let from = crate::time_input::parse_optional("--from", args.from.as_deref(), Some(timezone))?;
+    let to = crate::time_input::parse_optional("--to", args.to.as_deref(), Some(timezone))?
         .unwrap_or_else(crate::display::now_timestamp);
     let engine = crate::book::open()?;
     let read = engine.read()?;
+    let fiats = super::fiat::parse_optional(&args.fiat)?;
     let connection = args
         .connection
         .as_deref()
@@ -114,38 +116,89 @@ pub(super) fn run(
     let assets = catalogue::assets(&generation_metadata)?;
     let labels = FlowLabels::from_metadata(&chart, &generation_metadata, &assets);
     let mut receipt = prepared.calculate(&chart, cancellation)?;
-    if let Some(selected) = args.network.as_deref() {
-        let allowed = report_networks(&read, Some(selected))?;
+    let allowed = args
+        .network
+        .as_deref()
+        .map(|selected| report_networks(&read, Some(selected)))
+        .transpose()?;
+    if let Some(allowed) = allowed.as_deref() {
         receipt
             .networks
             .retain(|network| allowed.iter().any(|name| name == &network.network));
     }
+    let period_flows = match args.interval {
+        Some(interval) => periods::calculate(
+            &read,
+            &chart,
+            &periods::PeriodRequest {
+                from,
+                to,
+                interval,
+                timezone,
+                connection,
+                asset,
+                allowed_networks: allowed.as_deref(),
+            },
+            cancellation,
+        )?,
+        None => Vec::new(),
+    };
+    let interval_name = args.interval.map(|i| {
+        let cal: clams_reports::balance_history::CalendarInterval = i.into();
+        cal.as_str()
+    });
+    let render_ctx = FlowsRenderCtx {
+        read: &read,
+        receipt: &receipt,
+        periods: &period_flows,
+        labels: &labels,
+        fiats: &fiats,
+        from,
+        to,
+        interval: interval_name,
+        timezone,
+    };
     if json_output {
         Ok(crate::presentation::format_json(&json_receipt(
-            &read, &receipt, &labels, from, to,
+            &render_ctx,
         )?)?)
     } else if crate::presentation::plain() {
         Ok(crate::presentation::plain_record(&json_receipt(
-            &read, &receipt, &labels, from, to,
+            &render_ctx,
         )?))
     } else {
         super::document::text(
             document::TITLE,
-            document::sections(&receipt, &labels, from, to, args.btc_unit)?,
+            document::sections(
+                &receipt,
+                &period_flows,
+                &labels,
+                from,
+                to,
+                timezone,
+                args.btc_unit,
+            )?,
         )
     }
 }
 
-fn json_receipt(
-    read: &EngineRead<'_>,
-    receipt: &FlowsReceipt,
-    labels: &FlowLabels,
+struct FlowsRenderCtx<'a> {
+    read: &'a EngineRead<'a>,
+    receipt: &'a FlowsReceipt,
+    periods: &'a [periods::PeriodFlows],
+    labels: &'a FlowLabels,
+    fiats: &'a [FiatCode],
     from: Option<Timestamp>,
     to: Timestamp,
-) -> CliResult<Value> {
-    let next_command = if !receipt.issues.is_empty() {
+    interval: Option<&'static str>,
+    timezone: Zone,
+}
+
+fn json_receipt(ctx: &FlowsRenderCtx<'_>) -> CliResult<Value> {
+    let next_command = if !ctx.receipt.issues.is_empty() {
         Some("clams journals issues list")
-    } else if receipt
+    } else if ctx
+        .receipt
         .networks
         .iter()
         .any(|network| network.coverage == JournalCoverage::Partial)
@@ -154,110 +207,66 @@ fn json_receipt(
     } else {
         None
     };
-    Ok(json!({
-        "schema": "clams.flows.v1",
-        "range": {
-            "from": from.map(Timestamp::to_rfc3339),
-            "to": to.to_rfc3339(),
-            "endpoints_inclusive": true,
-        },
-        "networks": receipt
-            .networks
-            .iter()
-            .map(|network| network_json(network, labels))
-            .collect::<Vec<_>>(),
-        "provenance": {
-            "generation": receipt.generation.generation,
-            "root_revision": receipt.root_revision,
-            "scanned_journals": receipt.scanned_journals,
-            "excluded_journals": receipt.excluded_journals,
-            "issue_evidence_complete": receipt.issue_evidence_complete,
-        },
-        "issues": issues_json(read, &receipt.issues)?,
-        "next_command": next_command,
-    }))
-}
-
-fn network_json(network: &NetworkFlows, labels: &FlowLabels) -> Value {
-    json!({
-        "network": network.network,
-        "coverage": journal_coverage(network.coverage),
-        "external_inflows": network
-            .report
-            .external_inflows
-            .iter()
-            .map(|row| external_json(row, labels))
-            .collect::<Vec<_>>(),
-        "internal_transfers": network
-            .report
-            .internal_transfers
-            .iter()
-            .map(|row| internal_json(row, labels))
-            .collect::<Vec<_>>(),
-        "external_outflows": network
-            .report
-            .external_outflows
-            .iter()
-            .map(|row| external_json(row, labels))
-            .collect::<Vec<_>>(),
-        "unmatched_clearing": network
-            .report
-            .unmatched_clearing
-            .iter()
-            .map(|row| unmatched_json(row, labels))
-            .collect::<Vec<_>>(),
-    })
-}
-
-fn external_json(row: &ExternalFlow, labels: &FlowLabels) -> Value {
-    let asset = labels.asset(row.asset_id);
-    json!({
-        "account_id": row.account_id.to_string(),
-        "account_key": labels.account_key(row.account_id),
-        "account_label": labels.account_label(row.account_id),
-        "connection_id": row.connection_id.to_string(),
-        "connection_label": labels.connection_label(row.connection_id),
-        "asset_id": row.asset_id.to_string(),
-        "asset_code": asset.map(AssetMetadata::code),
-        "unit": asset.map(AssetMetadata::unit),
-        "amount": amount_json(row.amount),
-    })
-}
-
-fn internal_json(row: &InternalTransferFlow, labels: &FlowLabels) -> Value {
-    let asset = labels.asset(row.asset_id);
-    json!({
-        "from_connection_id": row.from_connection_id.to_string(),
-        "from_connection_label": labels.connection_label(row.from_connection_id),
-        "to_connection_id": row.to_connection_id.to_string(),
-        "to_connection_label": labels.connection_label(row.to_connection_id),
-        "asset_id": row.asset_id.to_string(),
-        "asset_code": asset.map(AssetMetadata::code),
-        "unit": asset.map(AssetMetadata::unit),
-        "mechanism": row.mechanism.as_str(),
-        "count": row.count,
-        "amount": amount_json(row.amount),
-    })
-}
-
-fn unmatched_json(row: &UnmatchedClearingFlow, labels: &FlowLabels) -> Value {
-    let asset = labels.asset(row.asset_id);
-    json!({
-        "connection_id": row.connection_id.to_string(),
-        "connection_label": labels.connection_label(row.connection_id),
-        "asset_id": row.asset_id.to_string(),
-        "asset_code": asset.map(AssetMetadata::code),
-        "unit": asset.map(AssetMetadata::unit),
-        "side": row.side.as_str(),
-        "mechanism": row.mechanism.as_str(),
-        "count": row.count,
-        "amount": amount_json(row.amount),
-    })
-}
-
-fn amount_json(amount: Amount) -> Value {
-    json!({
-        "value": amount.to_string(),
-        "precision": amount.precision(),
-    })
+    let mut pricer = FiatPricer::default();
+    let mut row_ctx = periods::FiatRowCtx {
+        read: ctx.read,
+        pricer: &mut pricer,
+        fiats: ctx.fiats,
+        at: ctx.to,
+        labels: ctx.labels,
+    };
+    let networks = ctx
+        .receipt
+        .networks
+        .iter()
+        .map(|network| periods::network_json(network, &mut row_ctx))
+        .collect::<CliResult<Vec<_>>>()?;
+    let mut map = Map::from_iter([
+        ("schema".to_owned(), json!("clams.flows.v1")),
+        (
+            "range".to_owned(),
+            json!({
+                "from": ctx.from.map(Timestamp::to_rfc3339),
+                "to": ctx.to.to_rfc3339(),
+                "endpoints_inclusive": true,
+            }),
+        ),
+        ("networks".to_owned(), Value::Array(networks)),
+        (
+            "provenance".to_owned(),
+            json!({
+                "generation": ctx.receipt.generation.generation,
+                "root_revision": ctx.receipt.root_revision,
+                "scanned_journals": ctx.receipt.scanned_journals,
+                "excluded_journals": ctx.receipt.excluded_journals,
+                "issue_evidence_complete": ctx.receipt.issue_evidence_complete,
+            }),
+        ),
+        (
+            "issues".to_owned(),
+            Value::Array(issues_json(ctx.read, &ctx.receipt.issues)?),
+        ),
+        ("next_command".to_owned(), json!(next_command)),
+    ]);
+    if let Some(interval) = ctx.interval {
+        map.insert("interval".to_owned(), json!(interval));
+        map.insert("timezone".to_owned(), json!(ctx.timezone.to_string()));
+        let mut period_items = Vec::with_capacity(ctx.periods.len());
+        for period in ctx.periods {
+            row_ctx.at = period.to;
+            let period_nets = period
+                .receipt
+                .networks
+                .iter()
+                .map(|network| periods::network_json(network, &mut row_ctx))
+                .collect::<CliResult<Vec<_>>>()?;
+            period_items.push(json!({
+                "from": period.from.to_rfc3339(),
+                "to": period.to.to_rfc3339(),
+                "networks": period_nets,
+            }));
+        }
+        map.insert("periods".to_owned(), Value::Array(period_items));
+    }
+    Ok(Value::Object(map))
 }

@@ -4,6 +4,7 @@ mod apply;
 mod events;
 mod plan;
 mod provenance;
+mod spend;
 
 pub use events::FoldEvent;
 pub use provenance::{acquisition_journal_id, journal_evidence_id};
@@ -103,6 +104,8 @@ pub struct Disposed {
     pub fiat_fee: Option<SignedAmount>,
     #[doc = r" Tax realization treatment for this disposal leg (fee legs are always taxable unless policy sets non-cession)."]
     pub treatment: DisposalTreatment,
+    #[doc = r" Synthetic unknown-basis acquisition when part or all of this leg had no recorded prior funding."]
+    pub history_gap: Option<Box<crate::Acquisition>>,
 }
 
 #[doc = r" Bitcoin a journal spent that no earlier posting funded, recorded as unknown-basis inventory."]
@@ -110,6 +113,8 @@ pub struct Disposed {
 pub struct Gap {
     #[doc = r" Journal that spent the missing bitcoin."]
     pub journal: String,
+    #[doc = r" Custody that spent more than its recorded balance."]
+    pub custody: String,
     #[doc = r" Quantity not funded by earlier postings."]
     pub quantity: Amount,
 }
@@ -203,6 +208,7 @@ impl LotFold {
                     proceeds: None,
                     fiat_fee: None,
                     treatment: DisposalTreatment::Taxable,
+                    history_gap: None,
                 })
             });
         }
@@ -236,6 +242,7 @@ impl LotFold {
                     proceeds: None,
                     fiat_fee: None,
                     treatment: DisposalTreatment::Taxable,
+                    history_gap: None,
                 })
             });
         }

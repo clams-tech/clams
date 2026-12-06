@@ -1,16 +1,21 @@
 #![doc = "Lists filtered event metadata pages and inspects one event's complete metadata."]
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use clams_engine::api::event_metadata::{
     EventMetadataField, EventMetadataFilter, EventMetadataStatus, EventTag,
 };
+use clams_engine::api::journal::{JournalEvent, JournalReadLimits};
 use clams_engine::{EngineRead, JournalGenerationError, ProjectionError};
+use clams_ledger::JournalId;
 use clams_source::EventId;
 use serde_json::json;
 
 use super::cursor::{Cursor, Query};
-use super::present::{detail_text, entry_json, fields_label, metadata_json, summary_text};
+use super::present::{
+    EntryContext, detail_text, entry_json, fields_label, metadata_json, summary_text,
+};
 use crate::args::metadata::{GetArgs, list::ListArgs};
 use crate::connection::selector::resolve_connection;
 use crate::storage::{CliResult, Output, output, page_limit, record_output};
@@ -35,20 +40,31 @@ pub(super) fn list(args: &ListArgs) -> CliResult<Output> {
             "Note: journals are stale; run clams journals process first to reflect recent connection changes.",
         )?;
     }
+    let contexts = load_entry_contexts(&read, &page.items, journals_stale)?;
     let rows = page
         .items
         .iter()
-        .map(|entry| {
+        .zip(&contexts)
+        .map(|(entry, context)| {
             vec![
                 entry.status.as_str().to_owned(),
-                entry.metadata.event_id.to_string(),
+                context.time_display.clone(),
+                context.connections.join(", "),
+                context.amount_display.clone(),
                 fields_label(&entry.metadata),
                 summary_text(&entry.metadata),
+                entry.metadata.event_id.to_string(),
             ]
         })
         .collect::<Vec<_>>();
     let empty = empty_message(&filter);
-    let mut message = table::listing(&["Status", "Event", "Fields", "Summary"], &rows, empty);
+    let mut message = table::listing(
+        &[
+            "Status", "Time", "Wallet", "Amount", "Fields", "Summary", "Event",
+        ],
+        &rows,
+        empty,
+    );
     if !presentation::plain() && counts.total > 0 {
         write!(
             message,
@@ -64,7 +80,12 @@ pub(super) fn list(args: &ListArgs) -> CliResult<Output> {
         super::cursor::message(message, next.as_deref()),
         json!({
             "schema": "clams.metadata-list.v1",
-            "items": page.items.iter().map(entry_json).collect::<Vec<_>>(),
+            "items": page
+                .items
+                .iter()
+                .zip(&contexts)
+                .map(|(entry, context)| entry_json(entry, context))
+                .collect::<Vec<_>>(),
             "counts": counts,
             "journals_stale": journals_stale,
             "next": next,
@@ -73,9 +94,9 @@ pub(super) fn list(args: &ListArgs) -> CliResult<Output> {
 }
 
 pub(super) fn get(args: &GetArgs) -> CliResult<Output> {
-    let event_id = EventId::new(&args.event_id)?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
+    let event_id = super::resolve::event_id(&read, &args.event_id)?;
     let entry = read.event_metadata_entry(&event_id)?.ok_or_else(|| {
         format!("no saved metadata or retained event found for `{event_id}`; run `clams metadata list` or `clams journals list` to select an event ID")
     })?;
@@ -152,4 +173,63 @@ fn is_journals_stale(read: &EngineRead<'_>) -> CliResult<bool> {
         Err(ProjectionError::Generation(JournalGenerationError::Stale)) => Ok(true),
         Err(error) => Err(error.into()),
     }
+}
+
+fn load_entry_contexts(
+    read: &EngineRead<'_>,
+    entries: &[clams_engine::api::event_metadata::EventMetadataEntry],
+    journals_stale: bool,
+) -> CliResult<Vec<EntryContext>> {
+    if journals_stale {
+        return Ok(entries.iter().map(|_| EntryContext::default()).collect());
+    }
+    let ids: Vec<JournalId> = entries
+        .iter()
+        .filter_map(|entry| entry.journal_ids.first().cloned())
+        .collect();
+    if ids.is_empty() {
+        return Ok(entries.iter().map(|_| EntryContext::default()).collect());
+    }
+    let reader = match read.journals(JournalReadLimits::default()) {
+        Ok(reader) => reader,
+        Err(clams_engine::JournalReadError::Selection(ProjectionError::Generation(
+            JournalGenerationError::Missing | JournalGenerationError::Stale,
+        ))) => {
+            return Ok(entries.iter().map(|_| EntryContext::default()).collect());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let mut loaded: BTreeMap<JournalId, JournalEvent> = BTreeMap::new();
+    for item in reader.get_many(&ids)? {
+        if let Some(event) = item.event {
+            loaded.insert(item.requested_id, event);
+        }
+    }
+    let mut cache = crate::journals::LabelCache::new(read)?;
+    let mut contexts = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let Some(event) = entry.journal_ids.first().and_then(|id| loaded.get(id)) else {
+            contexts.push(EntryContext::default());
+            continue;
+        };
+        let conn_ids: BTreeSet<_> = event
+            .journal
+            .postings()
+            .iter()
+            .map(clams_ledger::Posting::connection_id)
+            .collect();
+        let connections = conn_ids
+            .into_iter()
+            .map(|id| cache.connection(read, id))
+            .collect::<CliResult<Vec<_>>>()?;
+        let net = crate::journals::journal_net_amounts(read, &mut cache, event)?;
+        contexts.push(EntryContext {
+            timestamp: Some(event.journal.timestamp().to_rfc3339()),
+            time_display: crate::display::utc(event.journal.timestamp()),
+            connections,
+            amount_display: crate::journals::net_display_cell(&net),
+            net_amounts: crate::journals::net_to_json(&net),
+        });
+    }
+    Ok(contexts)
 }

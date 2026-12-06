@@ -1,12 +1,14 @@
 #![doc = "Inspects, sets, clears and prunes user-authored event metadata, account remaps and tags."]
 
 mod account;
+mod bulk;
 mod cursor;
 mod custody;
 mod edit;
 mod list;
 mod present;
 mod prune;
+mod resolve;
 mod tag;
 
 pub(crate) use present::{custody_text, metadata_json, tax_treatment_text};

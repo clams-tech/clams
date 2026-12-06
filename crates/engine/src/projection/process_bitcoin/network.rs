@@ -25,6 +25,17 @@ pub(super) fn run(input: Inputs<'_>, prepared: &mut Prepared) -> Result<(), Proj
     if input.cancellation.is_cancelled() {
         return Err(ProjectionError::Cancelled { artifact: None });
     }
+    if let Some(dirty) = input.dirty.as_deref()
+        && !dirty.units.networks.contains(input.network)
+        && !dirty.node_networks.contains(input.network)
+        && !dirty
+            .units
+            .units
+            .iter()
+            .any(|(kind, _)| *kind == clams_storage_sqlite::UNIT_KIND_BITCOIN_TX)
+    {
+        return Ok(());
+    }
     let read = input
         .engine
         .read()

@@ -83,8 +83,10 @@ pub(super) fn sync_status(
         ConnectionSettings::Lnd(_) => read.lnd_sync_status(id)?.map_or(Value::Null, |status| {
             super::super::lnd::status_json(&status)
         }),
-        ConnectionSettings::Nwc(_) => serde_json::to_value(read.nwc_sync_status(id)?)?,
-        ConnectionSettings::Phoenixd(_) => serde_json::to_value(read.phoenixd_sync_status(id)?)?,
+        ConnectionSettings::Nwc(_) => format_nwc_sync_status(read.nwc_sync_status(id)?)?,
+        ConnectionSettings::Phoenixd(_) => {
+            format_phoenixd_sync_status(read.phoenixd_sync_status(id)?)?
+        }
         ConnectionSettings::LiquidDescriptor(_) => read
             .liquid_descriptor_sync_status(id)?
             .map_or(Value::Null, |status| {
@@ -111,7 +113,10 @@ pub(super) fn network(
         ConnectionSettings::Nwc(_) => serde_json::to_value(read.nwc_network(id)?)?,
         ConnectionSettings::Phoenixd(value) => serde_json::to_value(value.network)?,
         ConnectionSettings::LiquidDescriptor(_) => {
-            serde_json::to_value(read.liquid_genesis(id)?.map(|genesis| genesis.to_string()))?
+            let value = read
+                .liquid_genesis(id)?
+                .map(|genesis| display_liquid_genesis(&genesis.to_string()));
+            serde_json::to_value(value)?
         }
         ConnectionSettings::BitcoinAddress(value) => serde_json::to_value(value.network)?,
         ConnectionSettings::BitcoinXpub(value) => serde_json::to_value(value.network)?,
@@ -119,6 +124,14 @@ pub(super) fn network(
         ConnectionSettings::Custom(_) => serde_json::to_value(read.statement_network(id)?)?,
         ConnectionSettings::Plugin(_) | _ => Value::Null,
     })
+}
+
+fn display_liquid_genesis(raw: &str) -> String {
+    let named = clams_engine::api::catalogue::liquid_network_name(raw);
+    match named.strip_prefix("liquid:") {
+        Some(stripped) => stripped.to_owned(),
+        None => named,
+    }
 }
 
 #[doc = "The network bound to an unconfigured offline node connection by its imports, if any."]
@@ -169,4 +182,35 @@ pub(super) fn archive(engine: &Engine, id: ConnectionId, kind: ConnectionKind) -
         "watched_script_count": status.watched_scripts,
         "transaction_count": status.transactions,
     }))
+}
+
+fn format_nwc_sync_status(
+    status: Option<clams_engine::connections::NwcSyncStatus>,
+) -> CliResult<Value> {
+    let mut value = serde_json::to_value(status)?;
+    if let Some(obj) = value.as_object_mut()
+        && let Some(secs) = obj.get("cursor_created_at").and_then(Value::as_u64)
+        && let Ok(secs) = i64::try_from(secs)
+        && let Some(ts) = Timestamp::from_timestamp(secs, 0)
+    {
+        obj.insert("cursor_created_at".to_owned(), json!(ts.to_rfc3339()));
+    }
+    Ok(value)
+}
+
+fn format_phoenixd_sync_status(
+    status: Option<clams_engine::connections::PhoenixdSyncStatus>,
+) -> CliResult<Value> {
+    let mut value = serde_json::to_value(status)?;
+    if let Some(obj) = value.as_object_mut() {
+        for field in ["incoming_cursor_millis", "outgoing_cursor_millis"] {
+            if let Some(millis) = obj.get(field).and_then(Value::as_u64)
+                && let Ok(millis) = i64::try_from(millis)
+                && let Some(ts) = Timestamp::from_timestamp_millis(millis)
+            {
+                obj.insert(field.to_owned(), json!(ts.to_rfc3339()));
+            }
+        }
+    }
+    Ok(value)
 }

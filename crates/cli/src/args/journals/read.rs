@@ -10,9 +10,9 @@ use crate::args::metadata::list::FieldFilterArg;
 #[derive(Clone, Copy, Default, ValueEnum)]
 pub(crate) enum JournalOrderArg {
     #[doc = "Oldest journals first."]
-    #[default]
     Asc,
     #[doc = "Newest journals first."]
+    #[default]
     Desc,
 }
 
@@ -101,7 +101,7 @@ pub(crate) struct JournalFilters {
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams journals list --order desc --limit 20 --json\n  clams journals list --account \"Uncategorized Expense\" --min-amount 100000 --order desc --limit 20 --json\n  clams journals list --tag business --note-contains invoice --json\n  clams journals list --search 9a4f2c --json\n  clams journals list --has rate --excluded exclude --json\n  clams journals list --tag business --count --json\n\nReads the fresh published generation offline. Includes excluded events by default for inspection (use --excluded exclude|only to filter); reports omit excluded events. Filters select whole journals using effective accounts and live event metadata. --min-amount and --max-amount match journals having a posting whose native-unit amount (e.g. satoshis for BTC/L-BTC, currency units for fiat) falls within the inclusive decimal bounds. --order asc (default) returns oldest first; --order desc returns newest first. --from includes its instant and --to excludes it. Omitted bounds are unbounded.\n\nWith --count, returns exact matching counts grouped by posting connection and journal kind using schema clams.journals-count.v1 instead of a journal page. Connection groups can overlap for journals posting to several connections; do not add them to obtain the distinct total.\n\nUse `clams journals list --count --json` to inspect the exact `--kind` values present in the book. Canonical stored kinds include Bitcoin (`receive`, `send`, `transfer`, `consolidation`, `bitcoin.mining`), Lightning (`lightning.receive`, `lightning.send`, `lightning.transfer`, `lightning.rebalance`, `lightning.forward`, `invoice`, `payment`, `payment-part`, `forward`), channels (`channel.open`, `channel.push`, `channel.splice`, `channel.close`, `channel.htlc_resolution`, `channel.sweep`, `channel.anchor`, `channel.penalty`, `channel.penalty_loss`, `channel.rounding`), managed custody (`managed.receive`, `managed.send`, `managed.transfer`, `managed.mining_payout`, `managed.interest_payout`, `deposit`, `withdrawal`, `charges`), Liquid (`liquid.receive`, `liquid.send`, `liquid.transfer`, `liquid.consolidation`, `liquid.issuance`, `liquid.peg`) and `trade`.\n\nEach journal shows its source event_id (EVENT in the table), the identity accepted by `clams metadata get/set/clear`.\n\nJSON uses schema clams.journals-list.v1 with items (each with journal_id, event_id, connection_labels, effective postings and metadata) and next. Pass the opaque next cursor to --cursor with the same filters and --order. Each page returns up to --limit whole journals; continue while next is present. Cursors expire when journals or event metadata change. Results go to stdout; errors go to stderr. Exit 0 includes empty results, 1 means invalid values or unavailable/stale journals, and 2 means invalid arguments."
+    after_help = "Examples:\n  clams journals list --order desc --limit 20 --json\n  clams journals list --account \"Uncategorized Expense\" --min-amount 100000 --order desc --limit 20 --json\n  clams journals list --tag business --note-contains invoice --json\n  clams journals list --search 9a4f2c --json\n  clams journals list --has rate --excluded exclude --json\n  clams journals list --tag business --count --json\n\nReads the fresh published generation offline. Includes excluded events by default for inspection (use --excluded exclude|only to filter); reports omit excluded events. Filters select whole journals using effective accounts and live event metadata. --min-amount and --max-amount match journals having a posting whose native-unit amount (e.g. satoshis for BTC/L-BTC, currency units for fiat) falls within the inclusive decimal bounds. --order desc (default) returns newest first; --order asc returns oldest first. --from includes its instant and --to excludes it. Omitted bounds are unbounded.\n\nWith --count, returns exact matching counts grouped by posting connection and journal kind using schema clams.journals-count.v1 instead of a journal page. Connection groups can overlap for journals posting to several connections; do not add them to obtain the distinct total.\n\nUse `clams journals list --count --json` to inspect the exact `--kind` values present in the book. Canonical stored kinds include Bitcoin (`receive`, `send`, `transfer`, `consolidation`, `bitcoin.mining`), Lightning (`lightning.receive`, `lightning.send`, `lightning.transfer`, `lightning.rebalance`, `lightning.forward`, `invoice`, `payment`, `payment-part`, `forward`), channels (`channel.open`, `channel.push`, `channel.splice`, `channel.close`, `channel.htlc_resolution`, `channel.sweep`, `channel.anchor`, `channel.penalty`, `channel.penalty_loss`, `channel.rounding`), managed custody (`managed.receive`, `managed.send`, `managed.transfer`, `managed.mining_payout`, `managed.interest_payout`, `deposit`, `withdrawal`, `charges`), Liquid (`liquid.receive`, `liquid.send`, `liquid.transfer`, `liquid.consolidation`, `liquid.issuance`, `liquid.peg`) and `trade`.\n\nEach journal shows its source event_id (EVENT in the table), the identity accepted by `clams metadata get/set/clear`.\n\nJSON uses schema clams.journals-list.v1 with items (each with journal_id, event_id, connection_labels, effective postings and metadata) and next. Pass the opaque next cursor to --cursor with the same filters and --order. Each page returns up to --limit whole journals; continue while next is present. Cursors expire when journals or event metadata change. Results go to stdout; errors go to stderr. Exit 0 includes empty results, 1 means invalid values or unavailable/stale journals, and 2 means invalid arguments."
 )]
 pub(crate) struct JournalListArgs {
     #[command(flatten)]
@@ -110,11 +110,19 @@ pub(crate) struct JournalListArgs {
     #[arg(long, value_enum, default_value_t = ExcludedFilterArg::Include)]
     pub excluded: ExcludedFilterArg,
     #[doc = "Chronological sort order of returned journals."]
-    #[arg(long, value_enum, default_value_t = JournalOrderArg::Asc, conflicts_with = "count")]
+    #[arg(long, value_enum, default_value_t = JournalOrderArg::Desc, conflicts_with = "count")]
     pub order: JournalOrderArg,
     #[doc = "Return exact matching counts grouped by connection and kind instead of a journal page."]
     #[arg(long, conflicts_with_all = ["limit", "cursor", "order"])]
     pub count: bool,
+    #[doc = "Optional comma-separated fiat currency codes (e.g. USD,EUR) to value each journal at its timestamp."]
+    #[arg(
+        long,
+        value_delimiter = ',',
+        value_name = "CODES",
+        conflicts_with = "count"
+    )]
+    pub fiat: Vec<String>,
     #[doc = "Maximum whole journals in this page, from 1 through 1000."]
     #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N")]
     pub limit: u32,
@@ -131,4 +139,7 @@ pub(crate) struct JournalGetArgs {
     #[doc = "Journal ID returned by journals list."]
     #[arg(value_name = "JOURNAL_ID")]
     pub journal: String,
+    #[doc = "Optional comma-separated fiat currency codes (e.g. USD,EUR) to value this journal at its timestamp."]
+    #[arg(long, value_delimiter = ',', value_name = "CODES")]
+    pub fiat: Vec<String>,
 }

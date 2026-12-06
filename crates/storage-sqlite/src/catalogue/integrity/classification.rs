@@ -30,12 +30,12 @@ pub(crate) fn classification_changed(
     Ok(false)
 }
 
-#[doc = "A new account or a change to any classification field requires a rebuild."]
+#[doc = "Changing an existing account's classification fields requires a rebuild; adding a new account does not."]
 fn account_requires_rebuild(
     db: &Connection,
     definition: &crate::api::catalogue::AccountDefinition,
 ) -> Result<bool, StorageError> {
-    Ok(account(db, definition.id)?.is_none_or(|old| {
+    Ok(account(db, definition.id)?.is_some_and(|old| {
         old.definition.key != definition.key
             || old.definition.kind != definition.kind
             || old.definition.normal_balance != definition.normal_balance
@@ -43,17 +43,18 @@ fn account_requires_rebuild(
     }))
 }
 
-#[doc = "A new asset or a change to any classification field requires a rebuild."]
+#[doc = "Changing an existing asset's classification fields or adding a non-fiat asset requires a rebuild; adding a reporting fiat asset does not."]
 fn asset_requires_rebuild(
     db: &Connection,
     definition: &crate::api::catalogue::AssetDefinition,
 ) -> Result<bool, StorageError> {
-    Ok(asset(db, definition.id)?.is_none_or(|old| {
-        old.definition.precision != definition.precision
+    match asset(db, definition.id)? {
+        None => Ok(!definition.is_reporting_fiat()),
+        Some(old) => Ok(old.definition.precision != definition.precision
             || old.definition.unit != definition.unit
             || old.definition.class != definition.class
             || old.definition.code != definition.code
             || old.definition.reference != definition.reference
-            || old.definition.aliases != definition.aliases
-    }))
+            || old.definition.aliases != definition.aliases),
+    }
 }

@@ -114,6 +114,10 @@ impl GainsLedger {
         rest: &mut VecDeque<Entry>,
         settlement: Settlement,
     ) -> Result<Option<SettledDisposal>, LedgerError> {
+        if pending.unmatched.value().is_zero() {
+            let settled = self.settle(pending, settlement)?;
+            return Ok(Some(settled));
+        }
         if self.policy.fee_policy() == FeePolicy::NonCession
             && pending.input.leg == DisposalLeg::Fee
         {

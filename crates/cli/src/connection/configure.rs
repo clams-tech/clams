@@ -251,24 +251,17 @@ pub(super) fn run(args: &UpdateArgs) -> CliResult<Output> {
     if kind == ConnectionKind::Custom {
         return super::custom::settings::update(engine, connection, &effective_label, args);
     }
-    if args.mapping.is_given() {
-        let flag = if args.mapping.mapping.is_some() {
-            "--mapping"
-        } else {
-            "--template"
-        };
-        return Err(super::not_accepted(flag, &[ConnectionKind::Custom], kind));
-    }
     if kind == ConnectionKind::Plugin {
         return super::plugin::update(engine, connection, &effective_label, args);
     }
-    if args.endpoint.is_some() || !args.options.is_empty() {
-        let flag = if args.endpoint.is_some() {
-            "--endpoint"
-        } else {
-            "--option"
-        };
-        return Err(super::not_accepted(flag, &[ConnectionKind::Plugin], kind));
+    reject_kind_only_flags(kind, args)?;
+    if args.policy_asset.is_some() {
+        return super::liquid_descriptor::update_policy_asset(
+            engine,
+            connection,
+            &effective_label,
+            args,
+        );
     }
     check_flags(kind, args.pairing_file.is_some(), &args.credentials)?;
     let input = input_file(kind, args.config.as_deref(), args.pairing_file.as_deref())?;
@@ -315,6 +308,33 @@ pub(super) fn run(args: &UpdateArgs) -> CliResult<Output> {
     )
 }
 
+fn reject_kind_only_flags(kind: ConnectionKind, args: &UpdateArgs) -> CliResult<()> {
+    if args.mapping.is_given() {
+        let flag = if args.mapping.mapping.is_some() {
+            "--mapping"
+        } else {
+            "--template"
+        };
+        return Err(super::not_accepted(flag, &[ConnectionKind::Custom], kind));
+    }
+    if args.endpoint.is_some() || !args.options.is_empty() {
+        let flag = if args.endpoint.is_some() {
+            "--endpoint"
+        } else {
+            "--option"
+        };
+        return Err(super::not_accepted(flag, &[ConnectionKind::Plugin], kind));
+    }
+    if args.policy_asset.is_some() && kind != ConnectionKind::LiquidDescriptor {
+        return Err(super::not_accepted(
+            "--policy-asset",
+            &[ConnectionKind::LiquidDescriptor],
+            kind,
+        ));
+    }
+    Ok(())
+}
+
 fn has_config_edits(args: &UpdateArgs) -> bool {
     args.config.is_some()
         || args.pairing_file.is_some()
@@ -326,6 +346,7 @@ fn has_config_edits(args: &UpdateArgs) -> bool {
         || args.credentials.lnc_pairing.is_some()
         || args.credentials.password.is_some()
         || args.credentials.ca.is_some()
+        || args.policy_asset.is_some()
 }
 
 fn update_label_only(

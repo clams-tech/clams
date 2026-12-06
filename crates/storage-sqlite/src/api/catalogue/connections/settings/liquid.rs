@@ -1,21 +1,26 @@
 #![doc = r" Public Liquid connection settings and finite script derivation."]
 
 use super::super::{StorageError, invalid};
-use super::{ConfigurationReason, ConfigurationRule, FieldProblem, entries};
+use super::{
+    ConfigurationReason, ConfigurationRule, FieldProblem, WalletDiscoveryPolicy, entries, within,
+};
 use crate::api::bounded;
 use clams_ledger::OnchainSourceId;
-use clams_liquid_wallet::{DerivationRange, PublicDescriptor};
+use clams_liquid_wallet::{DerivationRange, MAX_DERIVATIONS, PublicDescriptor};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 mod known_networks;
 use known_networks::known_policy_asset;
-pub use known_networks::liquid_mainnet_genesis;
+pub use known_networks::{liquid_mainnet_genesis, liquid_network_name};
 
 #[doc = r" Maximum separately ranged public definitions in one connection."]
 pub const MAX_LIQUID_DESCRIPTOR_MEMBERS: usize = 4;
-#[doc = r" Maximum exact scripts derived across every member range."]
-pub const MAX_LIQUID_DERIVED_SCRIPTS: usize = 100;
+const MAX_UNHARDENED_INDEX: u32 = 1 << 31;
+
+const fn default_liquid_policy() -> WalletDiscoveryPolicy {
+    WalletDiscoveryPolicy::Finite
+}
 #[doc = r" One exact script and stable provenance reference derived from public settings."]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LiquidDerivedScript {
@@ -37,6 +42,9 @@ pub struct LiquidDescriptorMember {
     pub start: u32,
     #[doc = r" Exclusive unhardened derivation index."]
     pub end_exclusive: u32,
+    #[doc = r" Finite-range or gap-limited discovery policy; defaults to finite for explicit ranges."]
+    #[serde(default = "default_liquid_policy")]
+    pub policy: WalletDiscoveryPolicy,
 }
 
 const MEMBER_DESCRIPTOR: ConfigurationReason = ConfigurationReason::field(
@@ -47,27 +55,84 @@ const MEMBER_DESCRIPTOR: ConfigurationReason = ConfigurationReason::field(
 );
 
 impl LiquidDescriptorMember {
-    pub(crate) fn validated_descriptor(
-        &self,
-    ) -> Result<(PublicDescriptor, DerivationRange), ConfigurationReason> {
+    #[doc = r" Parses and validates this member's canonical descriptor, bounds, and discovery policy."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns the first broken field or policy constraint."]
+    pub fn validated_descriptor(&self) -> Result<PublicDescriptor, ConfigurationReason> {
         let Ok(descriptor) = PublicDescriptor::parse(&self.descriptor) else {
             return Err(MEMBER_DESCRIPTOR);
         };
         if descriptor.canonical_descriptor() != self.descriptor {
             return Err(MEMBER_DESCRIPTOR);
         }
-        let Ok(range) = DerivationRange::new(self.start, self.end_exclusive) else {
+        if self.start >= MAX_UNHARDENED_INDEX
+            || self.end_exclusive > MAX_UNHARDENED_INDEX
+            || self.end_exclusive <= self.start
+        {
             return Err(ConfigurationReason::field(
                 "members.end_exclusive",
                 FieldProblem::Format {
                     expected: "greater than members.start within the unhardened index range",
                 },
             ));
-        };
-        if descriptor.derive(range).is_err() {
+        }
+        if let WalletDiscoveryPolicy::GapLimited { gap_limit } = self.policy {
+            within(
+                "members.policy.gap_limited.gap_limit",
+                u64::from(gap_limit),
+                1,
+                u64::from(MAX_UNHARDENED_INDEX),
+            )?;
+            if !descriptor.is_ranged() {
+                return Err(MEMBER_DESCRIPTOR);
+            }
+        } else if !descriptor.is_ranged() && (self.start != 0 || self.end_exclusive != 1) {
             return Err(MEMBER_DESCRIPTOR);
         }
-        Ok((descriptor, range))
+        let sample_end = self.start.saturating_add(1);
+        let Ok(sample) = DerivationRange::new(self.start, sample_end) else {
+            return Err(MEMBER_DESCRIPTOR);
+        };
+        if descriptor.derive(sample).is_err() {
+            return Err(MEMBER_DESCRIPTOR);
+        }
+        Ok(descriptor)
+    }
+
+    #[doc = r" Derives scripts across the bounded half-open subrange `[start, end_exclusive)`."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns invalid descriptor, range, or derivation errors."]
+    pub fn derive_range(
+        &self,
+        start: u32,
+        end_exclusive: u32,
+    ) -> Result<Vec<(u32, elements::Script)>, StorageError> {
+        let descriptor = self.validated_descriptor()?;
+        if start < self.start || end_exclusive > self.end_exclusive || start > end_exclusive {
+            return Err(invalid("Liquid derivation subrange exceeds member bounds"));
+        }
+        let mut out = Vec::new();
+        let mut cursor = start;
+        while cursor < end_exclusive {
+            let chunk_end = cursor.saturating_add(MAX_DERIVATIONS).min(end_exclusive);
+            let range = DerivationRange::new(cursor, chunk_end)
+                .map_err(StorageError::invalid_because("invalid Liquid range"))?;
+            for derived in descriptor
+                .derive(range)
+                .map_err(StorageError::invalid_because(
+                    "invalid Liquid descriptor derivation",
+                ))?
+            {
+                out.push((
+                    derived.index(),
+                    elements::Script::from(derived.script_pubkey().as_bytes().to_vec()),
+                ));
+            }
+            cursor = chunk_end;
+        }
+        Ok(out)
     }
 }
 
@@ -135,15 +200,28 @@ impl LiquidDescriptorConnectionConfiguration {
         self.check_member_scripts()
     }
 
-    #[doc = r" Rejects duplicate descriptors, overlapping scripts, or too many derived scripts."]
+    #[doc = r" Rejects duplicate descriptors or overlapping initial scripts."]
     fn check_member_scripts(&self) -> Result<(), ConfigurationReason> {
         let mut definitions = BTreeSet::new();
         let mut scripts = BTreeSet::new();
         for member in &self.members {
-            let (descriptor, range) = member.validated_descriptor()?;
+            let descriptor = member.validated_descriptor()?;
             if !definitions.insert(member.descriptor.as_str()) {
                 return Err(ConfigurationRule::DuplicateDescriptor.into());
             }
+            let check_end = match member.policy {
+                WalletDiscoveryPolicy::Finite => member
+                    .start
+                    .saturating_add(MAX_DERIVATIONS)
+                    .min(member.end_exclusive),
+                WalletDiscoveryPolicy::GapLimited { gap_limit } => member
+                    .start
+                    .saturating_add(gap_limit.min(MAX_DERIVATIONS))
+                    .min(member.end_exclusive),
+            };
+            let Ok(range) = DerivationRange::new(member.start, check_end) else {
+                return Err(MEMBER_DESCRIPTOR);
+            };
             let Ok(derived) = descriptor.derive(range) else {
                 return Err(MEMBER_DESCRIPTOR);
             };
@@ -153,43 +231,31 @@ impl LiquidDescriptorConnectionConfiguration {
                 }
             }
         }
-        if scripts.len() > MAX_LIQUID_DERIVED_SCRIPTS {
-            return Err(ConfigurationRule::TooManyDerivedScripts {
-                max: MAX_LIQUID_DERIVED_SCRIPTS,
-            }
-            .into());
-        }
         Ok(())
     }
 
-    #[doc = r" Rederives the complete finite script selection in member and index order."]
+    #[doc = r" Derives all finite scripts, or the initial gap window for gap-limited members."]
     #[doc = r""]
     #[doc = r" # Errors"]
-    #[doc = r" Returns invalid canonical descriptors, ranges, overlaps or scope limits."]
+    #[doc = r" Returns invalid canonical descriptors, ranges, or overlaps."]
     pub fn derived_scripts(&self) -> Result<Vec<LiquidDerivedScript>, StorageError> {
         self.validate()?;
         let mut values = Vec::new();
         for (member_ordinal, member) in self.members.iter().enumerate() {
-            let (descriptor, range) = member.validated_descriptor()?;
-            for (offset, derived) in descriptor
-                .derive(range)
-                .map_err(StorageError::invalid_because(
-                    "invalid Liquid descriptor derivation",
-                ))?
-                .into_iter()
-                .enumerate()
-            {
-                let offset = u32::try_from(offset)
-                    .map_err(StorageError::invalid_because("invalid range"))?;
-                let index = member
+            let end_exclusive = match member.policy {
+                WalletDiscoveryPolicy::Finite => member.end_exclusive,
+                WalletDiscoveryPolicy::GapLimited { gap_limit } => member
                     .start
-                    .checked_add(offset)
-                    .ok_or_else(|| invalid("invalid range"))?;
+                    .saturating_add(gap_limit)
+                    .min(member.end_exclusive),
+            };
+            let ordinal = u32::try_from(member_ordinal)
+                .map_err(StorageError::invalid_because("invalid range"))?;
+            for (index, script) in member.derive_range(member.start, end_exclusive)? {
                 values.push(LiquidDerivedScript {
-                    member: u32::try_from(member_ordinal)
-                        .map_err(StorageError::invalid_because("invalid range"))?,
+                    member: ordinal,
                     index,
-                    script: elements::Script::from(derived.script_pubkey().as_bytes().to_vec()),
+                    script,
                 });
             }
         }

@@ -15,7 +15,7 @@ mod rate_cache;
 mod realized_gains;
 mod types;
 
-pub use custody::ConnectionCustody;
+pub use custody::{ConnectionCustody, HistoryGapWallet};
 pub use designations::{LotDesignationHealth, LotDesignationStatus};
 pub use holdings::{HoldingsBreakdown, HoldingsReceipt, HoldingsRequest};
 pub use portfolio_history::{PortfolioHistoryReceipt, PortfolioHistoryRequest};

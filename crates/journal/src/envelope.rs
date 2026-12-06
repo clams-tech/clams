@@ -120,12 +120,54 @@ impl JournalKind {
     }
 }
 
+#[doc = r" Searchable source-derived context attached to one journal."]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JournalSourceDetails {
+    #[doc = r" Invoice or payment memo/description when provided by the source."]
+    pub memo: Option<String>,
+    #[doc = r" Source-assigned invoice or payment label (e.g. CLN label) when provided."]
+    pub label: Option<String>,
+    #[doc = r" Lowercase 64-hex Lightning payment hash when the event is a Lightning invoice or payment."]
+    pub payment_hash: Option<String>,
+    #[doc = r" Primary external recipient address on an on-chain spend when derivable."]
+    pub counterparty_address: Option<String>,
+}
+
+impl JournalSourceDetails {
+    #[doc = r" Returns whether every optional source detail is absent."]
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.memo.is_none()
+            && self.label.is_none()
+            && self.payment_hash.is_none()
+            && self.counterparty_address.is_none()
+    }
+
+    #[doc = r" Fills any absent field in `self` from `other`."]
+    pub fn merge_missing(&mut self, other: &Self) {
+        if self.memo.is_none() {
+            self.memo.clone_from(&other.memo);
+        }
+        if self.label.is_none() {
+            self.label.clone_from(&other.label);
+        }
+        if self.payment_hash.is_none() {
+            self.payment_hash.clone_from(&other.payment_hash);
+        }
+        if self.counterparty_address.is_none() {
+            self.counterparty_address
+                .clone_from(&other.counterparty_address);
+        }
+    }
+}
+
 #[doc = r" A complete ledger journal with its explicit immutable event classification."]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JournalEnvelope {
     journal: JournalGroup,
     kind: JournalKind,
     origin: JournalOrigin,
+    details: JournalSourceDetails,
 }
 
 impl JournalEnvelope {
@@ -136,7 +178,24 @@ impl JournalEnvelope {
             journal,
             kind,
             origin,
+            details: JournalSourceDetails {
+                memo: None,
+                label: None,
+                payment_hash: None,
+                counterparty_address: None,
+            },
         }
+    }
+    #[doc = r" Attaches searchable source-derived details to this journal."]
+    #[must_use]
+    pub fn with_details(mut self, details: JournalSourceDetails) -> Self {
+        self.details = details;
+        self
+    }
+    #[doc = r" Returns the searchable source-derived details attached to this journal."]
+    #[must_use]
+    pub const fn details(&self) -> &JournalSourceDetails {
+        &self.details
     }
     #[doc = r" Returns the complete immutable ledger journal."]
     #[must_use]
@@ -181,5 +240,10 @@ impl JournalEnvelope {
     #[must_use]
     pub fn into_journal(self) -> JournalGroup {
         self.journal
+    }
+    #[doc = r" Takes the ledger journal and its source-derived details."]
+    #[must_use]
+    pub fn into_journal_and_details(self) -> (JournalGroup, JournalSourceDetails) {
+        (self.journal, self.details)
     }
 }

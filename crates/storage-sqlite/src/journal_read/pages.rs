@@ -27,6 +27,7 @@ impl SqliteJournalRead<'_> {
                 custody_accounts: custody.remove(journal.id()).unwrap_or_default(),
                 journal,
                 kind: item.candidate.kind,
+                details: item.candidate.details,
                 metadata: item.metadata,
                 origin,
             });

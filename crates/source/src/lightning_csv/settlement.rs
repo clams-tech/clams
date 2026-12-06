@@ -24,6 +24,7 @@ pub(super) fn invoice(fields: &Fields<'_>) -> Result<InvoiceFact, RowError> {
         status,
         settlement_rail: InvoiceSettlementRail::Lightning,
         description: fields.value("description").map(str::to_owned),
+        label: fields.value("label").map(str::to_owned),
         htlcs: Vec::new(),
     })
 }
@@ -56,6 +57,8 @@ pub(super) fn payment(fields: &Fields<'_>) -> Result<PaymentFact, RowError> {
         status,
         preimage: None,
         payment_request: None,
+        description: fields.value("description").map(str::to_owned),
+        label: fields.value("label").map(str::to_owned),
         attempts: Vec::new(),
     })
 }
@@ -85,6 +88,7 @@ pub(super) fn payment_part(fields: &Fields<'_>) -> Result<ObservedPaymentPartFac
         status,
         preimage: None,
         description: fields.value("description").map(str::to_owned),
+        label: fields.value("label").map(str::to_owned),
     })
 }
 

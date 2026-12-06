@@ -127,7 +127,7 @@ fn build(
         BalanceBasis::Opening(original) => Some(OpeningBalances::try_new(
             original.reference().clone(),
             original.as_of(),
-            partition.opening,
+            partition.opening.clone(),
         )?),
         BalanceBasis::Inception | BalanceBasis::Unknown | _ => None,
     };
@@ -135,18 +135,58 @@ fn build(
         Some(opening) => BalanceBasis::Opening(opening),
         None => request.basis,
     };
-    let mut stream = BalanceStream::try_new(basis, coverage)?;
-    stream.push_movements(0, &partition.movements)?;
-    let projection = stream.sample(request.as_of)?;
-    let summary = stream.finish()?;
+    let mut warnings =
+        super::warnings::partial_source_warnings(prepared.read, &partition, metadata)?;
+    let initial_coverage = if !warnings.is_empty() && coverage == JournalCoverage::Complete {
+        JournalCoverage::Partial
+    } else {
+        coverage
+    };
+    let (mut projection, mut summary) =
+        project(basis, initial_coverage, &partition.movements, request.as_of)?;
+    if request.from.is_none() {
+        let negative =
+            super::warnings::negative_owned_balance_warnings(&projection, chart, metadata)?;
+        if !negative.is_empty() {
+            warnings.extend(negative);
+            if initial_coverage == JournalCoverage::Complete {
+                (projection, summary) = project(
+                    basis,
+                    JournalCoverage::Partial,
+                    &partition.movements,
+                    request.as_of,
+                )?;
+            }
+        }
+    }
     let report = build_balance_sheet_report(&projection, chart, metadata, request.account_options)?;
     Ok((
         NetworkBalanceSheet {
             network: partition.network,
             report,
+            warnings,
         },
         summary,
     ))
+}
+
+fn project(
+    basis: BalanceBasis<'_>,
+    coverage: JournalCoverage,
+    movements: &[BalanceMovement],
+    as_of: clams_ledger::Timestamp,
+) -> Result<
+    (
+        clams_ledger::balances::BalanceProjection,
+        BalanceStreamSummary,
+    ),
+    BalanceSheetReadError,
+> {
+    let mut stream = BalanceStream::try_new(basis, coverage)?;
+    stream.push_movements(0, movements)?;
+    let projection = stream.sample(as_of)?;
+    let summary = stream.finish()?;
+    Ok((projection, summary))
 }
 
 fn overflow() -> BalanceSheetReadError {

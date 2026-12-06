@@ -175,13 +175,32 @@ impl GainsLedger {
         disposal: LedgerDisposal,
     ) -> Result<Vec<SettledDisposal>, LedgerError> {
         let key = disposal.disposal.key().clone();
-        let unmatched = disposal.disposal.quantity();
+        let (funded, selected) = match &disposal.history_gap {
+            Some(gap) => (
+                disposal.disposal.quantity().checked_sub(gap.quantity())?,
+                vec![entry::Selected {
+                    selection: crate::LotSelection {
+                        acquisition: (**gap).clone(),
+                        quantity: gap.quantity(),
+                        basis: gap.basis().clone(),
+                    }
+                    .into(),
+                    matched_by: MatchedBy::Method,
+                    adjustment: None,
+                    loss_basis: None,
+                    grandfathered: false,
+                    portfolio: None,
+                }],
+            ),
+            None => (disposal.disposal.quantity(), Vec::new()),
+        };
         self.push(
             key,
             Entry::Disposed(Box::new(Pending {
                 input: disposal,
-                unmatched,
-                selected: Vec::new(),
+                funded,
+                unmatched: funded,
+                selected,
             })),
         )
     }

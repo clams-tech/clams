@@ -24,7 +24,7 @@ pub use nwc::NwcConnectionConfiguration;
 mod liquid;
 pub use liquid::{
     LiquidDerivedScript, LiquidDescriptorConnectionConfiguration, LiquidDescriptorMember,
-    MAX_LIQUID_DERIVED_SCRIPTS, MAX_LIQUID_DESCRIPTOR_MEMBERS, liquid_mainnet_genesis,
+    MAX_LIQUID_DESCRIPTOR_MEMBERS, liquid_mainnet_genesis, liquid_network_name,
 };
 mod plugin;
 pub use plugin::PluginConnectionConfiguration;

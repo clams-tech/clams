@@ -65,9 +65,12 @@ impl Holders {
                 acquisition.quantity(),
             ),
             Entry::Disposed(pending) => {
-                let disposal = &pending.input.disposal;
-                self.take(disposal.custody_id(), disposal.quantity())
-                    .map(drop)
+                if pending.funded.value().is_zero() {
+                    Ok(())
+                } else {
+                    let disposal = &pending.input.disposal;
+                    self.take(disposal.custody_id(), pending.funded).map(drop)
+                }
             }
             Entry::Moved { from, to, quantity } => {
                 let moved = self.take(from, *quantity)?;

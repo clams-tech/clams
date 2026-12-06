@@ -4,16 +4,10 @@ use std::fmt;
 use elements_miniscript::descriptor::{
     DescriptorPublicKey, DescriptorType, SinglePubKey, Wildcard,
 };
-use elements_miniscript::{Descriptor, ForEachKey as _, elements as miniscript_elements};
+use elements_miniscript::{Descriptor, ForEachKey as _};
 
 use crate::descriptor::MAX_UNHARDENED_INDEX;
 use crate::{DerivationRange, DescriptorError, MAX_DESCRIPTOR_BYTES, ScriptPubkey};
-
-static VERIFY_SECP: std::sync::LazyLock<
-    elements_miniscript::bitcoin::secp256k1::Secp256k1<
-        elements_miniscript::bitcoin::secp256k1::VerifyOnly,
-    >,
-> = std::sync::LazyLock::new(elements_miniscript::bitcoin::secp256k1::Secp256k1::verification_only);
 
 type NativeDescriptor = Descriptor<DescriptorPublicKey>;
 
@@ -157,12 +151,17 @@ impl fmt::Debug for DerivedPublicScript {
 }
 
 fn validate_profile(descriptor: &NativeDescriptor) -> Result<(), DescriptorError> {
-    if descriptor.desc_type() != DescriptorType::Wpkh {
+    let desc_type = descriptor.desc_type();
+    if !matches!(
+        desc_type,
+        DescriptorType::Wpkh | DescriptorType::ShWpkh | DescriptorType::Tr
+    ) {
         return Err(DescriptorError::UnsupportedScript);
     }
+    let allow_xonly = desc_type == DescriptorType::Tr;
     let mut result = Ok(());
     descriptor.for_each_key(|key| {
-        result = validate_script_key(key);
+        result = validate_script_key(key, allow_xonly);
         result.is_ok()
     });
     result?;
@@ -180,36 +179,29 @@ fn derive_script(
     if index >= MAX_UNHARDENED_INDEX || (!descriptor.has_wildcard() && index != 0) {
         return Err(DescriptorError::IndexOutsideScope);
     }
-
-    let mut derived_key = Err(DescriptorError::DerivationFailed);
-    descriptor.for_each_key(|key| {
-        derived_key = derive_public_key(key, index);
-        false
-    });
-    let derived_key = derived_key?;
-    let script = miniscript_elements::Address::p2wpkh(
-        &derived_key,
-        None,
-        &miniscript_elements::AddressParams::ELEMENTS,
-    )
-    .script_pubkey();
+    let definite = descriptor
+        .at_derivation_index(index)
+        .or(Err(DescriptorError::PublicDerivation))?;
+    let script = definite.script_pubkey();
     Ok(ScriptPubkey::new(script.as_bytes().to_vec()))
 }
 
-fn compressed_single_key(
-    key: &SinglePubKey,
-) -> Result<&elements_miniscript::bitcoin::PublicKey, DescriptorError> {
+fn validate_single_key(key: &SinglePubKey, allow_xonly: bool) -> Result<(), DescriptorError> {
     match key {
-        SinglePubKey::FullKey(key) if key.compressed => Ok(key),
+        SinglePubKey::FullKey(key) if key.compressed => Ok(()),
+        SinglePubKey::XOnly(_) if allow_xonly => Ok(()),
         SinglePubKey::FullKey(_) | SinglePubKey::XOnly(_) => {
             Err(DescriptorError::UnsupportedScriptKey)
         }
     }
 }
 
-fn validate_script_key(key: &DescriptorPublicKey) -> Result<(), DescriptorError> {
+fn validate_script_key(
+    key: &DescriptorPublicKey,
+    allow_xonly: bool,
+) -> Result<(), DescriptorError> {
     match key {
-        DescriptorPublicKey::Single(single) => compressed_single_key(&single.key).map(|_key| ()),
+        DescriptorPublicKey::Single(single) => validate_single_key(&single.key, allow_xonly),
         DescriptorPublicKey::XPub(xpub)
             if xpub.wildcard == Wildcard::Hardened
                 || xpub
@@ -221,33 +213,6 @@ fn validate_script_key(key: &DescriptorPublicKey) -> Result<(), DescriptorError>
             Err(DescriptorError::HardenedDerivation)
         }
         DescriptorPublicKey::XPub(_) => Ok(()),
-        DescriptorPublicKey::MultiXPub(_) => Err(DescriptorError::MultipathDescriptor),
-    }
-}
-
-fn derive_public_key(
-    key: &DescriptorPublicKey,
-    index: u32,
-) -> Result<elements_miniscript::bitcoin::PublicKey, DescriptorError> {
-    match key {
-        DescriptorPublicKey::Single(single) => compressed_single_key(&single.key).copied(),
-        DescriptorPublicKey::XPub(xpub) => {
-            let path = match xpub.wildcard {
-                Wildcard::None => xpub.derivation_path.clone(),
-                Wildcard::Unhardened => xpub.derivation_path.clone().into_child(
-                    elements_miniscript::bitcoin::bip32::ChildNumber::from_normal_idx(index)
-                        .or(Err(DescriptorError::ChildIndex))?,
-                ),
-                Wildcard::Hardened => return Err(DescriptorError::HardenedDerivation),
-            };
-            let derived = xpub
-                .xkey
-                .derive_pub(&VERIFY_SECP, &path)
-                .or(Err(DescriptorError::PublicDerivation))?;
-            Ok(elements_miniscript::bitcoin::PublicKey::new(
-                derived.public_key,
-            ))
-        }
         DescriptorPublicKey::MultiXPub(_) => Err(DescriptorError::MultipathDescriptor),
     }
 }

@@ -109,10 +109,18 @@ impl Accounting<'_> {
                     .unwrap_or_default();
                 let unbound = policy.unbound_peg(&txid.to_string(), &transaction);
                 let issue = unbound.then(|| super::helpers::review(self.network, self.connection, txid, ISSUE_CODE_LIQUID_NEEDS_REVIEW, "Liquid peg endpoint is unbound; set liquid.pegs in the connection policy")).transpose()?;
-                Ok(Outcome::Journal(
-                    Box::new(journalized.into_envelope(origin)),
-                    issue,
-                ))
+                let is_send = matches!(
+                    journalized.activity(),
+                    clams_journal::ActivityKind::Liquid(clams_journal::LiquidActivityKind::Send)
+                );
+                let mut envelope = journalized.into_envelope(origin);
+                if is_send && let Some(address) = self.primary_external_recipient(&transaction) {
+                    envelope = envelope.with_details(clams_journal::JournalSourceDetails {
+                        counterparty_address: Some(address),
+                        ..clams_journal::JournalSourceDetails::default()
+                    });
+                }
+                Ok(Outcome::Journal(Box::new(envelope), issue))
             }
             Err(error) => self.review(txid, ISSUE_CODE_LIQUID_ACCOUNT_REVIEW, &error.to_string()),
         }
@@ -129,6 +137,24 @@ impl Accounting<'_> {
                 ))
             })
             .transpose()
+    }
+
+    fn primary_external_recipient(&self, transaction: &Transaction) -> Option<String> {
+        let params = liquid_address_params(&self.network.to_string());
+        for output in &transaction.output {
+            if output.is_fee() || output.script_pubkey.is_op_return() {
+                continue;
+            }
+            if !matches!(self.owner(output), LiquidOwnership::External) {
+                continue;
+            }
+            if let Some(address) =
+                elements::Address::from_script(&output.script_pubkey, None, params)
+            {
+                return Some(address.to_string());
+            }
+        }
+        None
     }
 
     fn owner(&self, output: &TxOut) -> LiquidOwnership {
@@ -275,6 +301,18 @@ impl Accounting<'_> {
             code,
             detail,
         )?))
+    }
+}
+
+fn liquid_address_params(genesis_hex: &str) -> &'static elements::AddressParams {
+    match genesis_hex {
+        "1466275836220db2944ca059a3a10ef6fd2ea684b0688d2c379296888a206003" => {
+            &elements::AddressParams::LIQUID
+        }
+        "a771da8e52ee6ad581ed1e9a99825e5b3b7992225534eaa2ae23244fe26ab1c1" => {
+            &elements::AddressParams::LIQUID_TESTNET
+        }
+        _ => &elements::AddressParams::ELEMENTS,
     }
 }
 

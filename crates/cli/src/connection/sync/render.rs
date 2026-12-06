@@ -147,11 +147,11 @@ pub(super) fn every_summary(
     let (heading, exit_code, outcome) = disposition_summary(summary.disposition);
     let mut message = heading.to_owned();
     for row in &summary.rows {
-        message.push('\n');
-        message.push_str(&row.connection_id.to_string());
-        message.push(' ');
-        message.push_str(row.kind.as_str());
-        message.push_str(": ");
+        let name = connection_labels
+            .get(&row.connection_id)
+            .cloned()
+            .unwrap_or_else(|| row.connection_id.to_string());
+        write!(message, "\n{name} ({}): ", row.kind.as_str())?;
         if let Some(outcome) = super::full::outcome(row.full_pass).filter(|_| full) {
             message.push_str(outcome);
             message.push_str("; ");

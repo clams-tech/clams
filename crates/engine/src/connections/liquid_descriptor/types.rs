@@ -74,6 +74,9 @@ pub enum LiquidDescriptorConnectionError {
     #[doc = r" A setting or retained run was rejected; the source names the closed reason."]
     #[error("Liquid descriptor connection configuration is invalid")]
     RejectedConfiguration(#[from] ConfigurationRejection),
+    #[doc = r" A Liquid descriptor failed sanitized validation."]
+    #[error("Liquid descriptor connection configuration is invalid: {0}")]
+    Descriptor(#[from] clams_liquid_wallet::DescriptorError),
     #[doc = r" Durable storage failed."]
     #[error("{}", .0.message("Liquid descriptor connection storage operation failed"))]
     Storage(ConnectionStorageFailure),
@@ -105,7 +108,9 @@ impl ClassifySyncFailure for LiquidDescriptorConnectionError {
             Self::WrongConnectionKind => Lifecycle::WrongKind,
             Self::InactiveConnection => Lifecycle::Inactive,
             Self::MissingConfiguration => Lifecycle::NotConfigured,
-            Self::InvalidConfiguration | Self::RejectedConfiguration(_) => Lifecycle::Invalid,
+            Self::InvalidConfiguration | Self::RejectedConfiguration(_) | Self::Descriptor(_) => {
+                Lifecycle::Invalid
+            }
         };
         lifecycle.class()
     }

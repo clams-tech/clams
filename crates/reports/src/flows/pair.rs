@@ -283,10 +283,13 @@ fn pair_clearing_group(
     }
     let dep_sum = sum_decimals(departures.values().map(|(v, _)| *v))?;
     let arr_sum = sum_decimals(arrivals.values().map(|(v, _)| *v))?;
-    let paired = dep_sum == arr_sum
-        && !departures.is_empty()
-        && !arrivals.is_empty()
-        && (departures.len() == 1 || arrivals.len() == 1);
+    let amounts_match = match mechanism {
+        TransferMechanism::UserLink => dep_sum >= arr_sum && departures.len() == 1,
+        TransferMechanism::Lightning | TransferMechanism::Linked | TransferMechanism::Onchain => {
+            dep_sum == arr_sum && (departures.len() == 1 || arrivals.len() == 1)
+        }
+    };
+    let paired = amounts_match && !departures.is_empty() && !arrivals.is_empty();
     if paired {
         return emit_paired_clearing(mechanism, asset_id, &departures, &arrivals, internal);
     }

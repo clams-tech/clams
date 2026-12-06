@@ -24,7 +24,7 @@ pub(crate) enum MetadataCommand {
     #[doc = "Show all saved metadata and journal associations for one event, attached or orphaned."]
     Get(GetArgs),
     #[doc = "Add or update one or more metadata fields on a retained source event in one edit."]
-    Set(edit::SetArgs),
+    Set(Box<edit::SetArgs>),
     #[doc = "Clear specific metadata fields, or all metadata, from one event (including orphans)."]
     Clear(edit::ClearArgs),
     #[doc = "Delete all orphaned event metadata after verifying that journals are fresh."]

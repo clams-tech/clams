@@ -12,7 +12,7 @@ pub(super) fn facts_cte() -> &'static str {
             g.network,COALESCE(ca.account_id,m.custody_asset_account,c.account_id) custody_account,ci.connection_id custody_connection,
             EXISTS(SELECT 1 FROM journals peer WHERE peer.unit_kind=j.unit_kind
                 AND peer.unit_key=j.unit_key AND peer.journal_key<>j.journal_key) unit_has_peers,config.record_json,
-            source.network reported_network,p.account_id raw_account_id,j.link_key IS NOT NULL linked
+            source.network reported_network,p.account_id raw_account_id,j.link_key IS NOT NULL linked,asset.code asset_code
         FROM link_endpoints e LEFT JOIN journals j ON j.journal_id=e.journal_id
         LEFT JOIN posting_lines l ON l.line_id=e.line_id
         LEFT JOIN postings p ON p.journal_key=j.journal_key AND p.line_key=l.line_key
@@ -28,6 +28,7 @@ pub(super) fn facts_cte() -> &'static str {
         LEFT JOIN posting_lines cl ON cl.line_key=c.line_key
         LEFT JOIN main.journal_account_adjustments ca ON ca.event_id=j.canonical_entity_id
             AND ca.journal_id=j.journal_id AND ca.line_id=cl.line_id
+        LEFT JOIN main.catalogue_assets asset ON asset.id=p.asset_id
     )"
 }
 

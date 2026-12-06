@@ -89,7 +89,7 @@ mod liquid_descriptor;
 pub(crate) use liquid_descriptor::viewing_members;
 pub use liquid_descriptor::{
     ConfigureLiquidDescriptorConnectionRequest, LiquidDescriptorConnectionError,
-    LiquidDescriptorSyncStatus,
+    LiquidDescriptorSyncStatus, inspect_liquid_descriptor,
 };
 mod wallet;
 pub use clams_bitcoin_wallet::definition::DescriptorPaths;

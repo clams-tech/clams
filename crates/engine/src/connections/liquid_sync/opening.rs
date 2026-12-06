@@ -33,7 +33,7 @@ impl Session<'_> {
             let transaction: Transaction = elements::encode::deserialize(&bytes)?;
             for (vout, output) in transaction.output.iter().enumerate() {
                 if let Some(value) = open_output(
-                    self.scripts,
+                    &self.scripts,
                     self.viewing,
                     txid,
                     u32::try_from(vout)?,

@@ -11,7 +11,7 @@ use clams_journal::{JournalEnvelope, rules::AccountRules};
 
 #[doc = r" What the planner decided for one ordinary transaction."]
 pub(super) enum Ordinary {
-    Posted(JournalEnvelope),
+    Posted(Box<JournalEnvelope>),
     Skipped,
     NeedsReview,
     Failed,
@@ -24,16 +24,17 @@ pub(super) fn classify(
     options: &BitcoinArchiveOptions,
     rules: &AccountRules,
 ) -> Result<(Ordinary, serde_json::Value, Vec<SpendIssue>), ProjectionError> {
-    let outcome = match super::super::prepare::process_group(group, txid, options, rules) {
-        Ok(outcome) => outcome,
-        Err(failure) => {
-            return Ok((
-                Ordinary::Failed,
-                serde_json::Value::String(failure),
-                Vec::new(),
-            ));
-        }
-    };
+    let (outcome, recipient) =
+        match super::super::prepare::process_group(group, txid, options, rules) {
+            Ok(outcome) => outcome,
+            Err(failure) => {
+                return Ok((
+                    Ordinary::Failed,
+                    serde_json::Value::String(failure),
+                    Vec::new(),
+                ));
+            }
+        };
     let (reason, spend_issues) = reason::transaction(&outcome)?;
     let ordinary = match outcome {
         TransactionDisposition::NeedsReview(_) => Ordinary::NeedsReview,
@@ -41,7 +42,20 @@ pub(super) fn classify(
             let network = outcome.network();
             match outcome.into_parts().1 {
                 BitcoinGroupDisposition::Posted(activity) => {
-                    Ordinary::Posted(activity.into_envelope(origin(network, txid)?))
+                    let is_send = matches!(
+                        activity.activity(),
+                        clams_journal::ActivityKind::Bitcoin(
+                            clams_journal::BitcoinActivityKind::Send
+                        )
+                    );
+                    let mut envelope = activity.into_envelope(origin(network, txid)?);
+                    if is_send && let Some(address) = recipient {
+                        envelope = envelope.with_details(clams_journal::JournalSourceDetails {
+                            counterparty_address: Some(address),
+                            ..clams_journal::JournalSourceDetails::default()
+                        });
+                    }
+                    Ordinary::Posted(Box::new(envelope))
                 }
                 BitcoinGroupDisposition::Skipped(_) => Ordinary::Skipped,
                 BitcoinGroupDisposition::NeedsReview(_) => Ordinary::NeedsReview,
@@ -70,7 +84,7 @@ pub(in crate::projection) fn plan_ordinary(
 ) -> Result<Planned, ProjectionError> {
     let (ordinary, reason, spend_issues) = classify(group, txid, options, rules)?;
     let (disposition, failed) = match ordinary {
-        Ordinary::Posted(journal) => return Ok(Planned::Posted(Box::new(journal))),
+        Ordinary::Posted(journal) => return Ok(Planned::Posted(journal)),
         Ordinary::Skipped => return Ok(Planned::Skipped),
         Ordinary::NeedsReview => ("needs_review", false),
         Ordinary::Failed => ("failed", true),

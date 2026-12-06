@@ -104,22 +104,26 @@ pub(in crate::connection) fn archive_output(
         return Ok(None);
     };
     check_family_row(row)?;
+    let display_name = result.connection_label.as_deref().map_or_else(
+        || connection_id.to_string(),
+        |name| format!("{name} ({connection_id})"),
+    );
     let (message, progress) = match row.stop {
         Some(SyncStop::Cancelled) => (
             format!(
-                "Sync cancelled for {label} connection {connection_id}; committed checkpoints are retained and the next sync resumes"
+                "Sync cancelled for {label} connection {display_name}; committed checkpoints are retained and the next sync resumes"
             ),
             SyncProgress::Cancelled,
         ),
         Some(_) => (
             format!(
-                "Sync of {label} connection {connection_id} stopped at the wall-time bound; committed checkpoints are retained and the next sync resumes"
+                "Sync of {label} connection {display_name} stopped at the wall-time bound; committed checkpoints are retained and the next sync resumes"
             ),
             SyncProgress::Limited,
         ),
         None => (
             format!(
-                "Synced {label} connection {connection_id} ({}); {} checkpoints committed",
+                "Synced {label} connection {display_name} ({}); {} checkpoints committed",
                 kind_name(outcome.kind),
                 outcome.stats.commits
             ),
@@ -176,24 +180,28 @@ fn lightning_output(
     let row = &result.row;
     check_family_row(row)?;
     let label = archived.label;
+    let display_name = result.connection_label.as_deref().map_or_else(
+        || connection_id.to_string(),
+        |name| format!("{name} ({connection_id})"),
+    );
     let (message, progress) = match row.stop {
         Some(SyncStop::Cancelled) => (
             format!(
-                "Sync cancelled for {label} connection {connection_id}; {} checkpoints are committed and the next sync resumes from the stored cursors",
+                "Sync cancelled for {label} connection {display_name}; {} checkpoints are committed and the next sync resumes from the stored cursors",
                 archived.checkpoints
             ),
             SyncProgress::Cancelled,
         ),
         Some(_) => (
             format!(
-                "Sync of {label} connection {connection_id} stopped at the wall-time bound; {} checkpoints are committed and the next sync resumes from the stored cursors",
+                "Sync of {label} connection {display_name} stopped at the wall-time bound; {} checkpoints are committed and the next sync resumes from the stored cursors",
                 archived.checkpoints
             ),
             SyncProgress::Limited,
         ),
         None => (
             format!(
-                "Synced {label} connection {connection_id}; {} records written in {} checkpoints",
+                "Synced {label} connection {display_name}; {} records written in {} checkpoints",
                 archived.records, archived.checkpoints
             ),
             SyncProgress::Completed,

@@ -2,8 +2,9 @@
 
 use clams_engine::api::catalogue::{
     LiquidDescriptorConnectionConfiguration, LiquidDescriptorMember, MAX_CONNECTION_SETTINGS_BYTES,
-    MAX_LIQUID_DESCRIPTOR_MEMBERS, OnchainChain,
+    MAX_LIQUID_DESCRIPTOR_MEMBERS, OnchainChain, WalletDiscoveryPolicy,
 };
+use clams_engine::connections::inspect_liquid_descriptor;
 use clams_engine::{Engine, connections::ConnectionSetup};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
@@ -12,10 +13,10 @@ use crate::{
     args::connection::add::liquid::MemberArgs, connection::config_file, storage::CliResult,
 };
 
+const DEFAULT_GAP: u32 = 20;
+const UNHARDENED_END: u32 = 1 << 31;
+
 pub(super) fn setup(engine: &Engine, args: MemberArgs) -> CliResult<ConnectionSetup> {
-    let end_exclusive = args
-        .end_exclusive
-        .ok_or("pass --end-exclusive with --descriptor-file")?;
     let mut members = Vec::new();
     for path in args.descriptor_file {
         let export = config_file::read_text(
@@ -35,12 +36,26 @@ pub(super) fn setup(engine: &Engine, args: MemberArgs) -> CliResult<ConnectionSe
         }
         for line in lines {
             if members.len() >= MAX_LIQUID_DESCRIPTOR_MEMBERS {
-                return Err(format!("too many Liquid descriptor members; supply up to {MAX_LIQUID_DESCRIPTOR_MEMBERS} across all files").into());
+                return Err(format!(
+                    "too many Liquid descriptor members; supply up to {MAX_LIQUID_DESCRIPTOR_MEMBERS} across all files"
+                )
+                .into());
             }
+            let ranged = inspect_liquid_descriptor(line)?;
+            let gap = args
+                .gap_limit
+                .or((ranged && args.end_exclusive.is_none()).then_some(DEFAULT_GAP));
+            let policy = gap.map_or(WalletDiscoveryPolicy::Finite, |gap_limit| {
+                WalletDiscoveryPolicy::GapLimited { gap_limit }
+            });
+            let end_exclusive =
+                args.end_exclusive
+                    .unwrap_or(if ranged { UNHARDENED_END } else { 1 });
             members.push(LiquidDescriptorMember {
                 descriptor: line.to_owned(),
                 start: args.start.unwrap_or(0),
                 end_exclusive,
+                policy,
             });
         }
     }
@@ -68,12 +83,28 @@ pub(super) fn describe(
     writeln!(message, "\nLiquid source: {}", settings.source_id)?;
     let mut members = Vec::new();
     for (index, member) in settings.members.iter().enumerate() {
-        writeln!(
-            message,
-            "Member {index}: indexes {}..{} (exclusive end)",
-            member.start, member.end_exclusive
-        )?;
-        members.push(json!({"start":member.start,"end_exclusive":member.end_exclusive}));
+        if let WalletDiscoveryPolicy::GapLimited { gap_limit } = member.policy {
+            writeln!(
+                message,
+                "Member {index}: indexes {}..{} (gap limit {gap_limit})",
+                member.start, member.end_exclusive
+            )?;
+            members.push(json!({
+                "start": member.start,
+                "end_exclusive": member.end_exclusive,
+                "gap_limit": gap_limit,
+            }));
+        } else {
+            writeln!(
+                message,
+                "Member {index}: indexes {}..{} (exclusive end)",
+                member.start, member.end_exclusive
+            )?;
+            members.push(json!({
+                "start": member.start,
+                "end_exclusive": member.end_exclusive,
+            }));
+        }
     }
-    Ok(json!({"source_id":settings.source_id.to_string(),"members":members}))
+    Ok(json!({"source_id": settings.source_id.to_string(), "members": members}))
 }

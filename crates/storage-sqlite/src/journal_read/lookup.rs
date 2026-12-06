@@ -145,24 +145,7 @@ impl SqliteJournalRead<'_> {
                 id_count,
             ));
         }
-        let events = self.read_many(ids)?;
-        let rows = events
-            .iter()
-            .filter_map(|item| item.event.as_ref().map(|event| &event.journal))
-            .try_fold(0_u64, |total, journal| {
-                total
-                    .checked_add(checked_u64_length(
-                        journal.postings().len(),
-                        "counting batch postings",
-                    )?)
-                    .ok_or_else(|| {
-                        StorageError::Corruption("journal batch row count overflow".to_owned())
-                    })
-            })?;
-        if rows > self.limits.max_rows {
-            return Err(limit("journal batch rows", self.limits.max_rows, rows));
-        }
-        Ok(events)
+        self.read_many(ids)
     }
 
     fn read_many(&self, ids: &[JournalId]) -> Result<Vec<JournalBatchItem>, StorageError> {
@@ -197,7 +180,7 @@ impl SqliteJournalRead<'_> {
                         });
                         let kind = envelope.kind().as_str().to_owned();
                         let origin = envelope.origin().clone();
-                        let journal = envelope.into_journal();
+                        let (journal, details) = envelope.into_journal_and_details();
                         Some(JournalEvent {
                             linked_accounts: linked.remove(journal.id()).unwrap_or_default(),
                             custody_accounts: custody.remove(journal.id()).unwrap_or_default(),
@@ -205,6 +188,7 @@ impl SqliteJournalRead<'_> {
                             journal,
                             kind,
                             origin,
+                            details,
                         })
                     }
                     _ => None,

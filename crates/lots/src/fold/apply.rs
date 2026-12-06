@@ -2,23 +2,20 @@
 
 use clams_ledger::Amount;
 
-use super::plan::{Plan, Spend};
-use super::{Disposed, FoldError, FoldEvent, Gap, JournalInput, Leg, LotFold, Valuation};
+use super::plan::Plan;
+use super::{Disposed, FoldError, FoldEvent, JournalInput, LotFold, Valuation};
 use crate::realized_gains::SignedAmount;
-use crate::{
-    Acquisition, Basis, CustodyCredit, CustodyEvent, CustodyId, CustodySpend, EventId, EventKey,
-    EvidenceRef, LotError, PaymentAllocation, PaymentEvent, fiat_value,
-};
+use crate::{Acquisition, Basis, CustodyId, EventId, EventKey, EvidenceRef, LotError, fiat_value};
 
-struct Sequence<'a> {
-    journal: &'a JournalInput,
+pub(super) struct Sequence<'a> {
+    pub(super) journal: &'a JournalInput,
     slot: &'a str,
-    evidence: EvidenceRef,
+    pub(super) evidence: EvidenceRef,
     next: u32,
 }
 
 impl Sequence<'_> {
-    fn key(&mut self) -> Result<EventKey, LotError> {
+    pub(super) fn key(&mut self) -> Result<EventKey, LotError> {
         self.next = self.next.saturating_add(1);
         let id = EventId::try_new(&format!("{} {:04}", self.journal.id, self.next))?;
         let key = EventKey::new(self.journal.at, id);
@@ -32,7 +29,7 @@ impl Sequence<'_> {
     }
 }
 
-fn amount(mantissa: i128) -> Result<Amount, LotError> {
+pub(super) fn amount(mantissa: i128) -> Result<Amount, LotError> {
     let msats = u64::try_from(mantissa).or(Err(LotError::InvalidQuantity))?;
     Ok(Amount::from_msats(msats))
 }
@@ -54,7 +51,7 @@ pub(super) fn apply<E: std::error::Error + 'static>(
     let shares = principal_proceeds(journal, plan, fold.inventory.scope().basis_precision())?;
     let fee_shares = principal_fiat_fees(journal, plan)?;
     for ((spend, proceeds), fiat_fee) in plan.spends.iter().zip(shares).zip(fee_shares) {
-        disposed.extend(spend_custody(
+        disposed.extend(super::spend::spend_custody(
             fold,
             &mut sequence,
             spend,
@@ -209,7 +206,7 @@ fn allocate_by_quantity(
     Ok(shares)
 }
 
-fn acquire(
+pub(super) fn acquire(
     fold: &mut LotFold,
     sequence: &mut Sequence<'_>,
     custody: &str,
@@ -282,7 +279,7 @@ fn acquisition_basis(
     }
 }
 
-fn fee_proceeds(
+pub(super) fn fee_proceeds(
     fold: &LotFold,
     journal: &JournalInput,
     fee: Amount,
@@ -291,104 +288,4 @@ fn fee_proceeds(
         .fee_price
         .map(|price| fiat_value(fee, price, fold.inventory.scope().basis_precision()))
         .transpose()
-}
-
-fn spend_custody(
-    fold: &mut LotFold,
-    sequence: &mut Sequence<'_>,
-    spend: &Spend,
-    proceeds: Option<Amount>,
-    fiat_fee: Option<SignedAmount>,
-) -> Result<Vec<Disposed>, LotError> {
-    let custody = CustodyId::try_new(&spend.custody)?;
-    let held = fold.inventory.custody_quantity(&custody).value().mantissa();
-    if held < spend.gross {
-        let missing = spend.gross.saturating_sub(held);
-        let reference = super::provenance::history_gap(&sequence.journal.id)?;
-        acquire(
-            fold,
-            sequence,
-            &spend.custody,
-            missing,
-            Basis::Unknown { reference },
-        )?;
-        fold.gaps.push(Gap {
-            journal: sequence.journal.id.clone(),
-            quantity: amount(missing)?,
-        });
-    }
-    let credits = spend
-        .credits
-        .iter()
-        .map(|(target, quantity)| {
-            CustodyCredit::try_new(CustodyId::try_new(target)?, amount(*quantity)?)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let fee = amount(spend.fee)?;
-    let custody_spend = CustodySpend::try_new(custody, amount(spend.gross)?, &credits, fee)?;
-    let key = sequence.key()?;
-    let pool = fold.inventory.scope().id().clone();
-    let evidence = sequence.evidence.clone();
-    if spend.principal > 0 {
-        let event = PaymentEvent::try_new(
-            key,
-            pool,
-            evidence,
-            custody_spend,
-            PaymentAllocation::PrincipalThenFee,
-        )?;
-        let outcome = fold.inventory.apply_payment(event)?;
-        let mut legs = vec![Disposed {
-            leg: Leg::Principal,
-            outcome: outcome.principal,
-            proceeds,
-            fiat_fee,
-            treatment: sequence.journal.treatment,
-        }];
-        if let Some(outcome) = outcome.fee {
-            legs.push(Disposed {
-                leg: Leg::Fee,
-                proceeds: fee_proceeds(fold, sequence.journal, outcome.disposal.quantity())?,
-                fiat_fee: None,
-                treatment: crate::DisposalTreatment::Taxable,
-                outcome,
-            });
-        }
-        record_spend(fold, &legs, outcome.event.key(), outcome.event.spend());
-        return Ok(legs);
-    }
-    let event = CustodyEvent::try_new(key, pool, evidence, custody_spend)?;
-    let outcome = fold.inventory.apply_custody(event)?;
-    let legs = outcome
-        .fee
-        .map(|fee| {
-            Ok::<_, LotError>(Disposed {
-                leg: Leg::Fee,
-                proceeds: fee_proceeds(fold, sequence.journal, fee.disposal.quantity())?,
-                fiat_fee: None,
-                treatment: crate::DisposalTreatment::Taxable,
-                outcome: fee,
-            })
-        })
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()?;
-    record_spend(fold, &legs, outcome.event.key(), outcome.event.spend());
-    Ok(legs)
-}
-
-#[doc = r" Records a spend's disposal legs, then its credits to other owned custodies."]
-fn record_spend(fold: &mut LotFold, legs: &[Disposed], key: &EventKey, spend: &CustodySpend) {
-    for leg in legs {
-        fold.record(|| FoldEvent::Disposed(leg.clone()));
-    }
-    for credit in spend.credits() {
-        if credit.custody_id() != spend.custody_id() {
-            fold.record(|| FoldEvent::Moved {
-                key: key.clone(),
-                from: spend.custody_id().clone(),
-                to: credit.custody_id().clone(),
-                quantity: credit.quantity(),
-            });
-        }
-    }
 }

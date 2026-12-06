@@ -3,8 +3,10 @@
 pub(crate) mod evidence;
 pub(crate) mod networks;
 mod read;
+mod warnings;
 
 pub use read::PreparedBalanceSheetRead;
+pub use warnings::{BalanceSheetWarning, BalanceSheetWarningKind};
 
 use crate::{JournalReadError, ProjectionError};
 use clams_ledger::{
@@ -95,6 +97,8 @@ pub struct NetworkBalanceSheet {
     pub network: String,
     #[doc = r" Quantities accumulated only from this network's connections."]
     pub report: BalanceSheetReport,
+    #[doc = r" Actionable warnings naming wallets with negative balances or partial coverage."]
+    pub warnings: Vec<BalanceSheetWarning>,
 }
 
 #[doc = r" A completed report from one immutable generation and committed metadata view."]

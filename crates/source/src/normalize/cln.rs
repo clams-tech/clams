@@ -115,6 +115,7 @@ pub(super) fn decode_cln_payment(
             status: entity_status,
             preimage,
             description: decoder_description(object, &["description", "bolt11", "bolt12"]),
+            label: decoder_description(object, &["label"]),
         }),
     })
 }
@@ -215,7 +216,8 @@ pub(super) fn decode_cln_invoice(
 ) -> Result<DecodedRecord, NormalizeError> {
     let protocol = SourceProtocol::Cln;
     let dataset = DatasetKind::Invoices;
-    text_field(object, "label", protocol, dataset)?;
+    let label_text = text_field(object, "label", protocol, dataset)?;
+    let label = (!label_text.is_empty()).then_some(label_text);
     let hash = hash_field(object, "payment_hash", protocol, dataset)?;
     let source_id = cln_invoice_source_id(object)?;
     let updated_index = optional_u64(object, "updated_index", protocol, dataset)?;
@@ -263,6 +265,7 @@ pub(super) fn decode_cln_invoice(
             status: entity_status,
             settlement_rail,
             description,
+            label,
             htlcs: Vec::new(),
         }),
     })

@@ -51,7 +51,7 @@ fn exit(error: &clap::Error, arguments: &[OsString]) -> ! {
     if !wants_json_error(arguments) || !error.use_stderr() {
         error.exit();
     }
-    let code = if crate::presentation::write_json_error(error).is_err() {
+    let code = if crate::presentation::write_clap_json_error(error, arguments).is_err() {
         i32::from(crate::EXIT_DIAGNOSTIC_LOST)
     } else {
         error.exit_code()

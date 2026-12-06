@@ -15,7 +15,7 @@ use clams_ledger::{Amount, ConnectionId, Timestamp};
 use clams_reports::lightning_profitability::{ProfitPeriod, ProfitProjector, ProfitScope};
 use clams_reports::lightning_yield::{Annualization, NodeYieldReport};
 use clams_reports::time_weighted::{BalancePeriod, TimeWeightedProjector};
-use clams_reports::{InputCoverage, ReportCoverage};
+use clams_reports::{InputCoverage, ReportCoverage, ReportIssue, ReportIssueKind};
 use clams_storage_sqlite::api::journal::{JournalReadLimits, JournalReportQuery};
 use clams_storage_sqlite::api::{ConnectionKind, StorageError};
 
@@ -156,11 +156,17 @@ impl EngineRead<'_> {
                 let profit = activity::prepare(event, &journal, scope, &chart, &peers, choices)?;
                 let capital = prepare_capital(&journal, scope, &chart, capital_choice);
                 if let Some(channels) = &mut channels {
-                    channels.push(
-                        profit.as_ref(),
-                        &capital,
-                        &facts.remove(journal.id()).unwrap_or_default(),
-                    )?;
+                    let facts_for_journal = facts.remove(journal.id()).unwrap_or_default();
+                    channels.push(&channels::ChannelPushInput {
+                        event_kind: event.kind.as_str(),
+                        journal: &journal,
+                        scope,
+                        chart: &chart,
+                        capital_choice,
+                        profit: profit.as_ref(),
+                        capital: &capital,
+                        facts: &facts_for_journal,
+                    })?;
                 }
                 if let Some(profit) = &profit {
                     profit_projection.push(profit).map_err(calculation)?;
@@ -285,16 +291,61 @@ fn report_coverage(
     from: Timestamp,
     to: Timestamp,
 ) -> Result<ReportCoverage, JournalReadError> {
+    let source_name = read
+        .connection_descriptor(scope.node)?
+        .and_then(|descriptor| descriptor.configuration)
+        .map_or_else(
+            || scope.node.to_string(),
+            |record| record.configuration.label,
+        );
+    let mut issues = Vec::new();
     let mut input = match crate::projection::process::connection_coverage(read, scope.node)? {
         crate::JournalSourceCoverage::Complete => InputCoverage::Complete,
-        crate::JournalSourceCoverage::Partial => InputCoverage::Partial,
+        crate::JournalSourceCoverage::Partial => {
+            push_issue(
+                &mut issues,
+                &source_name,
+                &format!(
+                    "connection sync coverage is partial; earlier history may be missing (inspect with `clams connection get {}`)",
+                    scope.node
+                ),
+            )?;
+            InputCoverage::Partial
+        }
         crate::JournalSourceCoverage::Unknown | crate::JournalSourceCoverage::None => {
+            push_issue(
+                &mut issues,
+                &source_name,
+                &format!(
+                    "connection sync coverage is unknown; run `clams connection sync {}` and `clams journals process`",
+                    scope.node
+                ),
+            )?;
             InputCoverage::Unknown
         }
     };
     let reader = read.view().open_journals(JournalReadLimits::default())?;
     if reader.has_lightning_issues(scope.node, scope.bitcoin_asset, from, to)? {
         input = InputCoverage::Partial;
+        push_issue(
+            &mut issues,
+            &source_name,
+            &format!(
+                "open accounting issues affect this node in the selected period; run `clams journals issues list --connection {}`",
+                scope.node
+            ),
+        )?;
     }
-    Ok(ReportCoverage::new(input, vec![]))
+    Ok(ReportCoverage::new(input, issues))
+}
+
+fn push_issue(
+    issues: &mut Vec<ReportIssue>,
+    source: &str,
+    detail: &str,
+) -> Result<(), JournalReadError> {
+    let issue =
+        ReportIssue::try_new(source, ReportIssueKind::NeedsReview, detail).map_err(calculation)?;
+    issues.push(issue);
+    Ok(())
 }

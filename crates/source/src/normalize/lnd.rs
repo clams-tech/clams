@@ -179,6 +179,7 @@ pub(super) fn decode_lnd_invoice(
             status: entity_status,
             settlement_rail: InvoiceSettlementRail::Lightning,
             description: decoder_description(object, &["memo"]),
+            label: None,
             htlcs,
         }),
     })

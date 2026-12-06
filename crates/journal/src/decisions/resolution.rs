@@ -36,6 +36,8 @@ pub struct TransferEndpointFacts {
     pub side: EntrySide,
     #[doc = "Original asset identity."]
     pub asset: AssetId,
+    #[doc = "Catalogue asset code (e.g. BTC, L-BTC) when known, for cross-asset BTC peg/swap links."]
+    pub asset_code: Option<String>,
     #[doc = "Original exact amount and precision."]
     pub amount: Amount,
     #[doc = "Original ledger role distinguishing general postings and fees."]
@@ -53,10 +55,14 @@ pub struct TransferEndpointFacts {
 #[doc = "Current asset, principal and clearing account for an eligible asserted pair."]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransferTerms {
-    #[doc = "Current principal asset; no Bitcoin-specific units are assumed."]
+    #[doc = "Departure principal asset; no Bitcoin-specific units are assumed."]
     pub asset: AssetId,
-    #[doc = "Equal positive principal in its original exact precision."]
+    #[doc = "Arrival principal asset (equals `asset` for same-asset transfers, or `L-BTC`/`BTC` for peg/swap links)."]
+    pub arrival_asset: AssetId,
+    #[doc = "Positive principal received at arrival in its original exact precision."]
     pub principal: Amount,
+    #[doc = "Non-negative transfer fee deducted in transit (`departure.amount - arrival.amount`)."]
+    pub fee: Amount,
     #[doc = "Live account used for both effective counterlegs."]
     pub clearing_account: AccountId,
     #[doc = "The departure's single owned custody."]
@@ -84,11 +90,15 @@ pub enum TransferLinkInactive {
         "{0} line is not an available principal counterleg; choose a positive counterparty principal with the required side and no conflicting classification or source relation"
     )]
     NotPrincipalCounterleg(TransferDirection),
-    #[doc = "The exact principal quantities or precisions differ."]
-    #[error("transfer amounts differ; choose equal principal amounts and precision")]
+    #[doc = "The arrival exceeds departure or precisions differ."]
+    #[error(
+        "transfer arrival exceeds departure or precisions differ; choose departure amount >= arrival amount with matching precision"
+    )]
     AmountMismatch,
-    #[doc = "The asset or its source network differs."]
-    #[error("transfer assets or networks differ; choose the same asset and network")]
+    #[doc = "The assets or networks are incompatible."]
+    #[error(
+        "transfer assets or networks are incompatible; choose the same asset and network, or a BTC <-> L-BTC pair"
+    )]
     AssetMismatch,
     #[doc = "A journal has no single owned custody for its principal."]
     #[error("{0} journal has ambiguous owned custody; choose a journal with one owned custody")]
@@ -147,18 +157,37 @@ pub fn resolve_transfer_link(
     }
 }
 
+fn is_bitcoin_code(code: Option<&str>) -> bool {
+    matches!(code, Some("BTC" | "L-BTC"))
+}
+
+fn assets_compatible(from: &TransferEndpointFacts, to: &TransferEndpointFacts) -> bool {
+    if from.asset == to.asset && from.network == to.network {
+        return true;
+    }
+    is_bitcoin_code(from.asset_code.as_deref())
+        && is_bitcoin_code(to.asset_code.as_deref())
+        && from.amount.precision() == to.amount.precision()
+}
+
 fn terms(
     from: &TransferEndpointFacts,
     to: &TransferEndpointFacts,
     clearing: Option<AccountId>,
 ) -> Result<TransferTerms, TransferLinkInactive> {
     use TransferLinkInactive as Inactive;
-    if from.asset != to.asset || from.network != to.network {
+    if !assets_compatible(from, to) {
         return Err(Inactive::AssetMismatch);
     }
-    if from.amount.precision() != to.amount.precision() || from.amount != to.amount {
+    if from.amount.precision() != to.amount.precision() || from.amount.value() < to.amount.value() {
         return Err(Inactive::AmountMismatch);
     }
+    let fee_diff = from
+        .amount
+        .value()
+        .checked_sub(to.amount.value())
+        .ok_or(Inactive::AmountMismatch)?;
+    let fee = Amount::new(fee_diff, from.amount.precision()).or(Err(Inactive::AmountMismatch))?;
     if from.at > to.at && !allowed_skew(from, to) {
         return Err(Inactive::InvalidOrder);
     }
@@ -174,7 +203,9 @@ fn terms(
     let clearing_account = clearing.ok_or(Inactive::MissingClearingAccount)?;
     Ok(TransferTerms {
         asset: from.asset,
-        principal: from.amount,
+        arrival_asset: to.asset,
+        principal: to.amount,
+        fee,
         clearing_account,
         departure_custody: *departure_custody,
         arrival_custody: *arrival_custody,
@@ -184,16 +215,18 @@ fn terms(
 }
 
 fn allowed_skew(from: &TransferEndpointFacts, to: &TransferEndpointFacts) -> bool {
-    let cross_chain = matches!(
-        (from.kind, to.kind),
-        (
-            TransferEndpointKind::Statement,
-            TransferEndpointKind::Onchain
-        ) | (
-            TransferEndpointKind::Onchain,
-            TransferEndpointKind::Statement
-        )
-    );
+    let cross_network = from.asset != to.asset || from.network != to.network;
+    let cross_chain = cross_network
+        || matches!(
+            (from.kind, to.kind),
+            (
+                TransferEndpointKind::Statement,
+                TransferEndpointKind::Onchain
+            ) | (
+                TransferEndpointKind::Onchain,
+                TransferEndpointKind::Statement
+            )
+        );
     if !cross_chain {
         return false;
     }

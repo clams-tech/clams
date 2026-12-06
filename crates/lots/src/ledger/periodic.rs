@@ -30,6 +30,10 @@ impl GainsLedger {
             match entry {
                 Entry::Acquired(acquisition) => self.position_mut(None).receive(&acquisition)?,
                 Entry::Disposed(mut pending) => {
+                    if pending.unmatched.value().is_zero() {
+                        settled.push(self.settle(*pending, settlement)?);
+                        continue;
+                    }
                     if self.policy.fee_policy() == FeePolicy::NonCession
                         && pending.input.leg == DisposalLeg::Fee
                     {

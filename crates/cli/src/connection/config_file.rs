@@ -46,7 +46,7 @@ pub(super) fn settings_source_id(
     chain: OnchainChain,
 ) -> CliResult<OnchainSourceId> {
     match source_id {
-        Some(text) => onchain_source_id(text, "source_id"),
+        Some(text) => resolve_config_source_id(engine, text, "source_id"),
         None => Ok(engine
             .read()?
             .default_onchain_source(chain, "source_id in the settings")?),
@@ -56,7 +56,7 @@ pub(super) fn settings_source_id(
 #[doc = r" A node's supplied `field`, or when omitted the only live Bitcoin source."]
 #[doc = r""]
 #[doc = r" # Errors"]
-#[doc = r" Rejects a malformed UUID, or an omitted one when no Bitcoin source or several serve the"]
+#[doc = r" Rejects a malformed UUID or unknown label, or an omitted one when no Bitcoin source or several serve the"]
 #[doc = r" node, telling the user to set `setting`."]
 pub(super) fn node_source_id(
     engine: &Engine,
@@ -65,11 +65,22 @@ pub(super) fn node_source_id(
     setting: &'static str,
 ) -> CliResult<OnchainSourceId> {
     match source_id {
-        Some(text) => onchain_source_id(text, field),
+        Some(text) => resolve_config_source_id(engine, text, field),
         None => Ok(engine
             .read()?
             .default_onchain_source(OnchainChain::Bitcoin, setting)?),
     }
+}
+
+fn resolve_config_source_id(
+    engine: &Engine,
+    text: &str,
+    field: &'static str,
+) -> CliResult<OnchainSourceId> {
+    if let Some(record) = engine.read()?.onchain_source_by_label(text)? {
+        return Ok(record.definition.id);
+    }
+    onchain_source_id(text, field)
 }
 
 pub(super) fn read_text(path: &Path, kind: &str, maximum: usize) -> CliResult<String> {

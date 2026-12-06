@@ -95,6 +95,8 @@ pub struct LedgerDisposal {
     pub market: Option<Valuation>,
     #[doc = r" Whether this disposal is taxable, non-realization, or a zero-proceeds write-off."]
     pub treatment: DisposalTreatment,
+    #[doc = r" Synthetic unknown-basis acquisition when part or all of this leg had no prior recorded funding."]
+    pub history_gap: Option<Box<crate::Acquisition>>,
 }
 
 #[doc = r" Whether a settled disposal's cost can still change."]

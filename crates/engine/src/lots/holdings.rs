@@ -1,6 +1,6 @@
 #![doc = "Resolves the owned Bitcoin position and values remaining holdings from the local rate cache."]
 
-use clams_ledger::{Revision, Timestamp};
+use clams_ledger::{Amount, Revision, Timestamp};
 use clams_lots::{EvidenceRef, PolicySchedule, fiat_value};
 use clams_rates::{CurrencyPair, FiatCode, UtcHour};
 use clams_reports::holdings::{
@@ -107,6 +107,10 @@ pub struct HoldingsReceipt {
     pub generation: PublishedGeneration,
     #[doc = r" Bitcoin spent that no earlier posting funded."]
     pub history_gaps: u64,
+    #[doc = r" Total Bitcoin quantity across all history gaps (explains negative balance-sheet positions)."]
+    pub history_gap_quantity: Amount,
+    #[doc = r" Per-connection breakdown of history gaps."]
+    pub history_gap_wallets: Vec<super::HistoryGapWallet>,
     #[doc = r" Root revision observed by the repeatable report view."]
     pub root_revision: Revision,
     #[doc = r" Remaining custody per connection; empty unless the request asked for it."]
@@ -185,6 +189,8 @@ impl EngineRead<'_> {
             HoldingsBreakdown::Omit => Vec::new(),
             HoldingsBreakdown::Connection => super::custody::by_connection(report.custody())?,
         };
+        let (history_gap_quantity, history_gap_wallets) =
+            super::custody::gaps_by_connection(&run.folded.gaps)?;
         Ok(HoldingsReceipt {
             connections,
             fiat: request.fiat.clone(),
@@ -194,6 +200,8 @@ impl EngineRead<'_> {
             report,
             generation: run.folded.generation,
             history_gaps: u64::try_from(run.folded.gaps.len()).unwrap_or(u64::MAX),
+            history_gap_quantity,
+            history_gap_wallets,
             root_revision: run.folded.root_revision,
         })
     }
