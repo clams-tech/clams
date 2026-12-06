@@ -6,7 +6,7 @@ use clams_ledger::CancellationToken;
 
 use crate::{
     batch::RateBatch,
-    csv::{parse_archive, parse_recent},
+    csv::{parse_archive, parse_current, parse_recent},
     endpoint::{EndpointError, Endpoints},
     error::ParseError,
     plan::Request,
@@ -226,6 +226,18 @@ impl Client {
                     return Ok(FetchResult::NotModified { etag });
                 }
                 let batch = parse_recent(recent, &reply.body, self.limits.max_recent_bytes)?
+                    .with_etag(etag);
+                Ok(FetchResult::Batch(batch))
+            }
+            Request::Current(current) => {
+                let path = Endpoints::current_path(current.pair());
+                let reply =
+                    self.get(&path, None, self.limits.max_recent_bytes, deadline, cancel)?;
+                let etag = extract_etag(&reply);
+                if reply.status == 304 {
+                    return Ok(FetchResult::NotModified { etag });
+                }
+                let batch = parse_current(current, &reply.body, self.limits.max_recent_bytes)?
                     .with_etag(etag);
                 Ok(FetchResult::Batch(batch))
             }

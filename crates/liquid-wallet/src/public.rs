@@ -2,9 +2,9 @@
 use std::fmt;
 
 use elements_miniscript::descriptor::{
-    DescriptorPublicKey, DescriptorType, SinglePubKey, Wildcard,
+    DescriptorPublicKey, DescriptorType, DescriptorXKey, SinglePubKey, Wildcard,
 };
-use elements_miniscript::{Descriptor, ForEachKey as _};
+use elements_miniscript::{Descriptor, ForEachKey as _, TranslatePk as _, Translator};
 
 use crate::descriptor::MAX_UNHARDENED_INDEX;
 use crate::{DerivationRange, DescriptorError, MAX_DESCRIPTOR_BYTES, ScriptPubkey};
@@ -42,6 +42,25 @@ impl PublicDescriptor {
             .sanity_check()
             .map_err(|error| DescriptorError::rejected(&error))?;
         Self::from_sane_native(native)
+    }
+
+    #[doc = r" Parses a bounded single-path or BIP-389 multipath public script descriptor,"]
+    #[doc = r" expanding multipath branches into canonical single-path descriptors."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns a sanitized error for invalid, unsupported, hardened, inconsistent multipath,"]
+    #[doc = r" or oversized input."]
+    pub fn parse_all(input: &str) -> Result<Vec<Self>, DescriptorError> {
+        if input.len() > MAX_DESCRIPTOR_BYTES {
+            return Err(DescriptorError::DescriptorTooLong);
+        }
+        let native = input
+            .parse::<NativeDescriptor>()
+            .map_err(|error| DescriptorError::rejected(&error))?;
+        native
+            .sanity_check()
+            .map_err(|error| DescriptorError::rejected(&error))?;
+        Self::from_sane_native_all(native)
     }
 
     #[doc = r" Canonical public script descriptor, including its checksum."]
@@ -87,6 +106,26 @@ impl PublicDescriptor {
     pub(crate) fn from_sane_native(native: NativeDescriptor) -> Result<Self, DescriptorError> {
         validate_profile(&native)?;
         Ok(Self { native })
+    }
+
+    pub(crate) fn from_sane_native_all(
+        native: NativeDescriptor,
+    ) -> Result<Vec<Self>, DescriptorError> {
+        if !native.is_multipath() {
+            return Ok(vec![Self::from_sane_native(native)?]);
+        }
+        let count = multipath_branch_count(&native)?;
+        let mut expanded = Vec::with_capacity(count);
+        for index in 0..count {
+            let single = native
+                .translate_pk(&mut PathSelector(index))
+                .map_err(|error| DescriptorError::rejected(&error))?;
+            single
+                .sanity_check()
+                .map_err(|error| DescriptorError::rejected(&error))?;
+            expanded.push(Self::from_sane_native(single)?);
+        }
+        Ok(expanded)
     }
 
     pub(crate) fn derive_script(&self, index: u32) -> Result<ScriptPubkey, DescriptorError> {
@@ -215,4 +254,75 @@ fn validate_script_key(
         DescriptorPublicKey::XPub(_) => Ok(()),
         DescriptorPublicKey::MultiXPub(_) => Err(DescriptorError::MultipathDescriptor),
     }
+}
+
+fn multipath_branch_count(descriptor: &NativeDescriptor) -> Result<usize, DescriptorError> {
+    let desc_type = descriptor.desc_type();
+    if !matches!(
+        desc_type,
+        DescriptorType::Wpkh | DescriptorType::ShWpkh | DescriptorType::Tr
+    ) {
+        return Err(DescriptorError::UnsupportedScript);
+    }
+    let mut path_count = None;
+    let mut failure = None;
+    descriptor.for_each_key(|key| {
+        if let DescriptorPublicKey::MultiXPub(xpub) = key {
+            if xpub.wildcard == Wildcard::Hardened
+                || xpub.derivation_paths.paths().iter().any(|path| {
+                    path.as_ref()
+                        .iter()
+                        .any(elements_miniscript::bitcoin::bip32::ChildNumber::is_hardened)
+                })
+            {
+                failure = Some(DescriptorError::HardenedDerivation);
+                return false;
+            }
+            let current = xpub.derivation_paths.paths().len();
+            if current == 0 || path_count.is_some_and(|expected| expected != current) {
+                failure = Some(DescriptorError::MultipathDescriptor);
+                return false;
+            }
+            path_count = Some(current);
+        }
+        true
+    });
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    Ok(path_count.unwrap_or(1))
+}
+
+struct PathSelector(usize);
+
+impl Translator<DescriptorPublicKey, DescriptorPublicKey, elements_miniscript::Error>
+    for PathSelector
+{
+    fn pk(
+        &mut self,
+        key: &DescriptorPublicKey,
+    ) -> Result<DescriptorPublicKey, elements_miniscript::Error> {
+        match key {
+            DescriptorPublicKey::Single(_) | DescriptorPublicKey::XPub(_) => Ok(key.clone()),
+            DescriptorPublicKey::MultiXPub(xpub) => {
+                let path = xpub
+                    .derivation_paths
+                    .paths()
+                    .get(self.0)
+                    .ok_or(elements_miniscript::Error::MultipathDescLenMismatch)?;
+                Ok(DescriptorPublicKey::XPub(DescriptorXKey {
+                    origin: xpub.origin.clone(),
+                    xkey: xpub.xkey,
+                    derivation_path: path.clone(),
+                    wildcard: xpub.wildcard,
+                }))
+            }
+        }
+    }
+
+    elements_miniscript::translate_hash_clone!(
+        DescriptorPublicKey,
+        DescriptorPublicKey,
+        elements_miniscript::Error
+    );
 }

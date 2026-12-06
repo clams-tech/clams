@@ -18,6 +18,7 @@ const UNHARDENED_END: u32 = 1 << 31;
 
 pub(super) fn setup(engine: &Engine, args: MemberArgs) -> CliResult<ConnectionSetup> {
     let mut members = Vec::new();
+    let mut total_branches = 0_usize;
     for path in args.descriptor_file {
         let export = config_file::read_text(
             &path,
@@ -35,22 +36,23 @@ pub(super) fn setup(engine: &Engine, args: MemberArgs) -> CliResult<ConnectionSe
             );
         }
         for line in lines {
-            if members.len() >= MAX_LIQUID_DESCRIPTOR_MEMBERS {
+            let shape = inspect_liquid_descriptor(line)?;
+            total_branches = total_branches.saturating_add(shape.branches);
+            if total_branches > MAX_LIQUID_DESCRIPTOR_MEMBERS {
                 return Err(format!(
-                    "too many Liquid descriptor members; supply up to {MAX_LIQUID_DESCRIPTOR_MEMBERS} across all files"
+                    "too many Liquid descriptor members; supply up to {MAX_LIQUID_DESCRIPTOR_MEMBERS} expanded branches across all files"
                 )
                 .into());
             }
-            let ranged = inspect_liquid_descriptor(line)?;
             let gap = args
                 .gap_limit
-                .or((ranged && args.end_exclusive.is_none()).then_some(DEFAULT_GAP));
+                .or((shape.ranged && args.end_exclusive.is_none()).then_some(DEFAULT_GAP));
             let policy = gap.map_or(WalletDiscoveryPolicy::Finite, |gap_limit| {
                 WalletDiscoveryPolicy::GapLimited { gap_limit }
             });
             let end_exclusive =
                 args.end_exclusive
-                    .unwrap_or(if ranged { UNHARDENED_END } else { 1 });
+                    .unwrap_or(if shape.ranged { UNHARDENED_END } else { 1 });
             members.push(LiquidDescriptorMember {
                 descriptor: line.to_owned(),
                 start: args.start.unwrap_or(0),

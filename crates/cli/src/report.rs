@@ -94,12 +94,8 @@ fn balance_sheet(
     let assets = catalogue::assets(&generation_metadata)?;
     let metadata = catalogue::balance_metadata(&generation_metadata, &assets, args.by)?;
     let mut receipt = prepared.calculate(&chart, &metadata, cancellation)?;
-    if let Some(selected) = args.network.as_deref() {
-        let allowed = lots::report_networks(&read, Some(selected))?;
-        receipt
-            .networks
-            .retain(|network| allowed.iter().any(|name| name == &network.network));
-    }
+    let other_network_issues =
+        filter_balance_sheet_networks(&read, &mut receipt, args.network.as_deref())?;
     match output_file::destination(&args.output)? {
         Some(output_file::Destination::Csv(output)) => {
             let records = balance_sheet_csv::records(&receipt);
@@ -122,6 +118,7 @@ fn balance_sheet(
                 balance_sheet_document::sections(
                     &read,
                     &receipt,
+                    &other_network_issues,
                     &assets,
                     &fiats,
                     balance_sheet_display(args),
@@ -132,11 +129,25 @@ fn balance_sheet(
     }
     if json_output {
         Ok(crate::presentation::format_json(
-            &balance_sheet_json::receipt(&read, &receipt, &assets, &fiats, from)?,
+            &balance_sheet_json::receipt(
+                &read,
+                &receipt,
+                &other_network_issues,
+                &assets,
+                &fiats,
+                from,
+            )?,
         )?)
     } else if crate::presentation::plain() {
         Ok(crate::presentation::plain_record(
-            &balance_sheet_json::receipt(&read, &receipt, &assets, &fiats, from)?,
+            &balance_sheet_json::receipt(
+                &read,
+                &receipt,
+                &other_network_issues,
+                &assets,
+                &fiats,
+                from,
+            )?,
         ))
     } else {
         document::text(
@@ -144,12 +155,41 @@ fn balance_sheet(
             balance_sheet_document::sections(
                 &read,
                 &receipt,
+                &other_network_issues,
                 &assets,
                 &fiats,
                 balance_sheet_display(args),
             )?,
         )
     }
+}
+
+fn filter_balance_sheet_networks(
+    read: &clams_engine::EngineRead<'_>,
+    receipt: &mut clams_engine::balance_sheet::BalanceSheetReceipt,
+    selected: Option<&str>,
+) -> CliResult<Vec<clams_engine::api::JournalIssue>> {
+    let Some(selected) = selected else {
+        return Ok(Vec::new());
+    };
+    let allowed = lots::report_networks(read, Some(selected))?;
+    receipt
+        .networks
+        .retain(|network| allowed.iter().any(|name| name == &network.network));
+    let selected_ids: std::collections::BTreeSet<String> = receipt
+        .networks
+        .iter()
+        .flat_map(|network| network.issues.iter().map(|issue| issue.id.clone()))
+        .collect();
+    let mut other_network_issues = Vec::new();
+    for issue in std::mem::take(&mut receipt.issues) {
+        if selected_ids.contains(&issue.id) {
+            receipt.issues.push(issue);
+        } else {
+            other_network_issues.push(issue);
+        }
+    }
+    Ok(other_network_issues)
 }
 
 const fn balance_sheet_display(

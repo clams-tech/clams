@@ -6,7 +6,7 @@ use crate::{
     error::ModelError,
     http::{Client, FetchError, FetchResult},
     pair::CurrencyPair,
-    plan::{ArchiveRequest, PairState, Request, plan},
+    plan::{ArchiveRequest, CurrentRequest, PairState, Request, plan},
     time::UtcHour,
 };
 
@@ -107,7 +107,63 @@ pub fn sync<S: RateStore>(
             break;
         }
     }
+    if !report.has_failures() && !cancel.is_cancelled() {
+        let recent_pairs = pairs_with_recent_stored(&report);
+        if !recent_pairs.is_empty() {
+            fetch_current_missing(store, &recent_pairs, now, client, cancel, &mut report)?;
+        }
+    }
     Ok(report)
+}
+
+fn pairs_with_recent_stored(report: &SyncReport) -> Vec<CurrencyPair> {
+    let mut pairs = Vec::new();
+    for (request, outcome) in report.outcomes() {
+        if let Request::Recent(recent) = request
+            && matches!(outcome, Outcome::Stored(_))
+            && !pairs.contains(recent.pair())
+        {
+            pairs.push(recent.pair().clone());
+        }
+    }
+    pairs
+}
+
+fn fetch_current_missing<S: RateStore>(
+    store: &mut S,
+    pairs: &[CurrencyPair],
+    now: UtcHour,
+    client: &Client,
+    cancel: &CancellationToken,
+    report: &mut SyncReport,
+) -> Result<(), SyncError<S::Error>> {
+    for pair in pairs {
+        if cancel.is_cancelled() {
+            break;
+        }
+        let state = store.state(pair).map_err(SyncError::Store)?;
+        if state.latest().is_some_and(|latest| latest >= now) {
+            continue;
+        }
+        let request = Request::Current(CurrentRequest::new(pair.clone(), now));
+        match client.fetch(&request, cancel) {
+            Ok(FetchResult::Batch(batch)) => {
+                let count = batch.rates().len();
+                if count > 0 {
+                    store.persist(&batch).map_err(SyncError::Store)?;
+                }
+                report.outcomes.push((request, Outcome::Stored(count)));
+            }
+            Ok(FetchResult::NotModified { .. }) => {
+                report.outcomes.push((request, Outcome::NotModified));
+            }
+            Err(FetchError::Status(404)) => {}
+            Err(error) => {
+                report.outcomes.push((request, Outcome::Failed(error)));
+            }
+        }
+    }
+    Ok(())
 }
 
 struct RoundSummary {

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use clams_engine::{HoldingsReceipt, rates::RateLookup};
+use clams_engine::{EngineRead, HoldingsReceipt, rates::RateLookup};
 use clams_ledger::{Amount, ConnectionId, Timestamp};
 use clams_lots::Basis;
 use clams_reports::{
@@ -18,9 +18,10 @@ use crate::{
     },
     report::{
         document::{fields, push_fractional_sat_note, section, table},
+        fiat::rate_recovery,
         lots::json::input_coverage_name,
-        pagination::PageWindow,
     },
+    storage::CliResult,
 };
 
 const MISSING_HISTORY_DETAIL: &str = "earlier acquisition history is missing";
@@ -30,72 +31,71 @@ pub(super) const TITLE: &str = "Bitcoin holdings";
 
 #[doc = "One section per network; `labels` names the connections that hold custody or have gaps."]
 pub(super) fn sections(
+    read: &EngineRead<'_>,
     receipts: &[HoldingsReceipt],
     labels: &BTreeMap<ConnectionId, String>,
     btc_unit: BtcDisplayUnit,
     summary_only: bool,
-    window: Option<PageWindow>,
-) -> Vec<Section> {
+) -> CliResult<Vec<Section>> {
     let unit = btc_unit_label(btc_unit);
     let custody_heading = format!("Quantity ({unit})");
-    receipts
-        .iter()
-        .map(|receipt| {
-            let mut blocks = vec![fields(status_fields(receipt))];
-            append_issues(&mut blocks, receipt, labels, btc_unit);
-            blocks.push(Block::Heading("Summary".to_owned()));
-            blocks.push(fields(total_fields(receipt, btc_unit)));
-            if !receipt.connections.is_empty() {
-                blocks.push(Block::Heading("Custody by connection".to_owned()));
-                blocks.push(table(
-                    &["Connection", custody_heading.as_str()],
-                    receipt
-                        .connections
-                        .iter()
-                        .map(|custody| {
-                            vec![
-                                labels
-                                    .get(&custody.connection_id)
-                                    .cloned()
-                                    .unwrap_or_else(|| custody.connection_id.to_string()),
-                                sat_amount(custody.quantity, btc_unit),
-                            ]
-                        })
-                        .collect(),
-                ));
-            }
-            blocks.push(Block::Heading(format!(
-                "Remaining lots: {}",
-                receipt.report.rows().len()
-            )));
-            if !receipt.report.rows().is_empty() {
-                if summary_only {
-                    blocks.push(Block::Paragraph(
-                        "Pass --lots to show individual acquisition lots.".to_owned(),
-                    ));
-                } else {
-                    blocks.push(lot_table(receipt, btc_unit, window));
-                }
-            }
-            let totals = receipt.report.totals();
-            let has_fraction = has_sub_satoshi(totals.quantity())
-                || has_sub_satoshi(totals.custody_quantity())
-                || has_sub_satoshi(totals.in_transit_quantity())
-                || has_sub_satoshi(totals.unknown_basis_quantity())
-                || has_sub_satoshi(receipt.history_gap_quantity)
-                || receipt
-                    .report
-                    .rows()
-                    .iter()
-                    .any(|row| has_sub_satoshi(row.lot().remaining_quantity()))
-                || receipt
+    let mut out = Vec::with_capacity(receipts.len());
+    for receipt in receipts {
+        let mut blocks = vec![fields(status_fields(receipt))];
+        append_issues(&mut blocks, receipt, labels, btc_unit);
+        blocks.push(Block::Heading("Summary".to_owned()));
+        blocks.push(fields(total_fields(read, receipt, btc_unit)?));
+        if !receipt.connections.is_empty() {
+            blocks.push(Block::Heading("Custody by connection".to_owned()));
+            blocks.push(table(
+                &["Connection", custody_heading.as_str()],
+                receipt
                     .connections
                     .iter()
-                    .any(|custody| has_sub_satoshi(custody.quantity));
-            push_fractional_sat_note(&mut blocks, btc_unit, has_fraction);
-            section(format!("Network: {}", receipt.network), blocks)
-        })
-        .collect()
+                    .map(|custody| {
+                        vec![
+                            labels
+                                .get(&custody.connection_id)
+                                .cloned()
+                                .unwrap_or_else(|| custody.connection_id.to_string()),
+                            sat_amount(custody.quantity, btc_unit),
+                        ]
+                    })
+                    .collect(),
+            ));
+        }
+        blocks.push(Block::Heading(format!(
+            "Remaining lots: {}",
+            receipt.report.total_rows()
+        )));
+        if receipt.report.total_rows() > 0 {
+            if summary_only {
+                blocks.push(Block::Paragraph(
+                    "Pass --lots to show individual acquisition lots.".to_owned(),
+                ));
+            } else {
+                blocks.push(lot_table(receipt, btc_unit));
+            }
+        }
+        let totals = receipt.report.totals();
+        let has_fraction = has_sub_satoshi(totals.quantity())
+            || has_sub_satoshi(totals.custody_quantity())
+            || has_sub_satoshi(totals.in_transit_quantity())
+            || has_sub_satoshi(totals.unknown_basis_quantity())
+            || has_sub_satoshi(receipt.history_gap_quantity)
+            || receipt
+                .report
+                .rows()
+                .iter()
+                .any(|row| has_sub_satoshi(row.lot().remaining_quantity()))
+            || receipt
+                .connections
+                .iter()
+                .any(|custody| has_sub_satoshi(custody.quantity));
+        push_fractional_sat_note(&mut blocks, btc_unit, has_fraction);
+        out.push(section(format!("Network: {}", receipt.network), blocks));
+    }
+    Ok(out)
 }
 
 fn append_issues(
@@ -183,9 +183,10 @@ fn status_fields(receipt: &HoldingsReceipt) -> Vec<(&'static str, String)> {
 
 #[doc = "The totals and market price of one network."]
 fn total_fields(
+    read: &EngineRead<'_>,
     receipt: &HoldingsReceipt,
     btc_unit: BtcDisplayUnit,
-) -> Vec<(&'static str, String)> {
+) -> CliResult<Vec<(&'static str, String)>> {
     let totals = receipt.report.totals();
     let fiat = receipt.fiat.as_str();
     let unit = btc_unit_label(btc_unit);
@@ -232,7 +233,7 @@ fn total_fields(
     ));
     pairs.push((
         "Market price",
-        price_text(&receipt.market_rate, &receipt.fiat),
+        price_text(read, &receipt.market_rate, &receipt.fiat)?,
     ));
     pairs.push(("Market value", value_text(totals.total_value(), fiat)));
     if has_unknown_basis {
@@ -248,53 +249,35 @@ fn total_fields(
     if let Some(percent) = totals.known_return_percent() {
         pairs.push(("Known unrealized return", format!("{}%", decimal(percent))));
     }
-    pairs
+    Ok(pairs)
 }
 
-fn price_text(lookup: &RateLookup, fiat: &clams_rates::FiatCode) -> String {
-    match lookup {
-        RateLookup::Found(rate) => {
-            let seconds = rate.at().unix_seconds();
-            let hour = Timestamp::from_timestamp(seconds, 0)
-                .map_or_else(|| format!("UTC hour {seconds}"), utc);
-            let price = crate::display::decimal_text(&rate.price().to_string());
-            format!(
-                "{price} {}/BTC at {hour} ({}, {})",
-                fiat.as_str(),
-                rate.source().as_str(),
-                rate.granularity().as_str()
-            )
-        }
-        RateLookup::Stale { age_hours, .. } => format!(
-            "unpriced: the cached rate is {age_hours} h old; run {}",
-            crate::rates::sync_command(fiat)
-        ),
-        RateLookup::Missing => {
-            format!(
-                "unpriced: no cached rate; run {}",
-                crate::rates::sync_command(fiat)
-            )
-        }
-        _ => format!(
-            "unpriced: unknown cached rate; run {}",
-            crate::rates::sync_command(fiat)
-        ),
+fn price_text(
+    read: &EngineRead<'_>,
+    lookup: &RateLookup,
+    fiat: &clams_rates::FiatCode,
+) -> CliResult<String> {
+    if let RateLookup::Found(rate) = lookup {
+        let seconds = rate.at().unix_seconds();
+        let hour = Timestamp::from_timestamp(seconds, 0)
+            .map_or_else(|| format!("UTC hour {seconds}"), utc);
+        let price = crate::display::decimal_text(&rate.price().to_string());
+        return Ok(format!(
+            "{price} {}/BTC at {hour} ({}, {})",
+            fiat.as_str(),
+            rate.source().as_str(),
+            rate.granularity().as_str()
+        ));
     }
+    Ok(rate_recovery(read, fiat, lookup, Some("clams report holdings"))?.guidance)
 }
 
 #[doc = "The remaining lots, one row each, followed by a Total row from the precomputed network totals."]
-fn lot_table(
-    receipt: &HoldingsReceipt,
-    btc_unit: BtcDisplayUnit,
-    window: Option<PageWindow>,
-) -> Block {
+fn lot_table(receipt: &HoldingsReceipt, btc_unit: BtcDisplayUnit) -> Block {
     let fiat = receipt.fiat.as_str();
     let unit = btc_unit_label(btc_unit);
     let totals = receipt.report.totals();
-    let visible = match window {
-        Some(window) => window.slice(receipt.report.rows()),
-        None => receipt.report.rows(),
-    };
+    let visible = receipt.report.rows();
     let mut rows: Vec<Vec<String>> = visible
         .iter()
         .map(|row| {

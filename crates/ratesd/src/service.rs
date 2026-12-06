@@ -52,9 +52,22 @@ async fn pass_loop(
         let now = wall_hour()?;
         let should_sleep = run_pass(state, refresher, log, None, now).await;
         if should_sleep {
-            tokio::time::sleep(interval).await;
+            tokio::time::sleep(next_wake(interval)).await;
         }
     }
+}
+
+fn next_wake(interval: Duration) -> Duration {
+    const HOUR_SECS: u64 = 3_600;
+    const BOUNDARY_BUFFER_SECS: u64 = 15;
+    let Ok(elapsed) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return interval;
+    };
+    let into_hour = elapsed.as_secs().checked_rem(HOUR_SECS).unwrap_or(0);
+    let until_boundary = HOUR_SECS
+        .saturating_sub(into_hour)
+        .saturating_add(BOUNDARY_BUFFER_SECS);
+    interval.min(Duration::from_secs(until_boundary))
 }
 
 pub(crate) async fn run_pass(

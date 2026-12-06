@@ -26,6 +26,7 @@ use crate::storage::CliResult;
 pub(super) fn receipt(
     read: &clams_engine::EngineRead<'_>,
     receipt: &BalanceSheetReceipt,
+    other_network_issues: &[clams_engine::api::JournalIssue],
     assets: &[AssetMetadata],
     fiats: &[FiatCode],
     from: Option<clams_ledger::Timestamp>,
@@ -47,15 +48,25 @@ pub(super) fn receipt(
         .iter()
         .map(|network| network_json(read, &mut pricer, network, fiats))
         .collect::<CliResult<Vec<_>>>()?;
-    Ok(json!({
+    let mut document = json!({
         "schema": "clams.balance-sheet.v1",
         "from": from.map(clams_ledger::Timestamp::to_rfc3339),
         "selection": catalogue::selection_json(assets),
         "networks": networks,
         "provenance": provenance_json(receipt),
         "issues": issues_json(read, &receipt.issues)?,
+        "other_network_issues_count": other_network_issues.len(),
         "next_command": next_command,
-    }))
+    });
+    if !other_network_issues.is_empty()
+        && let Some(obj) = document.as_object_mut()
+    {
+        obj.insert(
+            "other_network_issues".to_owned(),
+            Value::Array(issues_json(read, other_network_issues)?),
+        );
+    }
+    Ok(document)
 }
 
 fn network_json(
@@ -100,6 +111,21 @@ fn network_json(
                     .warnings
                     .iter()
                     .map(warning_json)
+                    .collect::<Vec<_>>()
+            ),
+        ),
+        (
+            "scan_scopes".to_owned(),
+            json!(
+                crate::connection::scan_scope::for_network(read, &section.network)?
+                    .into_iter()
+                    .map(|item| json!({
+                        "connection_id": item.connection_id.to_string(),
+                        "connection_label": item.label,
+                        "bounded": item.bounded,
+                        "summary": item.summary,
+                        "scope": item.scope,
+                    }))
                     .collect::<Vec<_>>()
             ),
         ),

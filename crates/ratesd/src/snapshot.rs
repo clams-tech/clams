@@ -116,14 +116,31 @@ impl Snapshot {
         self.archives.get(pair)
     }
 
-    #[doc = "Live rates for `pair` with `from <= hour <= to`."]
+    #[doc = "Live rates for `pair` with `from <= hour <= to`, appending the current ticker rate"]
+    #[doc = "when `to` includes the active hour and the closed hourly candle has not arrived yet."]
     pub(crate) fn recent(
         &self,
         pair: &CurrencyPair,
         from: UtcHour,
         to: UtcHour,
     ) -> Result<Vec<Rate>, PairError> {
-        rates_between(&self.sources, pair, from, to)
+        let mut rates = rates_between(&self.sources, pair, from, to)?;
+        if let Some((current_hour, _)) = self.sources.current_usd()
+            && current_hour >= from
+            && current_hour <= to
+            && rates.last().is_none_or(|last| last.at() < current_hour)
+            && let Some(rate) = crate::pairs::current_rate(&self.sources, pair, current_hour)?
+        {
+            rates.push(rate);
+        }
+        Ok(rates)
+    }
+
+    #[doc = "Current rate for `pair` covering `at` (zero or one row)."]
+    pub(crate) fn current(&self, pair: &CurrencyPair, at: UtcHour) -> Result<Vec<Rate>, PairError> {
+        Ok(crate::pairs::current_rate(&self.sources, pair, at)?
+            .into_iter()
+            .collect())
     }
 }
 

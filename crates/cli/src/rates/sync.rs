@@ -121,6 +121,7 @@ fn request_text(request: &Request, outcome: &Outcome) -> String {
             super::hour_time(recent.start()),
             super::hour_time(recent.end())
         ),
+        Request::Current(current) => format!(" at {}", super::hour_time(current.at())),
         Request::Archive(_) | _ => String::new(),
     };
     let result = match outcome {
@@ -153,6 +154,14 @@ fn describe(request: &Request) -> (&'static str, String, Option<(String, String)
             Some((
                 super::hour_rfc3339(recent.start()),
                 super::hour_rfc3339(recent.end()),
+            )),
+        ),
+        Request::Current(current) => (
+            "current",
+            current.pair().to_string(),
+            Some((
+                super::hour_rfc3339(current.at()),
+                super::hour_rfc3339(current.at()),
             )),
         ),
         _ => ("unknown", String::new(), None),

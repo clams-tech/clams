@@ -1,6 +1,9 @@
 #![doc = r" Collected upstream series per market."]
 use std::collections::BTreeMap;
 
+use clams_rates::UtcHour;
+use rust_decimal::Decimal;
+
 use crate::series::Series;
 
 #[doc = "Everything rates are derived from, as loaded from disk and upstream."]
@@ -12,6 +15,7 @@ pub(crate) struct Sources {
     bitstamp: Series,
     coincodex: Series,
     fx: BTreeMap<&'static str, Series>,
+    current_usd: Option<(UtcHour, Decimal)>,
 }
 
 impl Sources {
@@ -51,5 +55,15 @@ impl Sources {
     #[doc = "Replace a FRED series."]
     pub(crate) fn set_fx(&mut self, quote: &'static str, series: Series) {
         self.fx.insert(quote, series);
+    }
+
+    #[doc = "Latest live BTC-USD ticker observation for the active UTC hour, if refreshed."]
+    pub(crate) const fn current_usd(&self) -> Option<(UtcHour, Decimal)> {
+        self.current_usd
+    }
+
+    #[doc = "Update the live BTC-USD ticker observation."]
+    pub(crate) const fn set_current_usd(&mut self, value: Option<(UtcHour, Decimal)>) {
+        self.current_usd = value;
     }
 }

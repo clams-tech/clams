@@ -71,10 +71,7 @@ pub(super) fn partial_source_warnings(
     let mut warnings = Vec::new();
     for connection_id in connections {
         let coverage = crate::projection::process::connection_coverage(read, connection_id)?;
-        if matches!(
-            coverage,
-            JournalSourceCoverage::Partial | JournalSourceCoverage::Unknown
-        ) {
+        if coverage == JournalSourceCoverage::Partial {
             let label = connection_label(metadata, connection_id);
             warnings.push(BalanceSheetWarning {
                 kind: BalanceSheetWarningKind::PartialSourceCoverage,

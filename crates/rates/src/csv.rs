@@ -5,7 +5,7 @@ use crate::{
     batch::{BatchKind, RateBatch},
     error::{ParseError, RowError},
     pair::CurrencyPair,
-    plan::RecentRequest,
+    plan::{CurrentRequest, RecentRequest},
     rate::{Granularity, Rate, Source, parse_price},
     time::UtcHour,
 };
@@ -65,6 +65,29 @@ pub fn parse_recent(
         .iter()
         .any(|rate| rate.at() < request.start() || rate.at() > request.end())
     {
+        return Err(ParseError::OutOfWindow);
+    }
+    Ok(RateBatch::new(
+        request.pair().clone(),
+        BatchKind::Recent,
+        rates,
+    )?)
+}
+
+#[doc = "Strictly parse a current-rate response for `request`."]
+#[doc = ""]
+#[doc = "Accepts zero or one rate at or before `request.at()`. An empty response is valid when the"]
+#[doc = "server has no current price yet."]
+#[doc = ""]
+#[doc = "# Errors"]
+#[doc = "Rejects payloads over `max_bytes`, multiple rows, malformed rows, or future timestamps."]
+pub fn parse_current(
+    request: &CurrentRequest,
+    body: &[u8],
+    max_bytes: usize,
+) -> Result<RateBatch, ParseError> {
+    let rates = parse_rows(body, max_bytes)?;
+    if rates.len() > 1 || rates.iter().any(|rate| rate.at() > request.at()) {
         return Err(ParseError::OutOfWindow);
     }
     Ok(RateBatch::new(

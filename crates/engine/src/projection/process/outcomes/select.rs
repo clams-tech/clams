@@ -371,8 +371,17 @@ pub(crate) fn connection_coverage(
         return Ok(JournalSourceCoverage::None);
     };
     if descriptor.connection.kind == ConnectionKind::Custom {
-        return Ok(lightning::csv(read.engine(), read, &descriptor)?
-            .map_or(JournalSourceCoverage::None, |row| row.outcome.coverage));
+        if let Some(row) = lightning::csv(read.engine(), read, &descriptor)? {
+            return Ok(row.outcome.coverage);
+        }
+        return Ok(read
+            .statement_network(id)
+            .map_err(ProjectionError::invalid_because(
+                "reading custom statement network",
+            ))?
+            .map_or(JournalSourceCoverage::None, |_| {
+                JournalSourceCoverage::Complete
+            }));
     }
     let settings = descriptor
         .configuration

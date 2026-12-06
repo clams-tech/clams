@@ -1,8 +1,9 @@
 #![doc = r" Partitions connection movements before independent network balance accumulation."]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use clams_chart::ChartOfAccounts;
+use clams_journal::artifact::ArtifactCoverage;
 use clams_ledger::ConnectionId;
 use clams_ledger::balances::{
     BalanceBasis, BalanceMovement, BalanceStream, BalanceStreamSummary, JournalCoverage,
@@ -10,12 +11,13 @@ use clams_ledger::balances::{
 };
 use clams_reports::account_balances::AccountBalanceMetadata;
 use clams_reports::balance_sheet::build_balance_sheet_report;
+use clams_storage_sqlite::api::{JournalIssue, catalogue::ConnectionSettings};
 
 use super::{
     BalanceSheetReadError, BalanceSheetReceipt, NetworkBalanceSheet, PreparedBalanceSheetRead,
     check_cancelled, evidence,
 };
-use crate::{CancellationToken, EngineJournalRead};
+use crate::{CancellationToken, EngineJournalRead, EngineRead, JournalSourceCoverage};
 
 pub(crate) struct Partition {
     pub(crate) network: String,
@@ -35,7 +37,7 @@ pub(super) fn calculate(
     let (mut movements, scanned, excluded) = prepared.movements(&reader, cancellation)?;
     movements.retain(|movement| request.postings.includes(chart, movement.key));
     let connections = reader.generation_connection_metadata()?;
-    let networks = connections
+    let mut networks = connections
         .into_iter()
         .map(|connection| {
             (
@@ -46,13 +48,29 @@ pub(super) fn calculate(
             )
         })
         .collect::<BTreeMap<_, _>>();
+    for issue in &evidence.issues {
+        if let Some(conn_id) = issue.connection_id
+            && !networks.contains_key(&conn_id)
+            && let Some(network) = resolve_connection_network(prepared.read, conn_id)?
+        {
+            networks.insert(conn_id, network);
+        }
+    }
     let partitions = partition(&networks, movements, request.basis);
     let mut reports = Vec::new();
     let mut summary =
         BalanceStreamSummary::new(scanned.checked_sub(excluded).ok_or_else(overflow)?, 0, 0, 0);
     for partition in partitions {
         check_cancelled(cancellation)?;
-        let (report, stream) = build(partition, prepared, chart, metadata, evidence.coverage)?;
+        let partition_issues = issues_for_network(&evidence.issues, &networks, &partition.network);
+        let (report, stream) = build(
+            partition,
+            prepared,
+            chart,
+            metadata,
+            &evidence,
+            partition_issues,
+        )?;
         summary.samples = summary
             .samples
             .checked_add(stream.samples)
@@ -120,7 +138,8 @@ fn build(
     prepared: &PreparedBalanceSheetRead<'_, '_, '_>,
     chart: &ChartOfAccounts,
     metadata: &AccountBalanceMetadata,
-    coverage: JournalCoverage,
+    evidence: &evidence::Evidence,
+    issues: Vec<JournalIssue>,
 ) -> Result<(NetworkBalanceSheet, BalanceStreamSummary), BalanceSheetReadError> {
     let request = &prepared.request;
     let opening = match request.basis {
@@ -137,11 +156,8 @@ fn build(
     };
     let mut warnings =
         super::warnings::partial_source_warnings(prepared.read, &partition, metadata)?;
-    let initial_coverage = if !warnings.is_empty() && coverage == JournalCoverage::Complete {
-        JournalCoverage::Partial
-    } else {
-        coverage
-    };
+    let initial_coverage =
+        network_coverage(prepared, &partition, &issues, &warnings, evidence.complete)?;
     let (mut projection, mut summary) =
         project(basis, initial_coverage, &partition.movements, request.as_of)?;
     if request.from.is_none() {
@@ -165,9 +181,106 @@ fn build(
             network: partition.network,
             report,
             warnings,
+            issues,
         },
         summary,
     ))
+}
+
+fn issues_for_network(
+    all_issues: &[JournalIssue],
+    networks: &BTreeMap<ConnectionId, String>,
+    target_network: &str,
+) -> Vec<JournalIssue> {
+    all_issues
+        .iter()
+        .filter(
+            |issue| match issue.connection_id.and_then(|id| networks.get(&id)) {
+                Some(network) => network == target_network,
+                None => true,
+            },
+        )
+        .cloned()
+        .collect()
+}
+
+fn network_coverage(
+    prepared: &PreparedBalanceSheetRead<'_, '_, '_>,
+    partition: &Partition,
+    issues: &[JournalIssue],
+    warnings: &[super::BalanceSheetWarning],
+    issue_evidence_complete: bool,
+) -> Result<JournalCoverage, BalanceSheetReadError> {
+    if !issue_evidence_complete || !issues.is_empty() || !warnings.is_empty() {
+        return Ok(JournalCoverage::Partial);
+    }
+    let mut has_complete = false;
+    let mut has_unknown = false;
+    let connections: BTreeSet<ConnectionId> = partition
+        .movements
+        .iter()
+        .map(|movement| movement.key.connection_id())
+        .collect();
+    for conn_id in connections {
+        match crate::projection::process::connection_coverage(prepared.read, conn_id)? {
+            JournalSourceCoverage::Complete => has_complete = true,
+            JournalSourceCoverage::Unknown => has_unknown = true,
+            JournalSourceCoverage::Partial => return Ok(JournalCoverage::Partial),
+            JournalSourceCoverage::None => {}
+        }
+    }
+    if has_unknown {
+        return Ok(JournalCoverage::Unknown);
+    }
+    if has_complete {
+        return Ok(JournalCoverage::Complete);
+    }
+    Ok(match prepared.generation.coverage {
+        ArtifactCoverage::Complete => JournalCoverage::Complete,
+        ArtifactCoverage::Partial => JournalCoverage::Partial,
+        ArtifactCoverage::Unknown => JournalCoverage::Unknown,
+    })
+}
+
+fn resolve_connection_network(
+    read: &EngineRead<'_>,
+    id: ConnectionId,
+) -> Result<Option<String>, BalanceSheetReadError> {
+    let Some(descriptor) = read.connection_descriptor(id)? else {
+        return Ok(None);
+    };
+    let settings = descriptor
+        .configuration
+        .as_ref()
+        .and_then(|record| record.configuration.settings.as_ref());
+    Ok(match settings {
+        Some(ConnectionSettings::CoreLn(v)) => Some(v.network.to_string()),
+        Some(ConnectionSettings::Lnd(v)) => Some(v.network.to_string()),
+        Some(ConnectionSettings::Phoenixd(v)) => Some(v.network.to_string()),
+        Some(ConnectionSettings::BitcoinAddress(v)) => Some(v.network.to_string()),
+        Some(ConnectionSettings::BitcoinXpub(v)) => Some(v.network.to_string()),
+        Some(ConnectionSettings::BitcoinDescriptor(v)) => Some(v.network.to_string()),
+        Some(ConnectionSettings::Nwc(_)) => read
+            .engine()
+            .store
+            .nwc_network(id)?
+            .map(bitcoin_network_name),
+        Some(ConnectionSettings::LiquidDescriptor(_)) => read
+            .liquid_genesis(id)?
+            .map(|g| clams_storage_sqlite::api::catalogue::liquid_network_name(&g.to_string())),
+        Some(ConnectionSettings::Custom(_)) => read.statement_network(id)?.map(|n| n.to_string()),
+        Some(ConnectionSettings::Plugin(_) | _) | None => None,
+    })
+}
+
+fn bitcoin_network_name(network: clams_source::BitcoinNetwork) -> String {
+    match network {
+        clams_source::BitcoinNetwork::Bitcoin => bitcoin::Network::Bitcoin.to_string(),
+        clams_source::BitcoinNetwork::Testnet => bitcoin::Network::Testnet.to_string(),
+        clams_source::BitcoinNetwork::Testnet4 => bitcoin::Network::Testnet4.to_string(),
+        clams_source::BitcoinNetwork::Signet => bitcoin::Network::Signet.to_string(),
+        clams_source::BitcoinNetwork::Regtest => bitcoin::Network::Regtest.to_string(),
+    }
 }
 
 fn project(

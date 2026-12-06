@@ -53,6 +53,7 @@ pub(super) struct BalanceSheetDisplay {
 pub(super) fn sections(
     read: &EngineRead<'_>,
     receipt: &BalanceSheetReceipt,
+    other_network_issues: &[clams_engine::api::JournalIssue],
     assets: &[AssetMetadata],
     fiats: &[FiatCode],
     display: BalanceSheetDisplay,
@@ -63,25 +64,49 @@ pub(super) fn sections(
         .iter()
         .map(|network| network_section(read, &mut pricer, receipt, assets, network, fiats, display))
         .collect::<CliResult<Vec<_>>>()?;
-    sections.push(issues_section(receipt)?);
+    sections.push(issues_section(receipt, other_network_issues)?);
     Ok(sections)
 }
 
-fn issues_section(receipt: &BalanceSheetReceipt) -> CliResult<Section> {
+fn issues_section(
+    receipt: &BalanceSheetReceipt,
+    other_network_issues: &[clams_engine::api::JournalIssue],
+) -> CliResult<Section> {
+    let other_note = (!other_network_issues.is_empty()).then(|| {
+        let count = other_network_issues.len();
+        let noun = if count == 1 { "issue" } else { "issues" };
+        format!(
+            "Other networks in this book have {count} accounting {noun} not affecting this filtered view; run clams journals issues list to inspect."
+        )
+    });
     if receipt.issues.is_empty()
-        && receipt.generation.issue_count == 0
         && receipt.issue_evidence_complete
+        && (receipt.generation.issue_count == 0 || !other_network_issues.is_empty())
     {
-        return Ok(section(
-            "Issues",
-            vec![Block::Paragraph("No accounting issues.".to_owned())],
-        ));
+        let mut blocks = vec![Block::Paragraph(if other_note.is_some() {
+            "No accounting issues for the selected network.".to_owned()
+        } else {
+            "No accounting issues.".to_owned()
+        })];
+        if let Some(note) = other_note {
+            blocks.push(Block::Paragraph(note));
+        }
+        return Ok(section("Issues", blocks));
     }
-    issues(
+    let declared = u64::try_from(receipt.issues.len()).unwrap_or(receipt.generation.issue_count);
+    let mut rendered = issues(
         &receipt.issues,
-        receipt.generation.issue_count,
+        if other_network_issues.is_empty() {
+            receipt.generation.issue_count
+        } else {
+            declared
+        },
         receipt.issue_evidence_complete,
-    )
+    )?;
+    if let Some(note) = other_note {
+        rendered.blocks.push(Block::Paragraph(note));
+    }
+    Ok(rendered)
 }
 
 fn network_section(
@@ -109,6 +134,17 @@ fn network_section(
     if !network.warnings.is_empty() {
         blocks.push(Block::Heading("Warnings".to_owned()));
         blocks.push(warnings_table(&network.warnings));
+    }
+    let scopes = crate::connection::scan_scope::for_network(read, &network.network)?;
+    if !scopes.is_empty() {
+        blocks.push(Block::Heading("Scan scope".to_owned()));
+        blocks.push(table(
+            &["Connection", "Configured scan scope"],
+            scopes
+                .into_iter()
+                .map(|item| vec![item.label, item.summary])
+                .collect(),
+        ));
     }
     match display.mode {
         BalanceSheetMode::Standard => {

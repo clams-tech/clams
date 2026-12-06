@@ -7,7 +7,7 @@ mod json;
 use clams_engine::{
     CancellationToken, HoldingsBreakdown, HoldingsRequest, api::journal::JournalReadLimits,
 };
-use clams_reports::holdings::HoldingsLimits;
+use clams_reports::holdings::{HoldingsLimits, HoldingsRowSelection};
 use serde_json::json;
 
 use super::output_file::Destination;
@@ -20,8 +20,6 @@ use crate::{
     storage::CliResult,
 };
 
-const MAX_OUTPUT_ROWS: usize = 100_000;
-
 pub(super) fn run(
     args: &HoldingsArgs,
     json_output: bool,
@@ -29,6 +27,7 @@ pub(super) fn run(
 ) -> CliResult<String> {
     let as_of = parse_bound("--as-of", args.as_of.as_deref())?
         .unwrap_or_else(crate::display::now_timestamp);
+    let destination = super::output_file::destination(&args.output)?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
     let fiats = super::fiat::parse_or_default(&read, &args.fiat)?;
@@ -40,6 +39,25 @@ pub(super) fn run(
     let policy =
         super::gains_policy::effective(&read.settings()?, args.selection.method, &policy_args)?;
     let networks = report_networks(&read, args.selection.network.as_deref())?;
+    let include_lots = args.lots || args.limit.is_some() || args.cursor.is_some();
+    let generation = read.fresh_generation()?.generation.0;
+    let root_revision = read.root_info()?.data_revision.0;
+    let window = PageWindow::decode(
+        "holdings",
+        generation,
+        root_revision,
+        args.limit,
+        include_lots.then_some(super::pagination::DEFAULT_ROWS_LIMIT),
+        args.cursor.as_deref(),
+    )?;
+    let row_selection = match &destination {
+        Some(Destination::Csv(_) | Destination::Pdf { .. }) => HoldingsRowSelection::All,
+        None if !include_lots => HoldingsRowSelection::SummaryOnly,
+        None => HoldingsRowSelection::Page {
+            offset: window.offset,
+            limit: window.limit.unwrap_or(usize::MAX),
+        },
+    };
     let mut by_fiat: Vec<Vec<clams_engine::HoldingsReceipt>> = Vec::with_capacity(fiats.len());
     for fiat in &fiats {
         let mut receipts = Vec::with_capacity(networks.len());
@@ -48,15 +66,11 @@ pub(super) fn run(
                 fiat.clone(),
                 policy.clone(),
                 as_of,
-                HoldingsLimits::try_new(
-                    MAX_OUTPUT_ROWS,
-                    MAX_OUTPUT_ROWS,
-                    MAX_OUTPUT_ROWS,
-                    MAX_OUTPUT_ROWS,
-                )?,
+                HoldingsLimits::unbounded(),
             )
             .with_network(Some(network.clone()))
             .with_read_limits(JournalReadLimits::default())
+            .with_row_selection(row_selection)
             .with_breakdown(match args.by {
                 None => HoldingsBreakdown::Omit,
                 Some(HoldingsBy::Connection) => HoldingsBreakdown::Connection,
@@ -68,25 +82,8 @@ pub(super) fn run(
     let primary = by_fiat
         .first()
         .ok_or("at least one fiat currency is required")?;
-    let labels = primary
-        .iter()
-        .flat_map(|receipt| {
-            receipt
-                .connections
-                .iter()
-                .map(|custody| custody.connection_id)
-                .chain(
-                    receipt
-                        .history_gap_wallets
-                        .iter()
-                        .map(|gap| gap.connection_id),
-                )
-        })
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .map(|id| crate::connection::selector::label(&read, id).map(|label| (id, label)))
-        .collect::<CliResult<std::collections::BTreeMap<_, _>>>()?;
-    match super::output_file::destination(&args.output)? {
+    let labels = connection_labels(&read, primary)?;
+    match destination {
         Some(Destination::Csv(output)) => {
             let records = csv::records(primary);
             return super::output_file::csv(
@@ -105,18 +102,53 @@ pub(super) fn run(
                 "clams.holdings-pdf.v1",
                 json_output,
                 document::TITLE,
-                document::sections(primary, &labels, args.btc_unit, false, None),
+                document::sections(&read, primary, &labels, args.btc_unit, false)?,
             );
         }
         None => {}
     }
-    display_report(&by_fiat, &labels, args, json_output)
+    display_report(
+        &read,
+        &by_fiat,
+        &labels,
+        args,
+        window,
+        include_lots,
+        json_output,
+    )
+}
+
+fn connection_labels(
+    read: &clams_engine::EngineRead<'_>,
+    receipts: &[clams_engine::HoldingsReceipt],
+) -> CliResult<std::collections::BTreeMap<clams_ledger::ConnectionId, String>> {
+    receipts
+        .iter()
+        .flat_map(|receipt| {
+            receipt
+                .connections
+                .iter()
+                .map(|custody| custody.connection_id)
+                .chain(
+                    receipt
+                        .history_gap_wallets
+                        .iter()
+                        .map(|gap| gap.connection_id),
+                )
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .map(|id| crate::connection::selector::label(read, id).map(|label| (id, label)))
+        .collect()
 }
 
 fn display_report(
+    read: &clams_engine::EngineRead<'_>,
     by_fiat: &[Vec<clams_engine::HoldingsReceipt>],
     labels: &std::collections::BTreeMap<clams_ledger::ConnectionId, String>,
     args: &HoldingsArgs,
+    window: PageWindow,
+    include_lots: bool,
     json_output: bool,
 ) -> CliResult<String> {
     let receipts = by_fiat
@@ -125,19 +157,10 @@ fn display_report(
     let (generation, root_revision) = receipts.first().map_or((0, 0), |receipt| {
         (receipt.generation.generation.0, receipt.root_revision.0)
     });
-    let include_lots = args.lots || args.limit.is_some() || args.cursor.is_some();
     let summary_only = !include_lots;
-    let window = PageWindow::decode(
-        "holdings",
-        generation,
-        root_revision,
-        args.limit,
-        include_lots.then_some(super::pagination::DEFAULT_ROWS_LIMIT),
-        args.cursor.as_deref(),
-    )?;
     let max_rows = receipts
         .iter()
-        .map(|receipt| receipt.report.rows().len())
+        .map(|receipt| receipt.report.total_rows())
         .max()
         .unwrap_or(0);
     let next = if summary_only {
@@ -145,60 +168,61 @@ fn display_report(
     } else {
         window.next_cursor("holdings", generation, root_revision, max_rows)?
     };
-    let next_command = by_fiat.iter().flatten().find_map(|receipt| {
-        (!matches!(
-            receipt.market_rate,
-            clams_engine::rates::RateLookup::Found(_)
-        ))
-        .then(|| crate::rates::sync_command(&receipt.fiat))
-    });
-    let json_document = || {
+    let mut next_command = None;
+    for receipt in by_fiat.iter().flatten() {
+        let recovery = super::fiat::rate_recovery(
+            read,
+            &receipt.fiat,
+            &receipt.market_rate,
+            Some("clams report holdings"),
+        )?;
+        if let Some(cmd) = recovery.next_command {
+            next_command = Some(cmd);
+            break;
+        }
+    }
+    let build_json = || -> CliResult<serde_json::Value> {
+        let mut primary_networks = Vec::with_capacity(receipts.len());
+        for receipt in receipts {
+            primary_networks.push(json::receipt(read, receipt, labels, summary_only)?);
+        }
         let mut map = serde_json::Map::from_iter([
             ("schema".to_owned(), json!("clams.holdings.v1")),
-            (
-                "networks".to_owned(),
-                json!(
-                    receipts
-                        .iter()
-                        .map(|receipt| json::receipt(receipt, labels, summary_only, window))
-                        .collect::<Vec<_>>()
-                ),
-            ),
+            ("networks".to_owned(), json!(primary_networks)),
             ("next".to_owned(), json!(next)),
             ("next_command".to_owned(), json!(next_command)),
         ]);
         if by_fiat.len() > 1 {
-            let currencies = by_fiat
-                .iter()
-                .map(|set| {
-                    let fiat = set.first().map_or("", |item| item.fiat.as_str());
-                    json!({
-                        "fiat": fiat,
-                        "networks": set
-                            .iter()
-                            .map(|receipt| json::receipt(receipt, labels, summary_only, window))
-                            .collect::<Vec<_>>(),
-                    })
-                })
-                .collect::<Vec<_>>();
+            let mut currencies = Vec::with_capacity(by_fiat.len());
+            for set in by_fiat {
+                let fiat = set.first().map_or("", |item| item.fiat.as_str());
+                let mut networks = Vec::with_capacity(set.len());
+                for receipt in set {
+                    networks.push(json::receipt(read, receipt, labels, summary_only)?);
+                }
+                currencies.push(json!({
+                    "fiat": fiat,
+                    "networks": networks,
+                }));
+            }
             map.insert("currencies".to_owned(), json!(currencies));
         }
-        serde_json::Value::Object(map)
+        Ok(serde_json::Value::Object(map))
     };
     if json_output {
-        bounded_render(&json_document())
+        bounded_render(&build_json()?)
     } else if crate::presentation::plain() {
-        Ok(crate::presentation::plain_record(&json_document()))
+        Ok(crate::presentation::plain_record(&build_json()?))
     } else {
         let mut sections = Vec::new();
         for set in by_fiat {
             sections.extend(document::sections(
+                read,
                 set,
                 labels,
                 args.btc_unit,
                 summary_only,
-                Some(window),
-            ));
+            )?);
         }
         let mut text = super::document::text(document::TITLE, sections)?;
         if let Some(cursor) = next.as_deref() {

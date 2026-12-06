@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 #[derive(Args)]
 pub(crate) struct MemberArgs {
-    #[doc = "UTF-8 file of confidential watch-only descriptors (elwpkh, elsh(wpkh), or eltr), one per nonempty line. Use - to read stdin. Repeat for other branches. Each file accepts up to 64 KiB (up to four members total)."]
+    #[doc = "UTF-8 file of confidential watch-only descriptors (elwpkh, elsh(wpkh), or eltr, single-path or multipath <0;1>/*), one per nonempty line. Use - to read stdin. Repeat for additional files (up to 1024 expanded members total)."]
     #[arg(long, value_name = "FILE", conflicts_with = "config")]
     pub descriptor_file: Vec<PathBuf>,
     #[doc = "First included derivation index for each member. Defaults to 0."]

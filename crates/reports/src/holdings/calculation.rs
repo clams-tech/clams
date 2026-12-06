@@ -8,7 +8,7 @@ use clams_lots::{
 
 use super::{
     HoldingGain, HoldingRow, HoldingsContext, HoldingsError, HoldingsLimits, HoldingsReport,
-    HoldingsTotals, HoldingsValuation,
+    HoldingsRowSelection, HoldingsTotals, HoldingsValuation,
 };
 
 struct SnapshotParts<'a> {
@@ -49,6 +49,7 @@ pub fn build_holdings_report(
         context,
         valuation,
         limits,
+        HoldingsRowSelection::All,
     )
 }
 
@@ -78,6 +79,27 @@ pub fn build_holdings_report_from_snapshot(
     valuation: Option<&HoldingsValuation>,
     limits: HoldingsLimits,
 ) -> Result<HoldingsReport, HoldingsError> {
+    build_holdings_report_from_snapshot_with_rows(
+        input,
+        context,
+        valuation,
+        limits,
+        HoldingsRowSelection::All,
+    )
+}
+
+#[doc = r" Projects remaining holdings from a [`LedgerSnapshot`], streaming all lots into exact totals"]
+#[doc = r" while retaining only the detail rows selected by `row_selection`."]
+#[doc = r""]
+#[doc = r" # Errors"]
+#[doc = r" Rejects exceeded bounds, incompatible valuation/cutoff and exact overflow."]
+pub fn build_holdings_report_from_snapshot_with_rows(
+    input: &HoldingsSnapshotInput<'_>,
+    context: &HoldingsContext,
+    valuation: Option<&HoldingsValuation>,
+    limits: HoldingsLimits,
+    row_selection: HoldingsRowSelection,
+) -> Result<HoldingsReport, HoldingsError> {
     build_from_parts(
         SnapshotParts {
             scope: input.scope,
@@ -100,6 +122,7 @@ pub fn build_holdings_report_from_snapshot(
         context,
         valuation,
         limits,
+        row_selection,
     )
 }
 
@@ -108,9 +131,11 @@ fn build_from_parts(
     context: &HoldingsContext,
     valuation: Option<&HoldingsValuation>,
     limits: HoldingsLimits,
+    row_selection: HoldingsRowSelection,
 ) -> Result<HoldingsReport, HoldingsError> {
-    validate(&parts, context, valuation, limits)?;
+    validate(&parts, context, valuation, limits, row_selection)?;
     let source_totals = parts.totals;
+    let total_rows = parts.lots.len();
     let zero = Amount::zero(parts.scope.basis_precision())?;
     let mut totals = HoldingsTotals {
         quantity: source_totals.quantity,
@@ -132,6 +157,7 @@ fn build_from_parts(
     let mut known_value = zero;
     let rows = project_open_lots(
         &parts.lots,
+        row_selection,
         &mut allocator,
         zero,
         &mut known_value,
@@ -159,6 +185,7 @@ fn build_from_parts(
         cursor: parts.cursor.cloned(),
         context: context.clone(),
         valuation: valuation.cloned(),
+        total_rows,
         rows,
         custody: parts.custody,
         pending: parts.pending,
@@ -171,13 +198,37 @@ fn validate(
     context: &HoldingsContext,
     valuation: Option<&HoldingsValuation>,
     limits: HoldingsLimits,
+    row_selection: HoldingsRowSelection,
 ) -> Result<(), HoldingsError> {
-    if parts.lots.len() > limits.lots
-        || parts.custody.len() > limits.custody
-        || parts.pending.len() > limits.pending
-        || context.coverage.issues().len() > limits.issues
-    {
-        return Err(HoldingsError::Limit);
+    let retained_lots = row_selection.retained_count(parts.lots.len());
+    if retained_lots > limits.lots {
+        return Err(HoldingsError::Limit {
+            resource: "lots",
+            limit: limits.lots,
+            actual: retained_lots,
+        });
+    }
+    if parts.custody.len() > limits.custody {
+        return Err(HoldingsError::Limit {
+            resource: "custody",
+            limit: limits.custody,
+            actual: parts.custody.len(),
+        });
+    }
+    if parts.pending.len() > limits.pending {
+        return Err(HoldingsError::Limit {
+            resource: "pending",
+            limit: limits.pending,
+            actual: parts.pending.len(),
+        });
+    }
+    let issues = context.coverage.issues().len();
+    if issues > limits.issues {
+        return Err(HoldingsError::Limit {
+            resource: "issues",
+            limit: limits.issues,
+            actual: issues,
+        });
     }
     if parts
         .cursor
@@ -244,24 +295,27 @@ impl PoolValuationAllocator<'_> {
 
 fn project_open_lots(
     lots: &[OpenLot],
+    row_selection: HoldingsRowSelection,
     allocator: &mut PoolValuationAllocator<'_>,
     zero: Amount,
     known_value: &mut Amount,
     totals: &mut HoldingsTotals,
 ) -> Result<Vec<HoldingRow>, HoldingsError> {
-    let mut rows = Vec::with_capacity(lots.len());
-    for lot in lots {
+    let mut rows = Vec::with_capacity(row_selection.retained_count(lots.len()));
+    for (index, lot) in lots.iter().enumerate() {
         let quantity = lot.remaining_quantity();
         allocator.advance_quantity(quantity)?;
         let basis = lot.remaining_basis()?;
         let value = allocator.allocate_next()?;
         let gain = project_lot_gain(&basis, value, quantity, zero, known_value, totals)?;
-        rows.push(HoldingRow {
-            lot: lot.clone(),
-            basis,
-            value,
-            gain,
-        });
+        if row_selection.includes(index) {
+            rows.push(HoldingRow {
+                lot: lot.clone(),
+                basis,
+                value,
+                gain,
+            });
+        }
     }
     Ok(rows)
 }

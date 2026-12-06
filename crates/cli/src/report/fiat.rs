@@ -1,5 +1,9 @@
 #![doc = "Shared multi-fiat `--fiat USD,EUR` parsing and cached BTC-to-fiat valuation for reports and journals."]
 
+mod recovery;
+
+pub(crate) use recovery::{RateRecovery, latest_rate_info, rate_recovery};
+
 use std::collections::BTreeMap;
 
 use clams_engine::api::event_metadata::EventBtcFiatOverride;
@@ -44,6 +48,8 @@ pub(crate) struct FiatValuation {
     pub(crate) value: Option<Decimal>,
     pub(crate) rate: Option<Decimal>,
     pub(crate) rate_at: Option<String>,
+    pub(crate) latest_rate_at: Option<String>,
+    pub(crate) upstream_lag: bool,
     pub(crate) next_command: Option<String>,
 }
 
@@ -55,15 +61,23 @@ impl FiatValuation {
 
     #[doc = "JSON representation of this fiat valuation."]
     pub(crate) fn to_json(&self) -> CliResult<Value> {
-        Ok(json!({
-            "fiat": self.fiat.as_str(),
-            "status": self.status,
-            "value": self.formatted_value()?,
-            "precision": 2,
-            "rate": self.rate.map(|rate| rate.to_string()),
-            "rate_at": self.rate_at,
-            "next_command": self.next_command,
-        }))
+        let mut map = Map::from_iter([
+            ("fiat".to_owned(), json!(self.fiat.as_str())),
+            ("status".to_owned(), json!(self.status)),
+            ("value".to_owned(), json!(self.formatted_value()?)),
+            ("precision".to_owned(), json!(2)),
+            (
+                "rate".to_owned(),
+                json!(self.rate.map(|rate| rate.to_string())),
+            ),
+            ("rate_at".to_owned(), json!(self.rate_at)),
+            ("next_command".to_owned(), json!(self.next_command)),
+        ]);
+        if self.latest_rate_at.is_some() || self.upstream_lag {
+            map.insert("latest_rate_at".to_owned(), json!(self.latest_rate_at));
+            map.insert("upstream_lag".to_owned(), json!(self.upstream_lag));
+        }
+        Ok(Value::Object(map))
     }
 }
 
@@ -112,10 +126,13 @@ impl FiatPricer {
                 value: Some(value),
                 rate: Some(override_rate.rate),
                 rate_at: Some(at.to_rfc3339()),
+                latest_rate_at: None,
+                upstream_lag: false,
                 next_command: None,
             });
         }
-        match self.lookup(read, fiat, at)? {
+        let found = self.lookup(read, fiat, at)?;
+        match &found {
             RateLookup::Found(rate) => {
                 let price = Decimal::from_str_exact(&rate.price().to_string())?;
                 let value = sats_to_fiat(signed_sats, price)?;
@@ -127,6 +144,8 @@ impl FiatPricer {
                     value: Some(value),
                     rate: Some(price),
                     rate_at,
+                    latest_rate_at: None,
+                    upstream_lag: false,
                     next_command: None,
                 })
             }
@@ -134,23 +153,31 @@ impl FiatPricer {
                 let price = Decimal::from_str_exact(&rate.price().to_string())?;
                 let rate_at = Timestamp::from_timestamp(rate.at().unix_seconds(), 0)
                     .map(Timestamp::to_rfc3339);
+                let recovery = rate_recovery(read, fiat, &found, None)?;
                 Ok(FiatValuation {
                     fiat: fiat.clone(),
                     status: "stale",
                     value: None,
                     rate: Some(price),
                     rate_at,
-                    next_command: Some(crate::rates::sync_command(fiat)),
+                    latest_rate_at: recovery.latest_rate_at,
+                    upstream_lag: recovery.upstream_lag,
+                    next_command: recovery.next_command,
                 })
             }
-            RateLookup::Missing | _ => Ok(FiatValuation {
-                fiat: fiat.clone(),
-                status: "missing",
-                value: None,
-                rate: None,
-                rate_at: None,
-                next_command: Some(crate::rates::sync_command(fiat)),
-            }),
+            RateLookup::Missing | _ => {
+                let recovery = rate_recovery(read, fiat, &found, None)?;
+                Ok(FiatValuation {
+                    fiat: fiat.clone(),
+                    status: "missing",
+                    value: None,
+                    rate: None,
+                    rate_at: None,
+                    latest_rate_at: recovery.latest_rate_at,
+                    upstream_lag: recovery.upstream_lag,
+                    next_command: recovery.next_command,
+                })
+            }
         }
     }
 
@@ -174,6 +201,8 @@ impl FiatPricer {
                 value: Some(signed_amount.round_dp_midpoint_away(2)),
                 rate: Some(Decimal::ONE),
                 rate_at: None,
+                latest_rate_at: None,
+                upstream_lag: false,
                 next_command: None,
             }));
         }
@@ -206,6 +235,8 @@ impl FiatPricer {
             let mut missing_status: Option<&'static str> = None;
             let mut rate_used: Option<Decimal> = None;
             let mut rate_at: Option<String> = None;
+            let mut latest_rate_at: Option<String> = None;
+            let mut upstream_lag = false;
             let mut next_command: Option<String> = None;
             for (code, amount) in items {
                 if let Some(val) =
@@ -220,6 +251,8 @@ impl FiatPricer {
                         }
                     } else {
                         missing_status = Some(val.status);
+                        latest_rate_at = val.latest_rate_at;
+                        upstream_lag = val.upstream_lag;
                         next_command = val.next_command;
                     }
                 } else if !amount.is_zero() {
@@ -233,6 +266,8 @@ impl FiatPricer {
                     value: None,
                     rate: rate_used,
                     rate_at,
+                    latest_rate_at,
+                    upstream_lag,
                     next_command,
                 }
             } else if priced_any {
@@ -242,6 +277,8 @@ impl FiatPricer {
                     value: Some(sum),
                     rate: rate_used,
                     rate_at,
+                    latest_rate_at: None,
+                    upstream_lag: false,
                     next_command: None,
                 }
             } else {
@@ -251,6 +288,8 @@ impl FiatPricer {
                     value: None,
                     rate: None,
                     rate_at: None,
+                    latest_rate_at: None,
+                    upstream_lag: false,
                     next_command: None,
                 }
             };

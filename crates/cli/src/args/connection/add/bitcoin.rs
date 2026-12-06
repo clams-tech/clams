@@ -20,10 +20,10 @@ pub(crate) struct AddressArgs {
 #[derive(Args)]
 #[command(group(ArgGroup::new("receive").args(["descriptor_file"]).conflicts_with("config")))]
 pub(crate) struct DescriptorArgs {
-    #[doc = "UTF-8 text file containing one public receive or multipath descriptor (`-` for stdin); surrounding whitespace is trimmed."]
+    #[doc = "UTF-8 text file containing one or more public descriptors (single-path or multipath <0;1>/*), one per nonempty line (`-` for stdin). Repeat for additional files."]
     #[arg(long, value_name = "FILE")]
-    pub descriptor_file: Option<PathBuf>,
-    #[doc = "UTF-8 text file containing the separate public change descriptor (`-` for stdin)."]
+    pub descriptor_file: Vec<PathBuf>,
+    #[doc = "UTF-8 text file containing one or more separate public change descriptors (`-` for stdin)."]
     #[arg(long, requires = "receive", value_name = "FILE")]
     pub change_descriptor_file: Option<PathBuf>,
     #[doc = "Bitcoin network. A mainnet extended public key selects bitcoin; supply --network for test keys or network-independent keys."]

@@ -9,10 +9,11 @@ use elements_miniscript::elements as miniscript_elements;
 use elements_miniscript::elements::hashes::{Hash as _, HashEngine as _, Hmac, HmacEngine, sha256};
 
 use crate::public::{DerivedPublicScript, PublicDescriptor};
-use thiserror::Error;
 
+mod error;
 mod rejection;
 
+pub use error::DescriptorError;
 pub use rejection::DescriptorRejection;
 
 #[doc = r" Maximum accepted UTF-8 descriptor length before parsing."]
@@ -214,6 +215,35 @@ impl Slip77Descriptor {
         Ok(Self { public, master_key })
     }
 
+    #[doc = r" Parses a single-path or BIP-389 multipath confidential SLIP-77 descriptor,"]
+    #[doc = r" returning one [`Slip77Descriptor`] per expanded branch."]
+    #[doc = r""]
+    #[doc = r" Errors are deliberately sanitized and never contain supplied material."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns a sanitized error when parsing, native safety checks, or the supported"]
+    #[doc = r" SLIP-77 descriptor profile rejects the input."]
+    pub fn parse_all(input: &str) -> Result<Vec<Self>, DescriptorError> {
+        if input.len() > MAX_DESCRIPTOR_BYTES {
+            return Err(DescriptorError::DescriptorTooLong);
+        }
+        let native = input
+            .parse::<NativeDescriptor>()
+            .map_err(|error| DescriptorError::rejected(&error))?;
+        native
+            .sanity_check()
+            .map_err(|error| DescriptorError::rejected(&error))?;
+        let master_key = match native.key {
+            Key::Slip77(key) => key,
+            Key::Bare(_) | Key::View(_) => return Err(DescriptorError::UnsupportedBlindingKey),
+        };
+        let branches = PublicDescriptor::from_sane_native_all(native.descriptor)?;
+        Ok(branches
+            .into_iter()
+            .map(|public| Self { public, master_key })
+            .collect())
+    }
+
     #[doc = r" Canonical public script descriptor, including its checksum."]
     #[doc = r""]
     #[doc = r" This excludes the SLIP-77 master but is still sensitive wallet data."]
@@ -315,68 +345,5 @@ fn secret_key_from_hmac(
 ) -> Result<miniscript_elements::secp256k1_zkp::SecretKey, DescriptorError> {
     miniscript_elements::secp256k1_zkp::SecretKey::from_slice(&scalar)
         .or(Err(DescriptorError::InvalidSlip77Derivation))
-}
-
-#[doc = r" Sanitized descriptor and derivation failures."]
-#[non_exhaustive]
-#[derive(Debug, Error, PartialEq, Eq)]
-pub enum DescriptorError {
-    #[doc = r" Input exceeded the pre-parse byte bound."]
-    #[error("Liquid descriptor exceeds the byte limit")]
-    DescriptorTooLong,
-    #[doc = r" Native parsing, checksum validation, or safety validation failed."]
-    #[error("invalid Liquid descriptor ({})", .0.label())]
-    InvalidDescriptor(DescriptorRejection),
-    #[doc = r" The descriptor did not contain a private SLIP-77 viewing capability."]
-    #[error("unsupported confidential descriptor blinding key")]
-    UnsupportedBlindingKey,
-    #[doc = r" Only native witness v0 public-key-hash scripts are currently supported."]
-    #[error("unsupported Liquid descriptor script family")]
-    UnsupportedScript,
-    #[doc = r" The script key was not a compressed public key or public xpub."]
-    #[error("unsupported public script key")]
-    UnsupportedScriptKey,
-    #[doc = r" Multipath descriptors require a later explicit member-scope contract."]
-    #[error("multipath descriptors are unsupported")]
-    MultipathDescriptor,
-    #[doc = r" Actual public-key derivation included a hardened step."]
-    #[error("hardened public derivation is unsupported")]
-    HardenedDerivation,
-    #[doc = r" Range bounds were reversed or empty."]
-    #[error("derivation range must be nonempty and ordered")]
-    InvalidRange,
-    #[doc = r" Range crossed the hardened BIP32 index boundary."]
-    #[error("derivation index must be below 2^31")]
-    HardenedIndex,
-    #[doc = r" One call requested more than [`MAX_DERIVATIONS`]."]
-    #[error("derivation range exceeds the count limit")]
-    TooManyDerivations,
-    #[doc = r" A fixed descriptor was requested outside its sole `0..1` scope."]
-    #[error("fixed descriptor accepts only derivation range 0..1")]
-    FixedDescriptorRange,
-    #[doc = r" A single index was outside the validated descriptor scope."]
-    #[error("derivation index is outside descriptor scope")]
-    IndexOutsideScope,
-    #[doc = r" No key was available to derive for the validated request."]
-    #[error("public descriptor derivation failed")]
-    DerivationFailed,
-    #[doc = r" Native public derivation rejected the validated request."]
-    #[error("public key derivation failed")]
-    PublicDerivation,
-    #[doc = r" The derivation index is not a valid unhardened child number."]
-    #[error("derivation index is not an unhardened child number")]
-    ChildIndex,
-    #[doc = r" SLIP-77 HMAC output was zero or outside the secp256k1 scalar field."]
-    #[error("SLIP-77 derivation produced an invalid scalar")]
-    InvalidSlip77Derivation,
-    #[doc = r" Compressed 33-byte blinding public key encoding was invalid."]
-    #[error("invalid compressed blinding public key: {0}")]
-    InvalidBlindingPublicKey(String),
-}
-
-impl DescriptorError {
-    pub(crate) fn rejected(error: &elements_miniscript::Error) -> Self {
-        Self::InvalidDescriptor(DescriptorRejection::from(error))
-    }
 }
 

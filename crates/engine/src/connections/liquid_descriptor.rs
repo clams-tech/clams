@@ -9,14 +9,29 @@ pub use types::{
     LiquidDescriptorSyncStatus,
 };
 
-#[doc = "Parses a confidential SLIP-77 Liquid descriptor and reports whether it has a wildcard range."]
+#[doc = "Summary of one supplied confidential SLIP-77 Liquid descriptor (single-path or multipath)."]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LiquidDescriptorShape {
+    #[doc = "Number of expanded single-path branches (`1` for single-path, `2` for `<0;1>`)."]
+    pub branches: usize,
+    #[doc = "Whether the descriptor contains an unhardened wildcard range."]
+    pub ranged: bool,
+}
+
+#[doc = "Parses a confidential SLIP-77 Liquid descriptor (single-path or multipath) and reports its branch count and wildcard shape."]
 #[doc = ""]
 #[doc = "# Errors"]
 #[doc = "Returns a sanitized descriptor error if the descriptor is malformed or unsupported."]
 pub fn inspect_liquid_descriptor(
     descriptor: &str,
-) -> Result<bool, LiquidDescriptorConnectionError> {
-    Ok(clams_liquid_wallet::Slip77Descriptor::parse(descriptor)?.is_ranged())
+) -> Result<LiquidDescriptorShape, LiquidDescriptorConnectionError> {
+    let branches = clams_liquid_wallet::Slip77Descriptor::parse_all(descriptor)?;
+    Ok(LiquidDescriptorShape {
+        branches: branches.len(),
+        ranged: branches
+            .iter()
+            .any(clams_liquid_wallet::Slip77Descriptor::is_ranged),
+    })
 }
 
 use crate::connections::configuring::{ConfigurePlan, Configuring};

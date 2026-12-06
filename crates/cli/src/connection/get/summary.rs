@@ -31,26 +31,34 @@ pub(super) fn safe_settings(
         ConnectionSettings::Phoenixd(value) => json!({
             "history_from_millis": value.history_from_millis,
         }),
-        ConnectionSettings::BitcoinAddress(value) => json!({
-            "source_id": value.source_id.to_string(),
-            "source_label": onchain_source_label(read, value.source_id)?,
-            "address_count": value.addresses.len(),
-        }),
-        ConnectionSettings::BitcoinXpub(value) => json!({
-            "source_id": value.source_id.to_string(),
-            "source_label": onchain_source_label(read, value.source_id)?,
-            "definition_count": value.definitions.len(),
-        }),
-        ConnectionSettings::BitcoinDescriptor(value) => json!({
-            "source_id": value.source_id.to_string(),
-            "source_label": onchain_source_label(read, value.source_id)?,
-            "definition_count": value.definitions.len(),
-        }),
-        ConnectionSettings::LiquidDescriptor(value) => json!({
-            "source_id": value.source_id.to_string(),
-            "source_label": onchain_source_label(read, value.source_id)?,
-            "member_count": value.members.len(),
-        }),
+        ConnectionSettings::BitcoinAddress(value) => wallet_safe_settings(
+            read,
+            value.source_id,
+            "address_count",
+            value.addresses.len(),
+            settings,
+        )?,
+        ConnectionSettings::BitcoinXpub(value) => wallet_safe_settings(
+            read,
+            value.source_id,
+            "definition_count",
+            value.definitions.len(),
+            settings,
+        )?,
+        ConnectionSettings::BitcoinDescriptor(value) => wallet_safe_settings(
+            read,
+            value.source_id,
+            "definition_count",
+            value.definitions.len(),
+            settings,
+        )?,
+        ConnectionSettings::LiquidDescriptor(value) => wallet_safe_settings(
+            read,
+            value.source_id,
+            "member_count",
+            value.members.len(),
+            settings,
+        )?,
         ConnectionSettings::Custom(value) => json!({
             "mapping_bytes": value.mapping.len(),
         }),
@@ -61,6 +69,32 @@ pub(super) fn safe_settings(
         }),
         _ => Value::Null,
     })
+}
+
+fn wallet_safe_settings(
+    read: &EngineRead<'_>,
+    source_id: OnchainSourceId,
+    count_key: &str,
+    count: usize,
+    settings: &ConnectionSettings,
+) -> CliResult<Value> {
+    let scope = crate::connection::scan_scope::for_settings(settings);
+    let mut map = serde_json::Map::new();
+    map.insert("source_id".to_owned(), json!(source_id.to_string()));
+    map.insert(
+        "source_label".to_owned(),
+        json!(onchain_source_label(read, source_id)?),
+    );
+    map.insert(count_key.to_owned(), json!(count));
+    map.insert(
+        "scan_scope".to_owned(),
+        json!(scope.as_ref().map(|(s, _, _)| s)),
+    );
+    map.insert(
+        "scan_scope_summary".to_owned(),
+        json!(scope.as_ref().map(|(_, text, _)| text)),
+    );
+    Ok(Value::Object(map))
 }
 
 fn onchain_source_label(read: &EngineRead<'_>, id: OnchainSourceId) -> CliResult<Option<String>> {

@@ -42,6 +42,7 @@ pub(crate) enum RefreshError {
 #[derive(Clone, Debug)]
 pub(crate) struct Endpoints {
     pub bitstamp_root: String,
+    pub bitstamp_ticker_root: Option<String>,
     pub fred_url: String,
     pub page_pause: Duration,
 }
@@ -50,6 +51,7 @@ impl Default for Endpoints {
     fn default() -> Self {
         Self {
             bitstamp_root: bitstamp::OHLC_ROOT.to_owned(),
+            bitstamp_ticker_root: Some(bitstamp::TICKER_ROOT.to_owned()),
             fred_url: fred::OBSERVATIONS_URL.to_owned(),
             page_pause: PAGE_PAUSE,
         }
@@ -114,6 +116,12 @@ impl Refresher {
         match self.refresh_bitstamp(now).await {
             Ok(complete) => outcome.caught_up = complete,
             Err(error) => outcome.errors.push(error),
+        }
+        if let Some(ticker_root) = self.endpoints.bitstamp_ticker_root.clone() {
+            match bitstamp::fetch_ticker(&self.fetcher, &ticker_root).await {
+                Ok(price) => self.sources.set_current_usd(Some((now, price))),
+                Err(source) => outcome.errors.push(upstream("BTC-USD ticker", source)),
+            }
         }
         if self.fred_due(now) {
             let before = outcome.errors.len();

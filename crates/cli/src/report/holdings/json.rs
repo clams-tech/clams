@@ -6,31 +6,36 @@ use clams_ledger::ConnectionId;
 use clams_reports::holdings::{HoldingGain, HoldingsValuation};
 use serde_json::{Value, json};
 
-use crate::report::{
-    lots::json::{
-        amount_json, basis_json, coverage_json, key_json, origin_json, scope_json, signed_json,
-    },
-    pagination::PageWindow,
+use crate::report::fiat::{RateRecovery, rate_recovery};
+use crate::report::lots::json::{
+    amount_json, basis_json, coverage_json, key_json, origin_json, scope_json, signed_json,
 };
+use crate::storage::CliResult;
 
 pub(super) fn receipt(
+    read: &clams_engine::EngineRead<'_>,
     receipt: &clams_engine::HoldingsReceipt,
     labels: &BTreeMap<ConnectionId, String>,
     summary_only: bool,
-    window: PageWindow,
-) -> Value {
+) -> CliResult<Value> {
     let report = &receipt.report;
     let context = report.context();
+    let recovery = rate_recovery(
+        read,
+        &receipt.fiat,
+        &receipt.market_rate,
+        Some("clams report holdings"),
+    )?;
     let rows = if summary_only {
         Vec::new()
     } else {
-        window.slice(report.rows()).iter().map(row_json).collect()
+        report.rows().iter().map(row_json).collect()
     };
-    json!({
+    Ok(json!({
         "network": receipt.network,
         "fiat": receipt.fiat.as_str(),
-        "market_rate": market_rate_json(&receipt.market_rate),
-        "next_command": (!matches!(receipt.market_rate, clams_engine::rates::RateLookup::Found(_))).then(|| crate::rates::sync_command(&receipt.fiat)),
+        "market_rate": market_rate_json(&receipt.market_rate, &recovery),
+        "next_command": recovery.next_command,
         "scope": scope_json(report.scope()),
         "selection_policy": report.policy().as_str(),
         "gains_policies": crate::report::gains_policy::schedule_json(&receipt.policy),
@@ -52,7 +57,7 @@ pub(super) fn receipt(
         "coverage": coverage_json(&context.coverage),
         "root_revision": receipt.root_revision,
         "valuation": report.valuation().map(valuation_json),
-        "total_rows": report.rows().len(),
+        "total_rows": report.total_rows(),
         "rows": rows,
         "custody": report.custody().iter().map(|position| json!({
             "custody_id": position.custody_id.as_str(),
@@ -64,7 +69,7 @@ pub(super) fn receipt(
             "quantity": amount_json(connection.quantity),
         })).collect::<Vec<_>>(),
         "totals": totals_json(report.totals()),
-    })
+    }))
 }
 
 fn row_json(row: &clams_reports::holdings::HoldingRow) -> Value {
@@ -117,16 +122,36 @@ fn gain_json(gain: HoldingGain) -> Value {
     }
 }
 
-fn market_rate_json(lookup: &clams_engine::rates::RateLookup) -> Value {
+fn market_rate_json(lookup: &clams_engine::rates::RateLookup, recovery: &RateRecovery) -> Value {
     use clams_engine::rates::RateLookup;
     match lookup {
-        RateLookup::Found(rate) => {
-            json!({"status": "found", "rate": crate::rates::rate_json(rate), "age_hours": null})
-        }
-        RateLookup::Stale { rate, age_hours } => {
-            json!({"status": "stale", "rate": crate::rates::rate_json(rate), "age_hours": age_hours})
-        }
-        RateLookup::Missing => json!({"status": "missing", "rate": null, "age_hours": null}),
-        _ => json!({"status": "unknown", "rate": null, "age_hours": null}),
+        RateLookup::Found(rate) => json!({
+            "status": "found",
+            "rate": crate::rates::rate_json(rate),
+            "age_hours": null,
+            "latest_rate_at": recovery.latest_rate_at,
+            "upstream_lag": false,
+        }),
+        RateLookup::Stale { rate, age_hours } => json!({
+            "status": "stale",
+            "rate": crate::rates::rate_json(rate),
+            "age_hours": age_hours,
+            "latest_rate_at": recovery.latest_rate_at,
+            "upstream_lag": recovery.upstream_lag,
+        }),
+        RateLookup::Missing => json!({
+            "status": "missing",
+            "rate": null,
+            "age_hours": null,
+            "latest_rate_at": recovery.latest_rate_at,
+            "upstream_lag": false,
+        }),
+        _ => json!({
+            "status": "unknown",
+            "rate": null,
+            "age_hours": null,
+            "latest_rate_at": recovery.latest_rate_at,
+            "upstream_lag": false,
+        }),
     }
 }

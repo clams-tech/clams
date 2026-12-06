@@ -15,7 +15,7 @@ use known_networks::known_policy_asset;
 pub use known_networks::{liquid_mainnet_genesis, liquid_network_name};
 
 #[doc = r" Maximum separately ranged public definitions in one connection."]
-pub const MAX_LIQUID_DESCRIPTOR_MEMBERS: usize = 4;
+pub const MAX_LIQUID_DESCRIPTOR_MEMBERS: usize = 1_024;
 const MAX_UNHARDENED_INDEX: u32 = 1 << 31;
 
 const fn default_liquid_policy() -> WalletDiscoveryPolicy {

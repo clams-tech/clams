@@ -139,12 +139,18 @@ pub struct HoldingsReport {
     pub(super) cursor: Option<EventKey>,
     pub(super) context: HoldingsContext,
     pub(super) valuation: Option<HoldingsValuation>,
+    pub(super) total_rows: usize,
     pub(super) rows: Vec<HoldingRow>,
     pub(super) custody: Vec<CustodyBalance>,
     pub(super) pending: Vec<PendingTransfer>,
     pub(super) totals: HoldingsTotals,
 }
 impl HoldingsReport {
+    #[doc = r" Total number of open lots in the snapshot, including lots outside a selected page."]
+    #[must_use]
+    pub const fn total_rows(&self) -> usize {
+        self.total_rows
+    }
     #[doc = r" Authoritative inventory owner pool and exact units."]
     #[must_use]
     pub const fn scope(&self) -> &PoolScope {

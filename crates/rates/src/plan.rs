@@ -54,6 +54,12 @@ impl PairState {
         &self.pair
     }
 
+    #[doc = "The newest stored rate hour, if any."]
+    #[must_use]
+    pub const fn latest(&self) -> Option<UtcHour> {
+        self.latest
+    }
+
     #[doc = "The stored archive `ETag`, if any."]
     #[must_use]
     pub fn archive_etag(&self) -> Option<&str> {
@@ -165,6 +171,34 @@ impl RecentRequest {
     }
 }
 
+#[doc = "Request for the server's current rate covering `at` when closed hourly candles lag."]
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CurrentRequest {
+    pair: CurrencyPair,
+    at: UtcHour,
+}
+
+impl CurrentRequest {
+    #[doc = "Construct a request for the current rate covering `at`."]
+    #[must_use]
+    pub const fn new(pair: CurrencyPair, at: UtcHour) -> Self {
+        Self { pair, at }
+    }
+
+    #[doc = "Pair being requested."]
+    #[must_use]
+    pub const fn pair(&self) -> &CurrencyPair {
+        &self.pair
+    }
+
+    #[doc = "Caller's current UTC hour."]
+    #[must_use]
+    pub const fn at(&self) -> UtcHour {
+        self.at
+    }
+}
+
 #[doc = "One planned network request."]
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,6 +207,8 @@ pub enum Request {
     Archive(ArchiveRequest),
     #[doc = "Recent rates beyond local coverage."]
     Recent(RecentRequest),
+    #[doc = "Current rate covering the active UTC hour when closed candles have not caught up."]
+    Current(CurrentRequest),
 }
 
 #[doc = "The requests to make now."]

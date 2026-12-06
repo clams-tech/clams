@@ -83,6 +83,10 @@ impl Endpoints {
             request.end().unix_seconds()
         )
     }
+
+    pub(crate) fn current_path(pair: &CurrencyPair) -> String {
+        format!("v1/current/{pair}")
+    }
 }
 
 fn is_literal_loopback_http(root: &str) -> bool {

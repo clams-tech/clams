@@ -163,6 +163,7 @@ fn log_outcomes(report: &SyncReport) {
         let (kind, pair) = match request {
             Request::Archive(archive) => ("archive", archive.pair().to_string()),
             Request::Recent(recent) => ("recent", recent.pair().to_string()),
+            Request::Current(current) => ("current", current.pair().to_string()),
             _ => ("unknown", String::new()),
         };
         match outcome {

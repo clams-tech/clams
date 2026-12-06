@@ -80,11 +80,25 @@ pub(super) fn archive_status(
 pub(super) fn public_configuration(
     input: &LiquidDescriptorConnectionConfiguration,
 ) -> Result<LiquidDescriptorConnectionConfiguration, LiquidDescriptorConnectionError> {
-    let mut public = input.clone();
-    for member in &mut public.members {
-        let viewing = clams_liquid_wallet::Slip77Descriptor::parse(&member.descriptor)?;
-        member.descriptor = viewing.public_descriptor();
+    let mut members = Vec::with_capacity(input.members.len());
+    for member in &input.members {
+        let branches = clams_liquid_wallet::Slip77Descriptor::parse_all(&member.descriptor)?;
+        for branch in branches {
+            members.push(
+                clams_storage_sqlite::api::catalogue::LiquidDescriptorMember {
+                    descriptor: branch.public_descriptor(),
+                    start: member.start,
+                    end_exclusive: member.end_exclusive,
+                    policy: member.policy,
+                },
+            );
+        }
     }
+    let public = LiquidDescriptorConnectionConfiguration {
+        policy_asset: input.policy_asset,
+        members,
+        source_id: input.source_id,
+    };
     public
         .check()
         .map_err(crate::connections::ConfigurationRejection::new)?;
@@ -95,20 +109,21 @@ pub(crate) fn viewing_members(
     public: &LiquidDescriptorConnectionConfiguration,
     bytes: &[u8],
 ) -> Result<Vec<clams_liquid_wallet::Slip77Descriptor>, LiquidDescriptorConnectionError> {
-    let members: Vec<String> =
+    let raw_members: Vec<String> =
         serde_json::from_slice(bytes).map_err(LiquidDescriptorConnectionError::rejected)?;
-    if members.len() != public.members.len() {
+    let mut expanded = Vec::with_capacity(public.members.len());
+    for descriptor in &raw_members {
+        expanded.extend(clams_liquid_wallet::Slip77Descriptor::parse_all(
+            descriptor,
+        )?);
+    }
+    if expanded.len() != public.members.len() {
         return Err(LiquidDescriptorConnectionError::InvalidConfiguration);
     }
-    members
-        .iter()
-        .zip(&public.members)
-        .map(|(descriptor, expected)| {
-            let viewing = clams_liquid_wallet::Slip77Descriptor::parse(descriptor)?;
-            if viewing.public_descriptor() != expected.descriptor {
-                return Err(LiquidDescriptorConnectionError::InvalidConfiguration);
-            }
-            Ok(viewing)
-        })
-        .collect()
+    for (viewing, expected) in expanded.iter().zip(&public.members) {
+        if viewing.public_descriptor() != expected.descriptor {
+            return Err(LiquidDescriptorConnectionError::InvalidConfiguration);
+        }
+    }
+    Ok(expanded)
 }

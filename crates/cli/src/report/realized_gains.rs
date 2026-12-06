@@ -76,7 +76,7 @@ pub(super) fn run(
             document::sections(receipts, args.btc_unit, document::RowDisplay::All)?,
         );
     }
-    render_display(&by_fiat, receipts, args, json_output)
+    render_display(&read, &by_fiat, receipts, args, json_output)
 }
 
 fn write_csv(
@@ -99,6 +99,7 @@ fn write_csv(
 }
 
 fn render_display(
+    read: &clams_engine::EngineRead<'_>,
     by_fiat: &[Vec<clams_engine::RealizedGainsReceipt>],
     receipts: &[clams_engine::RealizedGainsReceipt],
     args: &RealizedGainsArgs,
@@ -127,6 +128,7 @@ fn render_display(
     };
     if json_output || crate::presentation::plain() {
         return render_machine_output(
+            read,
             by_fiat,
             receipts,
             args.summary_only,
@@ -152,6 +154,7 @@ fn render_display(
 }
 
 fn render_machine_output(
+    read: &clams_engine::EngineRead<'_>,
     by_fiat: &[Vec<clams_engine::RealizedGainsReceipt>],
     receipts: &[clams_engine::RealizedGainsReceipt],
     summary_only: bool,
@@ -159,30 +162,33 @@ fn render_machine_output(
     next: Option<&str>,
     json_output: bool,
 ) -> CliResult<String> {
-    let rendered = if by_fiat.len() == 1 {
-        render::bounded_document(receipts, summary_only, window, next)?
-    } else {
-        let mut primary_val: serde_json::Value = serde_json::from_str(&render::bounded_document(
-            receipts,
-            summary_only,
-            window,
-            next,
-        )?)?;
-        let mut currencies = Vec::with_capacity(by_fiat.len());
-        for set in by_fiat {
-            let doc: serde_json::Value =
-                serde_json::from_str(&render::bounded_document(set, summary_only, window, None)?)?;
-            let fiat = set.first().map_or("", |item| item.fiat.as_str());
-            currencies.push(serde_json::json!({
-                "fiat": fiat,
-                "networks": doc.get("networks"),
-            }));
-        }
-        if let Some(obj) = primary_val.as_object_mut() {
-            obj.insert("currencies".to_owned(), serde_json::json!(currencies));
-        }
-        super::bounded::bounded_render(&primary_val)?
-    };
+    let rendered =
+        if by_fiat.len() == 1 {
+            render::bounded_document(read, receipts, summary_only, window, next)?
+        } else {
+            let mut primary_val: serde_json::Value = serde_json::from_str(
+                &render::bounded_document(read, receipts, summary_only, window, next)?,
+            )?;
+            let mut currencies = Vec::with_capacity(by_fiat.len());
+            for set in by_fiat {
+                let doc: serde_json::Value = serde_json::from_str(&render::bounded_document(
+                    read,
+                    set,
+                    summary_only,
+                    window,
+                    None,
+                )?)?;
+                let fiat = set.first().map_or("", |item| item.fiat.as_str());
+                currencies.push(serde_json::json!({
+                    "fiat": fiat,
+                    "networks": doc.get("networks"),
+                }));
+            }
+            if let Some(obj) = primary_val.as_object_mut() {
+                obj.insert("currencies".to_owned(), serde_json::json!(currencies));
+            }
+            super::bounded::bounded_render(&primary_val)?
+        };
     if json_output {
         Ok(rendered)
     } else {

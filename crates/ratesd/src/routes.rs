@@ -17,6 +17,7 @@ use crate::{
 
 const ARCHIVE_PREFIX: &str = "/v1/archive/";
 const RECENT_PREFIX: &str = "/v1/recent/";
+const CURRENT_PREFIX: &str = "/v1/current/";
 const ARCHIVE_CACHE: &str = "public, max-age=3600";
 const RECENT_CACHE: &str = "public, max-age=60";
 const NOT_READY_RETRY_SECONDS: u64 = 30;
@@ -54,6 +55,9 @@ pub(crate) enum RouteError {
     #[doc = "Rendering rates failed."]
     #[error("rendering rates failed")]
     Render(#[source] std::fmt::Error),
+    #[doc = "System clock could not determine the current UTC hour."]
+    #[error(transparent)]
+    Clock(#[from] crate::clock::ClockError),
 }
 
 impl RouteError {
@@ -75,9 +79,9 @@ impl RouteError {
             ),
             Self::NotReady => Reply::text(StatusCode::SERVICE_UNAVAILABLE, "rates are loading")
                 .with(RETRY_AFTER, HeaderValue::from(NOT_READY_RETRY_SECONDS)),
-            Self::Pair(PairError::Arithmetic | PairError::Model(_)) | Self::Render(_) => {
-                Reply::text(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
-            }
+            Self::Pair(PairError::Arithmetic | PairError::Model(_))
+            | Self::Render(_)
+            | Self::Clock(_) => Reply::text(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
         }
     }
 }
@@ -106,6 +110,8 @@ pub(crate) fn route(snapshot: Option<&Snapshot>, parts: &Parts) -> Result<Reply,
         archive(snapshot, name, &parts.headers)?
     } else if let Some(name) = path.strip_prefix(RECENT_PREFIX) {
         recent(snapshot, name, parts.uri.query().unwrap_or_default())?
+    } else if let Some(name) = path.strip_prefix(CURRENT_PREFIX) {
+        current(snapshot, name)?
     } else {
         return Err(RouteError::NotFound);
     };
@@ -159,6 +165,18 @@ fn recent(snapshot: &Snapshot, name: &str, query: &str) -> Result<Reply, RouteEr
     let (from, to) = window(query)?;
     check_window(snapshot.latest(), from, to)?;
     let rates = snapshot.recent(&pair, from, to).map_err(RouteError::Pair)?;
+    let body = render_rates(&rates).map_err(RouteError::Render)?;
+    Ok(Reply::csv(body.into_bytes(), RECENT_CACHE))
+}
+
+fn current(snapshot: &Snapshot, name: &str) -> Result<Reply, RouteError> {
+    let pair: CurrencyPair = name.parse().map_err(RouteError::UnknownPair)?;
+    let quote = pair.quote().as_str();
+    if quote != "USD" && crate::cross::fx_spec(quote).is_none() {
+        return Err(RouteError::NotFound);
+    }
+    let at = crate::clock::wall_hour()?;
+    let rates = snapshot.current(&pair, at).map_err(RouteError::Pair)?;
     let body = render_rates(&rates).map_err(RouteError::Render)?;
     Ok(Reply::csv(body.into_bytes(), RECENT_CACHE))
 }

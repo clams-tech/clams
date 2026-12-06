@@ -9,6 +9,8 @@ use super::{Fetcher, UpstreamError};
 
 #[doc = "Bitstamp's public OHLC API root."]
 pub(crate) const OHLC_ROOT: &str = "https://www.bitstamp.net/api/v2/ohlc/";
+#[doc = "Bitstamp's public ticker API root."]
+pub(crate) const TICKER_ROOT: &str = "https://www.bitstamp.net/api/v2/ticker/";
 const SLUG: &str = "btcusd";
 const PAIR: &str = "BTC/USD";
 #[doc = "First hour Bitstamp lists BTC-USD candles (2011-09-13 00:00 UTC)."]
@@ -32,6 +34,24 @@ struct Data {
 struct Candle {
     timestamp: String,
     close: String,
+}
+
+#[derive(Deserialize)]
+struct TickerResponse {
+    last: String,
+}
+
+#[doc = "Parse Bitstamp's latest BTC-USD ticker price."]
+pub(crate) fn parse_ticker(body: &[u8]) -> Result<Decimal, UpstreamError> {
+    let response: TickerResponse = serde_json::from_slice(body).map_err(UpstreamError::Json)?;
+    Ok(parse_price(&response.last)?)
+}
+
+#[doc = "Fetch Bitstamp's current BTC-USD ticker price."]
+pub(crate) async fn fetch_ticker(fetcher: &Fetcher, root: &str) -> Result<Decimal, UpstreamError> {
+    let url = format!("{root}{SLUG}/");
+    let body = fetcher.get(&url, &[]).await?;
+    parse_ticker(&body)
 }
 
 #[doc = "Parse one BTC-USD OHLC response for the candles that start in `first..=last`."]

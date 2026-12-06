@@ -11,8 +11,9 @@ use clams_engine::api::{
     ConnectionKind,
     catalogue::{
         AddressConnectionConfiguration, BitcoinDescriptorConnectionConfiguration,
-        ConfigurationReason, DescriptorWalletDefinition, FieldProblem, MAX_WALLET_DEFINITION_BYTES,
-        OnchainChain, WalletDiscoveryPolicy, WalletDiscoveryTarget,
+        ConfigurationReason, DescriptorWalletDefinition, FieldProblem,
+        MAX_CONNECTION_SETTINGS_BYTES, MAX_WALLET_DEFINITIONS, OnchainChain, WalletDiscoveryPolicy,
+        WalletDiscoveryTarget,
     },
 };
 use clams_engine::{
@@ -22,10 +23,7 @@ use clams_engine::{
     },
 };
 use serde_json::{Value, json};
-use std::{
-    fmt::Write as _,
-    path::{Path, PathBuf},
-};
+use std::{fmt::Write as _, path::Path};
 
 pub(super) fn address_input(file: FileArgs, args: AddressArgs) -> (ConnectionKind, Named, Input) {
     let input = if args.address.is_empty() {
@@ -40,10 +38,10 @@ pub(super) fn descriptor_input(
     file: FileArgs,
     args: DescriptorArgs,
 ) -> (ConnectionKind, Named, Input) {
-    let input = if args.descriptor_file.is_some() {
-        Input::Descriptors(args)
-    } else {
+    let input = if args.descriptor_file.is_empty() {
         Input::File(file.config)
+    } else {
+        Input::Descriptors(args)
     };
     (ConnectionKind::Descriptor, file.name, input)
 }
@@ -84,41 +82,62 @@ fn address_network(addresses: &[String]) -> CliResult<Network> {
     }
 }
 
-fn exported(file: Option<PathBuf>) -> CliResult<Option<String>> {
-    let Some(path) = file else {
-        return Ok(None);
-    };
+fn read_descriptor_lines(path: &Path) -> CliResult<Vec<String>> {
     let text = config_file::read_text(
-        &path,
+        path,
         "Bitcoin descriptor export",
-        MAX_WALLET_DEFINITION_BYTES,
+        MAX_CONNECTION_SETTINGS_BYTES,
     )?;
-    let text = text.trim();
-    if text.is_empty() || text.lines().count() != 1 {
-        return Err("a Bitcoin descriptor file must contain one public descriptor on one line; supply a separate change file with --change-descriptor-file".into());
+    let lines: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if lines.is_empty() {
+        return Err(
+            "empty Bitcoin descriptor export; supply one public descriptor per line".into(),
+        );
     }
-    Ok(Some(text.to_owned()))
+    Ok(lines)
 }
 
 pub(super) const DEFAULT_GAP: u32 = 20;
 pub(super) const UNHARDENED_END: u32 = 1 << 31;
 
 pub(super) fn descriptors(engine: &Engine, args: DescriptorArgs) -> CliResult<ConnectionSetup> {
-    if args.descriptor_file.as_deref() == Some(Path::new("-"))
-        && args.change_descriptor_file.as_deref() == Some(Path::new("-"))
-    {
-        return Err("cannot read both --descriptor-file and --change-descriptor-file from stdin (-); supply at least one as a file path".into());
+    let mut files = args.descriptor_file;
+    if let Some(change) = args.change_descriptor_file {
+        files.push(change);
     }
-    let receive = exported(args.descriptor_file)?
-        .ok_or("supply a public descriptor with --descriptor-file")?;
-    let change = exported(args.change_descriptor_file)?;
+    if files.is_empty() {
+        return Err("supply one or more public descriptors with --descriptor-file".into());
+    }
+    let stdin_count = files
+        .iter()
+        .filter(|path| path.as_path() == Path::new("-"))
+        .count();
+    if stdin_count > 1 {
+        return Err(
+            "cannot read multiple descriptor inputs from stdin (-); supply at most one input as -"
+                .into(),
+        );
+    }
     let mut definitions = Vec::new();
     let mut mainnet_key = false;
-    for descriptor in std::iter::once(receive).chain(change) {
-        let shape = inspect_bitcoin_descriptor(&descriptor)?;
-        mainnet_key |= shape.mainnet_key;
-        let target = scan(shape.ranged, args.start, args.end_exclusive, args.gap_limit);
-        definitions.push(DescriptorWalletDefinition { descriptor, target });
+    for path in &files {
+        for descriptor in read_descriptor_lines(path)? {
+            if definitions.len() >= MAX_WALLET_DEFINITIONS {
+                return Err(format!(
+                    "too many Bitcoin descriptor definitions; supply up to {MAX_WALLET_DEFINITIONS} across all files"
+                )
+                .into());
+            }
+            let shape = inspect_bitcoin_descriptor(&descriptor)?;
+            mainnet_key |= shape.mainnet_key;
+            let target = scan(shape.ranged, args.start, args.end_exclusive, args.gap_limit);
+            definitions.push(DescriptorWalletDefinition { descriptor, target });
+        }
     }
     let network = args.network.map(Into::into).or(mainnet_key.then_some(Network::Bitcoin)).ok_or("descriptor network is ambiguous; pass --network bitcoin, testnet, testnet4, signet or regtest")?;
     Ok(ConnectionSetup::Descriptor(

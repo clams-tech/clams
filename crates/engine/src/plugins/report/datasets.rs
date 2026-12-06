@@ -69,19 +69,17 @@ pub(super) fn holdings(
 ) -> Result<Vec<ReportHoldings>, ReportExportError> {
     let as_of = year_end_cutoff(request.tax_year.end());
     let labels = connection_labels(read)?;
-    let limits = HoldingsLimits::try_new(200_000, 10_000, 10_000, 10_000)
-        .map_err(|error| ReportExportError::Metadata(error.to_string()))?;
     let receipt = read
         .holdings(
-            &HoldingsRequest {
-                fiat: request.fiat.clone(),
-                policy: request.policy.clone(),
-                network: request.network.clone(),
+            &HoldingsRequest::new(
+                request.fiat.clone(),
+                request.policy.clone(),
                 as_of,
-                read_limits: JournalReadLimits::default(),
-                limits,
-                breakdown: HoldingsBreakdown::Connection,
-            },
+                HoldingsLimits::unbounded(),
+            )
+            .with_network(request.network.clone())
+            .with_read_limits(JournalReadLimits::default())
+            .with_breakdown(HoldingsBreakdown::Connection),
             cancellation,
         )
         .map_err(ReportExportError::Holdings)?;

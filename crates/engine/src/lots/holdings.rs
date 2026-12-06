@@ -4,8 +4,8 @@ use clams_ledger::{Amount, Revision, Timestamp};
 use clams_lots::{EvidenceRef, PolicySchedule, fiat_value};
 use clams_rates::{CurrencyPair, FiatCode, UtcHour};
 use clams_reports::holdings::{
-    HoldingsContext, HoldingsLimits, HoldingsReport, HoldingsSnapshotInput, HoldingsValuation,
-    build_holdings_report_from_snapshot,
+    HoldingsContext, HoldingsLimits, HoldingsReport, HoldingsRowSelection, HoldingsSnapshotInput,
+    HoldingsValuation, build_holdings_report_from_snapshot_with_rows,
 };
 use clams_storage_sqlite::api::{PublishedGeneration, journal::JournalReadLimits};
 
@@ -33,6 +33,8 @@ pub struct HoldingsRequest {
     pub read_limits: JournalReadLimits,
     #[doc = r" Holdings output collection bounds."]
     pub limits: HoldingsLimits,
+    #[doc = r" Which open-lot detail rows to materialize; defaults to all rows."]
+    pub row_selection: HoldingsRowSelection,
     #[doc = r" Whether to sum remaining custody per connection."]
     pub breakdown: HoldingsBreakdown,
 }
@@ -53,6 +55,7 @@ impl HoldingsRequest {
             as_of,
             read_limits: JournalReadLimits::default(),
             limits,
+            row_selection: HoldingsRowSelection::All,
             breakdown: HoldingsBreakdown::Omit,
         }
     }
@@ -68,6 +71,13 @@ impl HoldingsRequest {
     #[must_use]
     pub fn with_read_limits(mut self, read_limits: JournalReadLimits) -> Self {
         self.read_limits = read_limits;
+        self
+    }
+
+    #[doc = "Selects whether to retain all lot rows, summary only, or a bounded page."]
+    #[must_use]
+    pub const fn with_row_selection(mut self, row_selection: HoldingsRowSelection) -> Self {
+        self.row_selection = row_selection;
         self
     }
 
@@ -172,7 +182,7 @@ impl EngineRead<'_> {
             RateLookup::Stale { .. } | RateLookup::Missing => None,
         };
         let pending: Vec<_> = run.folded.inventory.pending_transfers().cloned().collect();
-        let report = build_holdings_report_from_snapshot(
+        let report = build_holdings_report_from_snapshot_with_rows(
             &HoldingsSnapshotInput {
                 scope: &run.folded.scope,
                 policy: order,
@@ -184,6 +194,7 @@ impl EngineRead<'_> {
             &context,
             valuation.as_ref(),
             request.limits,
+            request.row_selection,
         )?;
         let connections = match request.breakdown {
             HoldingsBreakdown::Omit => Vec::new(),

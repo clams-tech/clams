@@ -165,6 +165,7 @@ pub(super) fn csv_receipt(
 }
 
 pub(super) fn bounded_document(
+    read: &clams_engine::EngineRead<'_>,
     receipts: &[RealizedGainsReceipt],
     summary_only: bool,
     window: crate::report::pagination::PageWindow,
@@ -172,7 +173,7 @@ pub(super) fn bounded_document(
 ) -> CliResult<String> {
     let headers = receipts
         .iter()
-        .map(|receipt| ReceiptHeader::build(receipt, summary_only, window))
+        .map(|receipt| ReceiptHeader::build(read, receipt, summary_only, window))
         .collect::<CliResult<Vec<_>>>()?;
     let document = StreamingDocument {
         schema: "clams.realized-gains.v1",
@@ -205,6 +206,7 @@ struct ReceiptHeader<'a> {
     journal_coverage: &'static str,
     range: Value,
     rate_gap_disposals: u64,
+    latest_rate_at: Option<String>,
     next_command: Option<String>,
     history_gaps: u64,
     totals: Value,
@@ -216,6 +218,7 @@ struct ReceiptHeader<'a> {
 
 impl<'a> ReceiptHeader<'a> {
     fn build(
+        read: &clams_engine::EngineRead<'_>,
         receipt: &'a RealizedGainsReceipt,
         summary_only: bool,
         window: crate::report::pagination::PageWindow,
@@ -226,6 +229,17 @@ impl<'a> ReceiptHeader<'a> {
             &[]
         } else {
             window.slice(all_rows)
+        };
+        let (latest_rate_at, rates_recent) =
+            crate::report::fiat::latest_rate_info(read, &receipt.fiat)?;
+        let next_command = if receipt.rate_gap_disposals == 0 {
+            None
+        } else if rates_recent {
+            latest_rate_at
+                .as_deref()
+                .map(|ts| format!("clams report realized-gains --to {ts}"))
+        } else {
+            Some(crate::rates::sync_command(&receipt.fiat))
         };
         Ok(Self {
             network: &receipt.network,
@@ -244,8 +258,8 @@ impl<'a> ReceiptHeader<'a> {
                 "endpoints_inclusive": false,
             }),
             rate_gap_disposals: receipt.rate_gap_disposals,
-            next_command: (receipt.rate_gap_disposals > 0)
-                .then(|| crate::rates::sync_command(&receipt.fiat)),
+            latest_rate_at,
+            next_command,
             history_gaps: receipt.history_gaps,
             totals: totals_json(receipt.report.totals(), receipt.fee_cost)?,
             summary: json!({

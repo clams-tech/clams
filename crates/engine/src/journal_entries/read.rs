@@ -11,7 +11,9 @@ use clams_reports::{
     },
 };
 use clams_storage_sqlite::api::StorageError;
-use clams_storage_sqlite::api::journal::{JournalPageQuery, JournalReportPage, JournalReportQuery};
+use clams_storage_sqlite::api::journal::{
+    JournalEvent, JournalExcludedFilter, JournalPageOrder, JournalPageQuery, JournalReportQuery,
+};
 
 use crate::{CancellationToken, EngineRead, JournalEntriesReadError, effective_journal};
 
@@ -255,6 +257,35 @@ pub(crate) fn visit_effective_journals(
             request.limits.max_postings_per_journal(),
         ),
     )?;
+    let mut summary = JournalScanSummary {
+        scanned: 0,
+        selected: 0,
+        excluded: 0,
+    };
+    if has_selection_filter(selection) {
+        let mut page_query = selection.clone();
+        page_query.time_from = request.range.start();
+        page_query.time_to = request.range.end();
+        page_query.after = None;
+        page_query.order = JournalPageOrder::Ascending;
+        loop {
+            super::context::check_cancelled(cancellation)?;
+            let page = reader.page(&page_query)?;
+            visit_items(
+                &page.items,
+                request.limits,
+                selection,
+                cancellation,
+                &mut summary,
+                &mut visit,
+            )?;
+            page_query.after = page.next;
+            if page_query.after.is_none() {
+                break;
+            }
+        }
+        return Ok(summary);
+    }
     let mut query = JournalReportQuery {
         time_from: request.range.start(),
         time_to: request.range.end(),
@@ -263,16 +294,11 @@ pub(crate) fn visit_effective_journals(
         asset_ids: selection.asset_ids.clone(),
         after: None,
     };
-    let mut summary = JournalScanSummary {
-        scanned: 0,
-        selected: 0,
-        excluded: 0,
-    };
     loop {
         super::context::check_cancelled(cancellation)?;
         let page = reader.report_page(&query)?;
-        visit_page(
-            &page,
+        visit_items(
+            &page.items,
             request.limits,
             selection,
             cancellation,
@@ -287,15 +313,28 @@ pub(crate) fn visit_effective_journals(
     Ok(summary)
 }
 
-fn visit_page(
-    page: &JournalReportPage,
+fn has_selection_filter(selection: &JournalPageQuery) -> bool {
+    selection.kind.is_some()
+        || !selection.tags.is_empty()
+        || !selection.tags_any.is_empty()
+        || !selection.has_fields.is_empty()
+        || selection.excluded != JournalExcludedFilter::Include
+        || selection.event_id.is_some()
+        || selection.note_contains.is_some()
+        || selection.search.is_some()
+        || selection.min_amount.is_some()
+        || selection.max_amount.is_some()
+}
+
+fn visit_items(
+    items: &[JournalEvent],
     limits: ReportStreamLimits,
     selection: &JournalPageQuery,
     cancellation: &CancellationToken,
     summary: &mut JournalScanSummary,
     visit: &mut impl FnMut(&JournalGroup, &JournalAnnotation) -> Result<(), JournalEntriesReadError>,
 ) -> Result<(), JournalEntriesReadError> {
-    for event in &page.items {
+    for event in items {
         super::context::check_cancelled(cancellation)?;
         summary.scanned = summary
             .scanned

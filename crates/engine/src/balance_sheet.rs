@@ -99,6 +99,8 @@ pub struct NetworkBalanceSheet {
     pub report: BalanceSheetReport,
     #[doc = r" Actionable warnings naming wallets with negative balances or partial coverage."]
     pub warnings: Vec<BalanceSheetWarning>,
+    #[doc = r" Retained accounting issues attributable to this network (plus unattributed book issues)."]
+    pub issues: Vec<JournalIssue>,
 }
 
 #[doc = r" A completed report from one immutable generation and committed metadata view."]

@@ -22,6 +22,7 @@ mod plugin;
 mod policy;
 mod records;
 mod river;
+pub(crate) mod scan_scope;
 pub(crate) mod selector;
 mod statement;
 mod sync;

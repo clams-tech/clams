@@ -76,6 +76,51 @@ pub(crate) fn rates_between(
     Ok(rates)
 }
 
+#[doc = "Current rate for `pair` covering `at`: prefers the closed hourly candle at `at`, else uses"]
+#[doc = "the live BTC-USD ticker observed for `at` crossed with the latest known FRED FX rate."]
+pub(crate) fn current_rate(
+    sources: &Sources,
+    pair: &CurrencyPair,
+    at: UtcHour,
+) -> Result<Option<Rate>, PairError> {
+    let closed = rates_between(sources, pair, at, at)?;
+    if let Some(rate) = closed.into_iter().next() {
+        return Ok(Some(rate));
+    }
+    let Some((observed_at, usd_price)) = sources.current_usd() else {
+        return Ok(None);
+    };
+    if observed_at > at || at.hours_since(observed_at) > 1 {
+        return Ok(None);
+    }
+    let leg = Leg {
+        at,
+        price: usd_price,
+        granularity: Granularity::Hour,
+        source: Source::BITSTAMP,
+    };
+    let quote = pair.quote().as_str();
+    if quote == "USD" {
+        return Ok(Some(leg.into_rate()?));
+    }
+    let spec = fx_spec(quote).ok_or(PairError::Unsupported)?;
+    let Some(fx) = sources.fx(quote) else {
+        return Ok(None);
+    };
+    let Some(rate) = fx.at_or_before(at) else {
+        return Ok(None);
+    };
+    let price = cross(leg.price, rate, spec.quoting).ok_or(PairError::Arithmetic)?;
+    Ok(Some(
+        Leg {
+            price,
+            source: leg.source.crossed().map_err(ModelError::from)?,
+            ..leg
+        }
+        .into_rate()?,
+    ))
+}
+
 fn usd_legs(sources: &Sources, from: UtcHour, to: UtcHour) -> Vec<Leg> {
     let bitstamp = sources.bitstamp();
     let bitstamp_start = bitstamp.first_at();
