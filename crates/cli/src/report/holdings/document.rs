@@ -12,9 +12,12 @@ use clams_reports::{
 
 use crate::{
     args::report::BtcDisplayUnit,
-    display::{amount, btc_amount, btc_unit_label, decimal, negative, sat_amount, utc},
+    display::{
+        amount, btc_amount, btc_unit_label, decimal, has_sub_satoshi, msat_amount, negative,
+        sat_amount, utc,
+    },
     report::{
-        document::{fields, section, table},
+        document::{fields, push_fractional_sat_note, section, table},
         lots::json::input_coverage_name,
     },
 };
@@ -72,6 +75,21 @@ pub(super) fn sections(
             if !summary_only && !receipt.report.rows().is_empty() {
                 blocks.push(lot_table(receipt, btc_unit));
             }
+            let totals = receipt.report.totals();
+            let has_fraction = has_sub_satoshi(totals.quantity())
+                || has_sub_satoshi(totals.custody_quantity())
+                || has_sub_satoshi(totals.in_transit_quantity())
+                || has_sub_satoshi(totals.unknown_basis_quantity())
+                || receipt
+                    .report
+                    .rows()
+                    .iter()
+                    .any(|row| has_sub_satoshi(row.lot().remaining_quantity()))
+                || receipt
+                    .connections
+                    .iter()
+                    .any(|custody| has_sub_satoshi(custody.quantity));
+            push_fractional_sat_note(&mut blocks, btc_unit, has_fraction);
             section(format!("Network: {}", receipt.network), blocks)
         })
         .collect()
@@ -110,6 +128,11 @@ fn total_fields(
         BtcDisplayUnit::Sat => format!(
             "{} sat ({} BTC)",
             amount(totals.quantity()),
+            btc_amount(totals.quantity())
+        ),
+        BtcDisplayUnit::Msat => format!(
+            "{} msat ({} BTC)",
+            msat_amount(totals.quantity()),
             btc_amount(totals.quantity())
         ),
         BtcDisplayUnit::Btc => format!("{} BTC", btc_amount(totals.quantity())),

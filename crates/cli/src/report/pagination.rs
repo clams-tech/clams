@@ -7,6 +7,9 @@ use crate::storage::CliResult;
 #[doc = "Default samples returned per display page for time-series reports."]
 pub(super) const DEFAULT_SERIES_LIMIT: usize = 200;
 
+#[doc = "Default disposal rows returned per display page for realized-gains reports."]
+pub(super) const DEFAULT_ROWS_LIMIT: usize = 200;
+
 #[derive(Debug, Clone, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct ReportPageCursor {

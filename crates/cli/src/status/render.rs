@@ -61,6 +61,14 @@ pub(super) fn human(summary: &BookSummary<'_>) -> CliResult<String> {
     ]);
     let mut text = table::fields(&fields);
     write!(text, "\nNext: {}", summary.next)?;
+    if summary.next == "clams report balance-sheet"
+        && let Some(selector) = summary.connections.first_lightning_selector.as_deref()
+    {
+        write!(
+            text,
+            "\nLightning P&L: clams report lightning-pnl {selector}"
+        )?;
+    }
     Ok(text)
 }
 

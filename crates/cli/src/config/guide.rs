@@ -25,7 +25,7 @@ pub(super) fn customization_guide() -> Reference {
                 "custom_chart_and_account_remaps",
                 "optional customization",
                 false,
-                "Extend the standard chart of accounts with custom subaccounts (for example Expenses -> Travel or Income -> Consulting) using `clams chart add`, and remap individual journal posting lines with `clams metadata account set`.",
+                "Move activity out of `Uncategorized Income` and `Uncategorized Expense` into a categorized P&L: review inflows/outflows with `clams report flows` and `clams journals list --account \"Uncategorized Income\"`, add custom subaccounts (for example Expenses -> Travel or Income -> Mining) with `clams chart add`, bulk-remap matching postings by connection, tag, kind, date range or note with `clams metadata account remap --from-account ... --to-account ... --dry-run`, or remap one posting line with `clams metadata account set`.",
             ),
             field(
                 "event_metadata_and_classifications",
@@ -81,9 +81,12 @@ fn examples() -> serde_json::Value {
             "clams designation cutover set --help"
         ],
         "custom_chart_and_account_remaps": [
+            "clams report flows --json",
+            "clams journals list --account \"Uncategorized Income\" --count --json",
             "clams chart list --json",
-            "clams chart add --key expenses.travel --label \"Travel\" --parent \"Expenses\"",
-            "clams metadata account set <JOURNAL_ID> --line <LINE_ID> --account \"Travel\""
+            "clams chart add --key income.mining --label \"Mining Income\" --parent \"Income\"",
+            "clams metadata account remap --from-account \"Uncategorized Income\" --to-account \"Mining Income\" --connection miner --dry-run",
+            "clams metadata account set <JOURNAL_ID> --line <LINE_ID> --account \"Mining Income\""
         ],
         "event_metadata_and_classifications": [
             "clams metadata set <EVENT_ID> --note \"Client invoice\" --tag business",

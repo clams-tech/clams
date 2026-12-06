@@ -10,8 +10,8 @@ use clams_reports::{
 use super::selection;
 use crate::{
     args::report::{BtcDisplayUnit, PortfolioHistoryArgs, PortfolioMetric},
-    display::{amount, btc_unit_label, sat_amount, zoned},
-    report::document::{fields, section, table},
+    display::{amount, btc_unit_label, has_sub_satoshi, sat_amount, zoned},
+    report::document::{fields, push_fractional_sat_note, section, table},
 };
 
 #[doc = "The document title of portfolio history."]
@@ -66,6 +66,11 @@ pub(super) fn sections(
             blocks.push(fields(summary));
         }
         blocks.push(table(&heading_refs, rows));
+        let has_fraction = receipt.report.samples.iter().any(|sample| {
+            has_sub_satoshi(sample.totals.quantity)
+                || has_sub_satoshi(sample.totals.unknown_basis_quantity)
+        });
+        push_fractional_sat_note(&mut blocks, args.btc_unit, has_fraction);
         section(format!("Network: {}", receipt.network), blocks)
     }));
     sections

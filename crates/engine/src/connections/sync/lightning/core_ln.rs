@@ -67,7 +67,7 @@ pub(in crate::connections::sync) fn map_error(
         | CoreLnConnectionError::InactiveConnection
         | CoreLnConnectionError::MissingConfiguration
         | CoreLnConnectionError::InvalidConfiguration
-        | CoreLnConnectionError::SourceScopeOwnershipConflict
+        | CoreLnConnectionError::SourceScopeOwnershipConflict(_)
         | CoreLnConnectionError::UnregisteredAsset(_) => ConnectionSyncError::InvalidConfiguration,
         CoreLnConnectionError::InvalidRune
         | CoreLnConnectionError::InvalidTransportConfiguration => {

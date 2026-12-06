@@ -126,9 +126,12 @@ impl Engine {
         let (connection, current) =
             require_connection_kind::<NwcConnectionError>(descriptor, ConnectionKind::Nwc)?;
         super::bitcoin_asset::registered_native_bitcoin_asset(&read, NwcConnectionError::from)?;
-        if config::source_owner(&read, &configuration)?.is_some_and(|owner| owner != connection_id)
+        if let Some(owner) = config::source_owner(&read, &configuration)?
+            && owner != connection_id
         {
-            return Err(NwcConnectionError::SourceScopeOwnershipConflict);
+            return Err(NwcConnectionError::SourceScopeOwnershipConflict(
+                super::node_connection::ReservedSourceOwner::lookup(&read, Some(owner))?,
+            ));
         }
         drop(read);
         let material = ConnectionMaterial {

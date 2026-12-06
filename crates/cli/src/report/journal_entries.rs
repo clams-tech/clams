@@ -102,8 +102,8 @@ pub(super) fn run(
 }
 
 fn parse_range(args: &JournalEntriesArgs) -> CliResult<ReportRange> {
-    let from = parse_bound("--from", args.filters.from.as_deref())?;
-    let to = parse_bound("--to", args.filters.to.as_deref())?;
+    let from = parse_bound("--from", args.filters.criteria.from.as_deref())?;
+    let to = parse_bound("--to", args.filters.criteria.to.as_deref())?;
     ReportRange::try_new(from, to).map_err(Into::into)
 }
 

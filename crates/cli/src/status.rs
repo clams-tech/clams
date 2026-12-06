@@ -34,6 +34,7 @@ pub(super) struct ConnectionSummary {
     pub connection_policy_count: usize,
     pub first_auth_command: Option<String>,
     pub first_credential_command: Option<String>,
+    pub first_lightning_selector: Option<String>,
     pub items: Vec<Value>,
 }
 

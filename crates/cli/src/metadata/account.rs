@@ -1,4 +1,6 @@
-#![doc = "Resolves a live journal's source event and submits one posting-line account remap."]
+#![doc = "Resolves live journal source events and submits single-line or bulk posting-line account remaps."]
+
+mod remap;
 
 use clams_engine::api::journal::JournalReadLimits;
 use clams_engine::{Engine, EventAnnotationEdit};
@@ -11,6 +13,7 @@ use crate::storage::{CliResult, Output};
 
 pub(super) fn run(command: AccountCommand) -> CliResult<Output> {
     let (target, account, dry_run, schema) = match command {
+        AccountCommand::Remap(args) => return remap::run(&args),
         AccountCommand::Set(args) => (
             args.target,
             Some(args.account),

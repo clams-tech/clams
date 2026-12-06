@@ -16,8 +16,11 @@ use crate::{
     display::zoned,
     report::{
         balance_sheet_document::TREE_NOTE,
-        balance_text::{OWN_POSTINGS, asset_balance, asset_label, indented, origin_text, tree},
-        document::{fields, issues, section, table},
+        balance_text::{
+            OWN_POSTINGS, asset_balance, asset_label, indented, origin_text, rows_have_sub_satoshi,
+            tree,
+        },
+        document::{fields, issues, push_fractional_sat_note, section, table},
         journal_coverage,
     },
     storage::CliResult,
@@ -69,6 +72,11 @@ pub(super) fn sections(
             include_pnl,
             display.btc_unit,
         ));
+        let has_fraction = network
+            .samples
+            .iter()
+            .any(|sample| rows_have_sub_satoshi(sample.accounts()));
+        push_fractional_sat_note(&mut blocks, display.btc_unit, has_fraction);
         sections.push(section(format!("Network: {}", network.network), blocks));
     }
     sections.push(issues(

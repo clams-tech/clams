@@ -6,8 +6,9 @@ use clams_reports::document::{Block, Section};
 
 use super::FlowLabels;
 use crate::args::report::BtcDisplayUnit;
-use crate::report::balance_text::{asset_amount, asset_label};
-use crate::report::document::{fields, issues, section, table};
+use crate::display::has_sub_satoshi;
+use crate::report::balance_text::{asset_amount, asset_label, is_satoshi_asset};
+use crate::report::document::{fields, issues, push_fractional_sat_note, section, table};
 use crate::report::journal_coverage;
 use crate::storage::CliResult;
 
@@ -69,7 +70,28 @@ fn network_section(
         btc_unit,
     );
     append_unmatched(&mut blocks, network, labels, btc_unit);
+    let has_fraction = network
+        .report
+        .external_inflows
+        .iter()
+        .chain(&network.report.external_outflows)
+        .any(|row| is_satoshi_fraction(labels, row.asset_id, row.amount))
+        || network
+            .report
+            .internal_transfers
+            .iter()
+            .any(|row| is_satoshi_fraction(labels, row.asset_id, row.amount))
+        || network
+            .report
+            .unmatched_clearing
+            .iter()
+            .any(|row| is_satoshi_fraction(labels, row.asset_id, row.amount));
+    push_fractional_sat_note(&mut blocks, btc_unit, has_fraction);
     section(format!("Network: {}", network.network), blocks)
+}
+
+fn is_satoshi_fraction(labels: &FlowLabels, asset_id: AssetId, amount: Amount) -> bool {
+    labels.asset(asset_id).is_some_and(is_satoshi_asset) && has_sub_satoshi(amount)
 }
 
 fn append_external(

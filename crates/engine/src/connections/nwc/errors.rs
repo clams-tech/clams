@@ -1,7 +1,7 @@
 #![doc = "`NwcConnectionError`: closed safe failures for the live NWC workflow."]
 
 use super::super::SyncAdmissionError;
-use super::super::node_connection::{CommonNodeFailure, NodeFailure};
+use super::super::node_connection::{CommonNodeFailure, NodeFailure, ReservedSourceOwner};
 use crate::cause::{CauseSource, Caused};
 use crate::connections::ConnectionStorageFailure;
 use clams_nwc::NwcError;
@@ -28,8 +28,8 @@ pub enum NwcConnectionError {
     #[error("NWC configuration or source scope is invalid")]
     InvalidConfiguration,
     #[doc = r" The NWC namespace is absent or reserved to another connection."]
-    #[error("NWC source history is not reserved to this connection")]
-    SourceScopeOwnershipConflict,
+    #[error("{}", .0.conflict_message("NWC", "source history", "source"))]
+    SourceScopeOwnershipConflict(ReservedSourceOwner),
     #[doc = r" No native Bitcoin asset is registered for the configured network."]
     #[error(transparent)]
     UnregisteredAsset(#[from] crate::connections::UnregisteredBitcoinAsset),
@@ -114,7 +114,9 @@ impl From<CommonNodeFailure> for NwcConnectionError {
             CommonNodeFailure::WrongConnectionKind => Self::WrongConnectionKind,
             CommonNodeFailure::InactiveConnection => Self::InactiveConnection,
             CommonNodeFailure::MissingConfiguration => Self::MissingConfiguration,
-            CommonNodeFailure::SourceScopeOwnershipConflict => Self::SourceScopeOwnershipConflict,
+            CommonNodeFailure::SourceScopeOwnershipConflict(owner) => {
+                Self::SourceScopeOwnershipConflict(owner)
+            }
             CommonNodeFailure::StaleSession => Self::StaleSession,
         }
     }

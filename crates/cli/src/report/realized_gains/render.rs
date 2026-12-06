@@ -27,14 +27,31 @@ fn banner(receipt: &RealizedGainsReceipt) -> String {
     }
 }
 
+const MISSING_HISTORY_DETAIL: &str = "earlier acquisition history is missing";
+
 #[doc = "Every reason the report is not complete; none when it is."]
 pub(super) fn incomplete_reasons(receipt: &RealizedGainsReceipt) -> Vec<String> {
-    let mut reasons = receipt
-        .report
-        .coverage()
-        .issues()
-        .iter()
-        .map(|issue| issue.detail().to_owned())
+    let mut grouped: Vec<(&str, usize)> = Vec::new();
+    for issue in receipt.report.coverage().issues() {
+        let detail = issue.detail();
+        if receipt.history_gaps > 0 && detail == MISSING_HISTORY_DETAIL {
+            continue;
+        }
+        if let Some((_, count)) = grouped.iter_mut().find(|(existing, _)| *existing == detail) {
+            *count = count.saturating_add(1);
+        } else {
+            grouped.push((detail, 1));
+        }
+    }
+    let mut reasons = grouped
+        .into_iter()
+        .map(|(detail, count)| {
+            if count == 1 {
+                detail.to_owned()
+            } else {
+                format!("{count}x {detail}")
+            }
+        })
         .collect::<Vec<_>>();
     if receipt.report.coverage().status() != clams_ledger::ReportStatus::Complete {
         reasons.push(format!(
@@ -56,8 +73,13 @@ pub(super) fn incomplete_reasons(receipt: &RealizedGainsReceipt) -> Vec<String> 
         ));
     }
     if receipt.history_gaps > 0 {
+        let noun = if receipt.history_gaps == 1 {
+            "history gap"
+        } else {
+            "history gaps"
+        };
         reasons.push(format!(
-            "{} spends exceed earlier postings",
+            "{} {noun} ({MISSING_HISTORY_DETAIL}; inspect unknown-basis rows with `clams report realized-gains --json`)",
             receipt.history_gaps
         ));
     }

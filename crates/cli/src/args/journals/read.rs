@@ -48,7 +48,7 @@ impl From<ExcludedFilterArg> for JournalExcludedFilter {
 }
 
 #[derive(Args)]
-pub(crate) struct JournalFilters {
+pub(crate) struct JournalCriteria {
     #[doc = "Inclusive RFC 3339 or YYYY-MM-DD lower timestamp bound."]
     #[arg(long, value_name = "TIMESTAMP")]
     pub from: Option<String>,
@@ -58,9 +58,6 @@ pub(crate) struct JournalFilters {
     #[doc = "Require a posting from this connection UUID or case-sensitive exact label."]
     #[arg(long, value_name = "UUID_OR_LABEL")]
     pub connection: Option<String>,
-    #[doc = "Require an effective posting account, by UUID or exact label."]
-    #[arg(long, value_name = "UUID_OR_LABEL")]
-    pub account: Option<String>,
     #[doc = "Exact stored journal kind (run `clams journals list --count --json` to see kinds present in this book)."]
     #[arg(long)]
     pub kind: Option<String>,
@@ -91,6 +88,15 @@ pub(crate) struct JournalFilters {
     #[doc = "Require at least one posting with native amount <= DECIMAL."]
     #[arg(long, value_name = "DECIMAL")]
     pub max_amount: Option<String>,
+}
+
+#[derive(Args)]
+pub(crate) struct JournalFilters {
+    #[command(flatten)]
+    pub criteria: JournalCriteria,
+    #[doc = "Require an effective posting account, by UUID or exact label."]
+    #[arg(long, value_name = "UUID_OR_LABEL")]
+    pub account: Option<String>,
 }
 
 #[derive(Args)]

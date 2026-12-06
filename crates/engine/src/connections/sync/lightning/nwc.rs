@@ -64,7 +64,7 @@ pub(in crate::connections::sync) fn map_error(error: &NwcConnectionError) -> Con
         | NwcConnectionError::InvalidConfiguration
         | NwcConnectionError::Pairing(_)
         | NwcConnectionError::InvalidSyncTime
-        | NwcConnectionError::SourceScopeOwnershipConflict
+        | NwcConnectionError::SourceScopeOwnershipConflict(_)
         | NwcConnectionError::UnregisteredAsset(_) => ConnectionSyncError::InvalidConfiguration,
         NwcConnectionError::InvalidCredential
         | NwcConnectionError::Credential(_)

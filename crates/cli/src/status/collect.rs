@@ -72,6 +72,9 @@ fn record_connection(
     if read.connection_policy(id)?.is_some() {
         summary.connection_policy_count = summary.connection_policy_count.saturating_add(1);
     }
+    if requires_saved_credentials(kind) && summary.first_lightning_selector.is_none() {
+        summary.first_lightning_selector = Some(lightning_selector(id, label));
+    }
     let (state, item_next) = classify_connection(
         read,
         id,
@@ -155,6 +158,16 @@ const fn requires_saved_credentials(kind: ConnectionKind) -> bool {
             | ConnectionKind::Nwc
             | ConnectionKind::Phoenixd
     )
+}
+
+fn lightning_selector(id: clams_ledger::ConnectionId, label: &str) -> String {
+    if label.is_empty() {
+        id.to_string()
+    } else if label.chars().any(char::is_whitespace) {
+        format!("\"{label}\"")
+    } else {
+        label.to_owned()
+    }
 }
 
 pub(super) fn summarize_journals(read: &EngineRead<'_>) -> CliResult<JournalSummary> {
@@ -295,6 +308,9 @@ pub(super) fn next_steps(
     }
     if steps.is_empty() {
         steps.push("clams report balance-sheet".to_owned());
+        if let Some(selector) = connections.first_lightning_selector.as_deref() {
+            steps.push(format!("clams report lightning-pnl {selector}"));
+        }
     }
     steps
 }

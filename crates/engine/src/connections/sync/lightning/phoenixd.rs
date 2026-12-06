@@ -98,7 +98,7 @@ pub(in crate::connections::sync) fn map_error(
         | PhoenixdConnectionError::InactiveConnection
         | PhoenixdConnectionError::MissingConfiguration
         | PhoenixdConnectionError::InvalidConfiguration
-        | PhoenixdConnectionError::SourceScopeOwnershipConflict
+        | PhoenixdConnectionError::SourceScopeOwnershipConflict(_)
         | PhoenixdConnectionError::ConnectionUsesCsvImport
         | PhoenixdConnectionError::UnregisteredAsset(_) => {
             ConnectionSyncError::InvalidConfiguration

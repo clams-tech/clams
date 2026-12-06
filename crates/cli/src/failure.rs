@@ -281,9 +281,20 @@ fn classify_plugin_and_license(error: &(dyn Error + 'static)) -> Option<ErrorCla
             Some("clams plugin license fetch --help"),
         ));
     }
-    if error.is::<PluginAuthorizationError>() {
+    if let Some(auth) = error.downcast_ref::<PluginAuthorizationError>() {
+        let code = match auth {
+            PluginAuthorizationError::Denied { .. } => "authorization_denied",
+            PluginAuthorizationError::TimedOut => "authorization_timed_out",
+            PluginAuthorizationError::Connection(_)
+            | PluginAuthorizationError::Plugin(_)
+            | PluginAuthorizationError::Settings(_)
+            | PluginAuthorizationError::CredentialMethod { .. }
+            | PluginAuthorizationError::Failed(_)
+            | PluginAuthorizationError::Cancelled
+            | _ => "authorization_required",
+        };
         return Some(ErrorClassification::new(
-            "authorization_required",
+            code,
             Some("clams connection authorize --help"),
         ));
     }

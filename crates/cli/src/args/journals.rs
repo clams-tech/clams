@@ -7,7 +7,9 @@ mod read;
 mod transfer;
 
 pub(crate) use issues::{IssueIdArgs, IssueListArgs, IssuesArgs, IssuesCommand, ResolveIssueArgs};
-pub(crate) use read::{JournalFilters, JournalGetArgs, JournalListArgs};
+pub(crate) use read::{
+    ExcludedFilterArg, JournalCriteria, JournalFilters, JournalGetArgs, JournalListArgs,
+};
 pub(crate) use transfer::{TransferArgs, TransferCommand};
 
 #[derive(Subcommand)]

@@ -133,7 +133,7 @@ pub(in crate::connections::sync) fn map_error(error: &LndConnectionError) -> Con
         | LndConnectionError::InvalidConfiguration
         | LndConnectionError::TransportChangeAfterEvidence
         | LndConnectionError::InvalidSyncTime
-        | LndConnectionError::SourceScopeOwnershipConflict
+        | LndConnectionError::SourceScopeOwnershipConflict(_)
         | LndConnectionError::UnregisteredAsset(_) => ConnectionSyncError::InvalidConfiguration,
         LndConnectionError::InvalidMacaroon | LndConnectionError::InvalidTransportConfiguration => {
             ConnectionSyncError::InvalidMaterial

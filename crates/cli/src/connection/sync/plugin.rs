@@ -33,7 +33,7 @@ pub(super) fn render(result: &FamilySyncResult<'_>) -> CliResult<Output> {
         if error == ConnectionSyncError::AuthorizationRequired {
             let cancelled = result.execution.cancellation_token().is_cancelled();
             let mut output = super::render::engine_error(error, cancelled)?;
-            output.failure = Some(reason.into());
+            output.failure = Some(crate::failure::context(reason)(error));
             return Ok(output);
         }
         if stats.pages == 0 {

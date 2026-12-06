@@ -3,7 +3,21 @@
 use clams_engine::api::JournalIssue;
 use clams_reports::document::{Block, Document, DocumentError, Field, Section, Table};
 
-use crate::storage::CliResult;
+use crate::{args::report::BtcDisplayUnit, storage::CliResult};
+
+#[doc = "Explains fractional satoshi figures in human and PDF reports when Lightning millisatoshis are non-zero."]
+pub(super) const FRACTIONAL_SAT_NOTE: &str = "Note: fractional satoshi amounts reflect exact Lightning millisatoshis (1 sat = 1,000 msat). Use `--btc-unit msat` for whole millisatoshis or `--btc-unit btc` for BTC.";
+
+#[doc = "Appends [`FRACTIONAL_SAT_NOTE`] when showing satoshis and any reported satoshi amount has non-zero millisatoshis."]
+pub(super) fn push_fractional_sat_note(
+    blocks: &mut Vec<Block>,
+    btc_unit: BtcDisplayUnit,
+    has_sub_satoshi: bool,
+) {
+    if btc_unit == BtcDisplayUnit::Sat && has_sub_satoshi {
+        blocks.push(Block::Paragraph(FRACTIONAL_SAT_NOTE.to_owned()));
+    }
+}
 
 
 #[doc = "Validates `title` and `sections` as one report document; a report with no network says so."]

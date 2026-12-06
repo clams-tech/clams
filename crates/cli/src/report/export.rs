@@ -73,7 +73,15 @@ pub(super) fn run(
     let read = engine.read()?;
     let directory = read.report_output_directory(&args.output)?;
     let plugins = crate::args::plugins_dir();
-    let (_, plugin) = installed_report(&plugins, &plugin_id)?;
+    let (_, plugin) = match installed_report(&plugins, &plugin_id) {
+        Ok(loaded) => loaded,
+        Err(error @ clams_engine::plugins::PluginStoreError::NotInstalled { .. }) => {
+            return Err(crate::failure::context(format!(
+                "report plugin `{plugin_id}` is not installed; install it with `clams plugin install {plugin_id}` (from https://account.clams.tech/v1/plugins/, a plugin URL, or a local file) or run `clams plugin list` to inspect installed plugins"
+            ))(error));
+        }
+        Err(error) => return Err(error.into()),
+    };
     let license = required_license(&plugins, plugin.manifest(), Some(args.tax_year))?;
     let settings = read.settings()?;
     let mut policy = super::gains_policy::effective(&settings, args.method, &args.policy)?;

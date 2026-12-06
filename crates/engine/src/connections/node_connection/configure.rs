@@ -1,7 +1,7 @@
 #![doc = "Credential-free settings replacement shared by native node connections."]
 
 use super::{
-    NodeFailure,
+    NodeFailure, ReservedSourceOwner,
     state::{NativeSettings, require_connection_kind},
 };
 use crate::Engine;
@@ -52,9 +52,12 @@ impl Engine {
         crate::connections::bitcoin_asset::registered_native_bitcoin_asset(&read, E::from)?;
         configured_source(&read, request.bitcoin_source, OnchainChain::Bitcoin)
             .map_err(request.invalid_configuration)?;
-        if (native.owner)(&read, request.configuration)?.is_some_and(|owner| owner != connection_id)
+        if let Some(owner) = (native.owner)(&read, request.configuration)?
+            && owner != connection_id
         {
-            return Err(E::source_scope_ownership_conflict());
+            return Err(E::source_scope_ownership_conflict(
+                ReservedSourceOwner::lookup(&read, Some(owner))?,
+            ));
         }
         let mut updated = ConnectionConfiguration::new(
             connection_id,

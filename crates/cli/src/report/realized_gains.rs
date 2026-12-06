@@ -73,7 +73,7 @@ pub(super) fn run(
             "clams.realized-gains-pdf.v1",
             json_output,
             document::TITLE,
-            document::sections(&receipts, args.btc_unit)?,
+            document::sections(&receipts, args.btc_unit, document::RowDisplay::All)?,
         );
     }
     let (generation, root_revision) = receipts.first().map_or((0, 0), |receipt| {
@@ -84,7 +84,7 @@ pub(super) fn run(
         generation,
         root_revision,
         args.limit,
-        None,
+        Some(super::pagination::DEFAULT_ROWS_LIMIT),
         args.cursor.as_deref(),
     )?;
     let max_rows = receipts
@@ -105,9 +105,14 @@ pub(super) fn run(
         let value: serde_json::Value = serde_json::from_str(&rendered)?;
         Ok(crate::presentation::plain_record(&value))
     } else {
+        let display = if args.summary_only {
+            document::RowDisplay::SummaryOnly
+        } else {
+            document::RowDisplay::Page(window)
+        };
         let mut text = super::document::text(
             document::TITLE,
-            document::sections(&receipts, args.btc_unit)?,
+            document::sections(&receipts, args.btc_unit, display)?,
         )?;
         if let Some(cursor) = next.as_deref() {
             crate::presentation::push_continuation(&mut text, cursor);

@@ -3,7 +3,7 @@
 use super::super::SyncAdmissionError;
 use crate::cause::{CauseSource, Caused};
 use crate::connections::ConnectionStorageFailure;
-use crate::connections::node_connection::{CommonNodeFailure, NodeFailure};
+use crate::connections::node_connection::{CommonNodeFailure, NodeFailure, ReservedSourceOwner};
 use clams_storage_sqlite::api::StorageError;
 use std::fmt;
 use thiserror::Error;
@@ -28,8 +28,8 @@ pub enum PhoenixdConnectionError {
     #[error("Phoenixd configuration or source scope is invalid")]
     InvalidConfiguration,
     #[doc = r" Native node history is reserved to another connection."]
-    #[error("Phoenixd node history is not reserved to this connection")]
-    SourceScopeOwnershipConflict,
+    #[error("{}", .0.conflict_message("Phoenixd", "node history", "node"))]
+    SourceScopeOwnershipConflict(ReservedSourceOwner),
     #[doc = r" No native Bitcoin asset is registered for the configured network."]
     #[error(transparent)]
     UnregisteredAsset(#[from] crate::connections::UnregisteredBitcoinAsset),
@@ -105,7 +105,9 @@ impl From<CommonNodeFailure> for PhoenixdConnectionError {
             CommonNodeFailure::WrongConnectionKind => Self::WrongConnectionKind,
             CommonNodeFailure::InactiveConnection => Self::InactiveConnection,
             CommonNodeFailure::MissingConfiguration => Self::MissingConfiguration,
-            CommonNodeFailure::SourceScopeOwnershipConflict => Self::SourceScopeOwnershipConflict,
+            CommonNodeFailure::SourceScopeOwnershipConflict(owner) => {
+                Self::SourceScopeOwnershipConflict(owner)
+            }
             CommonNodeFailure::StaleSession => Self::StaleSession,
         }
     }

@@ -14,6 +14,7 @@ mod failure_class;
 pub(crate) mod full_resync;
 pub(crate) mod node_connection;
 pub use cause::ConnectionCause;
+pub use node_connection::ReservedSourceOwner;
 mod rejection;
 pub use rejection::ConfigurationRejection;
 pub(crate) use rejection::reject;

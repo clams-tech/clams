@@ -10,12 +10,15 @@ use clams_reports::lightning_yield::{
 
 use super::{state, unavailable_reason};
 use crate::args::report::BtcDisplayUnit;
-use crate::display::{btc_unit_label, decimal, sat_amount, sat_negative};
-use crate::report::document::{fields, section, table};
+use crate::display::{btc_unit_label, decimal, has_sub_satoshi, sat_amount, sat_negative};
+use crate::report::document::{fields, push_fractional_sat_note, section, table};
 use crate::storage::CliResult;
 
 #[doc = "Satoshis per whole Bitcoin used to convert average capital ratios for BTC display."]
 const SATS_PER_BTC: u128 = 100_000_000;
+
+#[doc = "Millisatoshis per satoshi used to convert average capital ratios for msat display."]
+const MSATS_PER_SAT: u128 = 1_000;
 
 #[doc = "Builds human and PDF sections for a Lightning operating profit report."]
 pub(super) fn sections(
@@ -37,6 +40,7 @@ pub(super) fn sections(
             node_rows(&report.node, detail, btc_unit)?,
         ),
     ];
+    push_fractional_sat_note(&mut node, btc_unit, report_has_sub_satoshi(report));
     let Some(channels) = &report.channels else {
         return Ok(vec![section("Node", node)]);
     };
@@ -256,9 +260,46 @@ fn formatted_average_capital(
     };
     let scaled = match btc_unit {
         BtcDisplayUnit::Sat => rounded(value, 3)?,
+        BtcDisplayUnit::Msat => rounded(value.checked_mul(ExactRatio::new(MSATS_PER_SAT, 1)?)?, 0)?,
         BtcDisplayUnit::Btc => rounded(value.checked_mul(ExactRatio::new(1, SATS_PER_BTC)?)?, 8)?,
     };
     Ok(Some(decimal(scaled.normalize())))
+}
+
+fn report_has_sub_satoshi(report: &LightningPnlReport) -> bool {
+    yield_has_sub_satoshi(&report.node)
+        || report.channels.as_ref().is_some_and(|channels| {
+            yield_has_sub_satoshi(&channels.unattributed)
+                || channels
+                    .rows
+                    .iter()
+                    .any(|channel| yield_has_sub_satoshi(&channel.report))
+        })
+}
+
+fn yield_has_sub_satoshi(report: &NodeYieldReport) -> bool {
+    let totals = report.profit().totals();
+    has_sub_satoshi(totals.routing_income)
+        || has_sub_satoshi(totals.liquidity_cost)
+        || has_sub_satoshi(totals.lifecycle_mining_cost)
+        || has_sub_satoshi(totals.ordinary_payment_fee)
+        || has_sub_satoshi(totals.out_of_scope_cost)
+        || has_sub_satoshi(totals.unresolved_candidate)
+        || has_sub_satoshi(totals.unattributed_lifecycle_cost)
+        || operating_has_sub_satoshi(report.profit().known_subtotal())
+        || report
+            .profit()
+            .complete_net()
+            .is_some_and(operating_has_sub_satoshi)
+}
+
+fn operating_has_sub_satoshi(value: OperatingResult) -> bool {
+    match value {
+        OperatingResult::Surplus(amount) | OperatingResult::Deficit(amount) => {
+            has_sub_satoshi(amount)
+        }
+        _ => false,
+    }
 }
 
 fn signed_sat(value: OperatingResult, btc_unit: BtcDisplayUnit) -> String {

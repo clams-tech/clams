@@ -3,7 +3,7 @@
 mod issues;
 pub(crate) use issues::{report_json as issue_report_json, report_reason as issue_report_reason};
 mod read;
-pub(crate) use read::selection;
+pub(crate) use read::{selection, selection_with_account};
 mod transfer;
 
 use clams_engine::{

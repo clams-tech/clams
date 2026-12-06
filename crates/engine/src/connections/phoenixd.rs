@@ -95,8 +95,12 @@ impl Engine {
             &read,
             PhoenixdConnectionError::from,
         )?;
-        if config::source_owner(&read, configuration)?.is_some_and(|owner| owner != connection_id) {
-            return Err(PhoenixdConnectionError::SourceScopeOwnershipConflict);
+        if let Some(owner) = config::source_owner(&read, configuration)?
+            && owner != connection_id
+        {
+            return Err(PhoenixdConnectionError::SourceScopeOwnershipConflict(
+                super::node_connection::ReservedSourceOwner::lookup(&read, Some(owner))?,
+            ));
         }
         let mut updated = ConnectionConfiguration::new(
             connection_id,

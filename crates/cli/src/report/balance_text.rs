@@ -6,7 +6,7 @@ use clams_chart::NormalBalance;
 use clams_ledger::{AccountId, Amount, balances::BalanceOrigin, balances::NetBalance};
 use clams_reports::{
     AssetMetadata,
-    account_balances::{AccountBalanceRow, AccountConnectionRow},
+    account_balances::{AccountBalanceRow, AccountConnectionRow, BalanceQuantities},
 };
 
 use crate::args::report::BtcDisplayUnit;
@@ -47,11 +47,40 @@ pub(super) fn is_satoshi_asset(asset: &AssetMetadata) -> bool {
     asset.unit() == "sat" && asset.precision() == 3
 }
 
-#[doc = "An asset's display label under `btc_unit`: `BTC` when formatted in whole BTC, else `asset_text`."]
+#[doc = "Whether any satoshi-denominated quantity in `rows` carries non-zero millisatoshis."]
+pub(super) fn rows_have_sub_satoshi(rows: &[AccountBalanceRow]) -> bool {
+    rows.iter().any(|row| {
+        row.assets()
+            .iter()
+            .filter(|asset| is_satoshi_asset(asset.asset()))
+            .any(|asset| {
+                quantities_have_sub_satoshi(asset.subtree())
+                    || asset.direct().is_some_and(quantities_have_sub_satoshi)
+                    || asset
+                        .connections()
+                        .iter()
+                        .any(|conn| quantities_have_sub_satoshi(conn.quantities()))
+            })
+    })
+}
+
+fn quantities_have_sub_satoshi(quantities: BalanceQuantities) -> bool {
+    crate::display::has_sub_satoshi(quantities.observed_net().amount())
+        || crate::display::has_sub_satoshi(quantities.movement_debits())
+        || crate::display::has_sub_satoshi(quantities.movement_credits())
+        || quantities
+            .opening()
+            .is_some_and(|opening| crate::display::has_sub_satoshi(opening.amount()))
+}
+
+#[doc = "An asset's display label under `btc_unit`: `BTC` for BTC, `BTC (msat)` for msat, else `asset_text`."]
 pub(super) fn asset_label(asset: &AssetMetadata, btc_unit: BtcDisplayUnit) -> String {
     match btc_unit {
         BtcDisplayUnit::Btc if is_satoshi_asset(asset) => asset.code().to_owned(),
-        BtcDisplayUnit::Sat | BtcDisplayUnit::Btc => asset_text(asset),
+        BtcDisplayUnit::Msat if is_satoshi_asset(asset) => {
+            crate::display::asset_unit(asset.code(), "msat")
+        }
+        BtcDisplayUnit::Sat | BtcDisplayUnit::Msat | BtcDisplayUnit::Btc => asset_text(asset),
     }
 }
 
@@ -63,7 +92,10 @@ pub(super) fn asset_amount(
 ) -> String {
     match btc_unit {
         BtcDisplayUnit::Btc if is_satoshi_asset(asset) => crate::display::btc_amount(value),
-        BtcDisplayUnit::Sat | BtcDisplayUnit::Btc => crate::display::amount(value),
+        BtcDisplayUnit::Msat if is_satoshi_asset(asset) => crate::display::msat_amount(value),
+        BtcDisplayUnit::Sat | BtcDisplayUnit::Msat | BtcDisplayUnit::Btc => {
+            crate::display::amount(value)
+        }
     }
 }
 
@@ -78,7 +110,12 @@ pub(super) fn asset_balance(
         BtcDisplayUnit::Btc if is_satoshi_asset(asset) => {
             crate::display::signed_balance(value, normal, crate::display::btc_amount)
         }
-        BtcDisplayUnit::Sat | BtcDisplayUnit::Btc => crate::display::balance(value, normal),
+        BtcDisplayUnit::Msat if is_satoshi_asset(asset) => {
+            crate::display::signed_balance(value, normal, crate::display::msat_amount)
+        }
+        BtcDisplayUnit::Sat | BtcDisplayUnit::Msat | BtcDisplayUnit::Btc => {
+            crate::display::balance(value, normal)
+        }
     }
 }
 

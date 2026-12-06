@@ -2,7 +2,7 @@
 
 use super::super::SyncAdmissionError;
 use crate::cause::{CauseSource, Caused};
-use crate::connections::ConnectionStorageFailure;
+use crate::connections::{ConnectionStorageFailure, ReservedSourceOwner};
 use clams_storage_sqlite::api::StorageError;
 use std::fmt;
 use thiserror::Error;
@@ -22,8 +22,8 @@ pub enum LndConnectionError {
     #[error("Lnd transport cannot change after evidence is retained for this connection")]
     TransportChangeAfterEvidence,
     #[doc = r" The native node namespace is absent or reserved to another connection."]
-    #[error("Lnd node history is not reserved to this connection")]
-    SourceScopeOwnershipConflict,
+    #[error("{}", .0.conflict_message("Lnd", "node history", "node"))]
+    SourceScopeOwnershipConflict(ReservedSourceOwner),
     #[doc = r" No native Bitcoin asset is registered for the configured network."]
     #[error(transparent)]
     UnregisteredAsset(#[from] crate::connections::UnregisteredBitcoinAsset),

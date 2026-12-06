@@ -9,7 +9,7 @@ use clams_ledger::{Decimal, JournalId};
 use serde_json::json;
 
 use crate::{
-    args::journals::{JournalFilters, JournalGetArgs, JournalListArgs},
+    args::journals::{JournalCriteria, JournalFilters, JournalGetArgs, JournalListArgs},
     connection::selector::resolve_connection,
     report::journal_entries::parse_bound,
     storage::{CliResult, Output, output, page_limit},
@@ -122,6 +122,16 @@ pub(crate) fn selection(
     engine: &Engine,
     read: &EngineRead<'_>,
 ) -> CliResult<JournalPageQuery> {
+    selection_with_account(&args.criteria, args.account.as_deref(), engine, read)
+}
+
+#[doc = "Resolves shared journal criteria with an explicit optional effective-account selector."]
+pub(crate) fn selection_with_account(
+    args: &JournalCriteria,
+    account: Option<&str>,
+    engine: &Engine,
+    read: &EngineRead<'_>,
+) -> CliResult<JournalPageQuery> {
     let mut tags = args
         .tags
         .iter()
@@ -151,9 +161,7 @@ pub(crate) fn selection(
         time_from: parse_bound("--from", args.from.as_deref())?,
         time_to: parse_bound("--to", args.to.as_deref())?,
         kind: args.kind.clone(),
-        account_id: args
-            .account
-            .as_deref()
+        account_id: account
             .map(|account| {
                 read.account_by_selector(account)
                     .map(|record| record.definition.id)

@@ -10,8 +10,8 @@ use clams_reports::{
 use super::render::coverage_name;
 use crate::{
     args::report::BtcDisplayUnit,
-    display::{amount, asset_unit, sat_amount, utc},
-    report::document::{fields, issues, section, table},
+    display::{amount, asset_unit, has_sub_satoshi, sat_amount, utc},
+    report::document::{fields, issues, push_fractional_sat_note, section, table},
     storage::CliResult,
 };
 
@@ -51,6 +51,10 @@ pub(super) fn sections(
         }
         blocks.push(Block::Heading("Entries".to_owned()));
         blocks.push(table(&ROW_HEADINGS, rows));
+        let has_fraction = receipt.report.rows().iter().any(|row| {
+            is_satoshi(row.unit(), row.amount().precision()) && has_sub_satoshi(row.amount())
+        });
+        push_fractional_sat_note(&mut blocks, btc_unit, has_fraction);
     }
     Ok(vec![
         section("Postings", blocks),
@@ -225,8 +229,12 @@ fn is_satoshi(unit: &str, precision: u8) -> bool {
 }
 
 fn format_asset_label(code: &str, unit: &str, precision: u8, btc_unit: BtcDisplayUnit) -> String {
-    if matches!(btc_unit, BtcDisplayUnit::Btc) && is_satoshi(unit, precision) {
-        code.to_owned()
+    if is_satoshi(unit, precision) {
+        match btc_unit {
+            BtcDisplayUnit::Btc => code.to_owned(),
+            BtcDisplayUnit::Msat => asset_unit(code, "msat"),
+            BtcDisplayUnit::Sat => asset_unit(code, unit),
+        }
     } else {
         asset_unit(code, unit)
     }

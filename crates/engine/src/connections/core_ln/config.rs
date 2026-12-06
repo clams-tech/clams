@@ -28,7 +28,9 @@ impl From<CommonNodeFailure> for CoreLnConnectionError {
             CommonNodeFailure::WrongConnectionKind => Self::WrongConnectionKind,
             CommonNodeFailure::InactiveConnection => Self::InactiveConnection,
             CommonNodeFailure::MissingConfiguration => Self::MissingConfiguration,
-            CommonNodeFailure::SourceScopeOwnershipConflict => Self::SourceScopeOwnershipConflict,
+            CommonNodeFailure::SourceScopeOwnershipConflict(owner) => {
+                Self::SourceScopeOwnershipConflict(owner)
+            }
             CommonNodeFailure::StaleSession => Self::StaleSession,
         }
     }

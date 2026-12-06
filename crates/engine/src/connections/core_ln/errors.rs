@@ -2,7 +2,7 @@
 
 use super::super::SyncAdmissionError;
 use crate::cause::{CauseSource, Caused};
-use crate::connections::ConnectionStorageFailure;
+use crate::connections::{ConnectionStorageFailure, ReservedSourceOwner};
 use clams_storage_sqlite::api::StorageError;
 use std::fmt;
 use thiserror::Error;
@@ -27,8 +27,8 @@ pub enum CoreLnConnectionError {
     #[error("CoreLn configuration or source scope is invalid")]
     InvalidConfiguration,
     #[doc = r" Native node history is missing its reservation or belongs to another connection."]
-    #[error("CoreLn node history is not reserved to this connection")]
-    SourceScopeOwnershipConflict,
+    #[error("{}", .0.conflict_message("CoreLn", "node history", "node"))]
+    SourceScopeOwnershipConflict(ReservedSourceOwner),
     #[doc = r" No native Bitcoin asset is registered for the configured network."]
     #[error(transparent)]
     UnregisteredAsset(#[from] crate::connections::UnregisteredBitcoinAsset),

@@ -10,7 +10,7 @@ use super::{Args, Subcommand, removal};
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams metadata list\n  clams metadata list --orphaned\n  clams metadata get '<EVENT_ID>'\n  clams metadata set '<EVENT_ID>' --note 'Invoice 42' --tag business\n  clams metadata custody set '<EVENT_ID>' --liability 'Funds Held for Others'\n  clams metadata clear '<EVENT_ID>' --all --dry-run\n  clams metadata prune --dry-run\n  clams metadata tag list\n\nManages user-authored metadata attached to source events: notes, tags, report exclusion, manual BTC-fiat rates, tax treatments, third-party custody classifications and posting account remaps. Metadata survives journal rebuilds and connection deletions; inspect metadata whose source event is gone with `clams metadata list --orphaned`."
+    after_help = "Examples:\n  clams metadata list\n  clams metadata list --orphaned\n  clams metadata get '<EVENT_ID>'\n  clams metadata set '<EVENT_ID>' --note 'Invoice 42' --tag business\n  clams metadata account remap --from-account 'Uncategorized Income' --to-account 'Mining Income' --connection miner --dry-run\n  clams metadata custody set '<EVENT_ID>' --liability 'Funds Held for Others'\n  clams metadata clear '<EVENT_ID>' --all --dry-run\n  clams metadata prune --dry-run\n  clams metadata tag list\n\nManages user-authored metadata attached to source events: notes, tags, report exclusion, manual BTC-fiat rates, tax treatments, third-party custody classifications and posting account remaps. Metadata survives journal rebuilds and connection deletions; inspect metadata whose source event is gone with `clams metadata list --orphaned`."
 )]
 pub(crate) struct MetadataArgs {
     #[command(subcommand)]
@@ -29,7 +29,7 @@ pub(crate) enum MetadataCommand {
     Clear(edit::ClearArgs),
     #[doc = "Delete all orphaned event metadata after verifying that journals are fresh."]
     Prune(PruneArgs),
-    #[doc = "Set or clear a posting-line account remap by journal ID and line ID."]
+    #[doc = "Set, clear or bulk-remap posting-line account classifications."]
     Account(account::AccountArgs),
     #[doc = "Classify or clear a source event as third-party custody."]
     Custody(custody::CustodyArgs),

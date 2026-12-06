@@ -31,7 +31,9 @@ impl From<CommonNodeFailure> for LndConnectionError {
             CommonNodeFailure::MissingConfiguration => {
                 LndSelectionError::MissingConfiguration.into()
             }
-            CommonNodeFailure::SourceScopeOwnershipConflict => Self::SourceScopeOwnershipConflict,
+            CommonNodeFailure::SourceScopeOwnershipConflict(owner) => {
+                Self::SourceScopeOwnershipConflict(owner)
+            }
             CommonNodeFailure::StaleSession => Self::StaleSession,
         }
     }

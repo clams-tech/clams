@@ -1,6 +1,6 @@
 #![doc = "Connection kind check and validated state of a native-archive family."]
 
-use super::NodeFailure;
+use super::{NodeFailure, ReservedSourceOwner};
 use crate::{EngineRead, connections::ConnectionDescriptor};
 use clams_ledger::ConnectionId;
 use clams_storage_sqlite::api::catalogue::{
@@ -59,8 +59,11 @@ impl<S: Clone + Eq, E: NodeFailure> NativeSettings<S, E> {
             .ok_or_else(E::missing_configuration)?
             .clone();
         (self.validate)(&settings)?;
-        if (self.owner)(read, &settings)? != Some(connection_id) {
-            return Err(E::source_scope_ownership_conflict());
+        let owner = (self.owner)(read, &settings)?;
+        if owner != Some(connection_id) {
+            return Err(E::source_scope_ownership_conflict(
+                ReservedSourceOwner::lookup(read, owner)?,
+            ));
         }
         Ok(NativeState {
             connection,

@@ -11,8 +11,8 @@ use clams_reports::{
     document::{Block, Section},
 };
 
-use super::balance_text::{asset_balance, asset_label, origin_text};
-use super::document::{fields, issues, section, table};
+use super::balance_text::{asset_balance, asset_label, origin_text, rows_have_sub_satoshi};
+use super::document::{fields, issues, push_fractional_sat_note, section, table};
 use super::{balance_status, journal_coverage};
 use crate::args::report::BtcDisplayUnit;
 use crate::storage::CliResult;
@@ -99,6 +99,11 @@ fn network_section(
             detail::append_blocks(&mut blocks, balances, display.btc_unit);
         }
     }
+    push_fractional_sat_note(
+        &mut blocks,
+        display.btc_unit,
+        rows_have_sub_satoshi(balances.accounts()),
+    );
     section(format!("Network: {}", network.network), blocks)
 }
 

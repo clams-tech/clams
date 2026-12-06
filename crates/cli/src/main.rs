@@ -300,12 +300,12 @@ fn run_output(
 ) -> storage::CliResult<CommandOutput> {
     let result = result?;
     let outcome = result.outcome;
-    let text = if result.streamed {
+    let text = if result.streamed || result.failure.is_some() {
         None
     } else if json {
         Some(presentation::format_json(&result.value)?)
     } else {
-        result.failure.is_none().then_some(result.message)
+        Some(result.message)
     };
     Ok(CommandOutput {
         text,

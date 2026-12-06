@@ -94,13 +94,36 @@ pub(crate) fn btc_amount(value: Amount) -> String {
     }
 }
 
-#[doc = r" Formats a satoshi-denominated Bitcoin amount in either satoshis or whole BTC (`--plain` retains satoshis)."]
+#[doc = r" Formats a satoshi amount (precision 3) in whole millisatoshis (`1 sat = 1,000 msat`)."]
+pub(crate) fn msat_amount(value: Amount) -> String {
+    let msats = value.value().mantissa().unsigned_abs().to_string();
+    if crate::presentation::plain() {
+        msats
+    } else {
+        grouped(&msats, "")
+    }
+}
+
+#[doc = r" Whether a precision-3 satoshi amount carries a non-zero millisatoshi fraction."]
+pub(crate) fn has_sub_satoshi(value: Amount) -> bool {
+    value.precision() == 3
+        && value
+            .value()
+            .mantissa()
+            .unsigned_abs()
+            .checked_rem(MSATS_PER_SAT)
+            .unwrap_or(0)
+            != 0
+}
+
+#[doc = r" Formats a satoshi-denominated Bitcoin amount in satoshis, whole millisatoshis, or whole BTC (`--plain` retains satoshis)."]
 pub(crate) fn sat_amount(value: Amount, unit: BtcDisplayUnit) -> String {
     if crate::presentation::plain() {
         return amount(value);
     }
     match unit {
         BtcDisplayUnit::Sat => amount(value),
+        BtcDisplayUnit::Msat => msat_amount(value),
         BtcDisplayUnit::Btc => btc_amount(value),
     }
 }
@@ -117,10 +140,11 @@ pub(crate) fn sat_negative(value: Amount, unit: BtcDisplayUnit) -> String {
     }
 }
 
-#[doc = r" Short unit label for satoshi-denominated Bitcoin columns (`sat` or `BTC`)."]
+#[doc = r" Short unit label for satoshi-denominated Bitcoin columns (`sat`, `msat` or `BTC`)."]
 pub(crate) const fn btc_unit_label(unit: BtcDisplayUnit) -> &'static str {
     match unit {
         BtcDisplayUnit::Sat => "sat",
+        BtcDisplayUnit::Msat => "msat",
         BtcDisplayUnit::Btc => "BTC",
     }
 }
