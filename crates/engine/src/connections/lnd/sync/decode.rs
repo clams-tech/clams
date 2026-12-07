@@ -18,6 +18,8 @@ pub(in crate::connections::lnd) struct ChannelRow {
 
 pub(super) enum Decoded {
     Info {
+        id: bitcoin::secp256k1::PublicKey,
+        network: bitcoin::Network,
         version: String,
     },
     Rows {
@@ -112,6 +114,8 @@ fn rest(request: &Request, body: &[u8], max_bytes: usize) -> Result<Decoded, Dec
         .map_err(|error| too_large(&error, &DecodeError::PayloadTooLarge))?;
     Ok(match decoded.response {
         Response::GetInfo(info) => Decoded::Info {
+            id: info.id,
+            network: info.network,
             version: info.version,
         },
         Response::Invoices(page) => Decoded::Rows {
@@ -223,6 +227,8 @@ fn grpc(request: &Request, body: &[u8], max_bytes: usize) -> Result<Decoded, Dec
             Decoded::Rows { rows, next }
         }
         Response::GetInfo(info) => Decoded::Info {
+            id: info.id,
+            network: info.network,
             version: info.version,
         },
     })

@@ -50,7 +50,7 @@ pub(crate) enum RecordsCommand {
 
 #[derive(Args)]
 pub(crate) struct RecordSelection {
-    #[doc = "Registered active connection UUID or case-sensitive exact label."]
+    #[doc = "Registered active connection UUID or label (case-insensitive when unambiguous)."]
     #[arg(value_name = "CONNECTION")]
     pub connection: String,
     #[doc = "Retained source-record collection to inspect."]

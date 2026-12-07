@@ -17,8 +17,8 @@ use std::fmt::Write as _;
     after_help = "Examples:\n  clams config guide\n  clams config connection add xpub\n  clams config connection add lnd --input lnc-pairing --example\n  clams config connection import --example > mapping.json\n  clams config connection policy set --json\n  clams config journals issues resolve --input allocation\n  clams config asset add\n\nSupported paths are guide (optional book customization features), connection add KIND (add --input lnc-pairing for LND LNC pairing files), connection update, connection import, connection policy set, journals issues resolve, asset add and asset update. For command flags and defaults, use clams spec COMMAND. No book is needed. --json returns clams.config.v1. --example prints only the example input, ready to redirect to a file and edit. Replace placeholders before using it. For connection kinds, run clams connection add --help."
 )]
 pub(crate) struct ConfigArgs {
-    #[doc = "Command whose input you want to prepare, e.g. connection add xpub."]
-    #[arg(required = true, num_args = 1.., value_name = "COMMAND")]
+    #[doc = "Command whose input you want to prepare, e.g. connection add xpub. Omit to list all topics."]
+    #[arg(num_args = 0.., value_name = "COMMAND")]
     path: Vec<String>,
     #[doc = "For custom imports, select exchange, gemini, kraken, phoenix, river, lightning, onchain or liquid. For issue resolution, select spend-set or allocation. For connection add lnd, select lnc-pairing."]
     #[arg(long)]
@@ -71,7 +71,12 @@ pub(crate) fn reference_command(path: &[&str]) -> Option<String> {
 
 pub(crate) fn run(args: &ConfigArgs) -> CliResult<Output> {
     let path: Vec<_> = args.path.iter().map(String::as_str).collect();
-    let topic = topic(&path).ok_or("no configuration reference for this command; run clams config --help for the supported paths")?;
+    if path.is_empty() {
+        return list_topics();
+    }
+    let topic = topic(&path).ok_or(
+        "no configuration reference for this command; run clams config to list supported topics",
+    )?;
     if args.input.is_some()
         && !matches!(
             topic,
@@ -106,6 +111,67 @@ struct GuideOutput<'a> {
     command: Vec<&'a str>,
     #[serde(flatten)]
     guide: Reference,
+}
+
+fn list_topics() -> CliResult<Output> {
+    const TOPICS: &[(&str, &str)] = &[
+        ("guide", "Optional book customization features"),
+        (
+            "connection add core-ln",
+            "Core Lightning connection settings",
+        ),
+        (
+            "connection add lnd",
+            "LND connection settings (add --input lnc-pairing for LNC)",
+        ),
+        ("connection add phoenixd", "Phoenixd connection settings"),
+        ("connection add xpub", "Bitcoin xpub wallet settings"),
+        (
+            "connection add descriptor",
+            "Bitcoin output descriptor wallet settings",
+        ),
+        ("connection add address", "Bitcoin address wallet settings"),
+        (
+            "connection add liquid-descriptor",
+            "Liquid confidential descriptor wallet settings",
+        ),
+        ("connection update", "Connection update settings"),
+        (
+            "connection import",
+            "Custom CSV/statement mapping (supports --input)",
+        ),
+        (
+            "connection policy set",
+            "Per-connection accounting policy JSON",
+        ),
+        (
+            "journals issues resolve",
+            "Journal issue resolution input (supports --input)",
+        ),
+        ("asset add", "Custom asset registration input"),
+        ("asset update", "Custom asset update input"),
+    ];
+    let rows: Vec<Vec<String>> = TOPICS
+        .iter()
+        .map(|(cmd, desc)| vec![format!("clams config {cmd}"), (*desc).to_owned()])
+        .collect();
+    let json_topics: Vec<serde_json::Value> = TOPICS
+        .iter()
+        .map(|(cmd, desc)| {
+            serde_json::json!({
+                "topic": cmd,
+                "command": format!("clams config {cmd}"),
+                "description": desc,
+            })
+        })
+        .collect();
+    record_output(
+        crate::table::render(&["Topic", "Description"], &rows),
+        serde_json::json!({
+            "schema": "clams.config-topics.v1",
+            "topics": json_topics,
+        }),
+    )
 }
 
 fn guide(topic: Topic<'_>, input: Option<&str>) -> CliResult<Reference> {

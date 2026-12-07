@@ -17,7 +17,7 @@ use crate::report::fiat::FiatPricer;
 use crate::report::{history, journal_coverage};
 use crate::storage::CliResult;
 
-#[doc = "One inclusive calendar bucket `[from, to]` of fund flows."]
+#[doc = "One half-open calendar bucket `[from, to)` of fund flows."]
 pub(super) struct PeriodFlows {
     pub from: Timestamp,
     pub to: Timestamp,
@@ -63,7 +63,7 @@ pub(super) fn calculate(
         history::MAX_HISTORY_SAMPLES,
     )?;
     let cutoffs = schedule.cutoffs();
-    let windows = inclusive_windows(cutoffs, start, req.to)?;
+    let windows = half_open_windows(cutoffs, start, req.to);
     let mut periods = Vec::with_capacity(windows.len());
     for (bucket_from, bucket_to) in windows {
         let bucket_req = FlowsRequest::new(bucket_to)
@@ -87,43 +87,21 @@ pub(super) fn calculate(
     Ok(periods)
 }
 
-fn inclusive_windows(
+fn half_open_windows(
     cutoffs: &[Timestamp],
     start: Timestamp,
     end: Timestamp,
-) -> CliResult<Vec<(Timestamp, Timestamp)>> {
+) -> Vec<(Timestamp, Timestamp)> {
     if cutoffs.len() <= 1 {
-        return Ok(vec![(start, end)]);
+        return vec![(start, end)];
     }
-    let last_idx = cutoffs.len().saturating_sub(2);
-    let mut out = Vec::with_capacity(cutoffs.len().saturating_sub(1));
-    for (idx, pair) in cutoffs.windows(2).enumerate() {
-        if let [first, second] = pair {
-            let bucket_to = if idx == last_idx {
-                *second
-            } else {
-                sub_one_nano(*second)?
-            };
-            out.push((*first, bucket_to));
-        }
-    }
-    Ok(out)
-}
-
-fn sub_one_nano(ts: Timestamp) -> CliResult<Timestamp> {
-    let nanos = ts.timestamp_subsec_nanos();
-    let (secs, prev_nanos) = if nanos > 0 {
-        (ts.timestamp(), nanos.saturating_sub(1))
-    } else {
-        (
-            ts.timestamp()
-                .checked_sub(1)
-                .ok_or("flow bucket timestamp underflow")?,
-            999_999_999,
-        )
-    };
-    Timestamp::from_timestamp(secs, prev_nanos)
-        .ok_or_else(|| "flow bucket timestamp underflow".into())
+    cutoffs
+        .windows(2)
+        .filter_map(|pair| match pair {
+            [first, second] => Some((*first, *second)),
+            _ => None,
+        })
+        .collect()
 }
 
 #[doc = "Shared context for optional fiat valuation of flow rows."]

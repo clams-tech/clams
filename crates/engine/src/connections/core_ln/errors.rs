@@ -26,6 +26,21 @@ pub enum CoreLnConnectionError {
     #[doc = r" Node, endpoint, network or operational bounds are invalid."]
     #[error("CoreLn configuration or source scope is invalid")]
     InvalidConfiguration,
+    #[doc = r" The node's reported identity public key did not match the configured `--node-id`."]
+    #[error(
+        "CoreLn node identity mismatch: configured `--node-id` does not match the node's getinfo id; update the connection's --node-id to match the actual node"
+    )]
+    NodeIdentityMismatch,
+    #[doc = r" The node's reported Bitcoin network did not match the configured `--network`."]
+    #[error(
+        "CoreLn node network mismatch: configured --network ({expected}) does not match the node's getinfo network ({actual})"
+    )]
+    NodeNetworkMismatch {
+        #[doc = r" Configured network label."]
+        expected: &'static str,
+        #[doc = r" Network reported by the node."]
+        actual: &'static str,
+    },
     #[doc = r" Native node history is missing its reservation or belongs to another connection."]
     #[error("{}", .0.conflict_message("CoreLn", "node history", "node"))]
     SourceScopeOwnershipConflict(ReservedSourceOwner),

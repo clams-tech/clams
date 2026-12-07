@@ -15,18 +15,8 @@ use crate::{
     table,
 };
 
-#[doc = "Column headings of human `journals list` output."]
-pub(super) const HUMAN_SUMMARY_HEADINGS: [&str; 6] = [
-    "Time",
-    "Kind",
-    "Amount",
-    "Connections",
-    "Note/tags",
-    "Journal",
-];
-
-#[doc = "Column headings of `--plain` `journals list` output."]
-pub(super) const PLAIN_SUMMARY_HEADINGS: [&str; 7] = [
+#[doc = "Column headings of `journals list` output (both human and plain)."]
+pub(super) const SUMMARY_HEADINGS: [&str; 7] = [
     "Time",
     "Kind",
     "Amount",
@@ -36,14 +26,13 @@ pub(super) const PLAIN_SUMMARY_HEADINGS: [&str; 7] = [
     "Journal",
 ];
 
-#[doc = "One journal under human or plain summary headings, naming its connections and signed net amount."]
+#[doc = "One journal under summary headings, naming its connections, signed net amount and event ID."]
 pub(super) fn summary_row(
     read: &EngineRead<'_>,
     cache: &mut LabelCache,
     pricer: &mut FiatPricer,
     event: &JournalEvent,
     fiats: &[FiatCode],
-    include_event: bool,
 ) -> CliResult<Vec<String>> {
     let connections = connections(event)
         .into_iter()
@@ -62,9 +51,7 @@ pub(super) fn summary_row(
     }
     row.push(connections.join(", "));
     row.push(note_tags);
-    if include_event {
-        row.push(event.metadata.event_id.to_string());
-    }
+    row.push(event.metadata.event_id.to_string());
     row.push(event.journal.id().to_string());
     Ok(row)
 }
@@ -107,23 +94,8 @@ pub(super) fn summary_json(
         );
     } else {
         let mut postings = Vec::with_capacity(effective.postings().len());
-        for posting in effective.postings() {
-            let account = cache.account(read, posting.account_id())?;
-            let asset = cache.asset(read, posting.asset_id())?;
-            postings.push(json!({
-                "line_id": posting.line_id().as_str(),
-                "account_id": posting.account_id().to_string(),
-                "account_label": account.label,
-                "account_key": account.key,
-                "account_kind": account.kind,
-                "side": posting.side().as_str(),
-                "amount": amount_json(posting.amount()),
-                "asset_id": posting.asset_id().to_string(),
-                "asset_code": asset.code,
-                "unit": asset.unit,
-                "connection_id": posting.connection_id().to_string(),
-                "connection_label": cache.connection(read, posting.connection_id())?,
-            }));
+        for (original, posting) in event.journal.postings().iter().zip(effective.postings()) {
+            postings.push(posting_json(read, cache, original, posting)?);
         }
         map.insert("postings".to_owned(), json!(postings));
     }
@@ -203,6 +175,36 @@ fn base_json(
     ]))
 }
 
+fn posting_json(
+    read: &EngineRead<'_>,
+    cache: &mut LabelCache,
+    original: &clams_ledger::Posting,
+    effective: &clams_ledger::Posting,
+) -> CliResult<Value> {
+    let account = cache.account(read, effective.account_id())?;
+    let original_account = cache.account(read, original.account_id())?;
+    let asset = cache.asset(read, effective.asset_id())?;
+    let connection_label = cache.connection(read, effective.connection_id())?;
+    Ok(json!({
+        "line_id": effective.line_id().as_str(),
+        "account_id": effective.account_id().to_string(),
+        "account_label": account.label,
+        "account_key": account.key,
+        "account_kind": account.kind,
+        "original_account_id": original.account_id().to_string(),
+        "original_account_label": original_account.label,
+        "original_account_key": original_account.key,
+        "original_account_kind": original_account.kind,
+        "side": effective.side().as_str(),
+        "amount": amount_json(effective.amount()),
+        "asset_id": effective.asset_id().to_string(),
+        "asset_code": asset.code,
+        "unit": asset.unit,
+        "connection_id": effective.connection_id().to_string(),
+        "connection_label": connection_label,
+    }))
+}
+
 fn amount_json(amount: Amount) -> Value {
     json!({"value": amount.to_string(), "precision": amount.precision()})
 }
@@ -244,27 +246,10 @@ pub(super) fn detail(
             posting.side().as_str().to_owned(),
             crate::display::amount(posting.amount()),
             asset.text,
-            connection_label.clone(),
+            connection_label,
             posting.line_id().to_string(),
         ]);
-        postings.push(json!({
-            "line_id": posting.line_id().as_str(),
-            "effective_account_id": posting.account_id().to_string(),
-            "effective_account_label": account.label,
-            "effective_account_key": account.key,
-            "effective_account_kind": account.kind,
-            "original_account_id": original.account_id().to_string(),
-            "original_account_label": original_account.label,
-            "original_account_key": original_account.key,
-            "original_account_kind": original_account.kind,
-            "side": posting.side().as_str(),
-            "amount": amount_json(posting.amount()),
-            "asset_id": posting.asset_id().to_string(),
-            "asset_code": asset.code,
-            "unit": asset.unit,
-            "connection_id": posting.connection_id().to_string(),
-            "connection_label": connection_label,
-        }));
+        postings.push(posting_json(read, &mut cache, original, posting)?);
     }
     let (counterpart_json, counterpart_text) = render_counterparts(read, &mut cache, counterparts)?;
     let mut value = base_json(read, &mut cache, event)?;

@@ -9,7 +9,10 @@ CREATE TABLE connections (
     network TEXT CHECK (network IS NULL OR length(network) BETWEEN 1 AND 64),
     plugin_id TEXT CHECK (plugin_id IS NULL
         OR (length(plugin_id) BETWEEN 1 AND 64 AND plugin_id GLOB '[a-z]*' AND plugin_id NOT GLOB '*[^a-z0-9-]*')),
-    CHECK ((kind = 'plugin') = (plugin_id IS NOT NULL))
+    last_sync_error TEXT CHECK (last_sync_error IS NULL OR length(last_sync_error) BETWEEN 1 AND 512),
+    last_sync_error_at INTEGER CHECK (last_sync_error_at IS NULL OR last_sync_error_at >= 0),
+    CHECK ((kind = 'plugin') = (plugin_id IS NOT NULL)),
+    CHECK ((last_sync_error IS NULL) = (last_sync_error_at IS NULL))
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE connection_material (
     connection_id BLOB PRIMARY KEY CHECK (length(connection_id) = 16) REFERENCES connections(id) ON DELETE CASCADE,

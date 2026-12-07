@@ -2,15 +2,63 @@
 use prost::Message;
 
 use super::{
-    LndAuthorityError, LndMacaroonError, LndMissingPermissions, MacaroonFailure,
-    methods::LndReadMethod,
+    LndAuthorityError, LndDisallowedPermission, LndMacaroonError, LndMissingPermissions,
+    MacaroonFailure, methods::LndReadMethod,
 };
 
 pub(super) const BAKERY_IDENTIFIER_VERSION: u8 = 3;
 const URI_ENTITY: &str = "uri";
 const READ_ACTION: &str = "read";
-const READ_ENTITIES: [&str; 9] = [
-    "onchain", "offchain", "address", "message", "peers", "info", "invoices", "signer", "macaroon",
+const READ_ENTITIES: [&str; 31] = [
+    "onchain",
+    "offchain",
+    "address",
+    "message",
+    "peers",
+    "info",
+    "invoices",
+    "signer",
+    "macaroon",
+    "lit-status",
+    "lit-sessions",
+    "lit-accounts",
+    "lit-autopilot",
+    "lit-firewall",
+    "lit-proxy",
+    "loop",
+    "pool",
+    "faraday",
+    "taproot-assets",
+    "assets",
+    "universe",
+    "proofs",
+    "mint",
+    "rfq",
+    "price-oracle",
+    "channels",
+    "chain",
+    "wallet",
+    "autopilot",
+    "neutrino",
+    "watchtower",
+];
+const EXTRA_READ_ONLY_URIS: [&str; 16] = [
+    "/litrpc.Proxy/GetInfo",
+    "/litrpc.Status/SubServerStatus",
+    "/litrpc.Sessions/ListSessions",
+    "/lnrpc.State/GetState",
+    "/lnrpc.State/SubscribeState",
+    "/lnrpc.Lightning/WalletBalance",
+    "/lnrpc.Lightning/ChannelBalance",
+    "/lnrpc.Lightning/PendingChannels",
+    "/lnrpc.Lightning/LookupInvoice",
+    "/lnrpc.Lightning/ListPeers",
+    "/lnrpc.Lightning/FeeReport",
+    "/verrpc.Versioner/GetVersion",
+    "/routerrpc.Router/TrackPaymentV2",
+    "/invoicesrpc.Invoices/LookupInvoiceV2",
+    "/walletrpc.WalletKit/ListUnspent",
+    "/walletrpc.WalletKit/ListSweeps",
 ];
 
 #[derive(Clone, PartialEq, Message)]
@@ -46,6 +94,7 @@ impl Permission {
             LndReadMethod::all()
                 .iter()
                 .any(|method| method.uri() == self.action)
+                || EXTRA_READ_ONLY_URIS.contains(&self.action.as_str())
         } else {
             self.action == READ_ACTION && READ_ENTITIES.contains(&self.entity.as_str())
         }
@@ -62,8 +111,11 @@ impl Permission {
 pub(super) fn require_read_only_authority(identifier: &[u8]) -> Result<(), LndMacaroonError> {
     let id = decode_canonical_bakery_identifier(identifier)?;
     let granted = declared_permissions(id.ops)?;
-    if !granted.iter().all(Permission::is_read_only) {
-        return Err(LndAuthorityError::NotReadOnly.into());
+    if let Some(bad) = granted.iter().find(|perm| !perm.is_read_only()) {
+        return Err(LndAuthorityError::NotReadOnly {
+            disallowed: LndDisallowedPermission::from_pair(&bad.entity, &bad.action),
+        }
+        .into());
     }
     let uncovered = LndReadMethod::all()
         .iter()

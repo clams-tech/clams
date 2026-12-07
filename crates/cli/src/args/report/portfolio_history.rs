@@ -66,14 +66,9 @@ pub(crate) struct PortfolioHistoryArgs {
     #[doc = "Local calendar boundaries between the exact endpoints."]
     #[arg(long, value_enum, default_value = "month", value_name = "INTERVAL")]
     pub interval: HistoryInterval,
-    #[doc = "Reporting time zone: UTC, signed HH:MM fixed offset or IANA zone name."]
-    #[arg(
-        long,
-        default_value = "UTC",
-        allow_hyphen_values = true,
-        value_name = "ZONE"
-    )]
-    pub tz: String,
+    #[doc = "Reporting time zone: UTC, signed HH:MM fixed offset or IANA zone name (defaults to saved book timezone or UTC)."]
+    #[arg(long, allow_hyphen_values = true, value_name = "ZONE")]
+    pub tz: Option<String>,
     #[doc = "Select economic value, total known basis or native quantity."]
     #[arg(long, value_enum, default_value = "value", value_name = "METRIC")]
     pub metric: PortfolioMetric,

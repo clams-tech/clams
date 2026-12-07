@@ -156,7 +156,7 @@ impl EngineRead<'_> {
         Ok(())
     }
 
-    #[doc = "Returns an accounting warning when remapping a non-owned counterparty account to an owned wallet asset account."]
+    #[doc = "Returns an accounting warning when remapping between owned wallet asset accounts and non-owned accounts."]
     #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Returns chart or storage read failures."]
@@ -167,7 +167,9 @@ impl EngineRead<'_> {
     ) -> Result<Option<String>, EventAnnotationError> {
         let chart = crate::chart_edit::read_chart(self)?;
         let owned = chart.owned_asset_accounts();
-        if owned.contains(&source_account_id) || !owned.contains(&target_account_id) {
+        let source_owned = owned.contains(&source_account_id);
+        let target_owned = owned.contains(&target_account_id);
+        if source_owned == target_owned {
             return Ok(None);
         }
         let source_label = self
@@ -176,9 +178,15 @@ impl EngineRead<'_> {
         let target_label = self
             .account(target_account_id)?
             .map_or_else(|| target_account_id.to_string(), |a| a.definition.label);
-        Ok(Some(format!(
-            "remapping counterparty account `{source_label}` to owned wallet asset account `{target_label}` alters wallet asset balances without a matching wallet record; use `clams metadata custody set` for third-party custody or link an internal transfer instead"
-        )))
+        if target_owned {
+            Ok(Some(format!(
+                "remapping counterparty account `{source_label}` to owned wallet asset account `{target_label}` alters wallet asset balances without a matching wallet record; use `clams metadata custody set` for third-party custody or link an internal transfer instead"
+            )))
+        } else {
+            Ok(Some(format!(
+                "remapping owned wallet asset account `{source_label}` to non-asset account `{target_label}` removes that balance from wallet asset totals even though the wallet still holds or spent those funds; verify this is intentional"
+            )))
+        }
     }
 
     fn validate_tax_treatment_target(

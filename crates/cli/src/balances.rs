@@ -290,12 +290,18 @@ fn render_json(
             "balances": balances,
         }));
     }
+    let next_command = tier_rows
+        .iter()
+        .filter_map(|tier| tier.get("fiat_valuations").and_then(Value::as_object))
+        .flat_map(Map::values)
+        .find_map(|entry| entry.get("next_command").and_then(Value::as_str))
+        .map(str::to_owned);
     Ok(json!({
         "schema": "clams.balances.v1",
         "as_of": as_of.to_rfc3339(),
         "tiers": tier_rows,
         "connections": conn_rows,
-        "next_command": Value::Null,
+        "next_command": next_command,
     }))
 }
 
@@ -336,6 +342,7 @@ fn render_human(
         }
     }
     let mut out = table::render(&headers, &rows);
+    let mut missing_hint: Option<String> = None;
     for (tier, summary) in tiers {
         let nets: Vec<&str> = summary.networks.iter().map(String::as_str).collect();
         let btc_str = format_signed_unit(summary.btc_sat, "sat", 3, btc_unit)?;
@@ -345,14 +352,22 @@ fn render_human(
             .map(|((code, _, _), val)| (Some(code.as_str()), *val))
             .collect();
         let fiat_map = pricer.value_items(read, fiats, as_of, &items, None)?;
+        if missing_hint.is_none() {
+            missing_hint = fiat_map
+                .values()
+                .find_map(|entry| entry.get("next_command").and_then(Value::as_str))
+                .map(str::to_owned);
+        }
         let fiat_parts: Vec<String> = fiats
             .iter()
             .filter_map(|fiat| {
-                fiat_map
-                    .get(fiat.as_str())
-                    .and_then(|v| v.get("value"))
-                    .and_then(Value::as_str)
-                    .map(|val| format!("{val} {}", fiat.as_str()))
+                let entry = fiat_map.get(fiat.as_str())?;
+                let val = entry.get("value").and_then(Value::as_str)?;
+                if let Some(age) = entry.get("age_hours").and_then(Value::as_i64) {
+                    Some(format!("{val} {} ({age}h old)", fiat.as_str()))
+                } else {
+                    Some(format!("{val} {}", fiat.as_str()))
+                }
             })
             .collect();
         let fiat_suffix = if fiat_parts.is_empty() {
@@ -367,6 +382,9 @@ fn render_human(
             nets.join(" + "),
             summary.status
         )?;
+    }
+    if let Some(cmd) = missing_hint {
+        write!(out, "\nNext: {cmd}")?;
     }
     Ok(out)
 }

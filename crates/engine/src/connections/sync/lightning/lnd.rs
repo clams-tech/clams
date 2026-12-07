@@ -131,6 +131,8 @@ pub(in crate::connections::sync) fn map_error(error: &LndConnectionError) -> Con
     let code = match error {
         LndConnectionError::Selection(_)
         | LndConnectionError::InvalidConfiguration
+        | LndConnectionError::NodeIdentityMismatch
+        | LndConnectionError::NodeNetworkMismatch { .. }
         | LndConnectionError::TransportChangeAfterEvidence
         | LndConnectionError::InvalidSyncTime
         | LndConnectionError::SourceScopeOwnershipConflict(_)

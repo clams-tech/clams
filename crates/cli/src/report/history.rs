@@ -12,6 +12,30 @@ pub(super) fn timezone(value: &str) -> CliResult<Zone> {
     ))
 }
 
+#[doc = "Validates optional `--tz`, `--from`, and `--to`, opens the book, and resolves the effective timezone and bounds."]
+pub(super) fn open_with_bounds(
+    tz: Option<&str>,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> CliResult<(
+    clams_engine::Engine,
+    Zone,
+    Option<Timestamp>,
+    Option<Timestamp>,
+)> {
+    let explicit = tz.map(timezone).transpose()?;
+    let _: Option<Timestamp> = crate::time_input::parse_optional("--from", from, explicit)?;
+    let _: Option<Timestamp> = crate::time_input::parse_optional("--to", to, explicit)?;
+    let engine = crate::book::open()?;
+    let timezone = match explicit {
+        Some(zone) => zone,
+        None => engine.read()?.settings()?.effective_timezone(),
+    };
+    let parsed_from = crate::time_input::parse_optional("--from", from, Some(timezone))?;
+    let parsed_to = crate::time_input::parse_optional("--to", to, Some(timezone))?;
+    Ok((engine, timezone, parsed_from, parsed_to))
+}
+
 #[doc = "Resolves optional `--from`/`--to` history bounds, defaulting omitted endpoints to the book's published journal span."]
 pub(super) fn resolve_range(
     read: &EngineRead<'_>,

@@ -128,7 +128,8 @@ pub(super) fn usd_trade(
 }
 
 #[doc = r" The network of an import into the statement connection `connection`: the supplied"]
-#[doc = r" `network`, else the network its earlier imports bound, else Bitcoin mainnet."]
+#[doc = r" `network`, else the network its earlier imports bound, else the sole Bitcoin network"]
+#[doc = r" configured across live connections, else Bitcoin mainnet."]
 pub(super) fn network(
     read: &clams_engine::EngineRead<'_>,
     connection: clams_ledger::ConnectionId,
@@ -137,9 +138,49 @@ pub(super) fn network(
     if let Some(network) = network {
         return Ok(network);
     }
-    Ok(read
-        .statement_network(connection)?
-        .unwrap_or(bitcoin::Network::Bitcoin))
+    if let Some(prior) = read.statement_network(connection)? {
+        return Ok(prior);
+    }
+    Ok(inferred_book_network(read)?.unwrap_or(bitcoin::Network::Bitcoin))
+}
+
+fn inferred_book_network(
+    read: &clams_engine::EngineRead<'_>,
+) -> CliResult<Option<bitcoin::Network>> {
+    use clams_engine::api::catalogue::ConnectionSettings;
+    let mut found: Option<bitcoin::Network> = None;
+    let mut cursor = None;
+    loop {
+        let page = read.connections(cursor.as_ref(), clams_engine::api::PageLimit::default())?;
+        for record in &page.items {
+            let Some(cfg) = read.connection_configuration(record.id)? else {
+                continue;
+            };
+            let net = match cfg.configuration.settings.as_ref() {
+                Some(ConnectionSettings::CoreLn(s)) => Some(s.network),
+                Some(ConnectionSettings::Lnd(s)) => Some(s.network),
+                Some(ConnectionSettings::Phoenixd(s)) => Some(s.network),
+                Some(ConnectionSettings::BitcoinXpub(s)) => Some(s.network),
+                Some(ConnectionSettings::BitcoinDescriptor(s)) => Some(s.network),
+                Some(ConnectionSettings::BitcoinAddress(s)) => Some(s.network),
+                _ => None,
+            };
+            if let Some(net) = net {
+                if let Some(prev) = found {
+                    if prev != net {
+                        return Ok(None);
+                    }
+                } else {
+                    found = Some(net);
+                }
+            }
+        }
+        if page.next.is_none() {
+            break;
+        }
+        cursor = page.next;
+    }
+    Ok(found)
 }
 
 pub(super) fn correction(value: &str) -> CliResult<StatementEventCorrection> {

@@ -21,9 +21,10 @@ struct StoredSettingsV1 {
     method: Option<String>,
     gains: Vec<gains::StoredGains>,
     tor_proxy: Option<String>,
+    timezone: Option<String>,
 }
 
-#[doc = "Saved per-book choices; omitted fields retain the existing FIFO default."]
+#[doc = "Saved per-book choices; omitted fields retain the existing FIFO and UTC defaults."]
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Settings {
@@ -34,6 +35,8 @@ pub struct Settings {
     pub gains: Option<PolicySchedule>,
     #[doc = "Validated SOCKS5 proxy for onion targets, or absent for direct clearnet connections."]
     pub tor_proxy: Option<TorProxy>,
+    #[doc = "Default reporting time zone for calendar reports and date bounds, or absent to use UTC."]
+    pub timezone: Option<clams_ledger::Zone>,
 }
 
 impl Settings {
@@ -44,6 +47,7 @@ impl Settings {
             method: None,
             gains: None,
             tor_proxy: None,
+            timezone: None,
         }
     }
 
@@ -66,6 +70,19 @@ impl Settings {
     pub fn with_tor_proxy(mut self, tor_proxy: Option<TorProxy>) -> Self {
         self.tor_proxy = tor_proxy;
         self
+    }
+
+    #[doc = "Sets the default reporting time zone."]
+    #[must_use]
+    pub const fn with_timezone(mut self, timezone: Option<clams_ledger::Zone>) -> Self {
+        self.timezone = timezone;
+        self
+    }
+
+    #[doc = "The reporting time zone these settings select: the saved zone, or UTC when unset."]
+    #[must_use]
+    pub fn effective_timezone(&self) -> clams_ledger::Zone {
+        self.timezone.unwrap_or_else(clams_ledger::Zone::utc)
     }
 
     #[doc = "The lot method these settings select: the explicit choice, or the FIFO default when none is saved."]
@@ -109,6 +126,14 @@ fn load(read: &EngineRead<'_>) -> Result<(Settings, Option<SettingRecord>), Stor
             .map(TorProxy::parse)
             .transpose()
             .map_err(StorageError::corrupt_because("invalid stored Tor proxy"))?,
+        timezone: stored
+            .timezone
+            .as_deref()
+            .map(str::parse)
+            .transpose()
+            .map_err(StorageError::corrupt_because(
+                "invalid stored reporting timezone",
+            ))?,
     };
     Ok((settings, Some(record)))
 }
@@ -172,6 +197,7 @@ impl Engine {
                     .map(gains::encode)
                     .unwrap_or_default(),
                 tor_proxy: settings.tor_proxy.as_ref().map(ToString::to_string),
+                timezone: settings.timezone.as_ref().map(ToString::to_string),
             };
             let revision = next_revision(record.map_or(Revision(0), |record| record.revision))?;
             vec![SettingRecord::from_json(

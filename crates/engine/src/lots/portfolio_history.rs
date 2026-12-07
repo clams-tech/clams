@@ -2,7 +2,7 @@
 
 mod price;
 
-use clams_ledger::{Revision, Timestamp};
+use clams_ledger::{Amount, Revision, Timestamp};
 use clams_lots::{EventKey, InventoryOrigin, PolicySchedule};
 use clams_rates::{CurrencyPair, FiatCode, UtcHour};
 use clams_reports::{
@@ -103,6 +103,12 @@ pub struct PortfolioHistoryReceipt {
     pub root_revision: Revision,
     #[doc = "Last lot event applied through the final cutoff, absent before activity."]
     pub through: Option<EventKey>,
+    #[doc = "Bitcoin spent that no earlier posting funded."]
+    pub history_gaps: u64,
+    #[doc = "Total Bitcoin quantity across all history gaps (explains balance-sheet divergence)."]
+    pub history_gap_quantity: Amount,
+    #[doc = "Per-connection breakdown of history gaps."]
+    pub history_gap_wallets: Vec<super::HistoryGapWallet>,
 }
 
 impl EngineRead<'_> {
@@ -204,6 +210,8 @@ impl EngineRead<'_> {
         }
         let report = build_portfolio_history_report(&run.folded.scope, samples)?;
         check_cancelled(cancellation)?;
+        let (history_gap_quantity, history_gap_wallets) =
+            super::custody::gaps_by_connection(&run.folded.gaps)?;
         Ok(PortfolioHistoryReceipt {
             network: run.folded.network,
             fiat: fiat.clone(),
@@ -213,6 +221,9 @@ impl EngineRead<'_> {
             generation: run.folded.generation,
             root_revision: run.folded.root_revision,
             through: run.folded.inventory.cursor().cloned(),
+            history_gaps: u64::try_from(run.folded.gaps.len()).unwrap_or(u64::MAX),
+            history_gap_quantity,
+            history_gap_wallets,
         })
     }
 }

@@ -41,7 +41,7 @@ pub(crate) fn net_amounts_from_group(
         .postings()
         .iter()
         .any(|posting| cache.is_owned_asset(posting.account_id()));
-    let mut totals: BTreeMap<AssetId, (Decimal, Decimal, u8)> = BTreeMap::new();
+    let mut totals: BTreeMap<AssetId, (Decimal, Decimal, Decimal, u8)> = BTreeMap::new();
     for posting in effective.postings() {
         let include = if has_owned {
             cache.is_owned_asset(posting.account_id())
@@ -53,6 +53,7 @@ pub(crate) fn net_amounts_from_group(
         }
         let amount = posting.amount();
         let entry = totals.entry(posting.asset_id()).or_insert((
+            Decimal::ZERO,
             Decimal::ZERO,
             Decimal::ZERO,
             amount.precision(),
@@ -73,11 +74,15 @@ pub(crate) fn net_amounts_from_group(
                     .0
                     .checked_sub(amount.value())
                     .ok_or("net journal amount underflow")?;
+                entry.2 = entry
+                    .2
+                    .checked_add(amount.value())
+                    .ok_or("journal credit volume overflow")?;
             }
         }
     }
     let mut out = Vec::with_capacity(totals.len());
-    for (asset_id, (net, debit, precision)) in totals {
+    for (asset_id, (net, debit, credit, precision)) in totals {
         let asset = cache.asset(read, asset_id)?;
         let abs_amount = Amount::new(net.abs(), precision)?;
         let signed_value = if net.is_sign_negative() && !net.is_zero() {
@@ -90,16 +95,7 @@ pub(crate) fn net_amounts_from_group(
             .as_deref()
             .or(asset.code.as_deref())
             .unwrap_or(&asset.text);
-        let display = if net.is_zero() && !debit.is_zero() {
-            let transfer_amount = Amount::new(debit, precision)?;
-            format!("{} {unit_text}", crate::display::amount(transfer_amount))
-        } else if net.is_sign_negative() && !net.is_zero() {
-            format!("-{} {unit_text}", crate::display::amount(abs_amount))
-        } else if !net.is_zero() {
-            format!("+{} {unit_text}", crate::display::amount(abs_amount))
-        } else {
-            format!("{} {unit_text}", crate::display::amount(abs_amount))
-        };
+        let display = format_net_display(net, debit, credit, abs_amount, precision, unit_text)?;
         out.push(NetAmount {
             asset_id,
             asset_code: asset.code,
@@ -111,6 +107,45 @@ pub(crate) fn net_amounts_from_group(
         });
     }
     Ok(out)
+}
+
+fn format_net_display(
+    net: Decimal,
+    debit: Decimal,
+    credit: Decimal,
+    abs_amount: Amount,
+    precision: u8,
+    unit_text: &str,
+) -> CliResult<String> {
+    if net.is_zero() && !debit.is_zero() {
+        let transfer_amount = Amount::new(debit, precision)?;
+        Ok(format!(
+            "{} {unit_text}",
+            crate::display::amount(transfer_amount)
+        ))
+    } else if !debit.is_zero() && !credit.is_zero() && net.is_sign_negative() {
+        let transfer_amount = Amount::new(debit, precision)?;
+        Ok(format!(
+            "{} {unit_text} (fee {} {unit_text})",
+            crate::display::amount(transfer_amount),
+            crate::display::amount(abs_amount)
+        ))
+    } else if net.is_sign_negative() && !net.is_zero() {
+        Ok(format!(
+            "-{} {unit_text}",
+            crate::display::amount(abs_amount)
+        ))
+    } else if !net.is_zero() {
+        Ok(format!(
+            "+{} {unit_text}",
+            crate::display::amount(abs_amount)
+        ))
+    } else {
+        Ok(format!(
+            "{} {unit_text}",
+            crate::display::amount(abs_amount)
+        ))
+    }
 }
 
 #[doc = "Joins formatted net amounts into one compact cell string."]

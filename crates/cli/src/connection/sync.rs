@@ -1,6 +1,7 @@
 #![doc = r" Connection sync: facade, stored-kind dispatch, family flows and rendering."]
 
 pub(super) mod archive;
+pub(super) mod auto_process;
 pub(super) mod facade;
 pub(super) mod family;
 mod flags;
@@ -63,7 +64,11 @@ pub(super) fn run(args: &SyncArgs, cancellation: &CancellationToken) -> CliResul
             result.row.error_code,
         )
     });
-    full::annotate(args.full, &result.row, rendered)
+    let mut output = full::annotate(args.full, &result.row, rendered)?;
+    if let Some(journals) = result.journals.as_ref() {
+        auto_process::apply_to_output(&mut output, journals);
+    }
+    Ok(output)
 }
 
 #[doc = r" The configure flag that saves the credentials `descriptor`'s saved settings need, or"]

@@ -69,22 +69,32 @@ fn record_connection(
         None => LastSync::NotRecorded,
     };
     let presence = read.connection_material_presence(id, kind)?;
+    let last_sync_error = read.connection_last_sync_error(id)?;
     if read.connection_policy(id)?.is_some() {
         summary.connection_policy_count = summary.connection_policy_count.saturating_add(1);
     }
+    let selector = lightning_selector(id, label);
     if requires_saved_credentials(kind) && summary.first_lightning_selector.is_none() {
-        summary.first_lightning_selector = Some(lightning_selector(id, label));
+        summary.first_lightning_selector = Some(selector.clone());
     }
     let (state, item_next) = classify_connection(
         read,
-        id,
-        kind,
-        configured,
-        presence.credential_saved,
-        &last_sync,
+        &ConnectionFacts {
+            id,
+            selector: &selector,
+            kind,
+            configured,
+            credential_saved: presence.credential_saved,
+            last_sync: &last_sync,
+            last_sync_error: last_sync_error.as_ref().map(|(msg, _)| msg.as_str()),
+        },
         summary,
     )?;
     summary.total = summary.total.saturating_add(1);
+    let error_at = last_sync_error
+        .as_ref()
+        .and_then(|(_, secs)| clams_ledger::Timestamp::from_timestamp(*secs, 0))
+        .map(clams_ledger::Timestamp::to_rfc3339);
     summary.items.push(json!({
         "connection_id": id.to_string(),
         "label": label,
@@ -92,21 +102,38 @@ fn record_connection(
         "state": state,
         "credentials_saved": presence.credential_saved,
         "last_sync": last_sync.time().map(crate::display::source_rfc3339),
+        "last_sync_error": last_sync_error.as_ref().map(|(msg, _)| msg),
+        "last_sync_error_at": error_at,
         "data_revision": read.connection_data_revision(id)?,
         "next_command": item_next,
     }));
     Ok(())
 }
 
-fn classify_connection(
-    read: &EngineRead<'_>,
+struct ConnectionFacts<'a> {
     id: clams_ledger::ConnectionId,
+    selector: &'a str,
     kind: ConnectionKind,
     configured: bool,
     credential_saved: Option<bool>,
-    last_sync: &LastSync,
+    last_sync: &'a LastSync,
+    last_sync_error: Option<&'a str>,
+}
+
+fn classify_connection(
+    read: &EngineRead<'_>,
+    facts: &ConnectionFacts<'_>,
     summary: &mut ConnectionSummary,
 ) -> CliResult<(&'static str, Option<String>)> {
+    let ConnectionFacts {
+        id,
+        selector,
+        kind,
+        configured,
+        credential_saved,
+        last_sync,
+        last_sync_error,
+    } = *facts;
     if !kind.has_configure_command()
         || (!configured
             && matches!(kind, ConnectionKind::Lnd | ConnectionKind::CoreLn)
@@ -115,19 +142,19 @@ fn classify_connection(
         summary.import_only = summary.import_only.saturating_add(1);
         return Ok((
             "import_only",
-            Some(format!("clams connection import {id} --help")),
+            Some(format!("clams connection import {selector} --help")),
         ));
     }
     if !configured {
         summary.unconfigured = summary.unconfigured.saturating_add(1);
         return Ok((
             "unconfigured",
-            Some(format!("clams connection update {id} --help")),
+            Some(format!("clams connection update {selector} --help")),
         ));
     }
     if kind == ConnectionKind::Plugin && credential_saved == Some(false) {
         summary.needs_authorization = summary.needs_authorization.saturating_add(1);
-        let command = format!("clams connection authorize {id}");
+        let command = format!("clams connection authorize {selector}");
         if summary.first_auth_command.is_none() {
             summary.first_auth_command = Some(command.clone());
         }
@@ -135,18 +162,29 @@ fn classify_connection(
     }
     if requires_saved_credentials(kind) && credential_saved == Some(false) {
         summary.needs_credentials = summary.needs_credentials.saturating_add(1);
-        let command = format!("clams connection update {id} --help");
+        let command = format!("clams connection update {selector} --help");
         if summary.first_credential_command.is_none() {
             summary.first_credential_command = Some(command.clone());
         }
         return Ok(("needs_credentials", Some(command)));
+    }
+    if last_sync_error.is_some() {
+        summary.sync_failed = summary.sync_failed.saturating_add(1);
+        let command = format!("clams connection get {selector}");
+        if summary.first_sync_failed_command.is_none() {
+            summary.first_sync_failed_command = Some(command.clone());
+        }
+        return Ok(("sync_failed", Some(command)));
     }
     if matches!(last_sync, LastSync::At(_)) {
         summary.synced = summary.synced.saturating_add(1);
         Ok(("synced", None))
     } else {
         summary.never_synced = summary.never_synced.saturating_add(1);
-        Ok(("never_synced", Some(format!("clams connection sync {id}"))))
+        Ok((
+            "never_synced",
+            Some(format!("clams connection sync {selector}")),
+        ))
     }
 }
 
@@ -209,10 +247,18 @@ pub(super) fn summarize_rates(
     };
     let pair = CurrencyPair::btc_to(fiat.clone());
     let coverage = read.rate_coverage(&pair)?;
-    let status = if coverage.latest.is_some() {
-        "available"
-    } else {
-        "missing"
+    let status = match coverage.latest {
+        None => "missing",
+        Some(latest) => {
+            let now_hour = clams_rates::UtcHour::floor_unix_seconds(
+                crate::display::now_timestamp().timestamp(),
+            )?;
+            if now_hour.hours_since(latest) > crate::report::fiat::UPSTREAM_LAG_HOURS {
+                "stale"
+            } else {
+                "available"
+            }
+        }
     };
     Ok(Some(RatesSummary {
         pair: pair.to_string(),
@@ -277,26 +323,12 @@ pub(super) fn next_steps(
         steps.push("clams connection add --help".to_owned());
         return steps;
     }
-    if let Some(command) = connections.first_auth_command.as_ref() {
-        steps.push(command.clone());
-    }
-    if let Some(command) = connections.first_credential_command.as_ref() {
-        steps.push(command.clone());
-    }
-    if connections.unconfigured > 0 {
-        steps.push("clams connection update --help".to_owned());
-    }
-    if connections.never_synced > 0 {
-        steps.push("clams connection sync".to_owned());
-    }
-    if journals.state != "fresh" {
-        steps.push("clams journals process".to_owned());
-    }
+    push_connection_steps(connections, journals, &mut steps);
     if journals.issue_count > 0 {
         steps.push("clams journals issues list".to_owned());
     }
     if let Some(rates) = rates
-        && rates.status == "missing"
+        && matches!(rates.status, "missing" | "stale")
     {
         steps.push(crate::rates::sync_command(&rates.fiat));
     }
@@ -313,4 +345,33 @@ pub(super) fn next_steps(
         }
     }
     steps
+}
+
+fn push_connection_steps(
+    connections: &ConnectionSummary,
+    journals: &JournalSummary,
+    steps: &mut Vec<String>,
+) {
+    if let Some(command) = connections.first_auth_command.as_ref() {
+        steps.push(command.clone());
+    }
+    if let Some(command) = connections.first_credential_command.as_ref() {
+        steps.push(command.clone());
+    }
+    if connections.unconfigured > 0 {
+        steps.push("clams connection update --help".to_owned());
+    }
+    let has_data = connections.synced > 0 || connections.import_only > 0;
+    if journals.state != "fresh" && has_data {
+        steps.push("clams journals process".to_owned());
+    }
+    if connections.never_synced > 0 {
+        steps.push("clams connection sync".to_owned());
+    }
+    if let Some(command) = connections.first_sync_failed_command.as_ref() {
+        steps.push(command.clone());
+    }
+    if journals.state != "fresh" && !has_data {
+        steps.push("clams journals process".to_owned());
+    }
 }

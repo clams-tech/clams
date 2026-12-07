@@ -1,6 +1,5 @@
 #![doc = "The fold of one journal generation into lots under one selection method."]
 
-use clams_journal::artifact::ArtifactCoverage;
 use std::collections::{BTreeSet, HashMap};
 
 use clams_ledger::{AssetId, ConnectionId, JournalId, Revision};
@@ -92,19 +91,15 @@ fn reference(text: &str) -> Result<EvidenceRef, ValuationError> {
 }
 
 fn coverage(
-    generation: &PublishedGeneration,
+    network_input: InputCoverage,
     gaps: &[Gap],
     unpaired: bool,
     mut issues: Vec<ReportIssue>,
 ) -> Result<ReportCoverage, LotsError> {
-    let input = if generation.issue_count != 0 || unpaired {
+    let input = if unpaired {
         InputCoverage::Partial
     } else {
-        match generation.coverage {
-            ArtifactCoverage::Complete => InputCoverage::Complete,
-            ArtifactCoverage::Partial => InputCoverage::Partial,
-            ArtifactCoverage::Unknown => InputCoverage::Unknown,
-        }
+        network_input
     };
     for gap in gaps {
         issues.push(ReportIssue::try_new(

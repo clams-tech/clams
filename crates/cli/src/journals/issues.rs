@@ -121,7 +121,15 @@ fn get(engine: &Engine, args: &IssueIdArgs) -> CliResult<Output> {
         lines.push(format!("Event: {event_id}"));
     }
     if resolutions.is_empty() {
-        lines.push("No connection-policy remedy is available for this issue; update its source facts or configuration.".to_owned());
+        let guidance = if matches!(
+            decoded,
+            clams_engine::issue_detail::IssueDetail::StatementReview(_)
+        ) {
+            "Fix the malformed row in your CSV and re-import with `clams connection import <CONNECTION> <FILE> --correction EVENT_ID=REVISION`, or delete and re-add the connection."
+        } else {
+            "No connection-policy remedy is available for this issue; update its source facts or configuration."
+        };
+        lines.push(guidance.to_owned());
     } else {
         let remedies = resolutions
             .iter()

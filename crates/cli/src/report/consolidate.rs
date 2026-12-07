@@ -1,5 +1,7 @@
 #![doc = "Environment-tier classification and cross-network consolidation helpers for balances and reports."]
 
+pub(crate) mod history;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use clams_chart::NormalBalance;

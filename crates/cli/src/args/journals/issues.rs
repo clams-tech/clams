@@ -36,7 +36,7 @@ pub(crate) enum IssuesCommand {
 
 Lists issues from the fresh published journal generation. Requires an existing book with a fresh generation; a missing book or stale generation fails with exit 1 and names the recovery command. Each row includes its exact ID, kind, a reason summary and its connection label when known. JSON uses schema clams.journals-issues-list.v1 and adds reason, event_id, connection_id and connection_label to each issue; unknown connections or labels are null. A non-null event_id can be used with `clams metadata set`; null means no stable metadata target is exposed. --connection keeps issues whose retained source facts identify that connection (UUID or exact label); --kind keeps one issue kind. Both apply before paging, so every page but the last is full; keep the same filters when continuing. Pass the opaque next token to --cursor to continue. A null next means there are no more issues. Run journals process after changing source data or accounting choices to refresh the issue list.")]
 pub(crate) struct IssueListArgs {
-    #[doc = "Keep issues of this connection UUID or case-sensitive exact label."]
+    #[doc = "Keep issues of this connection UUID or label (case-insensitive when unambiguous)."]
     #[arg(long, value_name = "UUID_OR_LABEL")]
     pub connection: Option<String>,
     #[doc = "Keep issues of this kind."]

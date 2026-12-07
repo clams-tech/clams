@@ -13,7 +13,7 @@ use authority::require_read_only_authority;
 pub use error::LndMacaroonError;
 use error::MacaroonFailure;
 pub use methods::LndBakeMacaroonCommand;
-pub use rejection::{LndAuthorityError, LndMissingPermissions};
+pub use rejection::{LndAuthorityError, LndDisallowedPermission, LndMissingPermissions};
 
 #[doc = r" A binary LND macaroon whose declared permissions are read-only and cover"]
 #[doc = r" every method a Clams sync calls."]

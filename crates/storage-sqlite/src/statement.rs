@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 mod apply;
 mod import;
 mod lifecycle;
-pub(crate) use lifecycle::guard_deletion;
+pub(crate) use lifecycle::delete_wallet_history;
 mod reads;
 fn sql(error: rusqlite::Error) -> StorageError {
     crate::codec::map_sql_error("accessing statements", error)

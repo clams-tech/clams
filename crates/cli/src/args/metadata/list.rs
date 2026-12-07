@@ -55,7 +55,7 @@ pub(crate) struct ListArgs {
     #[doc = "Require every supplied metadata field to be present; repeat as needed."]
     #[arg(long = "has", value_enum, value_name = "FIELD")]
     pub fields: Vec<FieldFilterArg>,
-    #[doc = "Keep metadata attached to this connection UUID or case-sensitive exact label."]
+    #[doc = "Keep metadata attached to this connection UUID or label (case-insensitive when unambiguous)."]
     #[arg(long, value_name = "UUID_OR_LABEL")]
     pub connection: Option<String>,
     #[doc = "Case-insensitive substring that the event note must contain."]

@@ -15,19 +15,12 @@ pub(super) fn assets(metadata: &JournalReportMetadata) -> CliResult<Vec<AssetMet
         .collect::<Result<Vec<_>, _>>()?)
 }
 
-#[doc = r" Asset, connection and instrument display metadata for a balance report broken down `by`."]
-#[doc = r" Without a breakdown the report needs no connection or instrument labels."]
+#[doc = r" Asset, connection and instrument display metadata for a balance report."]
 pub(super) fn balance_metadata(
     metadata: &JournalReportMetadata,
     assets: &[AssetMetadata],
-    by: Option<BalanceBy>,
+    _by: Option<BalanceBy>,
 ) -> CliResult<AccountBalanceMetadata> {
-    if by.is_none() {
-        return Ok(AccountBalanceMetadata::try_new(
-            assets.to_vec(),
-            Vec::new(),
-        )?);
-    }
     let connections = metadata
         .connections
         .iter()

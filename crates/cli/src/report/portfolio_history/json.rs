@@ -1,8 +1,9 @@
 #![doc = "Paginated JSON presentation of scalar portfolio samples unified under top-level `networks[]` without duplicating `coverage_issues` per fiat."]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use clams_engine::{PortfolioHistoryReceipt, PortfolioHistoryRequest};
+use clams_ledger::ConnectionId;
 use clams_reports::portfolio_history::{PortfolioPrice, PortfolioSample};
 use serde_json::{Map, Value, json};
 
@@ -24,6 +25,7 @@ pub(super) struct RenderRequest<'a> {
     pub request: &'a PortfolioHistoryRequest,
     pub args: &'a PortfolioHistoryArgs,
     pub breakdowns: Option<&'a BreakdownMap>,
+    pub labels: &'a BTreeMap<ConnectionId, String>,
     pub window: PageWindow,
     pub next: Option<&'a str>,
 }
@@ -34,7 +36,7 @@ pub(super) fn render(req: &RenderRequest<'_>) -> CliResult<String> {
         .iter()
         .flat_map(|entry| entry.receipts.iter())
         .find_map(selection::rate_hint);
-    let networks = render_networks(req.series, req.args, req.breakdowns, req.window)?;
+    let networks = render_networks(req.series, req.args, req.breakdowns, req.labels, req.window)?;
     let consolidated = req
         .args
         .consolidate
@@ -79,6 +81,7 @@ fn render_networks(
     series: &[CurrencySeries],
     args: &PortfolioHistoryArgs,
     breakdowns: Option<&BreakdownMap>,
+    labels: &BTreeMap<ConnectionId, String>,
     window: PageWindow,
 ) -> CliResult<Vec<Value>> {
     let Some(primary_series) = series.first() else {
@@ -140,6 +143,16 @@ fn render_networks(
             "generation": receipt.generation,
             "root_revision": receipt.root_revision,
             "through": receipt.through.as_ref().map(key_json),
+            "history_gaps": receipt.history_gaps,
+            "history_gap_quantity": amount_json(receipt.history_gap_quantity),
+            "history_gap_wallets": receipt.history_gap_wallets.iter().map(|wallet| {
+                json!({
+                    "connection_id": wallet.connection_id.to_string(),
+                    "connection_label": labels.get(&wallet.connection_id),
+                    "gap_count": wallet.gap_count,
+                    "quantity": amount_json(wallet.quantity),
+                })
+            }).collect::<Vec<_>>(),
             "total_samples": receipt.report.samples.len(),
             "coverage_issues": hoisted_coverage_issues(sliced),
             "samples": samples,

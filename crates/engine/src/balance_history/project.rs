@@ -33,28 +33,26 @@ pub(super) fn calculate(
 ) -> Result<BalanceHistoryReceipt, BalanceHistoryReadError> {
     let evidence = evidence::load(prepared.read, &prepared.generation, cancellation)?;
     let reader = EngineJournalRead::open(prepared.read, prepared.request.read_limits)?;
-    let authority = reader
-        .generation_connection_metadata()?
-        .into_iter()
-        .map(|connection| {
-            (
-                connection.id,
-                connection
-                    .network
-                    .unwrap_or_else(|| clams_reports::UNSCOPED_NETWORK.to_owned()),
-            )
-        })
-        .collect::<BTreeMap<ConnectionId, String>>();
-    let mut labels = authority.values().cloned().collect::<BTreeSet<_>>();
-    if labels.is_empty() {
-        labels.insert(clams_reports::UNSCOPED_NETWORK.to_owned());
+    let authority = evidence::build_connection_networks(prepared.read, &reader, &evidence.issues)?;
+    let mut by_network = BTreeMap::<String, BTreeSet<ConnectionId>>::new();
+    for (&conn_id, label) in &authority {
+        by_network.entry(label.clone()).or_default().insert(conn_id);
+    }
+    if by_network.is_empty() {
+        by_network.insert(clams_reports::UNSCOPED_NETWORK.to_owned(), BTreeSet::new());
     }
     let mut networks = BTreeMap::new();
-    for label in labels {
-        networks.insert(
-            label.clone(),
-            history(prepared, chart, metadata, evidence.coverage)?,
-        );
+    for (label, conns) in &by_network {
+        let net_issues = evidence::issues_for_network(&evidence.issues, &authority, label);
+        let net_cov = evidence::network_coverage(
+            prepared.read,
+            &prepared.generation,
+            conns,
+            &net_issues,
+            false,
+            evidence.complete,
+        )?;
+        networks.insert(label.clone(), history(prepared, chart, metadata, net_cov)?);
     }
     let cutoffs = prepared.schedule.cutoffs();
     let window = JournalWindow {
@@ -77,7 +75,25 @@ pub(super) fn calculate(
                 let network = match networks.entry(part.network.clone()) {
                     Entry::Occupied(entry) => entry.into_mut(),
                     Entry::Vacant(entry) => {
-                        let mut network = history(prepared, chart, metadata, evidence.coverage)?;
+                        let conns = part
+                            .movements
+                            .iter()
+                            .map(|movement| movement.key.connection_id())
+                            .collect();
+                        let net_issues = evidence::issues_for_network(
+                            &evidence.issues,
+                            &authority,
+                            &part.network,
+                        );
+                        let net_cov = evidence::network_coverage(
+                            prepared.read,
+                            &prepared.generation,
+                            &conns,
+                            &net_issues,
+                            false,
+                            evidence.complete,
+                        )?;
+                        let mut network = history(prepared, chart, metadata, net_cov)?;
                         for earlier in cutoffs.iter().take(index) {
                             network.samples.push(network.projector.sample(*earlier)?);
                         }

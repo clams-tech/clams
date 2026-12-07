@@ -55,7 +55,7 @@ pub(crate) struct JournalCriteria {
     #[doc = "Exclusive RFC 3339 or YYYY-MM-DD upper timestamp bound."]
     #[arg(long, value_name = "TIMESTAMP")]
     pub to: Option<String>,
-    #[doc = "Require a posting from this connection UUID or case-sensitive exact label."]
+    #[doc = "Require a posting from this connection UUID or label (case-insensitive when unambiguous)."]
     #[arg(long, value_name = "UUID_OR_LABEL")]
     pub connection: Option<String>,
     #[doc = "Exact stored journal kind (run `clams journals list --count --json` to see kinds present in this book)."]
@@ -97,7 +97,7 @@ pub(crate) struct JournalCriteria {
 pub(crate) struct JournalFilters {
     #[command(flatten)]
     pub criteria: JournalCriteria,
-    #[doc = "Require an effective posting account, by UUID or exact label."]
+    #[doc = "Require an effective posting account, by UUID, key or label."]
     #[arg(long, value_name = "UUID_OR_LABEL")]
     pub account: Option<String>,
 }

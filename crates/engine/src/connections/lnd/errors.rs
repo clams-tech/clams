@@ -17,6 +17,21 @@ pub enum LndConnectionError {
     #[doc = r" Node, endpoint, network or operational bounds are invalid."]
     #[error("Lnd configuration or source scope is invalid")]
     InvalidConfiguration,
+    #[doc = r" The node's reported identity public key did not match the configured `--node-id`."]
+    #[error(
+        "Lnd node identity mismatch: configured `--node-id` does not match the node's GetInfo identity_pubkey; update the connection's --node-id to match the actual node"
+    )]
+    NodeIdentityMismatch,
+    #[doc = r" The node's reported Bitcoin network did not match the configured `--network`."]
+    #[error(
+        "Lnd node network mismatch: configured --network ({expected}) does not match the node's GetInfo network ({actual})"
+    )]
+    NodeNetworkMismatch {
+        #[doc = r" Configured network label."]
+        expected: &'static str,
+        #[doc = r" Network reported by the node."]
+        actual: &'static str,
+    },
     #[doc = r" A reconfiguration changes the transport source identity of streams which"]
     #[doc = r" already retain accepted evidence."]
     #[error("Lnd transport cannot change after evidence is retained for this connection")]

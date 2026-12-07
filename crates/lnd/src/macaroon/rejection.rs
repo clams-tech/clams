@@ -1,7 +1,46 @@
 #![doc = r" Rejection of LND macaroons that can write or lack required permissions."]
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use super::methods::{LndBakeMacaroonCommand, LndReadMethod};
+
+#[doc = r" Compact copyable summary of the first disallowed `entity:action` permission."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LndDisallowedPermission {
+    buf: [u8; 96],
+    len: u8,
+}
+
+impl LndDisallowedPermission {
+    pub(super) fn from_pair(entity: &str, action: &str) -> Self {
+        let mut buf = [0_u8; 96];
+        let mut pos = 0_usize;
+        for part in [entity, ":", action] {
+            for &byte in part.as_bytes() {
+                let Some(slot) = buf.get_mut(pos) else {
+                    break;
+                };
+                *slot = if byte.is_ascii_graphic() { byte } else { b'?' };
+                pos = pos.saturating_add(1);
+            }
+        }
+        Self {
+            buf,
+            len: u8::try_from(pos).unwrap_or(96),
+        }
+    }
+}
+
+impl fmt::Display for LndDisallowedPermission {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let end = usize::from(self.len).min(self.buf.len());
+        if let Some(bytes) = self.buf.get(..end) {
+            for &byte in bytes {
+                formatter.write_char(char::from(byte))?;
+            }
+        }
+        Ok(())
+    }
+}
 
 #[doc = r" Why a well-formed macaroon cannot serve a Clams sync."]
 #[doc = r""]
@@ -19,9 +58,12 @@ pub enum LndAuthorityError {
     },
     #[doc = r" The macaroon grants a permission that is not provably read-only."]
     #[error(
-        "LND macaroon is not read-only: it grants a write, generate or other permission that Clams cannot verify as read-only; Clams only reads, and a credential that can write lets a compromised machine spend from the node; {BAKE}"
+        "LND macaroon is not read-only (disallowed permission `{disallowed}`): it grants a write, generate or other permission that Clams cannot verify as read-only; Clams only reads, and a credential that can write lets a compromised machine spend from the node; {BAKE}"
     )]
-    NotReadOnly,
+    NotReadOnly {
+        #[doc = r" The first disallowed `entity:action` permission found in the macaroon."]
+        disallowed: LndDisallowedPermission,
+    },
 }
 
 #[doc = r" The nonempty set of required methods a macaroon cannot call."]

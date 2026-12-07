@@ -200,6 +200,11 @@ pub(crate) struct GainsPolicyArgs {
 impl GainsPolicyArgs {
     #[doc = r" Whether any building block was given."]
     pub(crate) fn any(&self) -> bool {
+        self.any_non_tz() || self.tz.is_some()
+    }
+
+    #[doc = r" Whether any building block other than `--tz` was given."]
+    pub(crate) fn any_non_tz(&self) -> bool {
         self.undesignated.is_some()
             || self.period.is_some()
             || self.long_term.is_some()
@@ -210,6 +215,5 @@ impl GainsPolicyArgs {
             || self.loss_deferral.is_some()
             || self.replacement_held.is_some()
             || self.holding_period.is_some()
-            || self.tz.is_some()
     }
 }

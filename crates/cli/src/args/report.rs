@@ -212,9 +212,12 @@ pub(crate) struct JournalEntriesArgs {
     #[doc = r" Display unit for Bitcoin quantities in human and PDF output (default: sat)."]
     #[arg(long, value_enum, value_name = "UNIT", default_value_t = BtcDisplayUnit::Sat)]
     pub btc_unit: BtcDisplayUnit,
-    #[doc = r" Maximum posting rows returned in one display page, from 1 through 1000."]
+    #[doc = r" Maximum posting rows returned in one display page, from 1 through 1000 (rounds up to complete journals)."]
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N", conflicts_with = "output")]
     pub limit: Option<u32>,
+    #[doc = r" Timestamp sort order (asc or desc, default asc)."]
+    #[arg(long, value_enum, default_value_t = super::journals::JournalOrderArg::Asc)]
+    pub order: super::journals::JournalOrderArg,
     #[doc = r" Opaque continuation cursor returned as next by the preceding display page."]
     #[arg(long, value_name = "CURSOR", conflicts_with = "output")]
     pub cursor: Option<String>,

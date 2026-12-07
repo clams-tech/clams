@@ -6,7 +6,7 @@ use std::error::Error;
 use std::fmt;
 
 pub(crate) use classify::classify_headline;
-use classify::classify_storage;
+use classify::{classify_domain, classify_storage};
 
 #[doc = r" A user-facing error that keeps the error it was raised from as its source."]
 #[derive(Debug)]
@@ -75,6 +75,9 @@ pub(crate) fn classify(error: &(dyn Error + 'static)) -> Option<ErrorClassificat
         return Some(found);
     }
     if let Some(found) = classify_plugin_and_license(error) {
+        return Some(found);
+    }
+    if let Some(found) = classify_domain(error) {
         return Some(found);
     }
     if let Some(sync_error) = error.downcast_ref::<clams_engine::connections::ConnectionSyncError>()

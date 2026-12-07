@@ -15,7 +15,10 @@ pub(crate) fn classification_changed(
             CatalogueMutation::PutAsset { definition, .. } => {
                 asset_requires_rebuild(db, definition)?
             }
-            CatalogueMutation::DeleteAccount { .. } | CatalogueMutation::DeleteAsset { .. } => true,
+            CatalogueMutation::DeleteAccount { id, .. } => {
+                delete_account_requires_rebuild(db, *id)?
+            }
+            CatalogueMutation::DeleteAsset { .. } => true,
             CatalogueMutation::UpdateAccount { .. }
             | CatalogueMutation::SetReportingCurrency { .. }
             | CatalogueMutation::PutConnectionConfiguration { .. }
@@ -57,4 +60,34 @@ fn asset_requires_rebuild(
             || old.definition.reference != definition.reference
             || old.definition.aliases != definition.aliases),
     }
+}
+
+#[doc = "Retiring an account requires a journal rebuild only when it has child accounts, journal postings, or account adjustments."]
+fn delete_account_requires_rebuild(
+    db: &Connection,
+    id: clams_ledger::AccountId,
+) -> Result<bool, StorageError> {
+    let blob = crate::codec::account_blob(id);
+    for (label, sql) in [
+        (
+            "checking retired account children",
+            "SELECT EXISTS(SELECT 1 FROM catalogue_accounts WHERE parent_id = ?1)",
+        ),
+        (
+            "checking retired account adjustments",
+            "SELECT EXISTS(SELECT 1 FROM journal_account_adjustments WHERE account_id = ?1)",
+        ),
+        (
+            "checking retired account postings",
+            "SELECT EXISTS(SELECT 1 FROM postings WHERE account_id = ?1)",
+        ),
+    ] {
+        let used: bool = db
+            .query_row(sql, rusqlite::params![blob], |row| row.get(0))
+            .map_err(|error| crate::codec::map_sql_error(label, error))?;
+        if used {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

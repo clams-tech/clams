@@ -82,6 +82,29 @@ impl SqliteReadView {
             .map_err(StorageError::corrupt_because("stored plugin id is invalid"))
     }
 
+    #[doc = r" The sanitized error message and UTC epoch seconds of the most recent failed sync, if any."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns adapter access errors when the connection record cannot be read."]
+    pub fn connection_last_sync_error(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<Option<(String, i64)>, StorageError> {
+        let row: Option<(Option<String>, Option<i64>)> = self
+            .connection
+            .query_row(
+                "SELECT last_sync_error, last_sync_error_at FROM connections WHERE id = ?1",
+                params![connection_blob(connection_id)],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|error| map_sql_error("reading connection last sync error", error))?;
+        Ok(match row {
+            Some((Some(message), Some(at))) => Some((message, at)),
+            _ => None,
+        })
+    }
+
     #[doc = r" Lists active and deleting connection generations with a bounded keyset page."]
     #[doc = r""]
     #[doc = r" # Errors"]

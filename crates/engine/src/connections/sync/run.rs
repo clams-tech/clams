@@ -115,10 +115,60 @@ fn run_source(
         )
     };
     let peer = outcome.authenticated_peer;
-    (
-        finished_row(engine, &source.descriptor, outcome, full_pass),
-        peer,
-    )
+    let row = finished_row(engine, &source.descriptor, outcome, full_pass);
+    record_last_sync_error(engine, connection_id, &row, request.invocation.observed_at);
+    (row, peer)
+}
+
+fn record_last_sync_error(
+    engine: &mut Engine,
+    connection_id: ConnectionId,
+    row: &ConnectionSyncRow,
+    observed_at: clams_source::Timestamp,
+) {
+    let update = match row.status {
+        ConnectionSyncStatus::Failed => {
+            let message = format_row_error(row);
+            Some((message, observed_at.seconds()))
+        }
+        ConnectionSyncStatus::Completed
+        | ConnectionSyncStatus::AdvancedPartial
+        | ConnectionSyncStatus::NeedsReview => None,
+        ConnectionSyncStatus::ImportRequired
+        | ConnectionSyncStatus::Unconfigured
+        | ConnectionSyncStatus::Limited
+        | ConnectionSyncStatus::NotAttempted => return,
+    };
+    let arg = update
+        .as_ref()
+        .map(|(message, secs)| (message.as_str(), *secs));
+    if let Err(error) = engine
+        .store
+        .set_connection_last_sync_error(connection_id, arg)
+    {
+        tracing::warn!(
+            connection_id = %connection_id,
+            error = %error,
+            "persisting last_sync_error failed"
+        );
+    }
+}
+
+fn format_row_error(row: &ConnectionSyncRow) -> String {
+    let detail = row
+        .error_code
+        .and_then(ConnectionSyncError::detail)
+        .or_else(|| {
+            row.family_detail
+                .as_ref()
+                .and_then(|detail| detail.failure().map(str::to_owned))
+        });
+    match (row.error_code, detail) {
+        (Some(code), Some(detail)) => format!("{code}: {detail}"),
+        (Some(code), None) => code.to_string(),
+        (None, Some(detail)) => detail,
+        (None, None) => "connection sync failed".to_owned(),
+    }
 }
 
 #[doc = " The row of a finished source, with the connection's data revision after it."]
@@ -193,14 +243,24 @@ pub(super) fn disposition(
     stop_all: Option<SyncStop>,
     execution: &SyncExecution<'_>,
 ) -> ConnectionSyncDisposition {
+    let any_failed = rows
+        .iter()
+        .any(|row| row.status == ConnectionSyncStatus::Failed);
+    let any_succeeded = rows.iter().any(|row| {
+        matches!(
+            row.status,
+            ConnectionSyncStatus::Completed
+                | ConnectionSyncStatus::AdvancedPartial
+                | ConnectionSyncStatus::NeedsReview
+        )
+    });
     if stop_all == Some(SyncStop::Cancelled)
         || execution.time_stop(Instant::now()) == Some(SyncStop::Cancelled)
     {
         ConnectionSyncDisposition::Cancelled
-    } else if rows
-        .iter()
-        .any(|row| row.status == ConnectionSyncStatus::Failed)
-    {
+    } else if any_failed && any_succeeded {
+        ConnectionSyncDisposition::Partial
+    } else if any_failed {
         ConnectionSyncDisposition::Failed
     } else if rows
         .iter()

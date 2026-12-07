@@ -33,7 +33,7 @@ const REMAP_HELP: &str = "Examples:\n  clams metadata account remap --from-accou
 pub(crate) struct SetAccountArgs {
     #[command(flatten)]
     pub target: JournalLineArgs,
-    #[doc = "Live chart account UUID or case-sensitive exact label."]
+    #[doc = "Live chart account UUID, key or label (case-insensitive when unambiguous)."]
     #[arg(long, value_name = "UUID_OR_LABEL")]
     pub account: String,
     #[doc = "Validate the edit and print the proposed metadata without writing."]
@@ -51,10 +51,10 @@ pub(crate) struct ClearAccountArgs {
 
 #[derive(Args)]
 pub(crate) struct RemapAccountArgs {
-    #[doc = "Current effective account UUID or case-sensitive exact label whose matching postings will be remapped."]
+    #[doc = "Current effective account UUID, key or label whose matching postings will be remapped."]
     #[arg(long, value_name = "UUID_OR_LABEL")]
     pub from_account: String,
-    #[doc = "Destination live chart account UUID or case-sensitive exact label."]
+    #[doc = "Destination live chart account UUID, key or label."]
     #[arg(long, value_name = "UUID_OR_LABEL")]
     pub to_account: String,
     #[command(flatten)]

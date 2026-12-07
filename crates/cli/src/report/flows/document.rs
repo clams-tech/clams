@@ -91,7 +91,7 @@ fn network_section(
     pricer: &mut FiatPricer,
     network: &NetworkFlows,
 ) -> CliResult<Section> {
-    let mut header = vec![("To (inclusive)", crate::display::utc(input.to))];
+    let mut header = vec![("To (exclusive)", crate::display::utc(input.to))];
     if let Some(start) = input.from {
         header.insert(0, ("From (inclusive)", crate::display::utc(start)));
     }

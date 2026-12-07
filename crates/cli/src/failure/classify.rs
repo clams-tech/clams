@@ -1,9 +1,19 @@
 #![doc = "Headline and storage-error classification helpers for structured `clams.error.v1` failures."]
 
+use std::error::Error;
+
 use super::ErrorClassification;
 
 #[doc = "Fallback classification for untyped CLI string errors based on the headline message."]
 pub(crate) fn classify_headline(headline: &str) -> ErrorClassification {
+    if headline.contains("does not have the supported read-only authority")
+        || headline.contains("macaroon is not read-only")
+    {
+        return ErrorClassification::new(
+            "credential_invalid",
+            Some("clams connection update --help"),
+        );
+    }
     if headline.contains("requires --yes") {
         return ErrorClassification::new("confirmation_required", None);
     }
@@ -149,4 +159,155 @@ fn storage_input_hint(msg: &str) -> Option<&'static str> {
         return Some("clams journals list");
     }
     None
+}
+
+#[doc = "Classifies typed engine domain errors that were not caught by earlier matchers."]
+pub(super) fn classify_domain(error: &(dyn Error + 'static)) -> Option<ErrorClassification> {
+    if let Some(chart) = error.downcast_ref::<clams_engine::ChartEditError>() {
+        return Some(classify_chart_edit(chart));
+    }
+    if let Some(asset) = error.downcast_ref::<clams_engine::AssetRegistrationError>() {
+        return Some(classify_asset_registration(asset));
+    }
+    if let Some(proj) = error.downcast_ref::<clams_engine::ProjectionError>() {
+        return Some(classify_projection(proj));
+    }
+    if let Some(report) = classify_report_errors(error) {
+        return Some(report);
+    }
+    if error.is::<clams_engine::CatalogueWriteError>() || error.is::<clams_engine::LiquidCsvError>()
+    {
+        return Some(ErrorClassification::new("invalid_input", None));
+    }
+    None
+}
+
+fn classify_report_errors(error: &(dyn Error + 'static)) -> Option<ErrorClassification> {
+    if let Some(bs) = error.downcast_ref::<clams_engine::balance_sheet::BalanceSheetReadError>() {
+        return Some(match bs {
+            clams_engine::balance_sheet::BalanceSheetReadError::Cancelled => {
+                ErrorClassification::new("cancelled", None)
+            }
+            clams_engine::balance_sheet::BalanceSheetReadError::Projection(proj) => {
+                classify_projection(proj)
+            }
+            clams_engine::balance_sheet::BalanceSheetReadError::Storage(storage) => {
+                classify_storage(storage)
+            }
+            clams_engine::balance_sheet::BalanceSheetReadError::Read(_)
+            | clams_engine::balance_sheet::BalanceSheetReadError::Balance(_)
+            | clams_engine::balance_sheet::BalanceSheetReadError::Report(_)
+            | _ => ErrorClassification::new("report_error", None),
+        });
+    }
+    if let Some(bh) = error.downcast_ref::<clams_engine::balance_history::BalanceHistoryReadError>()
+    {
+        return Some(match bh {
+            clams_engine::balance_history::BalanceHistoryReadError::Cancelled => {
+                ErrorClassification::new("cancelled", None)
+            }
+            clams_engine::balance_history::BalanceHistoryReadError::Projection(proj) => {
+                classify_projection(proj)
+            }
+            clams_engine::balance_history::BalanceHistoryReadError::Storage(storage) => {
+                classify_storage(storage)
+            }
+            clams_engine::balance_history::BalanceHistoryReadError::Calendar(_) => {
+                ErrorClassification::new("invalid_input", None)
+            }
+            clams_engine::balance_history::BalanceHistoryReadError::Read(_)
+            | clams_engine::balance_history::BalanceHistoryReadError::History(_)
+            | _ => ErrorClassification::new("report_error", None),
+        });
+    }
+    if let Some(je) = error.downcast_ref::<clams_engine::journal_entries::JournalEntriesReadError>()
+    {
+        return Some(match je {
+            clams_engine::journal_entries::JournalEntriesReadError::Cancelled => {
+                ErrorClassification::new("cancelled", None)
+            }
+            clams_engine::journal_entries::JournalEntriesReadError::Projection(proj) => {
+                classify_projection(proj)
+            }
+            clams_engine::journal_entries::JournalEntriesReadError::Storage(storage) => {
+                classify_storage(storage)
+            }
+            clams_engine::journal_entries::JournalEntriesReadError::Limit { .. }
+            | clams_engine::journal_entries::JournalEntriesReadError::Read(_)
+            | clams_engine::journal_entries::JournalEntriesReadError::Report(_)
+            | clams_engine::journal_entries::JournalEntriesReadError::Csv(_)
+            | clams_engine::journal_entries::JournalEntriesReadError::Io { .. }
+            | _ => ErrorClassification::new("report_error", None),
+        });
+    }
+    None
+}
+
+fn classify_chart_edit(error: &clams_engine::ChartEditError) -> ErrorClassification {
+    use clams_engine::ChartEditError;
+    match error {
+        ChartEditError::UnknownAccount(_) => {
+            ErrorClassification::new("not_found", Some("clams chart list"))
+        }
+        ChartEditError::AccountExists(_)
+        | ChartEditError::AccountRetired(_)
+        | ChartEditError::AccountInPolicy { .. } => {
+            ErrorClassification::new("conflict", Some("clams chart list"))
+        }
+        ChartEditError::Storage(storage) => classify_storage(storage),
+        ChartEditError::InvalidKey(_)
+        | ChartEditError::InvalidLabel(_)
+        | ChartEditError::InvalidChart(_)
+        | ChartEditError::SystemAccountRetained(_)
+        | ChartEditError::RootAccountRetained(_)
+        | ChartEditError::NotRetired(_)
+        | ChartEditError::NotCustom(_)
+        | ChartEditError::ParentRetired { .. }
+        | ChartEditError::HasChildren(_)
+        | _ => ErrorClassification::new("invalid_input", Some("clams chart list")),
+    }
+}
+
+fn classify_asset_registration(
+    error: &clams_engine::AssetRegistrationError,
+) -> ErrorClassification {
+    use clams_engine::AssetRegistrationError;
+    match error {
+        AssetRegistrationError::Conflict(_) => {
+            ErrorClassification::new("conflict", Some("clams asset list"))
+        }
+        AssetRegistrationError::Storage(storage) => classify_storage(storage),
+        AssetRegistrationError::Write(_) | _ => {
+            ErrorClassification::new("invalid_input", Some("clams asset list"))
+        }
+    }
+}
+
+fn classify_projection(error: &clams_engine::ProjectionError) -> ErrorClassification {
+    match error {
+        clams_engine::ProjectionError::Generation(
+            clams_engine::JournalGenerationError::Missing,
+        ) => ErrorClassification::new("journals_missing", Some("clams journals process")),
+        clams_engine::ProjectionError::Generation(_) => {
+            ErrorClassification::new("journals_stale", Some("clams journals process"))
+        }
+        clams_engine::ProjectionError::Cancelled { .. } => {
+            ErrorClassification::new("cancelled", None)
+        }
+        clams_engine::ProjectionError::InvalidRequest(_)
+        | clams_engine::ProjectionError::InvalidRequestCause { .. } => {
+            ErrorClassification::new("invalid_input", None)
+        }
+        clams_engine::ProjectionError::Artifact(_)
+        | clams_engine::ProjectionError::Json(_)
+        | clams_engine::ProjectionError::SourceStorage(_)
+        | clams_engine::ProjectionError::UnregisteredAsset(_)
+        | clams_engine::ProjectionError::StandardRules(_)
+        | clams_engine::ProjectionError::OfflineDecode(_)
+        | clams_engine::ProjectionError::Report(_)
+        | clams_engine::ProjectionError::Csv(_)
+        | clams_engine::ProjectionError::Io { .. }
+        | clams_engine::ProjectionError::Caused { .. }
+        | _ => ErrorClassification::new("projection_error", Some("clams journals process")),
+    }
 }

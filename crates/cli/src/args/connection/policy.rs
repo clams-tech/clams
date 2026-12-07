@@ -35,7 +35,7 @@ pub(crate) enum PolicyCommand {
 
 Reads local data without contacting the provider or changing the book. JSON uses schema clams.connection-policy-get.v1 with connection_id, revision and policy. Use connection policy set to replace the accounting choices."#)]
 pub(crate) struct GetPolicyArgs {
-    #[doc = "Registered connection UUID or case-sensitive exact label."]
+    #[doc = "Registered connection UUID or label (case-insensitive when unambiguous)."]
     #[arg(value_name = "CONNECTION")]
     pub connection: String,
 }
@@ -60,7 +60,7 @@ Sections:
 
 Sections for another connection kind are rejected. Synced Liquid amounts are retained independently of policy choices. --dry-run validates the file against the connection and reports the current revision and would_change without writing. JSON uses schema clams.connection-policy-set.v1 with the canonical connection_id, revision and status: applied for a changed policy, unchanged with the stored revision when the file repeats the saved policy, or dry_run with dry_run=true and would_change. No provider is contacted."#)]
 pub(crate) struct SetPolicyArgs {
-    #[doc = "Registered active connection UUID or case-sensitive exact label."]
+    #[doc = "Registered active connection UUID or label (case-insensitive when unambiguous)."]
     #[arg(value_name = "CONNECTION")]
     pub connection: String,
     #[doc = "See clams config connection policy set for fields. JSON file replacing the accounting choices, at most 2 MiB; {} clears them."]

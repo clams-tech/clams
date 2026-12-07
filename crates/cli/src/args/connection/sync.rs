@@ -4,7 +4,7 @@ use super::{Args, sync_timeout::SyncTimeout};
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams connection sync\n  clams connection sync Savings\n  clams connection sync --full --dry-run\n\nSyncs one connection or every configured connection with its saved credentials. Run `clams connection sync --help` for per-kind details, --full removal rules and JSON schema.",
+    after_help = "Examples:\n  clams connection sync\n  clams connection sync Savings\n  clams connection sync --no-process\n  clams connection sync --full --dry-run\n\nSyncs one connection or every configured connection with its saved credentials, then runs incremental journal processing automatically unless --no-process is given. Run `clams connection sync --help` for per-kind details, --full removal rules and JSON schema.",
     after_long_help = "Examples:
   clams connection sync
   clams connection sync Savings
@@ -23,18 +23,27 @@ Every kind resumes from its stored cursor or scan position. --full instead ignor
 Without a connection argument, every configured connection syncs in turn with its saved credentials. Import-only and unconfigured connections are skipped. One connection failing does not stop the rest. --timeout-seconds bounds the whole invocation: connections not started before it are reported and resume on the next run. Ctrl-C stops at the next safe boundary. Each connection's outcome is printed; when per-connection rows are produced, --json prints one result on stdout with schema clams.connection-sync.v1 (for both single- and all-connection runs), selected, disposition, next_command and rows of {connection_id, kind, status, data_revision, stop, error_code, error_reason, full_pass, detail}, where error_reason is the specific snake_case reason a request was rejected (for example liquid_network_mismatch or liquid_policy_asset_unknown) or null, with a credential-free error_detail for specific provider failures, and detail holds the family-specific sync counters or null; status is import_required or unconfigured for a skipped connection and not_attempted for one not started, and no duplicate error envelope is written to stderr. When an invocation fails before any row is produced (for example a missing book, unknown or unconfigured connection, or pre-sync rejection), --json writes nothing to stdout and writes only one clams.error.v1 object to stderr. --plain prints key/value lines (rows.0.status). Exit 0 unless a connection failed (1) or the run was interrupted (130)."
 )]
 pub(crate) struct SyncArgs {
-    #[doc = "Configured connection UUID or case-sensitive exact label. Ambiguous matches are rejected. Omit to sync every connection."]
+    #[doc = "Configured connection UUID or label (case-insensitive when unambiguous). Ambiguous matches are rejected. Omit to sync every connection."]
     #[arg(value_name = "CONNECTION")]
     pub connection: Option<String>,
     #[doc = r" Fetch the whole history again and remove archived rows the provider no longer returns."]
     #[arg(long)]
     pub full: bool,
+    #[doc = r" Skip automatic incremental journal processing after syncing."]
+    #[arg(long)]
+    pub no_process: bool,
+    #[command(flatten)]
+    pub confirm: FullSyncConfirmArgs,
+    #[command(flatten)]
+    pub timeout: SyncTimeout,
+}
+
+#[derive(Args)]
+pub(crate) struct FullSyncConfirmArgs {
     #[doc = r" With --full: list the connections that would be fully resynced, without prompting, writing or contacting a provider."]
     #[arg(short = 'n', long, requires = "full")]
     pub dry_run: bool,
     #[doc = r" With --full: confirm the removal without prompting; required in scripts, without a terminal on stdin and with --json."]
     #[arg(short, long, requires = "full")]
     pub yes: bool,
-    #[command(flatten)]
-    pub timeout: SyncTimeout,
 }

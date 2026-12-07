@@ -94,14 +94,25 @@ fn account_rows(
     assets: &BTreeMap<AssetId, AssetMetadata>,
     fiats: &[FiatCode],
 ) -> CliResult<Vec<Value>> {
-    let mut rows = Vec::with_capacity(accounts.len());
-    for (account_id, totals) in accounts {
-        let (key, label) = chart.get(*account_id).map_or_else(
-            || (account_id.to_string(), account_id.to_string()),
+    let mut ordered: Vec<(String, &AccountId, &AccountTotals)> = accounts
+        .iter()
+        .map(|(account_id, totals)| {
+            let key = chart.get(*account_id).map_or_else(
+                || account_id.to_string(),
+                |acct| acct.key().as_str().to_owned(),
+            );
+            (key, account_id, totals)
+        })
+        .collect();
+    ordered.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut rows = Vec::with_capacity(ordered.len());
+    for (key, account_id, totals) in ordered {
+        let (label, parent_id) = chart.get(*account_id).map_or_else(
+            || (account_id.to_string(), None),
             |acct| {
                 (
-                    acct.key().as_str().to_owned(),
                     acct.label().as_str().to_owned(),
+                    acct.parent_id().map(|id| id.to_string()),
                 )
             },
         );
@@ -114,6 +125,7 @@ fn account_rows(
             ("account_id".to_owned(), json!(account_id.to_string())),
             ("account_key".to_owned(), json!(key)),
             ("account_label".to_owned(), json!(label)),
+            ("parent_id".to_owned(), json!(parent_id)),
             ("posting_count".to_owned(), json!(totals.posting_count)),
             ("native_amounts".to_owned(), Value::Array(native)),
         ]);

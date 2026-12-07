@@ -40,7 +40,8 @@ pub(super) fn run(
     let engine = crate::book::open()?;
     let read = engine.read()?;
     let fiats = super::fiat::parse_or_configured(&read, &args.fiat)?;
-    let selection = crate::journals::selection(&args.filters, &engine, &read)?;
+    let mut selection = crate::journals::selection(&args.filters, &engine, &read)?;
+    selection.order = args.order.into();
     if let Some(Destination::Csv(output)) = destination {
         return export_csv(
             &read,
@@ -143,10 +144,11 @@ fn render_paged(
         limit: page.page_row_limit,
     };
     let sliced = local_window.slice(page.receipt.report.rows());
-    let next = window.next_cursor_if_more(
+    let next = window.next_cursor_after_count(
         "journal entries",
         page.receipt.generation.0,
         page.receipt.root_revision.0,
+        sliced.len(),
         page.has_more,
     )?;
     let total_rows = (!page.has_more).then_some(window.offset.saturating_add(sliced.len()));

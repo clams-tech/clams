@@ -38,8 +38,8 @@ pub(super) fn preflight(args: &SyncArgs) -> CliResult<Option<Output>> {
     };
     let targets = engine.syncable_connections(selection)?;
     let removal = RemovalArgs {
-        dry_run: args.dry_run,
-        yes: args.yes,
+        dry_run: args.confirm.dry_run,
+        yes: args.confirm.yes,
     };
     if !removal.dry_run {
         if !targets.is_empty() {

@@ -71,9 +71,16 @@ pub(super) fn render(req: &RenderRequest<'_>) -> CliResult<String> {
             "samples": samples,
         }));
     }
-    let consolidated = req
-        .consolidate
-        .then(|| crate::report::consolidate::summarize_network_entries(&networks));
+    let consolidated = if req.consolidate {
+        Some(crate::report::consolidate::history::balance_history_json(
+            req.read,
+            req.receipt,
+            req.fiats,
+            req.window,
+        )?)
+    } else {
+        None
+    };
     let mut doc = json!({
         "schema": "clams.balance-history.v1",
         "selection": catalogue::selection_json(req.assets),
@@ -148,6 +155,12 @@ fn sample_json(
     view: BalanceView,
     fctx: &mut FiatCtx<'_>,
 ) -> CliResult<Value> {
+    let totals = crate::report::consolidate::history::sample_totals_json(
+        fctx.read,
+        fctx.pricer,
+        sample,
+        fctx.fiats,
+    )?;
     Ok(json!({
         "as_of": sample.as_of().to_rfc3339(),
         "status": sample.status().as_str(),
@@ -155,6 +168,7 @@ fn sample_json(
         "origin": origin_json(sample.origin()),
         "views_overlap": view == BalanceView::Both,
         "closing_balances_available": sample.closing_accounts().is_some(),
+        "totals": totals,
         "accounts": compact_accounts(sample.accounts(), view, fctx)?,
     }))
 }

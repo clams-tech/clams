@@ -69,6 +69,39 @@ impl SqliteStorage {
         }
         Ok(revision)
     }
+
+    #[doc = r" Persists or clears the sanitized error message and UTC epoch seconds of the last failed sync."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns adapter errors if the update cannot be committed."]
+    pub fn set_connection_last_sync_error(
+        &mut self,
+        connection_id: clams_ledger::ConnectionId,
+        error: Option<(&str, i64)>,
+    ) -> Result<(), StorageError> {
+        let transaction = begin_write(&mut self.connection, "updating connection sync error")?;
+        let (message, at) = match error {
+            Some((text, secs)) => {
+                let bounded: String = text.chars().take(500).collect();
+                let non_empty = if bounded.is_empty() {
+                    "connection sync failed".to_owned()
+                } else {
+                    bounded
+                };
+                (Some(non_empty), Some(secs.max(0)))
+            }
+            None => (None, None),
+        };
+        transaction
+            .execute(
+                "UPDATE connections SET last_sync_error = ?2, last_sync_error_at = ?3 WHERE id = ?1",
+                params![connection_blob(connection_id), message, at],
+            )
+            .map_err(|err| map_sql_error("updating connection last sync error", err))?;
+        transaction
+            .commit()
+            .map_err(|err| map_sql_error("committing connection last sync error", err))
+    }
 }
 
 #[doc = r" Validates `prepared` and inserts it with its initial configuration inside `transaction`,"]

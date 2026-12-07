@@ -44,6 +44,7 @@ pub(in crate::lots) struct FoldRun<'run, 'engine> {
     provenance_range: Option<GainsRange>,
     provenance: HashMap<JournalId, JournalSourceFacts>,
     finished: bool,
+    network_input_coverage: clams_reports::InputCoverage,
     pub(in crate::lots) generation: PublishedGeneration,
     pub(in crate::lots) scope: PoolScope,
 }
@@ -68,8 +69,39 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
             ..Default::default()
         };
         let manual = ManualTransfers::load(read.view(), &query, &network.label, &scope)?;
+        let reader = EngineJournalRead::open(read, request.read_limits)?;
+        let evidence = crate::balance_sheet::evidence::load(read, &generation, cancellation)?;
+        let conn_networks = crate::balance_sheet::evidence::build_connection_networks(
+            read,
+            &reader,
+            &evidence.issues,
+        )?;
+        let net_issues = crate::balance_sheet::evidence::issues_for_network(
+            &evidence.issues,
+            &conn_networks,
+            &network.label,
+        );
+        let net_cov = crate::balance_sheet::evidence::network_coverage(
+            read,
+            &generation,
+            &network.connections,
+            &net_issues,
+            false,
+            evidence.complete,
+        )?;
+        let network_input_coverage = match net_cov {
+            clams_ledger::balances::JournalCoverage::Complete => {
+                clams_reports::InputCoverage::Complete
+            }
+            clams_ledger::balances::JournalCoverage::Partial => {
+                clams_reports::InputCoverage::Partial
+            }
+            clams_ledger::balances::JournalCoverage::Unknown | _ => {
+                clams_reports::InputCoverage::Unknown
+            }
+        };
         Ok(Self {
-            reader: EngineJournalRead::open(read, request.read_limits)?,
+            reader,
             pegs: PegValues::load(read, request)?,
             pair: CurrencyPair::btc_to(request.fiat.clone()),
             cached_rates: RateCache::new(),
@@ -89,6 +121,7 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
             provenance_range,
             provenance: HashMap::new(),
             finished: false,
+            network_input_coverage,
             generation,
             scope,
         })
@@ -315,7 +348,12 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
             .map(|(_, gap)| gap.clone())
             .collect();
         let unknown = self.first_unpaired_at.is_some_and(|at| at <= cutoff);
-        coverage(&self.generation, &gaps, unknown, extra_issues.to_vec())
+        coverage(
+            self.network_input_coverage,
+            &gaps,
+            unknown,
+            extra_issues.to_vec(),
+        )
     }
 
     #[doc = r" Folds any pages left and states the inventory and coverage of the whole run."]
@@ -326,7 +364,7 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
         let assets: BTreeSet<AssetId> = self.network.assets.clone();
         Ok(Folded {
             coverage: coverage(
-                &self.generation,
+                self.network_input_coverage,
                 &gaps,
                 !self.unpaired.is_empty(),
                 self.manual.issues(),

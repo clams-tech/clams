@@ -95,6 +95,17 @@ impl EngineRead<'_> {
         };
         Ok(LastSync::recorded(seconds.map(timestamp).transpose()?))
     }
+
+    #[doc = r" Returns the sanitized message and UTC epoch seconds of the connection's last failed sync, if any."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Fails when storage cannot be read."]
+    pub fn connection_last_sync_error(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<Option<(String, i64)>, StorageError> {
+        self.view().connection_last_sync_error(connection_id)
+    }
 }
 
 fn import_seconds(

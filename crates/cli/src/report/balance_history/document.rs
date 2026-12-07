@@ -38,6 +38,7 @@ const MAX_CUTOFFS_PER_TABLE: usize = 14;
 #[derive(Clone, Copy)]
 pub(super) struct DisplayOptions {
     pub detail: bool,
+    pub consolidate: bool,
     pub btc_unit: BtcDisplayUnit,
 }
 
@@ -68,6 +69,17 @@ pub(super) fn sections(
         ],
     )];
     let include_pnl = display.detail || request.postings.account.is_some();
+    if display.consolidate {
+        sections.extend(
+            crate::report::consolidate::history::balance_history_sections(
+                read,
+                receipt,
+                fiats,
+                zone,
+                display.btc_unit,
+            )?,
+        );
+    }
     let mut pricer = crate::report::fiat::FiatPricer::default();
     for network in &receipt.networks {
         let mut blocks = vec![status_block(&network.samples, zone)];

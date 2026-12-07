@@ -82,14 +82,9 @@ pub(crate) struct BalanceHistoryArgs {
     pub network: Option<String>,
     #[command(flatten)]
     pub postings: super::PostingFilters,
-    #[doc = "Reporting time zone: UTC, signed HH:MM fixed offset or IANA zone name."]
-    #[arg(
-        long,
-        default_value = "UTC",
-        allow_hyphen_values = true,
-        value_name = "ZONE"
-    )]
-    pub tz: String,
+    #[doc = "Reporting time zone: UTC, signed HH:MM fixed offset or IANA zone name (defaults to saved book timezone or UTC)."]
+    #[arg(long, allow_hyphen_values = true, value_name = "ZONE")]
+    pub tz: Option<String>,
     #[doc = "Which balance roll-up view to emit per account asset row in JSON (default: both)."]
     #[arg(long, value_enum, default_value_t = BalanceView::Both, value_name = "VIEW")]
     pub view: BalanceView,

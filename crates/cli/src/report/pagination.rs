@@ -90,21 +90,19 @@ impl PageWindow {
         Self::encode_next(kind, generation, root_revision, next_offset)
     }
 
-    #[doc = "Encodes the next-page cursor when a streamed page reports more rows exist."]
-    pub(super) fn next_cursor_if_more(
+    #[doc = "Encodes the next-page cursor advancing by `emitted` rows when a streamed page reports more rows exist."]
+    pub(super) fn next_cursor_after_count(
         self,
         kind: &str,
         generation: u64,
         root_revision: u64,
+        emitted: usize,
         has_more: bool,
     ) -> CliResult<Option<String>> {
-        if !has_more {
+        if !has_more || emitted == 0 {
             return Ok(None);
         }
-        let Some(limit) = self.limit else {
-            return Ok(None);
-        };
-        let next_offset = self.offset.saturating_add(limit);
+        let next_offset = self.offset.saturating_add(emitted);
         Self::encode_next(kind, generation, root_revision, next_offset)
     }
 

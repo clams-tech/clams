@@ -22,7 +22,11 @@ impl LndSyncSession {
             }
         };
         let max_bytes = super::super::MAX_RESPONSE_BYTES;
-        let super::decode::Decoded::Info { version } = super::decode::decode(
+        let super::decode::Decoded::Info {
+            id,
+            network,
+            version,
+        } = super::decode::decode(
             self.state.settings.transport,
             &Request::GetInfo,
             &body,
@@ -34,6 +38,15 @@ impl LndSyncSession {
         else {
             return Err(LndConnectionError::UnreadableResponse { request: "GetInfo" });
         };
+        if id != self.state.settings.node_id {
+            return Err(LndConnectionError::NodeIdentityMismatch);
+        }
+        if network != self.state.settings.network {
+            return Err(LndConnectionError::NodeNetworkMismatch {
+                expected: self.state.settings.network.to_core_arg(),
+                actual: network.to_core_arg(),
+            });
+        }
         self.progress.mode = Some(transaction_mode_for_node_version(&version).map_err(because(
             LndConnectionError::UnreadableResponse { request: "GetInfo" },
         ))?);

@@ -8,7 +8,7 @@ use clams_engine::{Engine, EngineRead};
 use clams_ledger::{ConnectionId, OnchainSourceId, Timestamp};
 use serde_json::{Value, json};
 
-#[doc = "Non-secret operational summary of stored settings; never exposes keys, descriptors, endpoints, relays, node IDs or credentials."]
+#[doc = "Non-secret operational summary of stored settings; never exposes keys, descriptors, relays or credentials."]
 pub(super) fn safe_settings(
     read: &EngineRead<'_>,
     id: ConnectionId,
@@ -17,11 +17,15 @@ pub(super) fn safe_settings(
     Ok(match settings {
         ConnectionSettings::CoreLn(value) => json!({
             "transport": value.transport,
+            "endpoint": value.endpoint,
+            "node_id": value.node_id.to_string(),
             "onchain_source_id": value.onchain_source_id.to_string(),
             "onchain_source_label": onchain_source_label(read, value.onchain_source_id)?,
         }),
         ConnectionSettings::Lnd(value) => json!({
             "transport": value.transport,
+            "endpoint": value.endpoint,
+            "node_id": value.node_id.to_string(),
             "onchain_source_id": value.onchain_source_id.to_string(),
             "onchain_source_label": onchain_source_label(read, value.onchain_source_id)?,
         }),
@@ -29,6 +33,8 @@ pub(super) fn safe_settings(
             "relay_count": value.relays.len(),
         }),
         ConnectionSettings::Phoenixd(value) => json!({
+            "endpoint": value.endpoint,
+            "node_id": value.node_id.to_string(),
             "history_from_millis": value.history_from_millis,
         }),
         ConnectionSettings::BitcoinAddress(value) => wallet_safe_settings(
@@ -64,6 +70,7 @@ pub(super) fn safe_settings(
         }),
         ConnectionSettings::Plugin(value) => json!({
             "plugin_id": read.connection_plugin_id(id)?,
+            "endpoint": value.endpoint,
             "endpoint_configured": value.endpoint.is_some(),
             "option_keys": value.options.keys().collect::<Vec<_>>(),
         }),

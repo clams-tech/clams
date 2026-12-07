@@ -38,11 +38,10 @@ pub(super) fn list(args: &JournalListArgs) -> CliResult<Output> {
     let page = read.journals(limits)?.page(&query)?;
     let mut labels = cache::LabelCache::new(&read)?;
     let mut pricer = crate::report::fiat::FiatPricer::default();
-    let plain = crate::presentation::plain();
     let rows = page
         .items
         .iter()
-        .map(|event| present::summary_row(&read, &mut labels, &mut pricer, event, &fiats, plain))
+        .map(|event| present::summary_row(&read, &mut labels, &mut pricer, event, &fiats))
         .collect::<CliResult<Vec<_>>>()?;
     let items = page
         .items
@@ -51,17 +50,10 @@ pub(super) fn list(args: &JournalListArgs) -> CliResult<Output> {
             present::summary_json(&read, &mut labels, &mut pricer, event, &fiats, args.summary)
         })
         .collect::<CliResult<Vec<_>>>()?;
-    let mut headings: Vec<String> = if plain {
-        present::PLAIN_SUMMARY_HEADINGS
-            .iter()
-            .map(|h| (*h).to_owned())
-            .collect()
-    } else {
-        present::HUMAN_SUMMARY_HEADINGS
-            .iter()
-            .map(|h| (*h).to_owned())
-            .collect()
-    };
+    let mut headings: Vec<String> = present::SUMMARY_HEADINGS
+        .iter()
+        .map(|h| (*h).to_owned())
+        .collect();
     if !fiats.is_empty() {
         headings.insert(3, "Fiat".to_owned());
     }

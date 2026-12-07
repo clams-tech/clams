@@ -322,16 +322,7 @@ fn diagnostic(error: &(dyn Error + 'static)) -> Diagnostic {
         let Some(current) = cause else {
             break;
         };
-        if let Some(fault) = current.downcast_ref::<crate::config::InputFault>() {
-            code = Some("invalid_input");
-            next_command = Some(fault.hint.clone());
-            field = (!fault.field.is_empty()).then(|| fault.field.clone());
-        } else if let Some(found) = crate::failure::classify(current) {
-            code = Some(found.code);
-            if let Some(command) = found.next_command {
-                next_command = Some(command.to_owned());
-            }
-        }
+        classify_cause(current, &mut code, &mut next_command, &mut field);
         let detail = current.to_string();
         if !current.is::<clams_engine::JournalGenerationError>() || detail != headline {
             caused_by.push(detail);
@@ -360,6 +351,28 @@ fn diagnostic(error: &(dyn Error + 'static)) -> Diagnostic {
         next_command,
         help: super::session::help_command(),
         field,
+    }
+}
+
+fn classify_cause(
+    current: &(dyn Error + 'static),
+    code: &mut Option<&'static str>,
+    next_command: &mut Option<String>,
+    field: &mut Option<String>,
+) {
+    if let Some(fault) = current.downcast_ref::<crate::config::InputFault>() {
+        *code = Some("invalid_input");
+        *next_command = Some(fault.hint.clone());
+        *field = (!fault.field.is_empty()).then(|| fault.field.clone());
+    } else if ((*code).is_none() || *code == Some("error"))
+        && let Some(found) = crate::failure::classify(current)
+    {
+        *code = Some(found.code);
+        if next_command.is_none()
+            && let Some(command) = found.next_command
+        {
+            *next_command = Some(command.to_owned());
+        }
     }
 }
 

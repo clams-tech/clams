@@ -61,7 +61,20 @@ impl CoreLnSyncSession {
         execution: &mut SyncExecution<'_>,
     ) -> Result<Flow, CoreLnConnectionError> {
         match self.answer(execution, &Request::GetInfo)? {
-            Answer::Decoded(Decoded::Info { blockheight }) => {
+            Answer::Decoded(Decoded::Info {
+                id,
+                network,
+                blockheight,
+            }) => {
+                if id != self.state.settings.node_id {
+                    return Err(CoreLnConnectionError::NodeIdentityMismatch);
+                }
+                if network != self.state.settings.network {
+                    return Err(CoreLnConnectionError::NodeNetworkMismatch {
+                        expected: self.state.settings.network.to_core_arg(),
+                        actual: network.to_core_arg(),
+                    });
+                }
                 self.progress.tip = blockheight;
                 self.progress.stage = Stage::Snapshots(SnapshotStage::WalletOutputs);
                 Ok(Flow::Return(CoreLnSyncProgress::Advanced))

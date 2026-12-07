@@ -19,7 +19,11 @@ pub(super) struct Page {
 }
 
 pub(super) enum Decoded {
-    Info { blockheight: Option<u32> },
+    Info {
+        id: bitcoin::secp256k1::PublicKey,
+        network: bitcoin::Network,
+        blockheight: Option<u32>,
+    },
     Page(Page),
     Rows(Vec<(OutPoint, Vec<u8>)>),
     Transactions(Vec<Vec<u8>>),
@@ -99,6 +103,8 @@ pub(super) fn decode(
     let decoded = decode_envelope(transport, request, body, max_bytes)?;
     Ok(match decoded.response {
         Response::GetInfo(info) => Decoded::Info {
+            id: info.id,
+            network: info.network,
             blockheight: info.blockheight,
         },
         Response::ChannelMoves(created) | Response::ChainMoves(created) => page(

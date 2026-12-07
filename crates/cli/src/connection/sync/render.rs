@@ -126,6 +126,11 @@ const fn disposition_summary(
             130,
             crate::storage::CommandOutcome::Cancelled,
         ),
+        ConnectionSyncDisposition::Partial => (
+            "Connection sync partially succeeded (some connections failed)",
+            0,
+            crate::storage::CommandOutcome::Partial,
+        ),
         ConnectionSyncDisposition::Failed => (
             "One or more connection syncs failed",
             1,

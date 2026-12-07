@@ -11,7 +11,7 @@ use crate::{EngineJournalRead, EngineRead, JournalReadError};
 
 pub(super) struct NetworkSelection {
     pub(super) label: String,
-    connections: BTreeSet<ConnectionId>,
+    pub(super) connections: BTreeSet<ConnectionId>,
     pub(super) assets: BTreeSet<AssetId>,
     pub(super) asset: AssetId,
 }

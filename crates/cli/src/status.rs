@@ -26,6 +26,7 @@ pub(crate) struct StatusArgs {}
 pub(super) struct ConnectionSummary {
     pub total: usize,
     pub synced: usize,
+    pub sync_failed: usize,
     pub never_synced: usize,
     pub needs_authorization: usize,
     pub needs_credentials: usize,
@@ -34,6 +35,7 @@ pub(super) struct ConnectionSummary {
     pub connection_policy_count: usize,
     pub first_auth_command: Option<String>,
     pub first_credential_command: Option<String>,
+    pub first_sync_failed_command: Option<String>,
     pub first_lightning_selector: Option<String>,
     pub items: Vec<Value>,
 }
@@ -130,6 +132,7 @@ pub(crate) fn run() -> CliResult<Output> {
             "connections": {
                 "total": connections.total,
                 "synced": connections.synced,
+                "sync_failed": connections.sync_failed,
                 "never_synced": connections.never_synced,
                 "needs_authorization": connections.needs_authorization,
                 "needs_credentials": connections.needs_credentials,
@@ -180,6 +183,7 @@ fn missing_book(root: &std::path::Path) -> CliResult<Output> {
             "connections": {
                 "total": 0,
                 "synced": 0,
+                "sync_failed": 0,
                 "never_synced": 0,
                 "needs_authorization": 0,
                 "needs_credentials": 0,

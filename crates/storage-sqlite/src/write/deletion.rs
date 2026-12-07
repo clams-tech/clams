@@ -104,7 +104,7 @@ fn stage_deletion(
             .map_err(|error| map_sql_error("reading root revision", error))?;
         return Ok((Revision(revision), false));
     }
-    crate::statement::guard_deletion(transaction, connection_id)?;
+    crate::statement::delete_wallet_history(transaction, connection_id)?;
     for table in ARCHIVE_TABLES {
         transaction
             .execute(

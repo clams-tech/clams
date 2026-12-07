@@ -23,7 +23,7 @@ use super::{Args, PathBuf};
     after_long_help = after_help()
 )]
 pub(crate) struct UpdateArgs {
-    #[doc = "Registered active connection UUID or case-sensitive exact label. Ambiguous matches are rejected."]
+    #[doc = "Registered active connection UUID or label. Ambiguous matches are rejected."]
     #[arg(value_name = "CONNECTION")]
     pub connection: String,
     #[doc = "New nonempty display label, at most 512 bytes, without control characters, unique among live connections."]
@@ -35,7 +35,7 @@ pub(crate) struct UpdateArgs {
     #[doc = "nwc only: file holding the wallet's nostr+walletconnect:// pairing string."]
     #[arg(long, value_name = "FILE")]
     pub pairing_file: Option<PathBuf>,
-    #[doc = "plugin only: replace the server URL the connector syncs from (omit to keep the saved endpoint)."]
+    #[doc = "core-ln, lnd, phoenixd or plugin: replace the endpoint URL/host without replacing saved credentials."]
     #[arg(long, value_name = "URL", conflicts_with_all = ["config", "pairing_file", "mapping", "template"])]
     pub endpoint: Option<String>,
     #[doc = "plugin only: update or add a connector option as NAME=VALUE (omitted options keep their saved values)."]

@@ -80,6 +80,9 @@ fn connections_line(summary: &BookSummary<'_>) -> String {
         format!("{} import-only", c.import_only),
         format!("{} unconfigured", c.unconfigured),
     ];
+    if c.sync_failed > 0 {
+        parts.push(format!("{} sync failed", c.sync_failed));
+    }
     if c.needs_authorization > 0 {
         parts.push(format!("{} needs authorization", c.needs_authorization));
     }

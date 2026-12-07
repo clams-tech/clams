@@ -1,5 +1,6 @@
 #![doc = "Runs directed fund-flows reports over one accepted journal generation and live metadata view."]
 
+mod csv;
 mod document;
 mod periods;
 
@@ -88,11 +89,9 @@ pub(super) fn run(
     json_output: bool,
     cancellation: &CancellationToken,
 ) -> CliResult<String> {
-    let timezone = history::timezone(&args.tz)?;
-    let from = crate::time_input::parse_optional("--from", args.from.as_deref(), Some(timezone))?;
-    let to = crate::time_input::parse_optional("--to", args.to.as_deref(), Some(timezone))?
-        .unwrap_or_else(crate::display::now_timestamp);
-    let engine = crate::book::open()?;
+    let (engine, timezone, from, parsed_to) =
+        history::open_with_bounds(args.tz.as_deref(), args.from.as_deref(), args.to.as_deref())?;
+    let to = parsed_to.unwrap_or_else(crate::display::now_timestamp);
     let read = engine.read()?;
     let fiats = super::fiat::parse_or_configured(&read, &args.fiat)?;
     let connection = args
@@ -159,29 +158,55 @@ pub(super) fn run(
         timezone,
         consolidate: args.consolidate,
     };
+    render_output(args, &render_ctx, json_output)
+}
+
+fn render_output(
+    args: &FlowsArgs,
+    ctx: &FlowsRenderCtx<'_>,
+    json_output: bool,
+) -> CliResult<String> {
+    let doc_input = document::FlowsDocumentInput {
+        read: ctx.read,
+        receipt: ctx.receipt,
+        periods: ctx.periods,
+        labels: ctx.labels,
+        fiats: ctx.fiats,
+        from: ctx.from,
+        to: ctx.to,
+        timezone: ctx.timezone,
+        btc_unit: args.btc_unit,
+    };
+    match super::output_file::destination(&args.output)? {
+        Some(super::output_file::Destination::Csv(output)) => {
+            let records = csv::records(ctx.receipt, ctx.labels);
+            return super::output_file::csv(
+                ctx.read,
+                output,
+                "clams.flows-csv.v1",
+                json_output,
+                |writer| clams_engine::report_file::write_csv_records(writer, records),
+            );
+        }
+        Some(super::output_file::Destination::Pdf { path, paper }) => {
+            return super::output_file::pdf(
+                ctx.read,
+                path,
+                paper,
+                "clams.flows-pdf.v1",
+                json_output,
+                document::TITLE,
+                document::sections(&doc_input)?,
+            );
+        }
+        None => {}
+    }
     if json_output {
-        Ok(crate::presentation::format_json(&json_receipt(
-            &render_ctx,
-        )?)?)
+        Ok(crate::presentation::format_json(&json_receipt(ctx)?)?)
     } else if crate::presentation::plain() {
-        Ok(crate::presentation::plain_record(&json_receipt(
-            &render_ctx,
-        )?))
+        Ok(crate::presentation::plain_record(&json_receipt(ctx)?))
     } else {
-        super::document::text(
-            document::TITLE,
-            document::sections(&document::FlowsDocumentInput {
-                read: &read,
-                receipt: &receipt,
-                periods: &period_flows,
-                labels: &labels,
-                fiats: &fiats,
-                from,
-                to,
-                timezone,
-                btc_unit: args.btc_unit,
-            })?,
-        )
+        super::document::text(document::TITLE, document::sections(&doc_input)?)
     }
 }
 
@@ -267,7 +292,8 @@ fn json_receipt(ctx: &FlowsRenderCtx<'_>) -> CliResult<Value> {
             json!({
                 "from": ctx.from.map(Timestamp::to_rfc3339),
                 "to": ctx.to.to_rfc3339(),
-                "endpoints_inclusive": true,
+                "from_inclusive": true,
+                "to_exclusive": true,
             }),
         ),
         ("networks".to_owned(), Value::Array(networks)),

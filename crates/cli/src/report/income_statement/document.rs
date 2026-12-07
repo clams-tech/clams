@@ -163,24 +163,31 @@ fn accounts_block(
         headings.push(fiat.as_str().to_owned());
     }
     headings.push("Postings".to_owned());
-    let mut rows = Vec::with_capacity(accounts.len());
-    for (id, totals) in accounts {
-        let (label, key) = chart.get(*id).map_or_else(
-            || (id.to_string(), id.to_string()),
-            |acct| {
-                (
-                    acct.label().as_str().to_owned(),
-                    acct.key().as_str().to_owned(),
-                )
-            },
+    let entries = super::rollup::rolled_up_accounts(accounts, chart)?;
+    let mut rows = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let raw_label = chart.get(entry.id).map_or_else(
+            || entry.id.to_string(),
+            |acct| acct.label().as_str().to_owned(),
         );
-        let native = format_native_map(&totals.native_by_asset, assets, btc_unit)?;
-        let mut row = vec![label, key, native];
+        let prefix = "  ".repeat(entry.depth);
+        let label = if entry.is_rollup {
+            format!("{prefix}{raw_label} (subtotal)")
+        } else {
+            format!("{prefix}{raw_label}")
+        };
+        let native = format_native_map(&entry.totals.native_by_asset, assets, btc_unit)?;
+        let mut row = vec![label, entry.key, native];
         for fiat in fiats {
-            let bucket = totals.fiat.get(fiat.as_str()).cloned().unwrap_or_default();
+            let bucket = entry
+                .totals
+                .fiat
+                .get(fiat.as_str())
+                .cloned()
+                .unwrap_or_default();
             row.push(bucket_cell(&bucket, fiat.as_str())?);
         }
-        row.push(totals.posting_count.to_string());
+        row.push(entry.totals.posting_count.to_string());
         rows.push(row);
     }
     let refs: Vec<&str> = headings.iter().map(String::as_str).collect();
@@ -231,57 +238,47 @@ fn periods_table(
     data: &IncomeStatementData,
     btc_unit: BtcDisplayUnit,
 ) -> CliResult<Block> {
-    let mut headings = vec!["From".to_owned(), "To".to_owned()];
-    if data.fiats.is_empty() {
-        headings.extend(["Income".to_owned(), "Expenses".to_owned()]);
-    } else {
-        for fiat in &data.fiats {
-            let code = fiat.as_str();
-            headings.push(format!("Income ({code})"));
-            headings.push(format!("Expenses ({code})"));
-            headings.push(format!("Net ({code})"));
-        }
+    let mut headings = vec![
+        "From".to_owned(),
+        "To".to_owned(),
+        "Income".to_owned(),
+        "Expenses".to_owned(),
+    ];
+    for fiat in &data.fiats {
+        let code = fiat.as_str();
+        headings.push(format!("Income ({code})"));
+        headings.push(format!("Expenses ({code})"));
+        headings.push(format!("Net ({code})"));
     }
     let mut rows = Vec::with_capacity(network.periods.len());
     for period in &network.periods {
         let mut row = vec![
             zoned(period.from, data.timezone),
             zoned(period.to, data.timezone),
+            format_native_map(&period.totals.total_income_native, &data.assets, btc_unit)?,
+            format_native_map(&period.totals.total_expenses_native, &data.assets, btc_unit)?,
         ];
-        if data.fiats.is_empty() {
-            row.push(format_native_map(
-                &period.totals.total_income_native,
-                &data.assets,
-                btc_unit,
-            )?);
-            row.push(format_native_map(
-                &period.totals.total_expenses_native,
-                &data.assets,
-                btc_unit,
-            )?);
-        } else {
-            for fiat in &data.fiats {
-                let code = fiat.as_str();
-                let inc = period
-                    .totals
-                    .total_income_fiat
-                    .get(code)
-                    .cloned()
-                    .unwrap_or_default();
-                let exp = period
-                    .totals
-                    .total_expenses_fiat
-                    .get(code)
-                    .cloned()
-                    .unwrap_or_default();
-                let net = inc
-                    .total
-                    .checked_sub(exp.total)
-                    .ok_or("period net income overflow")?;
-                row.push(bucket_cell(&inc, code)?);
-                row.push(bucket_cell(&exp, code)?);
-                row.push(fiat_cell(net, code)?);
-            }
+        for fiat in &data.fiats {
+            let code = fiat.as_str();
+            let inc = period
+                .totals
+                .total_income_fiat
+                .get(code)
+                .cloned()
+                .unwrap_or_default();
+            let exp = period
+                .totals
+                .total_expenses_fiat
+                .get(code)
+                .cloned()
+                .unwrap_or_default();
+            let net = inc
+                .total
+                .checked_sub(exp.total)
+                .ok_or("period net income overflow")?;
+            row.push(bucket_cell(&inc, code)?);
+            row.push(bucket_cell(&exp, code)?);
+            row.push(fiat_cell(net, code)?);
         }
         rows.push(row);
     }

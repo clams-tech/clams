@@ -121,7 +121,9 @@ fn connection_rows(
     let mut totals = BTreeMap::<String, (String, Decimal)>::new();
     for account_row in sample.accounts() {
         let account = account_row.account();
-        if account.kind() != AccountKind::Asset {
+        if account.kind() != AccountKind::Asset
+            || account.key().as_str().starts_with("assets.clearing")
+        {
             continue;
         }
         for asset in account_row.assets() {
@@ -153,7 +155,9 @@ fn account_rows(
     let mut out = Vec::new();
     for account_row in sample.accounts() {
         let account = account_row.account();
-        if account.kind() != AccountKind::Asset {
+        if account.kind() != AccountKind::Asset
+            || account.key().as_str().starts_with("assets.clearing")
+        {
             continue;
         }
         let mut sum = Decimal::ZERO;

@@ -1,7 +1,9 @@
 #![doc = "The portfolio history document, shown on the terminal and drawn as a PDF: the calendar and metric, then each network's fiat, lot method, coverage and samples."]
 
+use std::collections::BTreeMap;
+
 use clams_engine::{PortfolioHistoryReceipt, PortfolioHistoryRequest};
-use clams_ledger::Zone;
+use clams_ledger::{ConnectionId, Zone};
 use clams_reports::{
     document::{Block, Section},
     portfolio_history::{PortfolioPrice, PortfolioSample},
@@ -24,6 +26,7 @@ pub(super) fn sections(
     request: &PortfolioHistoryRequest,
     args: &PortfolioHistoryArgs,
     breakdowns: Option<&BreakdownMap>,
+    labels: &BTreeMap<ConnectionId, String>,
 ) -> CliResult<Vec<Section>> {
     let mut sections = vec![section(
         "Calendar",
@@ -39,7 +42,7 @@ pub(super) fn sections(
     for entry in series {
         for receipt in &entry.receipts {
             sections.push(network_section(
-                receipt, request, args, breakdowns, multi_fiat,
+                receipt, request, args, breakdowns, labels, multi_fiat,
             )?);
         }
     }
@@ -51,6 +54,7 @@ fn network_section(
     request: &PortfolioHistoryRequest,
     args: &PortfolioHistoryArgs,
     breakdowns: Option<&BreakdownMap>,
+    labels: &BTreeMap<ConnectionId, String>,
     multi_fiat: bool,
 ) -> CliResult<Section> {
     let show_unknown_basis = receipt
@@ -74,9 +78,49 @@ fn network_section(
         ),
         (
             "Source coverage",
-            receipt.generation.coverage.as_str().to_owned(),
+            receipt
+                .report
+                .samples
+                .last()
+                .map_or_else(
+                    || receipt.generation.coverage.as_str(),
+                    |sample| {
+                        crate::report::lots::json::input_coverage_name(sample.coverage.input())
+                    },
+                )
+                .to_owned(),
         ),
     ])];
+    if receipt.history_gaps > 0 {
+        let unit = btc_unit_label(args.btc_unit);
+        let gap_qty = sat_amount(receipt.history_gap_quantity, args.btc_unit);
+        let wallet_list: Vec<String> = receipt
+            .history_gap_wallets
+            .iter()
+            .map(|wallet| {
+                let name = labels
+                    .get(&wallet.connection_id)
+                    .cloned()
+                    .unwrap_or_else(|| wallet.connection_id.to_string());
+                format!(
+                    "{name}: {} {unit} ({} gap{})",
+                    sat_amount(wallet.quantity, args.btc_unit),
+                    wallet.gap_count,
+                    if wallet.gap_count == 1 { "" } else { "s" }
+                )
+            })
+            .collect();
+        let detail = if wallet_list.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", wallet_list.join(", "))
+        };
+        blocks.push(Block::Paragraph(format!(
+            "History gaps: {} unfunded spend{} totaling {gap_qty} {unit}{detail}. Portfolio quantities reflect tracked acquisition lots and exceed net balance-sheet positions by this gap.",
+            receipt.history_gaps,
+            if receipt.history_gaps == 1 { "" } else { "s" }
+        )));
+    }
     blocks.extend(selection::rate_hint(receipt).map(|command| {
         Block::Paragraph(format!("Some samples lack a usable price. Run {command}"))
     }));

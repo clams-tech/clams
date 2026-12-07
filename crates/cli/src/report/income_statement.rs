@@ -5,6 +5,7 @@ mod calc;
 mod csv;
 mod document;
 mod json;
+mod rollup;
 
 use std::collections::BTreeMap;
 
@@ -112,17 +113,14 @@ pub(super) fn run(
     json_output: bool,
     cancellation: &CancellationToken,
 ) -> CliResult<String> {
-    let timezone = history::timezone(&args.tz)?;
-    let parsed_from =
-        crate::time_input::parse_optional("--from", args.from.as_deref(), Some(timezone))?;
-    let parsed_to = crate::time_input::parse_optional("--to", args.to.as_deref(), Some(timezone))?;
+    let (engine, timezone, parsed_from, parsed_to) =
+        history::open_with_bounds(args.tz.as_deref(), args.from.as_deref(), args.to.as_deref())?;
+    let read = engine.read()?;
     if let (Some(start), Some(end)) = (parsed_from, parsed_to)
         && start > end
     {
         return Err("--from must not be after --to".into());
     }
-    let engine = crate::book::open()?;
-    let read = engine.read()?;
     let fiats = super::fiat::parse_or_configured(&read, &args.fiat)?;
     let selection = postings::selection(&args.postings, &engine, &read)?;
     let allowed_networks = args

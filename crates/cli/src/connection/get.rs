@@ -36,19 +36,26 @@ pub(super) fn run(args: &GetArgs) -> CliResult<Output> {
         None => Value::Null,
     };
     let presence = read.connection_material_presence(id, descriptor.connection.kind)?;
+    let last_sync_error = read.connection_last_sync_error(id)?;
     let archive = summary::archive(&engine, id, descriptor.connection.kind)?;
     let network = match settings {
         Some(settings) => summary::network(&read, id, settings)?,
         None => summary::unconfigured_network(&read, id, descriptor.connection.kind)?,
     };
+    let label_str = configuration.map(|record| record.configuration.label.as_str());
     let next_command = next_action(
         id,
+        label_str,
         descriptor.connection.kind,
         active,
         settings.is_some(),
         presence.credential_saved,
         &last_sync,
     );
+    let last_sync_error_at = last_sync_error
+        .as_ref()
+        .and_then(|(_, secs)| clams_ledger::Timestamp::from_timestamp(*secs, 0))
+        .map(clams_ledger::Timestamp::to_rfc3339);
     let value = json!({
         "schema": "clams.connection-get.v1",
         "connection_id": id.to_string(),
@@ -67,6 +74,8 @@ pub(super) fn run(args: &GetArgs) -> CliResult<Output> {
             "data_revision": read.connection_data_revision(id)?,
         },
         "last_sync": last_sync.time().map(crate::display::source_rfc3339),
+        "last_sync_error": last_sync_error.as_ref().map(|(msg, _)| msg),
+        "last_sync_error_at": last_sync_error_at,
         "sync_status": sync_status,
         "archive": archive,
         "next_command": next_command,
@@ -76,33 +85,69 @@ pub(super) fn run(args: &GetArgs) -> CliResult<Output> {
         return Err(format!("inspection summary requires {bytes} JSON bytes, exceeding --max-bytes {}; increase --max-bytes", args.max_bytes).into());
     }
     let identity = display::human_row(&descriptor, last_sync);
+    let rows = human_rows(HumanSummaryInput {
+        identity,
+        configured: settings.is_some(),
+        network: &network,
+        presence,
+        last_sync_error: last_sync_error.as_ref().map(|(msg, _)| msg.as_str()),
+        last_sync_error_at: last_sync_error_at.as_deref(),
+        summaries: &[
+            ("Settings", &safe_settings),
+            ("Sync", &sync_status),
+            ("Archive", &archive),
+        ],
+        next_command: next_command.as_deref(),
+    });
+    output(table::fields(&rows), value)
+}
+
+struct HumanSummaryInput<'a> {
+    identity: Vec<String>,
+    configured: bool,
+    network: &'a Value,
+    presence: clams_engine::connections::ConnectionMaterialPresence,
+    last_sync_error: Option<&'a str>,
+    last_sync_error_at: Option<&'a str>,
+    summaries: &'a [(&'static str, &'a Value)],
+    next_command: Option<&'a str>,
+}
+
+fn human_rows(input: HumanSummaryInput<'_>) -> Vec<Vec<String>> {
     let mut rows = display::HEADINGS
         .into_iter()
-        .zip(identity)
+        .zip(input.identity)
         .map(|(name, value)| vec![name.to_owned(), value])
         .collect::<Vec<_>>();
     rows.push(vec![
         "Configured for sync".into(),
-        settings.is_some().to_string(),
+        input.configured.to_string(),
     ]);
-    rows.push(vec!["Network".into(), present(&network)]);
-    if let Some(saved) = presence.credential_saved {
+    rows.push(vec!["Network".into(), present(input.network)]);
+    if let Some(saved) = input.presence.credential_saved {
         rows.push(vec!["Credentials saved".into(), saved.to_string()]);
     }
-    if presence.ca_saved {
+    if input.presence.ca_saved {
         rows.push(vec!["Custom CA saved".into(), "true".into()]);
     }
-    append_summary(&mut rows, "Settings", &safe_settings);
-    append_summary(&mut rows, "Sync", &sync_status);
-    append_summary(&mut rows, "Archive", &archive);
-    if let Some(command) = next_command.as_deref() {
+    if let Some(message) = input.last_sync_error {
+        rows.push(vec!["Last sync error".into(), message.to_owned()]);
+        if let Some(at) = input.last_sync_error_at {
+            rows.push(vec!["Last sync error at".into(), at.to_owned()]);
+        }
+    }
+    for &(label, summary) in input.summaries {
+        append_summary(&mut rows, label, summary);
+    }
+    if let Some(command) = input.next_command {
         rows.push(vec!["Next".into(), command.to_owned()]);
     }
-    output(table::fields(&rows), value)
+    rows
 }
 
 fn next_action(
     id: clams_ledger::ConnectionId,
+    label: Option<&str>,
     kind: ConnectionKind,
     active: bool,
     configured: bool,
@@ -112,14 +157,24 @@ fn next_action(
     if !active {
         return None;
     }
+    let selector = match label {
+        Some(name) if !name.is_empty() => {
+            if name.chars().any(char::is_whitespace) {
+                format!("\"{}\"", name.replace('"', "\\\""))
+            } else {
+                name.to_owned()
+            }
+        }
+        _ => id.to_string(),
+    };
     if !kind.has_configure_command() {
-        return Some(format!("clams connection import {id} --help"));
+        return Some(format!("clams connection import {selector} --help"));
     }
     if !configured {
-        return Some(format!("clams connection update {id} --help"));
+        return Some(format!("clams connection update {selector} --help"));
     }
     if kind == ConnectionKind::Plugin && credential_saved == Some(false) {
-        return Some(format!("clams connection authorize {id}"));
+        return Some(format!("clams connection authorize {selector}"));
     }
     if matches!(
         kind,
@@ -129,10 +184,10 @@ fn next_action(
             | ConnectionKind::Phoenixd
     ) && credential_saved == Some(false)
     {
-        return Some(format!("clams connection update {id} --help"));
+        return Some(format!("clams connection update {selector} --help"));
     }
     if last_sync.time().is_none() {
-        return Some(format!("clams connection sync {id}"));
+        return Some(format!("clams connection sync {selector}"));
     }
     None
 }

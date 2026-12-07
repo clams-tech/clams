@@ -29,6 +29,8 @@ pub(in crate::connection) struct FamilySyncResult<'a> {
     pub source_label: Option<String>,
     #[doc = r" The configure flag that saves this connection's credentials, when it has any."]
     pub configure_flag: Option<&'static str>,
+    #[doc = r" Automatic post-sync journal processing result, if attempted."]
+    pub journals: Option<super::auto_process::AutoProcessSummary>,
 }
 
 #[doc = r" A family sync that ran and returned its row, or the failed output of an"]
@@ -105,6 +107,12 @@ pub(super) fn run_one<'a>(
     let disposition = summary.disposition;
     let row = one_row(summary)?;
     let source_label = super::source_label::of_error(&engine.read()?, row.error_code)?;
+    let journals = super::auto_process::maybe_process(
+        &mut engine,
+        std::slice::from_ref(&row),
+        args.no_process,
+        cancellation,
+    );
     Ok(Ok(FamilySyncResult {
         row,
         disposition,
@@ -112,6 +120,7 @@ pub(super) fn run_one<'a>(
         connection_label,
         source_label,
         configure_flag,
+        journals,
     }))
 }
 
@@ -181,6 +190,12 @@ pub(super) fn run_all(args: &SyncArgs, cancellation: &CancellationToken) -> CliR
     .with_tor_proxy(saved_proxy);
     match engine.sync_connections(&request, &mut execution, None) {
         Ok(summary) => {
+            let journals = super::auto_process::maybe_process(
+                &mut engine,
+                &summary.rows,
+                args.no_process,
+                cancellation,
+            );
             let read = engine.read()?;
             let labels = super::source_label::of_rows(&read, &summary.rows)?;
             let mut connection_labels = std::collections::BTreeMap::new();
@@ -191,7 +206,12 @@ pub(super) fn run_all(args: &SyncArgs, cancellation: &CancellationToken) -> CliR
                     connection_labels.insert(row.connection_id, config.configuration.label);
                 }
             }
-            render::every_summary(&summary, args.full, &labels, &connection_labels)
+            let mut output =
+                render::every_summary(&summary, args.full, &labels, &connection_labels)?;
+            if let Some(journals) = journals.as_ref() {
+                super::auto_process::apply_to_output(&mut output, journals);
+            }
+            Ok(output)
         }
         Err(error) => {
             render::failed_output(render::engine_error(error, cancelled()), Box::new(error))

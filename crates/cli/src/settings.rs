@@ -36,6 +36,17 @@ pub(crate) fn run(command: SettingsCommand) -> CliResult<Output> {
 
 fn set(args: &SettingsSetArgs) -> CliResult<Output> {
     let proxy = args.tor_proxy.as_deref().map(TorProxy::parse).transpose()?;
+    let parsed_tz = args
+        .gains
+        .tz
+        .as_deref()
+        .map(|raw| {
+            raw.parse::<clams_ledger::Zone>()
+                .map_err(crate::failure::context(
+                    "--tz must be UTC, a signed HH:MM fixed offset or an IANA zone name",
+                ))
+        })
+        .transpose()?;
     let mut engine = crate::book::open()?;
     let read = engine.read()?;
     let current = read.settings()?;
@@ -43,6 +54,9 @@ fn set(args: &SettingsSetArgs) -> CliResult<Output> {
     apply_method_edit(&mut settings, args)?;
     if let Some(proxy) = proxy {
         settings.tor_proxy = Some(proxy);
+    }
+    if let Some(tz) = parsed_tz {
+        settings.timezone = Some(tz);
     }
     let currency = resolve_fiat(&read, args.fiat.as_deref())?;
     let current_basis = read.root_info()?.reporting_currency;
@@ -75,7 +89,7 @@ fn set(args: &SettingsSetArgs) -> CliResult<Output> {
 
 fn apply_method_edit(settings: &mut Settings, args: &SettingsSetArgs) -> CliResult<()> {
     let Some(method) = args.method else {
-        if args.gains.any() {
+        if args.gains.any_non_tz() {
             return Err(
                 "gains policy flags are saved only with --method; nothing was changed".into(),
             );
@@ -167,6 +181,9 @@ fn clear(args: &SettingsClearArgs) -> CliResult<Output> {
     if args.tor_proxy {
         settings.tor_proxy = None;
     }
+    if args.tz {
+        settings.timezone = None;
+    }
     crate::presentation::confirm_removal(args.removal, "clearing saved settings")?;
     let status = if args.removal.dry_run {
         WriteStatus::DryRun {
@@ -205,6 +222,8 @@ fn present(
     };
     let asset = read.native_bitcoin_asset()?;
     let proxy = settings.tor_proxy.as_ref().map(ToString::to_string);
+    let timezone = settings.effective_timezone().to_string();
+    let saved_timezone = settings.timezone.as_ref().map(ToString::to_string);
     let method = settings.effective_method().as_str();
     let saved_method = settings.method.map(SelectionPolicy::as_str);
     let asset_code = match asset {
@@ -216,6 +235,7 @@ fn present(
     };
     let fields = [
         ("Fiat", fiat.clone()),
+        ("Timezone", Some(timezone.clone())),
         ("Bitcoin asset", asset_code),
         ("Lot method", Some(method.to_owned())),
         ("Saved lot method", saved_method.map(str::to_owned)),
@@ -247,7 +267,7 @@ fn present(
             })
             .collect::<Vec<_>>(),
     ));
-    let value = json!({"schema":schema,"fiat":fiat,"basis_asset":basis.map(|id|id.to_string()),"asset":asset.map(|id|id.to_string()),"method":method,"saved_method":saved_method,"gains_policies":settings.gains.as_ref().map(crate::report::gains_policy::schedule_json),"tor_proxy":proxy});
+    let value = json!({"schema":schema,"fiat":fiat,"timezone":timezone,"saved_timezone":saved_timezone,"basis_asset":basis.map(|id|id.to_string()),"asset":asset.map(|id|id.to_string()),"method":method,"saved_method":saved_method,"gains_policies":settings.gains.as_ref().map(crate::report::gains_policy::schedule_json),"tor_proxy":proxy});
     record_output(
         lines.join("\n"),
         match status {

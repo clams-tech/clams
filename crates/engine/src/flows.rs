@@ -1,6 +1,6 @@
 #![doc = "Durable directed fund-flow reads over one accepted journal generation and live metadata view."]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use clams_chart::ChartOfAccounts;
 use clams_ledger::{AssetId, ConnectionId, Revision, Timestamp, balances::JournalCoverage};
@@ -17,13 +17,13 @@ use thiserror::Error;
 use crate::balance_sheet::evidence;
 use crate::{CancellationToken, EngineJournalRead, EngineRead, JournalReadError, ProjectionError};
 
-#[doc = "Inclusive UTC window and optional filters for one fund-flows report."]
+#[doc = "Half-open UTC window `[from, to)` and optional filters for one fund-flows report."]
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy)]
 pub struct FlowsRequest {
-    #[doc = "Optional inclusive UTC lower bound; omitted includes all history through `to`."]
+    #[doc = "Optional inclusive UTC lower bound; omitted includes all history before `to`."]
     pub from: Option<Timestamp>,
-    #[doc = "Inclusive UTC upper bound."]
+    #[doc = "Exclusive UTC upper bound."]
     pub to: Timestamp,
     #[doc = "Optional connection filter (keeps external flows on this connection and internal transfers touching it)."]
     pub connection: Option<ConnectionId>,
@@ -185,23 +185,42 @@ impl PreparedFlowsRead<'_, '_> {
         check_cancelled(cancellation)?;
         let loaded_evidence = evidence::load(self.read, &self.generation, cancellation)?;
         let reader = EngineJournalRead::open(self.read, self.request.read_limits)?;
-        let window = JournalWindow {
-            time_from: self.request.from,
-            time_to: self.request.to,
+        let empty_window = self
+            .request
+            .from
+            .is_some_and(|from| from == self.request.to);
+        let (scanned, excluded, movements, transfer_inputs) = if empty_window {
+            (
+                0,
+                0,
+                Vec::new(),
+                clams_storage_sqlite::api::journal::FlowTransferInputs {
+                    clearing_legs: Vec::new(),
+                    direct_postings: Vec::new(),
+                },
+            )
+        } else {
+            let inclusive_to = exclusive_to_inclusive(self.request.to)?;
+            let window = JournalWindow {
+                time_from: self.request.from,
+                time_to: inclusive_to,
+            };
+            let counts = reader.window_counts(&window)?;
+            let scanned = usize::try_from(counts.journals).map_err(
+                ProjectionError::invalid_because("journal count exceeds platform capacity"),
+            )?;
+            let excluded = usize::try_from(counts.excluded).map_err(
+                ProjectionError::invalid_because("excluded count exceeds platform capacity"),
+            )?;
+            let movements = reader.window_movements(&window)?;
+            check_cancelled(cancellation)?;
+            let owned_assets = chart.owned_asset_accounts();
+            let transfer_inputs = reader.flow_transfer_inputs(&window, &owned_assets)?;
+            (scanned, excluded, movements, transfer_inputs)
         };
-        let counts = reader.window_counts(&window)?;
-        let scanned = usize::try_from(counts.journals).map_err(
-            ProjectionError::invalid_because("journal count exceeds platform capacity"),
-        )?;
-        let excluded = usize::try_from(counts.excluded).map_err(
-            ProjectionError::invalid_because("excluded count exceeds platform capacity"),
-        )?;
-        let movements = reader.window_movements(&window)?;
         check_cancelled(cancellation)?;
-        let owned_assets = chart.owned_asset_accounts();
-        let transfer_inputs = reader.flow_transfer_inputs(&window, &owned_assets)?;
-        check_cancelled(cancellation)?;
-        let connection_networks = connection_network_map(&reader)?;
+        let connection_networks =
+            evidence::build_connection_networks(self.read, &reader, &loaded_evidence.issues)?;
         let partitions = partition_inputs(
             &connection_networks,
             &movements,
@@ -211,6 +230,23 @@ impl PreparedFlowsRead<'_, '_> {
         let mut networks = Vec::with_capacity(partitions.len());
         for (network, part) in partitions {
             check_cancelled(cancellation)?;
+            let net_conns: BTreeSet<ConnectionId> = connection_networks
+                .iter()
+                .filter_map(|(&id, label)| (label == &network).then_some(id))
+                .collect();
+            let net_issues = evidence::issues_for_network(
+                &loaded_evidence.issues,
+                &connection_networks,
+                &network,
+            );
+            let net_cov = evidence::network_coverage(
+                self.read,
+                &self.generation,
+                &net_conns,
+                &net_issues,
+                false,
+                loaded_evidence.complete,
+            )?;
             let mut report = build_flows_report(
                 chart,
                 &part.movements,
@@ -222,7 +258,7 @@ impl PreparedFlowsRead<'_, '_> {
             }
             networks.push(NetworkFlows {
                 network,
-                coverage: loaded_evidence.coverage,
+                coverage: net_cov,
                 report,
             });
         }
@@ -243,22 +279,6 @@ struct NetworkPartition {
     movements: Vec<FlowMovement>,
     clearing_legs: Vec<ClearingLeg>,
     direct_postings: Vec<DirectTransferPosting>,
-}
-
-fn connection_network_map(
-    reader: &EngineJournalRead<'_>,
-) -> Result<BTreeMap<ConnectionId, String>, FlowsReadError> {
-    let connections = reader.generation_connection_metadata()?;
-    Ok(connections
-        .into_iter()
-        .map(|conn| {
-            (
-                conn.id,
-                conn.network
-                    .unwrap_or_else(|| clams_reports::UNSCOPED_NETWORK.to_owned()),
-            )
-        })
-        .collect())
 }
 
 fn partition_inputs(
@@ -353,6 +373,22 @@ fn filter_report_by_connection(report: &mut FlowsReport, conn: ConnectionId) {
     report
         .unmatched_clearing
         .retain(|row| row.connection_id == conn);
+}
+
+fn exclusive_to_inclusive(to: Timestamp) -> Result<Timestamp, FlowsReadError> {
+    let nanos = to.timestamp_subsec_nanos();
+    let (secs, prev_nanos) = if nanos > 0 {
+        (to.timestamp(), nanos.saturating_sub(1))
+    } else {
+        (
+            to.timestamp()
+                .checked_sub(1)
+                .ok_or_else(|| StorageError::InvalidInput("flows --to underflowed".to_owned()))?,
+            999_999_999,
+        )
+    };
+    Timestamp::from_timestamp(secs, prev_nanos)
+        .ok_or_else(|| StorageError::InvalidInput("flows --to underflowed".to_owned()).into())
 }
 
 fn check_cancelled(cancellation: &CancellationToken) -> Result<(), FlowsReadError> {

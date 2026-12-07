@@ -26,14 +26,9 @@ pub(crate) struct IncomeStatementArgs {
     #[doc = "Optional calendar bucket size for periodic income and expense breakdowns."]
     #[arg(long, value_enum, value_name = "INTERVAL")]
     pub interval: Option<HistoryInterval>,
-    #[doc = "Reporting time zone for YYYY-MM-DD bounds and --interval buckets (default: UTC)."]
-    #[arg(
-        long,
-        default_value = "UTC",
-        allow_hyphen_values = true,
-        value_name = "ZONE"
-    )]
-    pub tz: String,
+    #[doc = "Reporting time zone for YYYY-MM-DD bounds and --interval buckets (defaults to saved book timezone or UTC)."]
+    #[arg(long, allow_hyphen_values = true, value_name = "ZONE")]
+    pub tz: Option<String>,
     #[doc = "Optional fiat currency code(s) for transaction-time valuation (comma-separated, e.g. USD,EUR)."]
     #[arg(long, value_delimiter = ',', value_name = "CODES")]
     pub fiat: Vec<String>,

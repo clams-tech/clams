@@ -4,10 +4,10 @@ use clap::Args;
 
 #[derive(Args)]
 pub(crate) struct PostingFilters {
-    #[doc = "Count only postings to this account (UUID or exact label) and its descendants."]
+    #[doc = "Count only postings to this account (UUID, key or label) and its descendants."]
     #[arg(long, value_name = "UUID_OR_LABEL")]
     pub account: Option<String>,
-    #[doc = "Count only postings from this connection UUID or case-sensitive exact label."]
+    #[doc = "Count only postings from this connection UUID or label (case-insensitive when unambiguous)."]
     #[arg(long, value_name = "UUID_OR_LABEL")]
     pub connection: Option<String>,
     #[doc = "Count only postings in this asset, by exact code (BTC) or UUID."]

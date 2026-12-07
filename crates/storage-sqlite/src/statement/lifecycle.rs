@@ -38,15 +38,23 @@ impl crate::SqliteStorage {
             .map_err(sql)
     }
 }
-#[doc = r" Statements retain immutable history; ordinary connection cleanup cannot remove it."]
-pub(crate) fn guard_deletion(
+#[doc = r" Deletes all retained statement originals, rows, events and heads for one deleted connection."]
+pub(crate) fn delete_wallet_history(
     connection: &Connection,
     wallet: ConnectionId,
 ) -> Result<(), StorageError> {
-    if has_archive(connection, wallet)? {
-        return Err(StorageError::InvalidInput(
-            "deletion of a wallet with retained statement history is not supported".into(),
-        ));
+    let blob = connection_blob(wallet);
+    for sql_stmt in [
+        "DELETE FROM statement_heads WHERE (id, revision) IN \
+         (SELECT id, revision FROM statement_events WHERE archive_id IN \
+          (SELECT id FROM statement_files WHERE wallet_id = ?1))",
+        "DELETE FROM statement_events WHERE archive_id IN \
+         (SELECT id FROM statement_files WHERE wallet_id = ?1)",
+        "DELETE FROM statement_rows WHERE file_id IN \
+         (SELECT id FROM statement_files WHERE wallet_id = ?1)",
+        "DELETE FROM statement_files WHERE wallet_id = ?1",
+    ] {
+        connection.execute(sql_stmt, [blob]).map_err(sql)?;
     }
     Ok(())
 }

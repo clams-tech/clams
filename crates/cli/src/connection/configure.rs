@@ -1,5 +1,7 @@
 #![doc = r" Shared configure flow for connection families: settings, credentials and output."]
 
+mod endpoint;
+
 use std::path::Path;
 
 use clams_engine::api::ConnectionKind;
@@ -39,23 +41,25 @@ pub(super) fn render_update(
     write_status: WriteStatus,
     configured: Configured,
 ) -> CliResult<Output> {
-    let next_command = matches!(write_status, WriteStatus::Applied)
-        .then(|| format!("clams connection sync {connection}"));
+    let quoted = format!("\"{}\"", label.replace('"', "\\\""));
+    let mut next_command = matches!(write_status, WriteStatus::Applied)
+        .then(|| format!("clams connection sync {quoted}"));
     let mut value = json!({
         "schema": "clams.connection-update.v1",
         "connection_id": connection.to_string(),
         "label": label,
         "root_revision": serde_json::to_value(root_revision)?,
         "configuration": configured.status,
-        "next_command": next_command,
     });
     if let Some(object) = value.as_object_mut() {
-        object.extend(
-            configured
-                .extras
-                .into_iter()
-                .map(|(key, field)| (key.to_owned(), field)),
-        );
+        for (key, field) in configured.extras {
+            if key == "next_command" {
+                next_command = field.as_str().map(str::to_owned);
+            } else {
+                object.insert(key.to_owned(), field);
+            }
+        }
+        object.insert("next_command".to_owned(), json!(next_command));
     }
     record_output(configured.message, write_status.with(value))
 }
@@ -242,7 +246,7 @@ pub(super) fn run(args: &UpdateArgs) -> CliResult<Output> {
         .as_ref()
         .map_or_else(String::new, |record| record.configuration.label.clone());
     if !has_config_edits(args) {
-        return update_label_only(&mut engine, connection, args);
+        return endpoint::update_label_only(&mut engine, connection, args);
     }
     if let Some(label) = args.label.as_deref() {
         engine.preview_rename_connection(connection, label)?;
@@ -254,7 +258,7 @@ pub(super) fn run(args: &UpdateArgs) -> CliResult<Output> {
     if kind == ConnectionKind::Plugin {
         return super::plugin::update(engine, connection, &effective_label, args);
     }
-    reject_kind_only_flags(kind, args)?;
+    endpoint::reject_kind_only_flags(kind, args)?;
     if args.policy_asset.is_some() {
         return super::liquid_descriptor::update_policy_asset(
             engine,
@@ -264,8 +268,12 @@ pub(super) fn run(args: &UpdateArgs) -> CliResult<Output> {
         );
     }
     check_flags(kind, args.pairing_file.is_some(), &args.credentials)?;
-    let input = input_file(kind, args.config.as_deref(), args.pairing_file.as_deref())?;
-    let settings = input.map(|input| setup(&engine, kind, input)).transpose()?;
+    let settings = if let Some(url) = args.endpoint.as_deref() {
+        Some(endpoint::replace_endpoint(&descriptor, url)?)
+    } else {
+        let input = input_file(kind, args.config.as_deref(), args.pairing_file.as_deref())?;
+        input.map(|input| setup(&engine, kind, input)).transpose()?
+    };
     let credentials = credential_files::read(&args.credentials, kind)?;
     if args.dry_run {
         let root_revision =
@@ -277,7 +285,7 @@ pub(super) fn run(args: &UpdateArgs) -> CliResult<Output> {
             WriteStatus::DryRun { would_change: true },
             Configured {
                 message: format!(
-                    "Dry run: proposed update for {} connection {connection} is valid; nothing was written",
+                    "Dry run: proposed update for {} connection {effective_label} is valid; nothing was written",
                     kind.as_str()
                 ),
                 status: Value::Null,
@@ -285,6 +293,7 @@ pub(super) fn run(args: &UpdateArgs) -> CliResult<Output> {
             },
         );
     }
+    let had_credentials = endpoint::has_saved_credentials(&engine, connection, kind)?;
     let mut root_revision =
         engine.configure_connection(connection, settings.as_ref(), &credentials)?;
     if let Some(label) = args.label.as_deref()
@@ -292,12 +301,23 @@ pub(super) fn run(args: &UpdateArgs) -> CliResult<Output> {
     {
         root_revision = engine.read()?.root_info()?.data_revision;
     }
+    let has_credentials_now = endpoint::has_saved_credentials(&engine, connection, kind)?;
+    let credentials_cleared = had_credentials && !has_credentials_now;
     let mut described = configured(&engine, kind, connection)?;
     if settings.is_none() {
         described.message = format!(
-            "Saved new credentials for {} connection {connection}; its settings are unchanged",
+            "Saved new credentials for {} connection {effective_label}; its settings are unchanged",
             kind.as_str()
         );
+    }
+    if credentials_cleared {
+        let cred_next = endpoint::credential_next_command(kind, &effective_label);
+        described.message = format!(
+            "{}\nWarning: saved credentials were cleared because settings changed incompatibly; supply credentials with `{cred_next}`.",
+            described.message
+        );
+        described.extras.push(("credentials_cleared", json!(true)));
+        described.extras.push(("next_command", json!(cred_next)));
     }
     render_update(
         connection,
@@ -306,33 +326,6 @@ pub(super) fn run(args: &UpdateArgs) -> CliResult<Output> {
         WriteStatus::Applied,
         described,
     )
-}
-
-fn reject_kind_only_flags(kind: ConnectionKind, args: &UpdateArgs) -> CliResult<()> {
-    if args.mapping.is_given() {
-        let flag = if args.mapping.mapping.is_some() {
-            "--mapping"
-        } else {
-            "--template"
-        };
-        return Err(super::not_accepted(flag, &[ConnectionKind::Custom], kind));
-    }
-    if args.endpoint.is_some() || !args.options.is_empty() {
-        let flag = if args.endpoint.is_some() {
-            "--endpoint"
-        } else {
-            "--option"
-        };
-        return Err(super::not_accepted(flag, &[ConnectionKind::Plugin], kind));
-    }
-    if args.policy_asset.is_some() && kind != ConnectionKind::LiquidDescriptor {
-        return Err(super::not_accepted(
-            "--policy-asset",
-            &[ConnectionKind::LiquidDescriptor],
-            kind,
-        ));
-    }
-    Ok(())
 }
 
 fn has_config_edits(args: &UpdateArgs) -> bool {
@@ -347,49 +340,4 @@ fn has_config_edits(args: &UpdateArgs) -> bool {
         || args.credentials.password.is_some()
         || args.credentials.ca.is_some()
         || args.policy_asset.is_some()
-}
-
-fn update_label_only(
-    engine: &mut Engine,
-    connection: ConnectionId,
-    args: &UpdateArgs,
-) -> CliResult<Output> {
-    let label = args
-        .label
-        .as_deref()
-        .ok_or("supply at least one update flag")?;
-    let (status, message) = if args.dry_run {
-        let changed = engine.preview_rename_connection(connection, label)?;
-        let msg = if changed {
-            format!("Dry run: would update connection {connection} label to {label}")
-        } else {
-            format!("Dry run: connection {connection} already has label {label}")
-        };
-        (
-            WriteStatus::DryRun {
-                would_change: changed,
-            },
-            msg,
-        )
-    } else {
-        let changed = engine.rename_connection(connection, label)?;
-        let msg = if changed {
-            format!("Updated connection {connection} label to {label}")
-        } else {
-            format!("Connection {connection} already has label {label}")
-        };
-        (WriteStatus::committed(changed), msg)
-    };
-    let rev = engine.read()?.root_info()?.data_revision;
-    record_output(
-        message,
-        status.with(json!({
-            "schema": "clams.connection-update.v1",
-            "connection_id": connection.to_string(),
-            "label": label,
-            "root_revision": rev.0,
-            "configuration": Value::Null,
-            "next_command": Value::Null,
-        })),
-    )
 }

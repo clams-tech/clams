@@ -27,11 +27,11 @@ pub(super) fn run(
     json_output: bool,
     cancellation: &CancellationToken,
 ) -> CliResult<String> {
-    let timezone = super::history::timezone(&args.tz)?;
-    let parsed_from =
-        crate::time_input::parse_optional("--from", args.from.as_deref(), Some(timezone))?;
-    let parsed_to = crate::time_input::parse_optional("--to", args.to.as_deref(), Some(timezone))?;
-    let engine = crate::book::open()?;
+    let (engine, timezone, parsed_from, parsed_to) = super::history::open_with_bounds(
+        args.tz.as_deref(),
+        args.from.as_deref(),
+        args.to.as_deref(),
+    )?;
     let read = engine.read()?;
     let fiats = super::fiat::parse_or_configured(&read, &args.fiat)?;
     let (from, to) = super::history::resolve_range(&read, parsed_from, parsed_to)?;
@@ -59,6 +59,7 @@ pub(super) fn run(
     }
     let display = document::DisplayOptions {
         detail: args.detail,
+        consolidate: args.consolidate,
         btc_unit: args.btc_unit,
     };
     match super::output_file::destination(&args.output)? {

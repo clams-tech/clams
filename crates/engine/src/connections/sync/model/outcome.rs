@@ -41,11 +41,9 @@ pub enum ConnectionSyncStatus {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FullPassOutcome {
-    #[doc = "The checkpoint that finishes the pass committed: rows the provider no longer returned were\n"]
-    #[doc = "removed and the pass's cursors were stored. Work after it, such as LND's chain fill, may still fail.\n"]
+    #[doc = "The checkpoint that finishes the pass committed: rows the provider no longer returned were removed and the pass's cursors were stored. Work after it, such as LND's chain fill, may still fail.\n"]
     Complete,
-    #[doc = "The pass stopped before its finishing checkpoint: nothing was removed and the stored cursors\n"]
-    #[doc = "are unchanged.\n"]
+    #[doc = "The pass stopped before its finishing checkpoint: nothing was removed and the stored cursors are unchanged.\n"]
     Incomplete,
 }
 
@@ -56,7 +54,9 @@ pub enum FullPassOutcome {
 pub enum ConnectionSyncDisposition {
     #[doc = "The caller's shared execution was cancelled.\n"]
     Cancelled,
-    #[doc = "At least one selected source failed.\n"]
+    #[doc = "Some selected sources completed or advanced while at least one other failed.\n"]
+    Partial,
+    #[doc = "At least one selected source failed and no selected source succeeded.\n"]
     Failed,
     #[doc = "At least one selected source requires review.\n"]
     NeedsReview,

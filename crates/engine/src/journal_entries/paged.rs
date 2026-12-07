@@ -78,7 +78,10 @@ impl PageCollector {
             self.seen_rows = next_seen;
             return Ok(ControlFlow::Continue(()));
         }
-        if self.target_end.is_some_and(|end| self.seen_rows >= end) {
+        if self
+            .target_end
+            .is_some_and(|end| self.seen_rows >= end && !self.journals.is_empty())
+        {
             self.has_more = true;
             return Ok(ControlFlow::Break(()));
         }
@@ -91,10 +94,6 @@ impl PageCollector {
             annotation: annotation.clone(),
         });
         self.seen_rows = next_seen;
-        if self.target_end.is_some_and(|end| self.seen_rows > end) {
-            self.has_more = true;
-            return Ok(ControlFlow::Break(()));
-        }
         Ok(ControlFlow::Continue(()))
     }
 
@@ -165,9 +164,8 @@ impl EngineRead<'_> {
             context.coverage.clone(),
         )?;
         let page_row_start = row_offset.saturating_sub(collector.first_journal_row_start);
-        let has_more = collector.has_more
-            || row_limit
-                .is_some_and(|limit| report.rows().len() > page_row_start.saturating_add(limit));
+        let emitted = report.rows().len().saturating_sub(page_row_start);
+        let has_more = collector.has_more;
         let issue_evidence_complete = context.evidence.summary.evidence_complete();
         let receipt = JournalEntriesReceipt {
             report,
@@ -183,7 +181,7 @@ impl EngineRead<'_> {
         Ok(JournalEntriesPageReceipt {
             receipt,
             page_row_start,
-            page_row_limit: row_limit,
+            page_row_limit: row_limit.map(|_| emitted),
             has_more,
         })
     }

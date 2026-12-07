@@ -84,8 +84,8 @@ fn selected(
         .ok_or(
             "journal was not found; run journals list to select an ID, or use `clams metadata clear <EVENT_ID> --account <JOURNAL_ID>=<LINE_ID>` for orphaned records",
         )?;
-    let source_account_id = event
-        .journal
+    let effective = clams_engine::adjusted_journal(&event)?;
+    let source_account_id = effective
         .postings()
         .iter()
         .find(|posting| posting.line_id() == line_id)

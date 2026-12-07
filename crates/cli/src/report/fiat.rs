@@ -1,8 +1,10 @@
 #![doc = "Shared multi-fiat `--fiat USD,EUR` parsing and cached BTC-to-fiat valuation for reports and journals."]
 
+mod parse;
 mod recovery;
 
-pub(crate) use recovery::{RateRecovery, latest_rate_info, rate_recovery};
+pub(crate) use parse::{parse_or_configured, parse_or_default};
+pub(crate) use recovery::{RateRecovery, UPSTREAM_LAG_HOURS, latest_rate_info, rate_recovery};
 
 use std::collections::BTreeMap;
 
@@ -13,45 +15,6 @@ use clams_rates::{CurrencyPair, FiatCode, UtcHour};
 use serde_json::{Map, Value, json};
 
 use crate::storage::CliResult;
-
-#[doc = "Parses optional comma-separated `--fiat` currency codes, deduplicating in order."]
-pub(crate) fn parse_optional(raw: &[String]) -> CliResult<Vec<FiatCode>> {
-    let mut out = Vec::new();
-    for code in raw {
-        let parsed = FiatCode::parse(code.trim())?;
-        if !out.contains(&parsed) {
-            out.push(parsed);
-        }
-    }
-    Ok(out)
-}
-
-#[doc = "Parses comma-separated `--fiat` codes, falling back to the book's reporting currency when empty."]
-pub(crate) fn parse_or_default(read: &EngineRead<'_>, raw: &[String]) -> CliResult<Vec<FiatCode>> {
-    let parsed = parse_optional(raw)?;
-    if !parsed.is_empty() {
-        return Ok(parsed);
-    }
-    Ok(vec![crate::setup::reporting_fiat(read, None)?])
-}
-
-#[doc = "Parses `--fiat` codes, falling back to the book's reporting currency if configured (or native-only when unset)."]
-pub(crate) fn parse_or_configured(
-    read: &EngineRead<'_>,
-    raw: &[String],
-) -> CliResult<Vec<FiatCode>> {
-    let parsed = parse_optional(raw)?;
-    if !parsed.is_empty() {
-        return Ok(parsed);
-    }
-    let Some(id) = read.root_info()?.reporting_currency else {
-        return Ok(Vec::new());
-    };
-    let Some(record) = read.asset(id)? else {
-        return Ok(Vec::new());
-    };
-    Ok(vec![FiatCode::parse(&record.definition.code)?])
-}
 
 #[doc = "Whether an asset code is satoshi-denominated Bitcoin (`BTC` or `L-BTC`)."]
 pub(crate) fn is_bitcoin_code(code: &str) -> bool {
@@ -66,6 +29,7 @@ pub(crate) struct FiatValuation {
     pub(crate) value: Option<Decimal>,
     pub(crate) rate: Option<Decimal>,
     pub(crate) rate_at: Option<String>,
+    pub(crate) age_hours: Option<i64>,
     pub(crate) latest_rate_at: Option<String>,
     pub(crate) upstream_lag: bool,
     pub(crate) next_command: Option<String>,
@@ -91,6 +55,9 @@ impl FiatValuation {
             ("rate_at".to_owned(), json!(self.rate_at)),
             ("next_command".to_owned(), json!(self.next_command)),
         ]);
+        if let Some(age) = self.age_hours {
+            map.insert("age_hours".to_owned(), json!(age));
+        }
         if self.latest_rate_at.is_some() || self.upstream_lag {
             map.insert("latest_rate_at".to_owned(), json!(self.latest_rate_at));
             map.insert("upstream_lag".to_owned(), json!(self.upstream_lag));
@@ -144,6 +111,7 @@ impl FiatPricer {
                 value: Some(value),
                 rate: Some(override_rate.rate),
                 rate_at: Some(at.to_rfc3339()),
+                age_hours: None,
                 latest_rate_at: None,
                 upstream_lag: false,
                 next_command: None,
@@ -162,22 +130,29 @@ impl FiatPricer {
                     value: Some(value),
                     rate: Some(price),
                     rate_at,
+                    age_hours: None,
                     latest_rate_at: None,
                     upstream_lag: false,
                     next_command: None,
                 })
             }
-            RateLookup::Stale { rate, .. } => {
+            RateLookup::Stale { rate, age_hours } => {
                 let price = Decimal::from_str_exact(&rate.price().to_string())?;
                 let rate_at = Timestamp::from_timestamp(rate.at().unix_seconds(), 0)
                     .map(Timestamp::to_rfc3339);
                 let recovery = rate_recovery(read, fiat, &found, None)?;
+                let value = if recovery.upstream_lag {
+                    Some(sats_to_fiat(signed_sats, price)?)
+                } else {
+                    None
+                };
                 Ok(FiatValuation {
                     fiat: fiat.clone(),
                     status: "stale",
-                    value: None,
+                    value,
                     rate: Some(price),
                     rate_at,
+                    age_hours: Some(*age_hours),
                     latest_rate_at: recovery.latest_rate_at,
                     upstream_lag: recovery.upstream_lag,
                     next_command: recovery.next_command,
@@ -191,6 +166,7 @@ impl FiatPricer {
                     value: None,
                     rate: None,
                     rate_at: None,
+                    age_hours: None,
                     latest_rate_at: recovery.latest_rate_at,
                     upstream_lag: recovery.upstream_lag,
                     next_command: recovery.next_command,
@@ -219,6 +195,7 @@ impl FiatPricer {
                 value: Some(signed_amount),
                 rate: Some(Decimal::ONE),
                 rate_at: None,
+                age_hours: None,
                 latest_rate_at: None,
                 upstream_lag: false,
                 next_command: None,
@@ -247,73 +224,80 @@ impl FiatPricer {
     ) -> CliResult<Map<String, Value>> {
         let mut map = Map::new();
         for fiat in fiats {
-            let mut sum = Decimal::ZERO;
-            let mut priced_any = false;
-            let mut skipped_unpriced = false;
-            let mut missing_status: Option<&'static str> = None;
-            let mut rate_used: Option<Decimal> = None;
-            let mut rate_at: Option<String> = None;
-            let mut latest_rate_at: Option<String> = None;
-            let mut upstream_lag = false;
-            let mut next_command: Option<String> = None;
-            for (code, amount) in items {
-                if let Some(val) =
-                    self.value_asset(read, fiat, at, *code, *amount, manual_override)?
-                {
-                    if let Some(v) = val.value {
-                        sum = sum.checked_add(v).ok_or("fiat valuation sum overflow")?;
-                        priced_any = true;
-                        if val.status != "native" {
-                            rate_used = val.rate;
-                            rate_at = val.rate_at;
-                        }
-                    } else {
-                        missing_status = Some(val.status);
-                        latest_rate_at = val.latest_rate_at;
-                        upstream_lag = val.upstream_lag;
-                        next_command = val.next_command;
-                    }
-                } else if !amount.is_zero() {
-                    skipped_unpriced = true;
-                }
-            }
-            let entry = if let Some(status) = missing_status {
-                FiatValuation {
-                    fiat: fiat.clone(),
-                    status,
-                    value: None,
-                    rate: rate_used,
-                    rate_at,
-                    latest_rate_at,
-                    upstream_lag,
-                    next_command,
-                }
-            } else if priced_any {
-                FiatValuation {
-                    fiat: fiat.clone(),
-                    status: if skipped_unpriced { "partial" } else { "found" },
-                    value: Some(sum),
-                    rate: rate_used,
-                    rate_at,
-                    latest_rate_at: None,
-                    upstream_lag: false,
-                    next_command: None,
-                }
-            } else {
-                FiatValuation {
-                    fiat: fiat.clone(),
-                    status: "unpriced_asset",
-                    value: None,
-                    rate: None,
-                    rate_at: None,
-                    latest_rate_at: None,
-                    upstream_lag: false,
-                    next_command: None,
-                }
-            };
+            let entry = self.value_items_for_fiat(read, fiat, at, items, manual_override)?;
             map.insert(fiat.as_str().to_owned(), entry.to_json()?);
         }
         Ok(map)
+    }
+
+    fn value_items_for_fiat(
+        &mut self,
+        read: &EngineRead<'_>,
+        fiat: &FiatCode,
+        at: Timestamp,
+        items: &[(Option<&str>, Decimal)],
+        manual_override: Option<&EventBtcFiatOverride>,
+    ) -> CliResult<FiatValuation> {
+        let mut sum = Decimal::ZERO;
+        let mut priced_any = false;
+        let mut skipped_unpriced = false;
+        let mut missing_status: Option<&'static str> = None;
+        let mut rate_used: Option<Decimal> = None;
+        let mut rate_at: Option<String> = None;
+        let mut age_hours: Option<i64> = None;
+        let mut latest_rate_at: Option<String> = None;
+        let mut upstream_lag = false;
+        let mut next_command: Option<String> = None;
+        for (code, amount) in items {
+            if let Some(val) = self.value_asset(read, fiat, at, *code, *amount, manual_override)? {
+                if let Some(v) = val.value {
+                    sum = sum.checked_add(v).ok_or("fiat valuation sum overflow")?;
+                    priced_any = true;
+                    if val.status != "native" {
+                        rate_used = val.rate;
+                        rate_at = val.rate_at;
+                        if val.upstream_lag {
+                            upstream_lag = true;
+                            age_hours = val.age_hours;
+                            latest_rate_at = val.latest_rate_at;
+                        }
+                    }
+                } else {
+                    missing_status = Some(val.status);
+                    age_hours = val.age_hours;
+                    latest_rate_at = val.latest_rate_at;
+                    upstream_lag = val.upstream_lag;
+                    next_command = val.next_command;
+                }
+            } else if !amount.is_zero() {
+                skipped_unpriced = true;
+            }
+        }
+        let (status, value) = if let Some(status) = missing_status {
+            (status, None)
+        } else if priced_any {
+            let status = if skipped_unpriced {
+                "partial"
+            } else if upstream_lag {
+                "stale"
+            } else {
+                "found"
+            };
+            (status, Some(sum))
+        } else {
+            ("unpriced_asset", None)
+        };
+        Ok(FiatValuation {
+            fiat: fiat.clone(),
+            status,
+            value,
+            rate: rate_used,
+            rate_at,
+            age_hours,
+            latest_rate_at,
+            upstream_lag,
+            next_command,
+        })
     }
 }
 

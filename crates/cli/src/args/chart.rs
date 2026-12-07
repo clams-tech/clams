@@ -14,7 +14,7 @@ pub(crate) struct ChartArgs {
 pub(crate) enum ChartCommand {
     #[doc = "List account keys, hierarchy-indented labels, kinds, parents and UUIDs in display order, using an opaque continuation cursor."]
     List(ListAccountsArgs),
-    #[doc = "Get an account by UUID or case-sensitive exact label. Ambiguous labels are rejected."]
+    #[doc = "Get an account by UUID, key or label (case-insensitive when unambiguous). Ambiguous labels are rejected."]
     Get(GetAccountArgs),
     #[doc = "Add a custom account beneath a required parent."]
     Add(AddAccountArgs),
@@ -44,7 +44,7 @@ pub(crate) struct ListAccountsArgs {
     after_help = "Examples:\n  clams chart get \"Assets\"\n  clams chart get 00000000-0000-4000-8000-000000000001 --json\n\nJSON uses schema clams.chart-get.v1 with the account's id, key, label, description, kind, normal_balance, parent, order and revision."
 )]
 pub(crate) struct GetAccountArgs {
-    #[doc = "Account UUID or case-sensitive exact label, such as \"Assets\"."]
+    #[doc = "Account UUID, key or label, such as \"Assets\" or \"assets\"."]
     #[arg(value_name = "ACCOUNT")]
     pub account: String,
 }
@@ -79,7 +79,7 @@ pub(crate) struct AddAccountArgs {
     #[doc = "Optional description of the account's purpose."]
     #[arg(long)]
     pub description: Option<String>,
-    #[doc = "Parent UUID or case-sensitive exact label. The child inherits its classification and cannot move later."]
+    #[doc = "Parent UUID, key or label. The child inherits its classification and cannot move later."]
     #[arg(long, value_name = "ACCOUNT")]
     pub parent: String,
     #[doc = "Contra side; omitted means the conventional side for the parent's classification."]
@@ -101,7 +101,7 @@ pub(crate) struct AddAccountArgs {
     "Examples:\n  clams chart update \"Assets\" --label \"Holdings\"\n  clams chart update \"Assets\" --clear-description --yes --json\n\nOmitted fields retain their values. Setting a label or description overwrites it without confirmation; --clear-description removes the description, so it is a removal. JSON uses schema clams.chart-update.v1 with account_id, key, label, description, revision, journals_need_reprocessing, root_revision and status (applied or dry_run)."
 ))]
 pub(crate) struct UpdateAccountArgs {
-    #[doc = "Account UUID or case-sensitive exact label."]
+    #[doc = "Account UUID, key or label."]
     #[arg(value_name = "ACCOUNT")]
     pub account: String,
     #[doc = "New display label, unique among siblings."]
@@ -122,7 +122,7 @@ pub(crate) struct UpdateAccountArgs {
     after_help = "Examples:\n  clams chart retire \"Travel\" --dry-run --json\n  clams chart retire \"Travel\" --reparent-children --json\n\nKeeps the account identity and existing postings while removing it from the live chart; journals then need reprocessing. JSON uses schema clams.chart-retire.v1 with account_id, key, label, description, revision, journals_need_reprocessing, root_revision, next_command and status (applied or dry_run)."
 )]
 pub(crate) struct RetireAccountArgs {
-    #[doc = "Custom subaccount UUID or case-sensitive exact label. Root and system accounts cannot retire."]
+    #[doc = "Custom subaccount UUID, key or label. Root and system accounts cannot retire."]
     #[arg(value_name = "ACCOUNT")]
     pub account: String,
     #[doc = "Move child accounts to the retired account's parent instead of refusing."]
@@ -138,7 +138,7 @@ pub(crate) struct RetireAccountArgs {
     after_help = "Examples:\n  clams chart unretire UUID --dry-run --json\n  clams chart unretire \"Trips\" --json\n\nReverses chart retire: the account returns to the live chart with its identity, key, label, description, kind and parent; journals then need reprocessing. It is rejected if the account is not retired, is not a custom subaccount, or its parent is retired (unretire the parent first). Children that retire --reparent-children moved to the parent stay there; unretire does not move them back.\n\nJSON uses schema clams.chart-unretire.v1 with account_id, key, label, description, revision, journals_need_reprocessing, root_revision and status=applied; --dry-run validates the edit, writes nothing and returns status=dry_run, dry_run=true and would_change=true. Results go to stdout; errors go to stderr. Exit 0 means unretired or previewed, 1 means a rejected or unknown account or storage failure, and 2 means invalid arguments."
 )]
 pub(crate) struct UnretireAccountArgs {
-    #[doc = "Retired custom subaccount UUID, which retire prints, or its case-sensitive exact label."]
+    #[doc = "Retired custom subaccount UUID, which retire prints, or its key or label."]
     #[arg(value_name = "ACCOUNT")]
     pub account: String,
     #[doc = "Validate the edit and write nothing."]

@@ -85,7 +85,7 @@ impl Engine {
         let revision = self.apply_catalogue(&changes)?;
         let read = self.read()?;
         let account: Option<AccountRecord> = match edit {
-            ChartEdit::Retire { .. } => None,
+            ChartEdit::Retire { .. } => read.view().retired_account(target_id(edit))?,
             ChartEdit::Add(_) | ChartEdit::Update(_) | ChartEdit::Unretire { .. } => {
                 read.account(target_id(edit))?
             }
