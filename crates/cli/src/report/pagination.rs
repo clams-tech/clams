@@ -8,7 +8,7 @@ use crate::storage::CliResult;
 pub(super) const DEFAULT_SERIES_LIMIT: usize = 200;
 
 #[doc = "Default disposal rows returned per display page for realized-gains reports."]
-pub(super) const DEFAULT_ROWS_LIMIT: usize = 200;
+pub(super) const DEFAULT_ROWS_LIMIT: usize = 50;
 
 #[derive(Debug, Clone, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -87,6 +87,33 @@ impl PageWindow {
         if next_offset >= max_total {
             return Ok(None);
         }
+        Self::encode_next(kind, generation, root_revision, next_offset)
+    }
+
+    #[doc = "Encodes the next-page cursor when a streamed page reports more rows exist."]
+    pub(super) fn next_cursor_if_more(
+        self,
+        kind: &str,
+        generation: u64,
+        root_revision: u64,
+        has_more: bool,
+    ) -> CliResult<Option<String>> {
+        if !has_more {
+            return Ok(None);
+        }
+        let Some(limit) = self.limit else {
+            return Ok(None);
+        };
+        let next_offset = self.offset.saturating_add(limit);
+        Self::encode_next(kind, generation, root_revision, next_offset)
+    }
+
+    fn encode_next(
+        kind: &str,
+        generation: u64,
+        root_revision: u64,
+        next_offset: usize,
+    ) -> CliResult<Option<String>> {
         let token = ReportPageCursor {
             kind: kind.to_owned(),
             generation,

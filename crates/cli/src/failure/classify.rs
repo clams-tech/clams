@@ -5,7 +5,7 @@ use super::ErrorClassification;
 #[doc = "Fallback classification for untyped CLI string errors based on the headline message."]
 pub(crate) fn classify_headline(headline: &str) -> ErrorClassification {
     if headline.contains("requires --yes") {
-        return ErrorClassification::new("confirmation_required", Some("re-run with --yes"));
+        return ErrorClassification::new("confirmation_required", None);
     }
     if headline.contains("was not confirmed") || headline.contains("cancelled") {
         return ErrorClassification::new("cancelled", None);
@@ -13,14 +13,8 @@ pub(crate) fn classify_headline(headline: &str) -> ErrorClassification {
     if headline.contains("cursor") {
         return ErrorClassification::new("cursor_invalid", None);
     }
-    if headline.contains("ambiguous") {
-        return ErrorClassification::new("ambiguous_selector", None);
-    }
-    if headline.contains("no book at the data root") {
-        return ErrorClassification::new("book_missing", Some("clams setup"));
-    }
-    if headline.contains("not found") || headline.contains("does not exist") {
-        return ErrorClassification::new("not_found", None);
+    if let Some(found) = classify_lookup_headline(headline) {
+        return found;
     }
     if headline.contains("exceeds the") || headline.contains("display limit") {
         return ErrorClassification::new("limit_exceeded", None);
@@ -35,6 +29,30 @@ pub(crate) fn classify_headline(headline: &str) -> ErrorClassification {
         return found;
     }
     ErrorClassification::new("error", None)
+}
+
+fn classify_lookup_headline(headline: &str) -> Option<ErrorClassification> {
+    if headline.contains("duplicate semantic key")
+        || headline.contains("already exists under the same parent")
+    {
+        return Some(ErrorClassification::new(
+            "conflict",
+            Some("clams chart list"),
+        ));
+    }
+    if headline.contains("ambiguous") {
+        return Some(ErrorClassification::new("ambiguous_selector", None));
+    }
+    if headline.contains("no book at the data root") {
+        return Some(ErrorClassification::new(
+            "book_missing",
+            Some("clams setup"),
+        ));
+    }
+    if headline.contains("not found") || headline.contains("does not exist") {
+        return Some(ErrorClassification::new("not_found", None));
+    }
+    None
 }
 
 fn classify_input_headline(headline: &str) -> Option<ErrorClassification> {
@@ -75,6 +93,9 @@ pub(super) fn classify_storage(error: &clams_engine::api::StorageError) -> Error
         StorageError::Busy { .. } => ErrorClassification::new("storage_busy", None),
         StorageError::ConnectionLabelTaken { .. } => {
             ErrorClassification::new("conflict", Some("clams connection list"))
+        }
+        StorageError::AccountLabelTaken { .. } => {
+            ErrorClassification::new("conflict", Some("clams chart list"))
         }
         StorageError::AssetInUse { .. } => {
             ErrorClassification::new("conflict", Some("clams asset list"))

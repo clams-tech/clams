@@ -12,7 +12,8 @@ use super::candidate_decode::{
     CANDIDATE_COLUMNS, read_candidates, sort_and_deduplicate_candidates,
 };
 use super::query_identity::{
-    add_account_clause, add_amount_clause, add_asset_membership_clause, add_time_window_clauses,
+    add_account_clause, add_amount_clause, add_asset_membership_clause, add_kind_clauses,
+    add_time_window_clauses,
 };
 
 impl SqliteJournalRead<'_> {
@@ -102,10 +103,12 @@ fn page_sql(
         &mut values,
         &mut clauses,
     );
-    if let Some(kind) = &query.kind {
-        values.push(Value::Text(kind.clone()));
-        clauses.push(format!("j.kind=?{}", values.len()));
-    }
+    add_kind_clauses(
+        query.kind.as_deref(),
+        &query.exclude_kinds,
+        &mut values,
+        &mut clauses,
+    );
     if let Some(event_id) = &query.event_id {
         values.push(Value::Text(event_id.clone()));
         clauses.push(format!("j.canonical_entity_id=?{}", values.len()));

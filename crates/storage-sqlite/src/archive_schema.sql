@@ -292,9 +292,10 @@ CREATE TABLE movements (
     connection_id BLOB NOT NULL REFERENCES connections(id),
     movement_id BLOB NOT NULL CHECK (length(movement_id) BETWEEN 1 AND 257),
     origin_kind INTEGER NOT NULL CHECK (origin_kind >= 0),
+    origin_prefixed INTEGER NOT NULL DEFAULT 0 CHECK (origin_prefixed IN (0, 1)),
     origin_override BLOB CHECK (origin_override IS NULL OR length(origin_override) BETWEEN 1 AND 256),
     occurred_at INTEGER NOT NULL CHECK (occurred_at >= 0),
-    origin_id BLOB AS (COALESCE(origin_override, movement_id)) VIRTUAL,
+    origin_id BLOB AS (COALESCE(origin_override, CASE WHEN origin_prefixed = 1 THEN substr(movement_id, 2) ELSE movement_id END)) VIRTUAL,
     UNIQUE (connection_id, movement_id)
 ) STRICT;
 CREATE INDEX movements_by_occurred_at ON movements(connection_id, occurred_at);

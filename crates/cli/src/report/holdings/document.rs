@@ -144,11 +144,16 @@ fn append_issues(
                         .get(&wallet.connection_id)
                         .cloned()
                         .unwrap_or_else(|| wallet.connection_id.to_string());
+                    let target = if name.contains(char::is_whitespace) {
+                        format!("'{name}'")
+                    } else {
+                        name.clone()
+                    };
                     vec![
                         name,
                         wallet.gap_count.to_string(),
                         format!("{} {unit}", sat_amount(wallet.quantity, btc_unit)),
-                        format!("clams connection get {}", wallet.connection_id),
+                        format!("clams connection get {target}"),
                     ]
                 })
                 .collect();

@@ -11,6 +11,12 @@ pub(super) fn query_digest(query: &JournalPageQuery) -> Result<String, StorageEr
     hash_time(&mut digest, query.time_from);
     hash_time(&mut digest, query.time_to);
     hash_optional_text(&mut digest, query.kind.as_deref())?;
+    if !query.exclude_kinds.is_empty() {
+        hash_length(&mut digest, query.exclude_kinds.len())?;
+        for excluded in &query.exclude_kinds {
+            hash_text(&mut digest, excluded)?;
+        }
+    }
     let account = query.account_id.map(|value| value.to_string());
     let connection = query.connection_id.map(|value| value.to_string());
     hash_optional_text(&mut digest, account.as_deref())?;
@@ -64,6 +70,26 @@ pub(super) fn report_query_digest(query: &JournalReportQuery) -> Result<String, 
         hash_text(&mut digest, &asset.to_string())?;
     }
     Ok(hex_lower(digest.finalize()))
+}
+
+pub(crate) fn add_kind_clauses(
+    kind: Option<&str>,
+    exclude_kinds: &[String],
+    values: &mut Vec<Value>,
+    clauses: &mut Vec<String>,
+) {
+    if let Some(kind) = kind {
+        values.push(Value::Text(kind.to_owned()));
+        clauses.push(format!("j.kind=?{}", values.len()));
+    }
+    if !exclude_kinds.is_empty() {
+        let mut placeholders = Vec::with_capacity(exclude_kinds.len());
+        for excluded in exclude_kinds {
+            values.push(Value::Text(excluded.clone()));
+            placeholders.push(format!("?{}", values.len()));
+        }
+        clauses.push(format!("j.kind NOT IN ({})", placeholders.join(",")));
+    }
 }
 
 pub(super) fn add_asset_membership_clause(

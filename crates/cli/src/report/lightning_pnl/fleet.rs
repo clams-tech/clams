@@ -65,8 +65,8 @@ pub(super) fn run(
             .with_channels(args.channels);
         match read.lightning_pnl(request, cancellation) {
             Ok(report) => {
-                let reasons = incomplete_reasons(id, &report.node);
-                let next = next_command(id, &report.node);
+                let reasons = incomplete_reasons(&label, &report.node);
+                let next = next_command(&label, &report.node);
                 entries.push(NodeEntry {
                     id,
                     label,

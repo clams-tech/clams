@@ -49,10 +49,7 @@ impl<'read> EngineJournalRead<'read> {
         read_limits.validate().map_err(|error| {
             StorageError::InvalidInput(format!("invalid journal read limits: {error}"))
         })?;
-        crate::Engine::select_active_generation_from_read(
-            read.view(),
-            &CancellationToken::default(),
-        )?;
+        read.select_active_generation(&CancellationToken::default())?;
         let reader = read.view().open_journals(read_limits)?;
         Ok(Self {
             reader,

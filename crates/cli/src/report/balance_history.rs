@@ -33,7 +33,7 @@ pub(super) fn run(
     let parsed_to = crate::time_input::parse_optional("--to", args.to.as_deref(), Some(timezone))?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
-    let fiats = super::fiat::parse_optional(&args.fiat)?;
+    let fiats = super::fiat::parse_or_configured(&read, &args.fiat)?;
     let (from, to) = super::history::resolve_range(&read, parsed_from, parsed_to)?;
     let mut request = request(args, from, to, timezone);
     let postings = super::postings::selection(&args.postings, &engine, &read)?;
@@ -70,7 +70,7 @@ pub(super) fn run(
             "clams.balance-history-pdf.v1",
             json_output,
             document::TITLE,
-            document::sections(&receipt, &request, display)?,
+            document::sections(&read, &receipt, &request, &fiats, display)?,
         ),
         None => display_report(&DisplayArgs {
             read: &read,
@@ -125,6 +125,7 @@ fn display_report(ctx: &DisplayArgs<'_>) -> CliResult<String> {
         assets: ctx.assets,
         fiats: ctx.fiats,
         view: ctx.args.view,
+        consolidate: ctx.args.consolidate,
         window,
         next: next.as_deref(),
     };
@@ -137,7 +138,7 @@ fn display_report(ctx: &DisplayArgs<'_>) -> CliResult<String> {
     } else {
         let mut text = super::document::text(
             document::TITLE,
-            document::sections(ctx.receipt, ctx.request, ctx.display)?,
+            document::sections(ctx.read, ctx.receipt, ctx.request, ctx.fiats, ctx.display)?,
         )?;
         if let Some(cursor) = next.as_deref() {
             crate::presentation::push_continuation(&mut text, cursor);

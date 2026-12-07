@@ -25,6 +25,32 @@ impl EngineRead<'_> {
         })
     }
 
+    #[doc = "Plans a slice of per-event annotation batches in one read snapshot without writing."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Rejects unknown or provenance-only event targets, invalid posting/account targets, invalid carryover dates and storage failures."]
+    pub fn plan_event_annotations_batch(
+        &self,
+        requests: &[EventAnnotationBatchRequest],
+    ) -> Result<Vec<EventAnnotationPlan>, EventAnnotationError> {
+        const CHUNK: usize = 500;
+        let mut plans = Vec::with_capacity(requests.len());
+        for chunk in requests.chunks(CHUNK) {
+            let ids: Vec<EventId> = chunk.iter().map(|req| req.event_id.clone()).collect();
+            let current_records = self.event_annotations(&ids)?;
+            if current_records.len() != chunk.len() {
+                return Err(StorageError::Corruption(
+                    "batch annotation read returned a mismatched record count".into(),
+                )
+                .into());
+            }
+            for (request, current) in chunk.iter().zip(current_records) {
+                plans.push(self.plan_with_current(request, current)?);
+            }
+        }
+        Ok(plans)
+    }
+
     #[doc = "Validates a batch of edits on one event and returns the proposed record without writing."]
     #[doc = ""]
     #[doc = "# Errors"]
@@ -39,6 +65,14 @@ impl EngineRead<'_> {
             .ok_or_else(|| {
                 StorageError::Corruption("annotation read lost its requested record".into())
             })?;
+        self.plan_with_current(request, current)
+    }
+
+    fn plan_with_current(
+        &self,
+        request: &EventAnnotationBatchRequest,
+        current: clams_storage_sqlite::api::event_metadata::EventMetadata,
+    ) -> Result<EventAnnotationPlan, EventAnnotationError> {
         let has_stored = current.revision.0 != 0;
         let needs_retained = request
             .edits
@@ -120,6 +154,31 @@ impl EngineRead<'_> {
             return Err(EventAnnotationError::AccountNotLive(*account_id));
         }
         Ok(())
+    }
+
+    #[doc = "Returns an accounting warning when remapping a non-owned counterparty account to an owned wallet asset account."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns chart or storage read failures."]
+    pub fn account_remap_warning(
+        &self,
+        source_account_id: clams_ledger::AccountId,
+        target_account_id: clams_ledger::AccountId,
+    ) -> Result<Option<String>, EventAnnotationError> {
+        let chart = crate::chart_edit::read_chart(self)?;
+        let owned = chart.owned_asset_accounts();
+        if owned.contains(&source_account_id) || !owned.contains(&target_account_id) {
+            return Ok(None);
+        }
+        let source_label = self
+            .account(source_account_id)?
+            .map_or_else(|| source_account_id.to_string(), |a| a.definition.label);
+        let target_label = self
+            .account(target_account_id)?
+            .map_or_else(|| target_account_id.to_string(), |a| a.definition.label);
+        Ok(Some(format!(
+            "remapping counterparty account `{source_label}` to owned wallet asset account `{target_label}` alters wallet asset balances without a matching wallet record; use `clams metadata custody set` for third-party custody or link an internal transfer instead"
+        )))
     }
 
     fn validate_tax_treatment_target(
@@ -229,5 +288,34 @@ impl Engine {
             revision,
             metadata: plan.metadata,
         })
+    }
+
+    #[doc = "Applies a slice of per-event annotation batches in chunked SQLite transactions; unchanged events write nothing."]
+    #[doc = ""]
+    #[doc = "Returns the count of events that changed."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns target validation, record-bound and persistence failures."]
+    pub fn edit_event_annotations_batch(
+        &mut self,
+        requests: &[EventAnnotationBatchRequest],
+    ) -> Result<u64, EventAnnotationError> {
+        const CHUNK: usize = 500;
+        let mut changed_total = 0_u64;
+        for chunk in requests.chunks(CHUNK) {
+            let plans = self.read()?.plan_event_annotations_batch(chunk)?;
+            let records: Vec<_> = plans
+                .into_iter()
+                .filter(|plan| plan.changed)
+                .map(|plan| plan.metadata)
+                .collect();
+            if records.is_empty() {
+                continue;
+            }
+            let changed = u64::try_from(records.len()).unwrap_or(u64::MAX);
+            self.apply_event_metadata(&PreparedEventMetadataChangeSet { records })?;
+            changed_total = changed_total.saturating_add(changed);
+        }
+        Ok(changed_total)
     }
 }

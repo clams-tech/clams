@@ -109,6 +109,7 @@ impl EngineReader {
             store,
             sqlite: self.inner.sqlite,
             seams: self.inner.seams.clone(),
+            stale_policy: crate::StalePolicy::Reject,
         };
         let result = {
             let read = engine.read()?;

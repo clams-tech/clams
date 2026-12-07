@@ -71,15 +71,15 @@ pub use backup::{BackupReceipt, BackupRequest, RestoreReceipt, RestoreRequest};
 pub use custom::{
     CustomImportError, CustomImportRequest, CustomStatementPolicy, StandardCustomImportRequest,
 };
-pub use engine_read::EngineRead;
+pub use engine_read::{EngineRead, StalePolicy};
 pub use engine_reader::EngineReader;
 pub use event_annotations::{
     EventAnnotationBatchRequest, EventAnnotationEdit, EventAnnotationError, EventAnnotationOutcome,
     EventAnnotationPlan, EventAnnotationRequest, OrphanedEventMetadataPage, PruneMode,
 };
 pub use journal_entries::{
-    JournalEntriesCsvReceipt, JournalEntriesCsvRequest, JournalEntriesReadError,
-    JournalEntriesReceipt, JournalEntriesRequest,
+    JournalEntriesCsvReceipt, JournalEntriesCsvRequest, JournalEntriesPageReceipt,
+    JournalEntriesReadError, JournalEntriesReceipt, JournalEntriesRequest,
 };
 pub use journal_read::{ActivitySpan, EngineJournalPage, EngineJournalRead, JournalReadError};
 pub use local::{LocalEngineFactory, LocalFactoryError};

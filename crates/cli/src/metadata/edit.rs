@@ -50,9 +50,15 @@ pub(super) fn set(args: &SetArgs) -> CliResult<Output> {
         return super::bulk::run(&mut engine, args, &edits);
     };
     let mut engine = crate::book::open()?;
+    let connection = args
+        .filters
+        .connection
+        .as_deref()
+        .map(|selector| crate::connection::selector::resolve_connection(&engine, selector))
+        .transpose()?;
     let (event_id, edits) = {
         let read = engine.read()?;
-        let event_id = super::resolve::event_id(&read, raw_id)?;
+        let event_id = super::resolve::event_id_with_connection(&read, raw_id, connection)?;
         let edits = build_set_edits(&read, args, explicit_fiat.as_ref())?;
         (event_id, edits)
     };
@@ -90,6 +96,17 @@ pub(super) fn apply_edits(
     mode: WriteMode,
     schema: &str,
 ) -> CliResult<Output> {
+    apply_edits_with_warnings(engine, event_id, edits, mode, schema, &[])
+}
+
+pub(super) fn apply_edits_with_warnings(
+    engine: &mut Engine,
+    event_id: &EventId,
+    edits: Vec<EventAnnotationEdit>,
+    mode: WriteMode,
+    schema: &str,
+    warnings: &[String],
+) -> CliResult<Output> {
     let request = EventAnnotationBatchRequest::new(event_id.clone(), edits);
     let (status, metadata) = match mode {
         WriteMode::Preview => {
@@ -123,19 +140,24 @@ pub(super) fn apply_edits(
         ),
         ("next_command".to_owned(), json!(next_command)),
     ]);
+    if !warnings.is_empty() {
+        value.insert("warnings".to_owned(), json!(warnings));
+    }
     value.extend(metadata_json(&metadata));
     let action = match mode {
         WriteMode::Preview => format!("dry run (proposed revision {})", metadata.revision.0),
         WriteMode::Apply => format!("{} (revision {})", status.as_str(), metadata.revision.0),
     };
-    record_output(
-        format!(
-            "Event {}: {action}; {}",
-            metadata.event_id,
-            summary_text(&metadata)
-        ),
-        status.with(Value::Object(value)),
-    )
+    let mut text = format!(
+        "Event {}: {action}; {}",
+        metadata.event_id,
+        summary_text(&metadata)
+    );
+    for warning in warnings {
+        text.push_str("\nWarning: ");
+        text.push_str(warning);
+    }
+    record_output(text, status.with(Value::Object(value)))
 }
 
 fn build_set_edits(

@@ -120,7 +120,10 @@ fn write_record(
             statement.execute(params![
                 connection,
                 record.provider_id.as_bytes(),
-                clams_source::RecordEncoding::OpaqueBytes.encode_tagged(&record.record),
+                crate::codec::encode_record_blob(
+                    clams_source::RecordEncoding::OpaqueBytes,
+                    &record.record,
+                ),
                 record.mapping_version,
                 restamp,
                 next_revision

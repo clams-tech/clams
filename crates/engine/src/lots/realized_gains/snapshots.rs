@@ -1,5 +1,8 @@
 #![doc = "Replays a gains policy schedule to capture point-in-time ledger snapshots for holdings and portfolio history."]
 
+mod multi;
+pub(in crate::lots) use multi::PolicySnapshotMultiRequest;
+
 use clams_ledger::{Amount, Timestamp};
 use clams_lots::{
     Basis, CostMethod, EvidenceRef, FoldEvent, GainsLedger, InventoryOrigin, LedgerSnapshot,
@@ -181,42 +184,63 @@ fn replay_pages(
     cancellation: &CancellationToken,
 ) -> Result<(), LotsError> {
     while let Some(page) = run.next_page()? {
-        check_cancelled(cancellation)?;
-        let cross = map_error(stream.cross_custody_fees(&page, run))?;
-        let mut events = page.iter().peekable();
-        while let Some(event) = events.next() {
-            capture_before(
-                remaining,
-                captured,
-                event_time(event),
-                ledger,
-                run,
-                &stream.issues,
-            )?;
-            let settled = match event {
-                FoldEvent::Acquired(acquisition) => ledger.acquire(acquisition.clone())?,
-                FoldEvent::Disposed(disposed) => {
-                    let fee = attached_fee(&mut events, disposed);
-                    map_error(stream.dispose(ledger, None, disposed, fee, &cross, run))?
-                }
-                FoldEvent::Moved {
-                    key,
-                    from,
-                    to,
-                    quantity,
-                } => ledger.transfer(key.clone(), from.clone(), to.clone(), *quantity)?,
-                FoldEvent::Departed {
-                    key,
-                    transfer,
-                    from,
-                    quantity,
-                } => ledger.depart(key.clone(), transfer.clone(), from.clone(), *quantity)?,
-                FoldEvent::Arrived { key, transfer, to } => {
-                    ledger.arrive(key.clone(), transfer.clone(), to.clone())?
-                }
-            };
-            drop(settled);
-        }
+        replay_event_slice(
+            stream,
+            run,
+            ledger,
+            &page,
+            remaining,
+            captured,
+            cancellation,
+        )?;
+    }
+    Ok(())
+}
+
+fn replay_event_slice(
+    stream: &mut Stream<'_, '_>,
+    run: &FoldRun<'_, '_>,
+    ledger: &mut GainsLedger,
+    page: &[FoldEvent],
+    remaining: &mut &[Timestamp],
+    captured: &mut Vec<SnapshotCutoff>,
+    cancellation: &CancellationToken,
+) -> Result<(), LotsError> {
+    check_cancelled(cancellation)?;
+    let cross = map_error(stream.cross_custody_fees(page, run))?;
+    let mut events = page.iter().peekable();
+    while let Some(event) = events.next() {
+        capture_before(
+            remaining,
+            captured,
+            event_time(event),
+            ledger,
+            run,
+            &stream.issues,
+        )?;
+        let settled = match event {
+            FoldEvent::Acquired(acquisition) => ledger.acquire(acquisition.clone())?,
+            FoldEvent::Disposed(disposed) => {
+                let fee = attached_fee(&mut events, disposed);
+                map_error(stream.dispose(ledger, None, disposed, fee, &cross, run))?
+            }
+            FoldEvent::Moved {
+                key,
+                from,
+                to,
+                quantity,
+            } => ledger.transfer(key.clone(), from.clone(), to.clone(), *quantity)?,
+            FoldEvent::Departed {
+                key,
+                transfer,
+                from,
+                quantity,
+            } => ledger.depart(key.clone(), transfer.clone(), from.clone(), *quantity)?,
+            FoldEvent::Arrived { key, transfer, to } => {
+                ledger.arrive(key.clone(), transfer.clone(), to.clone())?
+            }
+        };
+        drop(settled);
     }
     Ok(())
 }

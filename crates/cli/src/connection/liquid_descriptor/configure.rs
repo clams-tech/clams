@@ -64,7 +64,8 @@ pub(in crate::connection) fn update_policy_asset(
                 "connection_id": connection.to_string(),
                 "label": effective_label,
                 "root_revision": rev.0,
-                "status_details": Value::Null,
+                "configuration": Value::Null,
+                "next_command": Value::Null,
             })),
         );
     }
@@ -85,7 +86,8 @@ pub(in crate::connection) fn update_policy_asset(
             "connection_id": connection.to_string(),
             "label": effective_label,
             "root_revision": rev.0,
-            "status_details": status_json(&status),
+            "configuration": status_json(&status),
+            "next_command": format!("clams connection sync {connection}"),
         })),
     )
 }

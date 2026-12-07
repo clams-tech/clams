@@ -255,7 +255,10 @@ fn write_payment(
                 completed_sec,
                 created_ms,
                 completed_ms,
-                clams_source::RecordEncoding::Json.encode_tagged(&payment.record),
+                crate::codec::encode_record_blob(
+                    clams_source::RecordEncoding::Json,
+                    &payment.record,
+                ),
                 restamp
             ])
         })

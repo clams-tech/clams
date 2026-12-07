@@ -358,37 +358,38 @@ fn update_label_only(
         .label
         .as_deref()
         .ok_or("supply at least one update flag")?;
-    if args.dry_run {
+    let (status, message) = if args.dry_run {
         let changed = engine.preview_rename_connection(connection, label)?;
-        let message = if changed {
+        let msg = if changed {
             format!("Dry run: would update connection {connection} label to {label}")
         } else {
             format!("Dry run: connection {connection} already has label {label}")
         };
-        return record_output(
-            message,
+        (
             WriteStatus::DryRun {
                 would_change: changed,
-            }
-            .with(json!({
-                "schema": "clams.connection-update.v1",
-                "connection_id": connection.to_string(),
-                "label": label,
-            })),
-        );
-    }
-    let changed = engine.rename_connection(connection, label)?;
-    let message = if changed {
-        format!("Updated connection {connection} label to {label}")
+            },
+            msg,
+        )
     } else {
-        format!("Connection {connection} already has label {label}")
+        let changed = engine.rename_connection(connection, label)?;
+        let msg = if changed {
+            format!("Updated connection {connection} label to {label}")
+        } else {
+            format!("Connection {connection} already has label {label}")
+        };
+        (WriteStatus::committed(changed), msg)
     };
+    let rev = engine.read()?.root_info()?.data_revision;
     record_output(
         message,
-        WriteStatus::committed(changed).with(json!({
+        status.with(json!({
             "schema": "clams.connection-update.v1",
             "connection_id": connection.to_string(),
             "label": label,
+            "root_revision": rev.0,
+            "configuration": Value::Null,
+            "next_command": Value::Null,
         })),
     )
 }

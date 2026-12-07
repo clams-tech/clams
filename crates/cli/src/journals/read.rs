@@ -11,7 +11,7 @@ pub(crate) use net::{
 use clams_engine::api::event_metadata::EventTag;
 use clams_engine::api::journal::{JournalPageQuery, JournalReadLimits};
 use clams_engine::{Engine, EngineRead};
-use clams_ledger::{Decimal, JournalId};
+use clams_ledger::Decimal;
 use serde_json::json;
 
 use crate::{
@@ -26,7 +26,7 @@ pub(super) fn list(args: &JournalListArgs) -> CliResult<Output> {
     let limit = page_limit(args.limit)?;
     let engine = crate::book::open()?;
     let read = engine.read()?;
-    let fiats = crate::report::fiat::parse_optional(&args.fiat)?;
+    let fiats = crate::report::fiat::parse_or_configured(&read, &args.fiat)?;
     let mut query = selection(&args.filters, &engine, &read)?;
     query.excluded = args.excluded.into();
     query.order = args.order.into();
@@ -47,7 +47,9 @@ pub(super) fn list(args: &JournalListArgs) -> CliResult<Output> {
     let items = page
         .items
         .iter()
-        .map(|event| present::summary_json(&read, &mut labels, &mut pricer, event, &fiats))
+        .map(|event| {
+            present::summary_json(&read, &mut labels, &mut pricer, event, &fiats, args.summary)
+        })
         .collect::<CliResult<Vec<_>>>()?;
     let mut headings: Vec<String> = if plain {
         present::PLAIN_SUMMARY_HEADINGS
@@ -80,10 +82,15 @@ pub(super) fn list(args: &JournalListArgs) -> CliResult<Output> {
 }
 
 pub(super) fn get(args: &JournalGetArgs) -> CliResult<Output> {
-    let id = JournalId::new(&args.journal)?;
     let engine = crate::book::open()?;
+    let connection = args
+        .connection
+        .as_deref()
+        .map(|selector| resolve_connection(&engine, selector))
+        .transpose()?;
     let read = engine.read()?;
-    let fiats = crate::report::fiat::parse_optional(&args.fiat)?;
+    let id = crate::metadata::resolve::journal_id(&read, &args.journal, connection)?;
+    let fiats = crate::report::fiat::parse_or_configured(&read, &args.fiat)?;
     let journals = read.journals(JournalReadLimits::default())?;
     let event = journals
         .get(&id)?
@@ -178,32 +185,66 @@ pub(crate) fn selection_with_account(
         .collect::<CliResult<Vec<_>>>()?;
     asset_ids.sort();
     asset_ids.dedup();
+    let kind = args
+        .kind
+        .as_deref()
+        .map(validate_journal_kind)
+        .transpose()?;
+    let mut exclude_kinds = args
+        .exclude_kinds
+        .iter()
+        .map(|raw| validate_journal_kind(raw))
+        .collect::<CliResult<Vec<_>>>()?;
+    exclude_kinds.sort();
+    exclude_kinds.dedup();
+    let connection_id = args
+        .connection
+        .as_deref()
+        .map(|selector| resolve_connection(engine, selector))
+        .transpose()?;
+    let event_id = args
+        .event_id
+        .as_deref()
+        .map(|raw| {
+            crate::metadata::resolve::event_id_with_connection(read, raw, connection_id)
+                .map(|id| id.as_str().to_owned())
+        })
+        .transpose()?;
     Ok(JournalPageQuery {
         time_from: parse_bound("--from", args.from.as_deref())?,
         time_to: parse_bound("--to", args.to.as_deref())?,
-        kind: args.kind.clone(),
+        kind,
+        exclude_kinds,
         account_id: account
             .map(|account| {
                 read.account_by_selector(account)
                     .map(|record| record.definition.id)
             })
             .transpose()?,
-        connection_id: args
-            .connection
-            .as_deref()
-            .map(|selector| resolve_connection(engine, selector))
-            .transpose()?,
+        connection_id,
         asset_ids,
         tags,
         tags_any,
         has_fields,
-        event_id: args.event_id.clone(),
+        event_id,
         note_contains: args.note_contains.clone(),
         search: args.search.clone(),
         min_amount: parse_amount_bound("--min-amount", args.min_amount.as_deref())?,
         max_amount: parse_amount_bound("--max-amount", args.max_amount.as_deref())?,
         ..JournalPageQuery::default()
     })
+}
+
+fn validate_journal_kind(raw: &str) -> CliResult<String> {
+    let trimmed = raw.trim();
+    if clams_journal::JournalKind::is_canonical_stored(trimmed) {
+        return Ok(trimmed.to_owned());
+    }
+    let valid = clams_journal::JournalKind::CANONICAL_STORED.join(", ");
+    Err(format!(
+        "unknown journal kind `{trimmed}`; valid kinds: {valid} (run `clams journals list --count --json` to see kinds present in this book)"
+    )
+    .into())
 }
 
 fn parse_amount_bound(flag: &str, raw: Option<&str>) -> CliResult<Option<Decimal>> {

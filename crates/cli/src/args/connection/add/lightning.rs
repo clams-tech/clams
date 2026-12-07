@@ -30,4 +30,6 @@ pub(crate) enum LndApi {
     Grpc,
     #[doc = "LND's HTTPS REST service, commonly on port 8080."]
     Rest,
+    #[doc = "Lightning Node Connect (LNC) mailbox relay using --lnc-pairing-file."]
+    Lnc,
 }

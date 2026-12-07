@@ -35,6 +35,24 @@ pub(crate) fn parse_or_default(read: &EngineRead<'_>, raw: &[String]) -> CliResu
     Ok(vec![crate::setup::reporting_fiat(read, None)?])
 }
 
+#[doc = "Parses `--fiat` codes, falling back to the book's reporting currency if configured (or native-only when unset)."]
+pub(crate) fn parse_or_configured(
+    read: &EngineRead<'_>,
+    raw: &[String],
+) -> CliResult<Vec<FiatCode>> {
+    let parsed = parse_optional(raw)?;
+    if !parsed.is_empty() {
+        return Ok(parsed);
+    }
+    let Some(id) = read.root_info()?.reporting_currency else {
+        return Ok(Vec::new());
+    };
+    let Some(record) = read.asset(id)? else {
+        return Ok(Vec::new());
+    };
+    Ok(vec![FiatCode::parse(&record.definition.code)?])
+}
+
 #[doc = "Whether an asset code is satoshi-denominated Bitcoin (`BTC` or `L-BTC`)."]
 pub(crate) fn is_bitcoin_code(code: &str) -> bool {
     code == "BTC" || code == "L-BTC"
@@ -198,7 +216,7 @@ impl FiatPricer {
             return Ok(Some(FiatValuation {
                 fiat: fiat.clone(),
                 status: "native",
-                value: Some(signed_amount.round_dp_midpoint_away(2)),
+                value: Some(signed_amount),
                 rate: Some(Decimal::ONE),
                 rate_at: None,
                 latest_rate_at: None,
@@ -334,15 +352,9 @@ pub(crate) fn format_signed_fiat(value: Decimal) -> CliResult<String> {
 }
 
 fn sats_to_fiat(signed_sats: Decimal, price_per_btc: Decimal) -> CliResult<Decimal> {
-    let quantity = Amount::new(signed_sats.abs(), 3)?;
-    let floored = quantity
-        .scale_by_decimal_floor(price_per_btc, 8, 2)?
-        .value();
-    if signed_sats.is_sign_negative() && !floored.is_zero() {
-        Decimal::ZERO
-            .checked_sub(floored)
-            .ok_or_else(|| "fiat valuation overflow".into())
-    } else {
-        Ok(floored)
-    }
+    let btc = signed_sats
+        .checked_div(Decimal::from(100_000_000_u64))
+        .ok_or("fiat valuation division overflow")?;
+    btc.checked_mul(price_per_btc)
+        .ok_or_else(|| "fiat valuation overflow".into())
 }

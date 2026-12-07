@@ -114,7 +114,7 @@ pub(super) fn decode_cln_payment(
             completed_at,
             status: entity_status,
             preimage,
-            description: decoder_description(object, &["description", "bolt11", "bolt12"]),
+            description: decoder_description(object, &["description"]),
             label: decoder_description(object, &["label"]),
         }),
     })

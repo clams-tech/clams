@@ -123,7 +123,7 @@ pub(super) fn run(
     }
     let engine = crate::book::open()?;
     let read = engine.read()?;
-    let fiats = super::fiat::parse_optional(&args.fiat)?;
+    let fiats = super::fiat::parse_or_configured(&read, &args.fiat)?;
     let selection = postings::selection(&args.postings, &engine, &read)?;
     let allowed_networks = args
         .network
@@ -161,19 +161,36 @@ pub(super) fn run(
             document::TITLE,
             document::sections(&data, args.btc_unit)?,
         ),
-        None => display(&data, args.btc_unit, json_output),
+        None => display(&data, args.btc_unit, args.consolidate, json_output),
     }
 }
 
 fn display(
     data: &IncomeStatementData,
     btc_unit: crate::args::report::BtcDisplayUnit,
+    consolidate: bool,
     json_output: bool,
 ) -> CliResult<String> {
     if json_output {
-        Ok(crate::presentation::format_json(&json::receipt(data)?)?)
+        let mut doc = json::receipt(data)?;
+        if consolidate
+            && let Some(obj) = doc.as_object_mut()
+            && let Some(nets) = obj.get("networks").and_then(serde_json::Value::as_array)
+        {
+            let tiers = super::consolidate::summarize_network_entries(nets);
+            obj.insert("consolidated".to_owned(), serde_json::Value::Array(tiers));
+        }
+        Ok(crate::presentation::format_json(&doc)?)
     } else if crate::presentation::plain() {
-        Ok(crate::presentation::plain_record(&json::receipt(data)?))
+        let mut doc = json::receipt(data)?;
+        if consolidate
+            && let Some(obj) = doc.as_object_mut()
+            && let Some(nets) = obj.get("networks").and_then(serde_json::Value::as_array)
+        {
+            let tiers = super::consolidate::summarize_network_entries(nets);
+            obj.insert("consolidated".to_owned(), serde_json::Value::Array(tiers));
+        }
+        Ok(crate::presentation::plain_record(&doc))
     } else {
         super::document::text(document::TITLE, document::sections(data, btc_unit)?)
     }

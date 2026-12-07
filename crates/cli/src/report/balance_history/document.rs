@@ -3,8 +3,10 @@
 use std::collections::BTreeMap;
 
 use clams_chart::{AccountKind, NormalBalance};
+use clams_engine::EngineRead;
 use clams_engine::balance_history::{BalanceHistoryReceipt, BalanceHistoryRequest};
-use clams_ledger::{AccountId, AssetId, Zone, balances::NetBalance};
+use clams_ledger::{AccountId, AssetId, Decimal, Zone, balances::NetBalance};
+use clams_rates::FiatCode;
 use clams_reports::{
     AssetMetadata,
     balance_history::BalanceHistorySample,
@@ -41,8 +43,10 @@ pub(super) struct DisplayOptions {
 
 #[doc = "The sections of balance history."]
 pub(super) fn sections(
+    read: &EngineRead<'_>,
     receipt: &BalanceHistoryReceipt,
     request: &BalanceHistoryRequest,
+    fiats: &[FiatCode],
     display: DisplayOptions,
 ) -> CliResult<Vec<Section>> {
     let zone = request.timezone;
@@ -64,6 +68,7 @@ pub(super) fn sections(
         ],
     )];
     let include_pnl = display.detail || request.postings.account.is_some();
+    let mut pricer = crate::report::fiat::FiatPricer::default();
     for network in &receipt.networks {
         let mut blocks = vec![status_block(&network.samples, zone)];
         blocks.extend(balance_tables(
@@ -72,6 +77,13 @@ pub(super) fn sections(
             include_pnl,
             display.btc_unit,
         ));
+        if !fiats.is_empty()
+            && let Some(fiat_table) =
+                fiat_summary_table(read, &mut pricer, &network.samples, fiats, zone)?
+        {
+            blocks.push(Block::Heading("Fiat asset totals".to_owned()));
+            blocks.push(fiat_table);
+        }
         let has_fraction = network
             .samples
             .iter()
@@ -85,6 +97,52 @@ pub(super) fn sections(
         receipt.issue_evidence_complete,
     )?);
     Ok(sections)
+}
+
+fn fiat_summary_table(
+    read: &EngineRead<'_>,
+    pricer: &mut crate::report::fiat::FiatPricer,
+    samples: &[BalanceHistorySample],
+    fiats: &[FiatCode],
+    zone: Zone,
+) -> CliResult<Option<Block>> {
+    if samples.is_empty() || fiats.is_empty() {
+        return Ok(None);
+    }
+    let mut headings: Vec<&str> = vec!["As of"];
+    for fiat in fiats {
+        headings.push(fiat.as_str());
+    }
+    let mut rows = Vec::with_capacity(samples.len());
+    for sample in samples {
+        let mut items: Vec<(Option<&str>, Decimal)> = Vec::new();
+        for account in sample.accounts() {
+            if account.account().kind() != AccountKind::Asset
+                || account.account().parent_id().is_some()
+            {
+                continue;
+            }
+            for asset_row in account.assets() {
+                let signed = crate::report::fiat::signed_net(
+                    asset_row.subtree().observed_net(),
+                    NormalBalance::Debit,
+                )?;
+                items.push((Some(asset_row.asset().code()), signed));
+            }
+        }
+        let valued = pricer.value_items(read, fiats, sample.as_of(), &items, None)?;
+        let mut cells = vec![cutoff_heading(sample, zone)];
+        for fiat in fiats {
+            let cell = valued
+                .get(fiat.as_str())
+                .and_then(|v| v.get("value"))
+                .and_then(serde_json::Value::as_str)
+                .map_or_else(|| "-".to_owned(), str::to_owned);
+            cells.push(cell);
+        }
+        rows.push(cells);
+    }
+    Ok(Some(table(&headings, rows)))
 }
 
 #[doc = "Summarizes uniform cutoff status in fields, expanding to a per-cutoff table only when samples differ."]

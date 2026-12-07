@@ -14,13 +14,15 @@ fn sql(error: rusqlite::Error) -> StorageError {
 fn encode(value: &impl serde::Serialize) -> Result<Vec<u8>, StorageError> {
     let json =
         serde_json::to_vec(value).map_err(|e| StorageError::backend("encoding statement", e))?;
-    Ok(clams_source::RecordEncoding::Json.encode_tagged(&json))
+    Ok(crate::codec::encode_record_blob(
+        clams_source::RecordEncoding::Json,
+        &json,
+    ))
 }
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, StorageError> {
-    let (encoding, payload) =
-        clams_source::RecordEncoding::decode_tagged(bytes).ok_or_else(|| {
-            StorageError::Corruption("missing or invalid statement encoding tag".into())
-        })?;
+    let (encoding, payload) = crate::codec::decode_record_blob(bytes).ok_or_else(|| {
+        StorageError::Corruption("missing or invalid statement encoding tag".into())
+    })?;
     if encoding != clams_source::RecordEncoding::Json {
         return Err(StorageError::Corruption(
             "unexpected statement record encoding tag".into(),
@@ -29,7 +31,7 @@ fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, StorageErro
     if payload.len() > clams_journal::statement::MAX_STATEMENT_BYTES {
         return Err(StorageError::Corruption("oversized statement".into()));
     }
-    serde_json::from_slice(payload)
+    serde_json::from_slice(&payload)
         .map_err(|e| StorageError::Corruption(format!("invalid statement: {e}")))
 }
 fn valid_archive_key(id: &str) -> Result<(), StorageError> {

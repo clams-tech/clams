@@ -44,13 +44,26 @@ pub(super) fn receipt(
         "generation": receipt.generation.generation,
         "history_gaps": receipt.history_gaps,
         "history_gap_quantity": amount_json(receipt.history_gap_quantity),
-        "history_gap_wallets": receipt.history_gap_wallets.iter().map(|wallet| json!({
-            "connection_id": wallet.connection_id.to_string(),
-            "connection_label": labels.get(&wallet.connection_id),
-            "gap_count": wallet.gap_count,
-            "quantity": amount_json(wallet.quantity),
-            "next_action": format!("clams connection get {}", wallet.connection_id),
-        })).collect::<Vec<_>>(),
+        "history_gap_wallets": receipt.history_gap_wallets.iter().map(|wallet| {
+            let label = labels.get(&wallet.connection_id);
+            let target = label.map_or_else(
+                || wallet.connection_id.to_string(),
+                |name| {
+                    if name.contains(char::is_whitespace) {
+                        format!("'{name}'")
+                    } else {
+                        name.clone()
+                    }
+                },
+            );
+            json!({
+                "connection_id": wallet.connection_id.to_string(),
+                "connection_label": label,
+                "gap_count": wallet.gap_count,
+                "quantity": amount_json(wallet.quantity),
+                "next_action": format!("clams connection get {target}"),
+            })
+        }).collect::<Vec<_>>(),
         "snapshot": context.snapshot.as_str(),
         "cutoff": context.as_of.to_rfc3339(),
         "status": report.history_status().as_str(),

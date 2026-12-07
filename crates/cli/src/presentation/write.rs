@@ -35,11 +35,16 @@ pub(crate) fn notice(message: &str) -> io::Result<()> {
     writeln!(io::stderr(), "{message}")
 }
 
-#[doc = "Encodes one JSON value compactly, the only JSON layout the CLI emits."]
+#[doc = "Encodes one JSON value compactly, applying global `--fields` projection when requested."]
 #[doc = "# Errors"]
 #[doc = "Returns the serialization error of a value that cannot be encoded as JSON."]
 pub(crate) fn format_json(value: &impl Serialize) -> Result<String, serde_json::Error> {
-    serde_json::to_string(value)
+    let fields = super::session::json_fields();
+    if fields.is_empty() {
+        return serde_json::to_string(value);
+    }
+    let projected = super::fields::project_json_fields(serde_json::to_value(value)?, &fields);
+    serde_json::to_string(&projected)
 }
 
 pub(crate) fn write_stdout_text(text: &str) -> io::Result<()> {
@@ -344,6 +349,9 @@ fn diagnostic(error: &(dyn Error + 'static)) -> Diagnostic {
         }
         fallback.code
     };
+    if final_code == "confirmation_required" && next_command.is_none() {
+        next_command = super::session::rerun_with_yes();
+    }
     Diagnostic {
         schema: "clams.error.v1",
         code: final_code,

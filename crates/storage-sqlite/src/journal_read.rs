@@ -132,7 +132,7 @@ use metadata_decode::{
 mod candidate_decode;
 use candidate_decode::read_candidates;
 mod query_identity;
-pub(crate) use query_identity::add_amount_clause;
+pub(crate) use query_identity::{add_amount_clause, add_kind_clauses};
 use query_identity::{add_asset_membership_clause, add_time_window_clauses, query_digest};
 mod errors;
 use errors::{artifact_error, limit};

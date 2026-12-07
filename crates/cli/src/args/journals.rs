@@ -26,6 +26,17 @@ pub(crate) enum JournalsCommand {
     Issues(IssuesArgs),
 }
 
+impl JournalsCommand {
+    #[doc = "Whether the selected journals command opted into reading a stale generation."]
+    pub(crate) const fn allow_stale(&self) -> bool {
+        match self {
+            Self::List(args) => args.allow_stale,
+            Self::Get(args) => args.allow_stale,
+            Self::Transfer(_) | Self::Process(_) | Self::Issues(_) => false,
+        }
+    }
+}
+
 #[derive(Args)]
 #[command(after_help = "Examples:
   clams journals process

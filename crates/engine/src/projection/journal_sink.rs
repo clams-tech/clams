@@ -67,7 +67,7 @@ impl<'a> DirectJournals<'a> {
         Ok(Self {
             store,
             held: Some(Vec::new()),
-            cache: JournalWriteCache::default(),
+            cache: JournalWriteCache::for_incremental_build(),
             nodes: nodes(store)?,
         })
     }
@@ -125,6 +125,9 @@ impl<'a> DirectJournals<'a> {
                     )
                     .map_err(ProjectionError::SourceStorage)?;
             }
+            self.store
+                .apply_posting_daily_totals(&mut self.cache)
+                .map_err(ProjectionError::SourceStorage)?;
         }
         if full {
             self.store

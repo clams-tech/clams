@@ -154,8 +154,7 @@ impl<'engine> EngineRead<'engine> {
             )
             .into());
         }
-        let generation =
-            crate::Engine::select_active_generation_from_read(self.view(), cancellation)?;
+        let generation = self.select_active_generation(cancellation)?;
         Ok(PreparedFlowsRead {
             read: self,
             generation,

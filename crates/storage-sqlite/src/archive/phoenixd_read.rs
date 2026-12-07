@@ -52,8 +52,8 @@ fn optional_unsigned(row: &Row<'_>, index: usize) -> Result<Option<u64>, Storage
 fn payment(row: &Row<'_>) -> Result<PhoenixdPayment, StorageError> {
     let code: i64 = row.get(1).map_err(read_error)?;
     let raw_record: Vec<u8> = row.get(9).map_err(read_error)?;
-    let (_, record_bytes) = clams_source::RecordEncoding::decode_tagged(&raw_record)
-        .ok_or_else(|| corrupt("record encoding"))?;
+    let (_, record_bytes) =
+        crate::codec::decode_record_blob(&raw_record).ok_or_else(|| corrupt("record encoding"))?;
     Ok(PhoenixdPayment {
         provider_id: row.get(0).map_err(read_error)?,
         direction: PhoenixdDirection::from_code(code).ok_or_else(|| corrupt("direction"))?,
@@ -64,7 +64,7 @@ fn payment(row: &Row<'_>) -> Result<PhoenixdPayment, StorageError> {
         fees_msat: optional_unsigned(row, 6)?,
         created_at_ms: unsigned(row, 7)?,
         completed_at_ms: optional_unsigned(row, 8)?,
-        record: record_bytes.to_vec(),
+        record: record_bytes.into_owned(),
     })
 }
 

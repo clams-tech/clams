@@ -36,24 +36,34 @@ pub enum AccountLookupError {
 }
 
 impl EngineRead<'_> {
-    #[doc = "Resolves a UUID or case-sensitive exact label in this committed view."]
-    #[doc = "Labels remain unique only among siblings. Multiple labels, or a label matching"]
-    #[doc = "another account's UUID, are rejected rather than choosing one account silently."]
+    #[doc = "Resolves a UUID, semantic key, or label (exact first, then case-insensitive) in this committed view."]
+    #[doc = "Ambiguous matches across distinct accounts are rejected rather than choosing one silently."]
     #[doc = "# Errors"]
     #[doc = "Returns invalid-selector, not-found, ambiguity, or underlying storage errors."]
     pub fn account_by_selector(&self, selector: &str) -> Result<AccountRecord, AccountLookupError> {
         DisplayLabel::new(selector).map_err(AccountLookupError::InvalidSelector)?;
-        let mut matched = if let Ok(id) = selector.parse::<AccountId>() {
+        let mut exact = if let Ok(id) = selector.parse::<AccountId>() {
             self.account(id)?
         } else {
             None
         };
+        let mut insensitive: Option<AccountRecord> = None;
+        let mut all_accounts: Vec<(String, String)> = Vec::new();
+        let lower = selector.to_lowercase();
         let mut cursor = None;
         loop {
             let page = self.accounts(cursor.as_ref(), PageLimit::default())?;
             for record in page.items {
-                if record.definition.label == selector {
-                    include_match(&mut matched, record, selector)?;
+                all_accounts.push((
+                    record.definition.label.clone(),
+                    record.definition.key.clone(),
+                ));
+                if record.definition.label == selector || record.definition.key == selector {
+                    include_match(&mut exact, record, selector)?;
+                } else if record.definition.label.to_lowercase() == lower
+                    || record.definition.key.to_lowercase() == lower
+                {
+                    include_match(&mut insensitive, record, selector)?;
                 }
             }
             match page.next {
@@ -61,7 +71,13 @@ impl EngineRead<'_> {
                 None => break,
             }
         }
-        matched.ok_or_else(|| AccountLookupError::NotFound(selector.to_owned()))
+        if let Some(found) = exact.or(insensitive) {
+            return Ok(found);
+        }
+        Err(AccountLookupError::NotFound(not_found_detail(
+            selector,
+            &all_accounts,
+        )))
     }
 
     #[doc = "Resolves a UUID or case-sensitive exact label among retired accounts in this committed view."]
@@ -101,5 +117,22 @@ fn include_match(
     }
     *matched = Some(record);
     Ok(())
+}
+
+fn not_found_detail(selector: &str, accounts: &[(String, String)]) -> String {
+    let lower = selector.to_lowercase();
+    let suggestions: Vec<String> = accounts
+        .iter()
+        .filter(|(label, key)| {
+            label.to_lowercase().contains(&lower) || key.to_lowercase().contains(&lower)
+        })
+        .take(5)
+        .map(|(label, key)| format!("`{label}` ({key})"))
+        .collect();
+    if suggestions.is_empty() {
+        selector.to_owned()
+    } else {
+        format!("{selector} (similar: {})", suggestions.join(", "))
+    }
 }
 

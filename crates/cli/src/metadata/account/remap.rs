@@ -3,10 +3,7 @@
 use std::collections::BTreeMap;
 
 use clams_engine::api::journal::JournalReadLimits;
-use clams_engine::{
-    Engine, EventAnnotationBatchRequest, EventAnnotationEdit, EventAnnotationOutcome,
-    adjusted_journal,
-};
+use clams_engine::{Engine, EventAnnotationBatchRequest, EventAnnotationEdit, adjusted_journal};
 use clams_ledger::{AccountId, Timestamp};
 use clams_source::EventId;
 use serde_json::json;
@@ -32,6 +29,10 @@ pub(super) fn run(args: &RemapAccountArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
     let changed_at = crate::display::now_timestamp();
     let plan = collect_plan(&engine, args, changed_at)?;
+    let warning = engine
+        .read()?
+        .account_remap_warning(plan.from_id, plan.to_id)?;
+    let warnings: Vec<String> = warning.into_iter().collect();
     let matched_events = u64::try_from(plan.edits_by_event.len())?;
     let changed_events = execute_plan(&mut engine, &plan.edits_by_event, args.dry_run)?;
     let status = if args.dry_run {
@@ -57,6 +58,10 @@ pub(super) fn run(args: &RemapAccountArgs) -> CliResult<Output> {
         matched_events,
         changed_events
     );
+    for warning in &warnings {
+        message.push_str("\nWarning: ");
+        message.push_str(warning);
+    }
     if let Some(next) = next_command {
         message.push_str("\nNext: ");
         message.push_str(next);
@@ -75,6 +80,7 @@ pub(super) fn run(args: &RemapAccountArgs) -> CliResult<Output> {
         "matched_postings": plan.matched_postings,
         "matched_events": matched_events,
         "changed_events": changed_events,
+        "warnings": warnings,
         "next_command": next_command,
     }));
     record_output(message, value)
@@ -153,21 +159,16 @@ fn execute_plan(
     edits_by_event: &BTreeMap<EventId, Vec<EventAnnotationEdit>>,
     dry_run: bool,
 ) -> CliResult<u64> {
-    let mut changed_events: u64 = 0;
-    for (event_id, edits) in edits_by_event {
-        let request = EventAnnotationBatchRequest::new(event_id.clone(), edits.clone());
-        let changed = if dry_run {
-            engine.read()?.plan_event_annotations(&request)?.changed
-        } else {
-            match engine.edit_event_annotations(&request)? {
-                EventAnnotationOutcome::Applied { .. } => true,
-                EventAnnotationOutcome::Unchanged { .. } => false,
-                _ => return Err("unsupported event annotation outcome".into()),
-            }
-        };
-        if changed {
-            changed_events = changed_events.saturating_add(1);
-        }
+    let requests: Vec<EventAnnotationBatchRequest> = edits_by_event
+        .iter()
+        .map(|(event_id, edits)| EventAnnotationBatchRequest::new(event_id.clone(), edits.clone()))
+        .collect();
+    if dry_run {
+        let plans = engine.read()?.plan_event_annotations_batch(&requests)?;
+        Ok(u64::try_from(
+            plans.iter().filter(|plan| plan.changed).count(),
+        )?)
+    } else {
+        Ok(engine.edit_event_annotations_batch(&requests)?)
     }
-    Ok(changed_events)
 }

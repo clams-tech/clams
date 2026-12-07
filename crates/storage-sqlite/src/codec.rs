@@ -1,5 +1,8 @@
 #![doc = r" Column codecs shared by every table: identity blobs, timestamps, i128 blobs and SQLite error mapping."]
 
+pub(crate) mod record_blob;
+pub(crate) use record_blob::{decode_record_blob, encode_record_blob};
+
 use crate::api::{ConnectionKind, RootId, StorageError, TransferLinkId};
 use clams_ledger::{
     AccountId, AssetId, ConnectionId, OnchainSourceId, Timestamp, UuidId, UuidIdTag,

@@ -22,7 +22,7 @@ pub(crate) fn prepare(
     cancellation: &CancellationToken,
 ) -> Result<JournalEntriesContext, JournalEntriesReadError> {
     check_cancelled(cancellation)?;
-    let generation = crate::Engine::select_active_generation_from_read(read.view(), cancellation)?;
+    let generation = read.select_active_generation(cancellation)?;
     let root_revision = read.root_info()?.data_revision;
     let evidence = csv_evidence::load(read, generation.issue_count, cancellation)?;
     let base = ReportCoverage::new(InputCoverage::Complete, Vec::new());

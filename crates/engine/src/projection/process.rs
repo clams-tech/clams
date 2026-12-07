@@ -126,6 +126,11 @@ impl Engine {
                 self.store
                     .commit_process()
                     .map_err(ProjectionError::SourceStorage)?;
+                if bulk {
+                    self.store
+                        .incremental_vacuum()
+                        .map_err(ProjectionError::SourceStorage)?;
+                }
                 Ok(Some(receipt))
             }
             Ok(None) => {

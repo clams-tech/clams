@@ -9,7 +9,7 @@ pub use channels::{ChannelBreakdown, ChannelPnl};
 pub use clams_storage_sqlite::LndChannelState;
 
 use crate::effective_journal::effective_journal_cow;
-use crate::{CancellationToken, Engine, EngineRead, JournalReadError};
+use crate::{CancellationToken, EngineRead, JournalReadError};
 use clams_core::lightning_capital::prepare_capital;
 use clams_ledger::{Amount, ConnectionId, Timestamp};
 use clams_reports::lightning_profitability::{ProfitPeriod, ProfitProjector, ProfitScope};
@@ -93,7 +93,7 @@ impl EngineRead<'_> {
         cancellation: &CancellationToken,
     ) -> Result<LightningPnlReport, JournalReadError> {
         let tolerance = capital_tolerance_msat(self, request.connection)?;
-        Engine::select_active_generation_from_read(self.view(), cancellation)?;
+        self.select_active_generation(cancellation)?;
         let reader = self.view().open_journals(JournalReadLimits::default())?;
         let scope = ProfitScope {
             node: request.connection,
@@ -298,6 +298,11 @@ fn report_coverage(
             || scope.node.to_string(),
             |record| record.configuration.label,
         );
+    let quoted_name = if source_name.contains(char::is_whitespace) {
+        format!("'{source_name}'")
+    } else {
+        source_name.clone()
+    };
     let mut issues = Vec::new();
     let mut input = match crate::projection::process::connection_coverage(read, scope.node)? {
         crate::JournalSourceCoverage::Complete => InputCoverage::Complete,
@@ -306,8 +311,7 @@ fn report_coverage(
                 &mut issues,
                 &source_name,
                 &format!(
-                    "connection sync coverage is partial; earlier history may be missing (inspect with `clams connection get {}`)",
-                    scope.node
+                    "connection sync coverage is partial; earlier history may be missing (inspect with `clams connection get {quoted_name}`)"
                 ),
             )?;
             InputCoverage::Partial
@@ -317,8 +321,7 @@ fn report_coverage(
                 &mut issues,
                 &source_name,
                 &format!(
-                    "connection sync coverage is unknown; run `clams connection sync {}` and `clams journals process`",
-                    scope.node
+                    "connection sync coverage is unknown; run `clams connection sync {quoted_name}` and `clams journals process`"
                 ),
             )?;
             InputCoverage::Unknown

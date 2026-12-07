@@ -320,9 +320,9 @@ fn write_part(
     transaction
         .execute(
             &format!(
-                "INSERT INTO movements(connection_id, movement_id, origin_kind, origin_override, \
+                "INSERT INTO movements(connection_id, movement_id, origin_kind, origin_prefixed, origin_override, \
                  occurred_at) \
-                 SELECT connection_id, {id}, {}, NULLIF(provider_id, {id}), {} FROM {} WHERE connection_id = ?1 AND revision > ?2",
+                 SELECT connection_id, {id}, {}, 1, NULL, {} FROM {} WHERE connection_id = ?1 AND revision > ?2",
                 part.origin, part.time, part.table
             ),
             params![stamp.connection, stamp.after],
@@ -359,9 +359,9 @@ fn write_chain_part(
     transaction
         .execute(
             &format!(
-                "INSERT INTO movements(connection_id, movement_id, origin_kind, origin_override, \
+                "INSERT INTO movements(connection_id, movement_id, origin_kind, origin_prefixed, origin_override, \
                  occurred_at) \
-                 SELECT ct.connection_id, {id}, {CHAIN_ORIGIN}, NULLIF(ct.txid, {id}), COALESCE(h.time, ct.statement_time, 0) \
+                 SELECT ct.connection_id, {id}, {CHAIN_ORIGIN}, 1, NULL, COALESCE(h.time, ct.statement_time, 0) \
                  FROM connection_transactions ct \
                  LEFT JOIN {headers} h ON h.network = ?3 AND h.height = ct.height \
                  WHERE ct.connection_id = ?1 AND ct.revision > ?2"

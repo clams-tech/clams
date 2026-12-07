@@ -69,36 +69,18 @@ pub(super) fn summary_row(
     Ok(row)
 }
 
-#[doc = "One journal list entry with resolved connection labels, signed net amounts and effective postings."]
+#[doc = "One journal list entry with resolved connection labels, signed net amounts and optional effective postings."]
 pub(super) fn summary_json(
     read: &EngineRead<'_>,
     cache: &mut LabelCache,
     pricer: &mut FiatPricer,
     event: &JournalEvent,
     fiats: &[FiatCode],
+    compact: bool,
 ) -> CliResult<Value> {
     let mut map = base_json(read, cache, event)?;
     let effective = adjusted_journal(event)?;
     let net = super::net::net_amounts_from_group(read, cache, &effective)?;
-    let mut postings = Vec::with_capacity(effective.postings().len());
-    for posting in effective.postings() {
-        let account = cache.account(read, posting.account_id())?;
-        let asset = cache.asset(read, posting.asset_id())?;
-        postings.push(json!({
-            "line_id": posting.line_id().as_str(),
-            "account_id": posting.account_id().to_string(),
-            "account_label": account.label,
-            "account_key": account.key,
-            "account_kind": account.kind,
-            "side": posting.side().as_str(),
-            "amount": amount_json(posting.amount()),
-            "asset_id": posting.asset_id().to_string(),
-            "asset_code": asset.code,
-            "unit": asset.unit,
-            "connection_id": posting.connection_id().to_string(),
-            "connection_label": cache.connection(read, posting.connection_id())?,
-        }));
-    }
     map.insert("net_amounts".to_owned(), json!(super::net::to_json(&net)));
     if !fiats.is_empty() {
         let items: Vec<_> = net
@@ -114,7 +96,37 @@ pub(super) fn summary_json(
         )?;
         map.insert("fiat_valuations".to_owned(), Value::Object(valued));
     }
-    map.insert("postings".to_owned(), json!(postings));
+    if compact {
+        let mut accounts = std::collections::BTreeSet::new();
+        for posting in effective.postings() {
+            accounts.insert(cache.account(read, posting.account_id())?.label);
+        }
+        map.insert(
+            "accounts".to_owned(),
+            json!(accounts.into_iter().collect::<Vec<_>>()),
+        );
+    } else {
+        let mut postings = Vec::with_capacity(effective.postings().len());
+        for posting in effective.postings() {
+            let account = cache.account(read, posting.account_id())?;
+            let asset = cache.asset(read, posting.asset_id())?;
+            postings.push(json!({
+                "line_id": posting.line_id().as_str(),
+                "account_id": posting.account_id().to_string(),
+                "account_label": account.label,
+                "account_key": account.key,
+                "account_kind": account.kind,
+                "side": posting.side().as_str(),
+                "amount": amount_json(posting.amount()),
+                "asset_id": posting.asset_id().to_string(),
+                "asset_code": asset.code,
+                "unit": asset.unit,
+                "connection_id": posting.connection_id().to_string(),
+                "connection_label": cache.connection(read, posting.connection_id())?,
+            }));
+        }
+        map.insert("postings".to_owned(), json!(postings));
+    }
     Ok(Value::Object(map))
 }
 

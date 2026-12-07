@@ -69,6 +69,7 @@ pub use archive::{
     StoredLndRecord, StoredPluginRecord, StoredSource, WatchedScript,
 };
 pub use backup::inspect_database;
+pub use codec::record_blob::decode_record_blob;
 pub use connection_material::{ConnectionMaterial, ConnectionMaterialBinding};
 pub use custody::{CustodyResolutionError, resolve_custodial_lines, validate_custody_targets};
 pub use event_metadata::EventMetadataScan;
@@ -122,6 +123,16 @@ impl SqliteStorage {
             connection,
             readers: Arc::default(),
         })
+    }
+
+    #[doc = "Reclaims free pages from the SQLite database using incremental vacuum."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Fails on SQLite pragma execution errors."]
+    pub fn incremental_vacuum(&self) -> Result<(), StorageError> {
+        self.connection
+            .execute_batch("PRAGMA incremental_vacuum")
+            .map_err(|error| codec::map_sql_error("reclaiming free SQLite pages", error))
     }
 
     #[doc = r" Creates a root incarnation and its initial asset and account catalogues in one transaction."]

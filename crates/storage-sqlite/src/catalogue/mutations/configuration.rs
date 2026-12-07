@@ -33,12 +33,16 @@ pub(super) fn put(
     let changed_rpc_source = old
         .as_ref()
         .is_some_and(|old| only_lnd_source_differs(&old.configuration, definition));
+    let changed_liquid_policy_asset = old
+        .as_ref()
+        .is_some_and(|old| only_liquid_policy_asset_differs(&old.configuration, definition));
     crate::connection_material::configuration_changed(
         tx,
         definition.connection_id,
         revision,
         old.as_ref().is_some_and(|old| {
             changed_rpc_source
+                || changed_liquid_policy_asset
                 || (old.configuration.settings == definition.settings
                     && old.configuration.source_override == definition.source_override)
         }),
@@ -63,6 +67,28 @@ fn only_lnd_source_differs(old: &ConnectionConfiguration, new: &ConnectionConfig
     }
     let mut normalized = previous.clone();
     normalized.onchain_source_id = current.onchain_source_id;
+    normalized == *current
+}
+
+fn only_liquid_policy_asset_differs(
+    old: &ConnectionConfiguration,
+    new: &ConnectionConfiguration,
+) -> bool {
+    if old.source_override != new.source_override {
+        return false;
+    }
+    let (
+        Some(ConnectionSettings::LiquidDescriptor(previous)),
+        Some(ConnectionSettings::LiquidDescriptor(current)),
+    ) = (&old.settings, &new.settings)
+    else {
+        return false;
+    };
+    if previous.policy_asset == current.policy_asset {
+        return false;
+    }
+    let mut normalized = previous.clone();
+    normalized.policy_asset = current.policy_asset;
     normalized == *current
 }
 

@@ -61,6 +61,9 @@ pub(crate) struct JournalCriteria {
     #[doc = "Exact stored journal kind (run `clams journals list --count --json` to see kinds present in this book)."]
     #[arg(long)]
     pub kind: Option<String>,
+    #[doc = "Exclude exact stored journal kind(s) (for example --exclude-kind payment-part); repeat as needed."]
+    #[arg(long = "exclude-kind", value_name = "KIND")]
+    pub exclude_kinds: Vec<String>,
     #[doc = "Require a posting in any supplied asset, by exact code (BTC) or UUID; repeat as needed."]
     #[arg(long = "asset", value_name = "CODE_OR_UUID")]
     pub assets: Vec<String>,
@@ -101,7 +104,8 @@ pub(crate) struct JournalFilters {
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams journals list --order desc --limit 20 --json\n  clams journals list --account \"Uncategorized Expense\" --min-amount 100000 --order desc --limit 20 --json\n  clams journals list --tag business --note-contains invoice --json\n  clams journals list --search 9a4f2c --json\n  clams journals list --has rate --excluded exclude --json\n  clams journals list --tag business --count --json\n\nReads the fresh published generation offline. Includes excluded events by default for inspection (use --excluded exclude|only to filter); reports omit excluded events. Filters select whole journals using effective accounts and live event metadata. --min-amount and --max-amount match journals having a posting whose native-unit amount (e.g. satoshis for BTC/L-BTC, currency units for fiat) falls within the inclusive decimal bounds. --order desc (default) returns newest first; --order asc returns oldest first. --from includes its instant and --to excludes it. Omitted bounds are unbounded.\n\nWith --count, returns exact matching counts grouped by posting connection and journal kind using schema clams.journals-count.v1 instead of a journal page. Connection groups can overlap for journals posting to several connections; do not add them to obtain the distinct total.\n\nUse `clams journals list --count --json` to inspect the exact `--kind` values present in the book. Canonical stored kinds include Bitcoin (`receive`, `send`, `transfer`, `consolidation`, `bitcoin.mining`), Lightning (`lightning.receive`, `lightning.send`, `lightning.transfer`, `lightning.rebalance`, `lightning.forward`, `invoice`, `payment`, `payment-part`, `forward`), channels (`channel.open`, `channel.push`, `channel.splice`, `channel.close`, `channel.htlc_resolution`, `channel.sweep`, `channel.anchor`, `channel.penalty`, `channel.penalty_loss`, `channel.rounding`), managed custody (`managed.receive`, `managed.send`, `managed.transfer`, `managed.mining_payout`, `managed.interest_payout`, `deposit`, `withdrawal`, `charges`), Liquid (`liquid.receive`, `liquid.send`, `liquid.transfer`, `liquid.consolidation`, `liquid.issuance`, `liquid.peg`) and `trade`.\n\nEach journal shows its source event_id (EVENT in the table), the identity accepted by `clams metadata get/set/clear`.\n\nJSON uses schema clams.journals-list.v1 with items (each with journal_id, event_id, connection_labels, effective postings and metadata) and next. Pass the opaque next cursor to --cursor with the same filters and --order. Each page returns up to --limit whole journals; continue while next is present. Cursors expire when journals or event metadata change. Results go to stdout; errors go to stderr. Exit 0 includes empty results, 1 means invalid values or unavailable/stale journals, and 2 means invalid arguments."
+    after_help = "Example:\n  clams journals list --limit 20 --summary --json\n\nJSON schema: clams.journals-list.v1 (--count: clams.journals-count.v1). Run with --help for kinds and filters.",
+    after_long_help = "Examples:\n  clams journals list --order desc --limit 20 --summary --json\n  clams journals list --account \"Uncategorized Expense\" --min-amount 100000 --json\n  clams journals list --exclude-kind payment-part --exclude-kind forward --json\n  clams journals list --tag business --count --json\n\nReads the published journal generation offline (pass --allow-stale if stale). Includes excluded events by default (--excluded exclude|only to filter). --fiat defaults to the saved reporting currency. --summary omits per-posting arrays for compact JSON.\n\nCanonical stored --kind values: Bitcoin (`receive`, `send`, `transfer`, `consolidation`, `bitcoin.mining`), Lightning (`invoice`, `payment`, `payment-part`, `forward`), channels (`channel.open`, `channel.push`, `channel.splice`, `channel.close`, `channel.htlc_resolution`, `channel.sweep`, `channel.anchor`, `channel.penalty`, `channel.penalty_loss`, `channel.rounding`), managed custody (`managed.receive`, `managed.send`, `managed.transfer`, `managed.mining_payout`, `managed.interest_payout`, `deposit`, `withdrawal`, `charges`), Liquid (`liquid.receive`, `liquid.send`, `liquid.transfer`, `liquid.consolidation`, `liquid.issuance`, `liquid.peg`) and `trade`.\n\nJSON uses schema clams.journals-list.v1 (or clams.journals-count.v1 with --count)."
 )]
 pub(crate) struct JournalListArgs {
     #[command(flatten)]
@@ -123,23 +127,36 @@ pub(crate) struct JournalListArgs {
         conflicts_with = "count"
     )]
     pub fiat: Vec<String>,
+    #[doc = "Omit per-posting arrays in JSON output, returning compact account label summaries instead."]
+    #[arg(long, conflicts_with = "count")]
+    pub summary: bool,
     #[doc = "Maximum whole journals in this page, from 1 through 1000."]
     #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..=1000), value_name = "N")]
     pub limit: u32,
     #[doc = "Opaque continuation cursor from the preceding page; retain the same filters."]
     #[arg(long)]
     pub cursor: Option<String>,
+    #[doc = "Allow inspecting the last published journal generation when stale."]
+    #[arg(long)]
+    pub allow_stale: bool,
 }
 
 #[derive(Args)]
 #[command(
-    after_help = "Example:\n  clams journals get ID --json\n\nReads one whole journal from the fresh published generation offline, including excluded journals. Shows stable line IDs, original and effective accounts with labels, exact {value, precision} amounts, assets with codes/units, posting connections with labels, paired transfer_counterparts (for internal Lightning, linked or user-asserted clearing legs) and event metadata. Only active links change effective accounts. event_id is the source event identity accepted by `clams metadata get/set/clear`. JSON uses schema clams.journals-get.v1 with the journal summary, postings and transfer_counterparts. Results go to stdout. Unknown IDs and unavailable/stale journals exit 1 with an error on stderr; invalid arguments exit 2."
+    after_help = "Example:\n  clams journals get ID --json\n\nJSON schema: clams.journals-get.v1. Run with --help for details.",
+    after_long_help = "Example:\n  clams journals get ID --json\n  clams journals get PAYMENT_HASH --connection \"LND Main\" --json\n\nReads one whole journal offline (accepting journal ID, event ID, txid or payment hash; use --connection to disambiguate). Shows stable line IDs, original and effective accounts, amounts, transfer_counterparts and event metadata. JSON uses schema clams.journals-get.v1."
 )]
 pub(crate) struct JournalGetArgs {
-    #[doc = "Journal ID returned by journals list."]
-    #[arg(value_name = "JOURNAL_ID")]
+    #[doc = "Journal ID, event ID, txid or payment hash returned by journals list."]
+    #[arg(value_name = "ID")]
     pub journal: String,
+    #[doc = "Optional connection UUID or label to disambiguate a shared payment hash or txid."]
+    #[arg(long, value_name = "UUID_OR_LABEL")]
+    pub connection: Option<String>,
     #[doc = "Optional comma-separated fiat currency codes (e.g. USD,EUR) to value this journal at its timestamp."]
     #[arg(long, value_delimiter = ',', value_name = "CODES")]
     pub fiat: Vec<String>,
+    #[doc = "Allow inspecting the last published journal generation when stale."]
+    #[arg(long)]
+    pub allow_stale: bool,
 }

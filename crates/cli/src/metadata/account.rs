@@ -7,7 +7,7 @@ use clams_engine::{Engine, EventAnnotationEdit};
 use clams_ledger::{JournalId, LineId};
 use clams_source::EventId;
 
-use super::edit::{apply_edits, write_mode};
+use super::edit::{apply_edits_with_warnings, write_mode};
 use crate::args::metadata::account::AccountCommand;
 use crate::storage::{CliResult, Output};
 
@@ -36,40 +36,60 @@ pub(super) fn run(command: AccountCommand) -> CliResult<Output> {
             )
         }
     };
-    let journal_id = JournalId::new(&target.journal)?;
     let line_id = LineId::new(&target.line)?;
-    let (mut engine, event_id) = selected(&journal_id)?;
+    let (mut engine, journal_id, event_id, source_account_id) =
+        selected(&target.journal, &line_id)?;
+    let mut warnings = Vec::new();
     let edit = match account {
-        Some(selector) => EventAnnotationEdit::SetAccount {
-            journal_id,
-            line_id,
-            account_id: engine.read()?.account_by_selector(&selector)?.definition.id,
-            changed_at: crate::display::now_timestamp(),
-        },
+        Some(selector) => {
+            let read = engine.read()?;
+            let target_id = read.account_by_selector(&selector)?.definition.id;
+            if let Some(source_id) = source_account_id
+                && let Some(warning) = read.account_remap_warning(source_id, target_id)?
+            {
+                warnings.push(warning);
+            }
+            EventAnnotationEdit::SetAccount {
+                journal_id,
+                line_id,
+                account_id: target_id,
+                changed_at: crate::display::now_timestamp(),
+            }
+        }
         None => EventAnnotationEdit::ClearAccount {
             journal_id,
             line_id,
         },
     };
-    apply_edits(
+    apply_edits_with_warnings(
         &mut engine,
         &event_id,
         vec![edit],
         write_mode(dry_run),
         schema,
+        &warnings,
     )
 }
 
-fn selected(id: &JournalId) -> CliResult<(Engine, EventId)> {
+fn selected(
+    raw: &str,
+    line_id: &LineId,
+) -> CliResult<(Engine, JournalId, EventId, Option<clams_ledger::AccountId>)> {
     let engine = crate::book::open()?;
-    let event_id = engine
-        .read()?
+    let read = engine.read()?;
+    let id = super::resolve::journal_id(&read, raw, None)?;
+    let event = read
         .journals(JournalReadLimits::default())?
-        .get(id)?
+        .get(&id)?
         .ok_or(
             "journal was not found; run journals list to select an ID, or use `clams metadata clear <EVENT_ID> --account <JOURNAL_ID>=<LINE_ID>` for orphaned records",
-        )?
-        .metadata
-        .event_id;
-    Ok((engine, event_id))
+        )?;
+    let source_account_id = event
+        .journal
+        .postings()
+        .iter()
+        .find(|posting| posting.line_id() == line_id)
+        .map(clams_ledger::Posting::account_id);
+    drop(read);
+    Ok((engine, id, event.metadata.event_id, source_account_id))
 }

@@ -5,7 +5,7 @@ use crate::api::event_metadata::EventMetadataField;
 use crate::api::journal::JournalExcludedFilter;
 use crate::codec::next_placeholder;
 use crate::journal_members::{MemberColumn, MemberWalk, member_driver, of_connection};
-use crate::journal_read::add_amount_clause;
+use crate::journal_read::{add_amount_clause, add_kind_clauses};
 
 use super::{
     JournalPageQuery, Value, account_blob, asset_blob, connection_blob, normalize_event_note_search,
@@ -51,10 +51,12 @@ fn add_core_predicates(
             "(j.timestamp_seconds,j.timestamp_nanos) < (?{seconds},?{nanos})"
         ));
     }
-    if let Some(kind) = &query.kind {
-        parameters.push(Value::Text(kind.clone()));
-        clauses.push(format!("j.kind=?{}", parameters.len()));
-    }
+    add_kind_clauses(
+        query.kind.as_deref(),
+        &query.exclude_kinds,
+        parameters,
+        clauses,
+    );
     if let Some(event_id) = &query.event_id {
         parameters.push(Value::Text(event_id.clone()));
         clauses.push(format!("j.canonical_entity_id=?{}", parameters.len()));
@@ -110,21 +112,46 @@ fn add_metadata_predicates(
         ));
     }
     if let Some(search) = &query.search {
-        parameters.push(Value::Text(search.to_lowercase()));
-        let lower = parameters.len();
-        parameters.push(Value::Text(normalize_event_note_search(search)));
-        let normalized = parameters.len();
-        clauses.push(format!(
-            "(instr(lower(j.canonical_entity_id),?{lower})>0 \
-              OR instr(lower(j.journal_id),?{lower})>0 \
-              OR instr(lower(COALESCE(j.memo,'')),?{lower})>0 \
-              OR instr(lower(COALESCE(j.label,'')),?{lower})>0 \
-              OR instr(lower(COALESCE(j.payment_hash,'')),?{lower})>0 \
-              OR instr(lower(COALESCE(j.counterparty_address,'')),?{lower})>0 \
-              OR EXISTS(SELECT 1 FROM main.event_metadata m WHERE m.event_id=j.canonical_entity_id AND instr(m.note_search,?{normalized})>0) \
-              OR EXISTS(SELECT 1 FROM main.event_metadata_tags t WHERE t.event_id=j.canonical_entity_id AND instr(t.tag,?{lower})>0))"
-        ));
+        add_search_predicate(search, parameters, clauses);
     }
+}
+
+fn add_search_predicate(search: &str, parameters: &mut Vec<Value>, clauses: &mut Vec<String>) {
+    let lower = search.to_lowercase();
+    let is_hex = lower.len() >= 4 && lower.bytes().all(|byte| byte.is_ascii_hexdigit());
+    parameters.push(Value::Text(lower));
+    let lower_param = parameters.len();
+    parameters.push(Value::Text(normalize_event_note_search(search)));
+    let normalized = parameters.len();
+    let mut branches = vec![
+        format!("instr(lower(j.canonical_entity_id),?{lower_param})=1"),
+        format!("instr(lower(j.journal_id),?{lower_param})=1"),
+        format!(
+            "(lower(COALESCE(j.memo,'')) NOT LIKE 'lnbc%' \
+              AND lower(COALESCE(j.memo,'')) NOT LIKE 'lntb%' \
+              AND lower(COALESCE(j.memo,'')) NOT LIKE 'lnbcrt%' \
+              AND lower(COALESCE(j.memo,'')) NOT LIKE 'lno1%' \
+              AND instr(lower(COALESCE(j.memo,'')),?{lower_param})>0)"
+        ),
+        format!("instr(lower(COALESCE(j.label,'')),?{lower_param})>0"),
+        format!("instr(lower(COALESCE(j.counterparty_address,'')),?{lower_param})=1"),
+        format!(
+            "EXISTS(SELECT 1 FROM main.event_metadata m WHERE m.event_id=j.canonical_entity_id AND instr(m.note_search,?{normalized})>0)"
+        ),
+        format!(
+            "EXISTS(SELECT 1 FROM main.event_metadata_tags t WHERE t.event_id=j.canonical_entity_id AND instr(t.tag,?{lower_param})>0)"
+        ),
+    ];
+    if is_hex {
+        branches.push(format!(
+            "instr(lower(COALESCE(j.payment_hash,'')),?{lower_param})>0"
+        ));
+        branches.push(format!(
+            "instr(lower(j.canonical_entity_id),?{lower_param})>0"
+        ));
+        branches.push(format!("instr(lower(j.journal_id),?{lower_param})>0"));
+    }
+    clauses.push(format!("({})", branches.join(" OR ")));
 }
 
 fn add_tags_any_predicate(
@@ -190,21 +217,29 @@ const fn journal_field_predicate(field: EventMetadataField) -> &'static str {
 }
 
 pub(super) const fn is_unfiltered(query: &JournalPageQuery) -> bool {
+    is_unfiltered_core(query) && is_unfiltered_metadata(query)
+}
+
+const fn is_unfiltered_core(query: &JournalPageQuery) -> bool {
     query.time_from.is_none()
         && query.time_to.is_none()
         && query.kind.is_none()
+        && query.exclude_kinds.is_empty()
         && query.account_id.is_none()
         && query.connection_id.is_none()
         && query.asset_ids.is_empty()
-        && query.tags.is_empty()
+        && query.min_amount.is_none()
+        && query.max_amount.is_none()
+}
+
+const fn is_unfiltered_metadata(query: &JournalPageQuery) -> bool {
+    query.tags.is_empty()
         && query.tags_any.is_empty()
         && query.has_fields.is_empty()
         && matches!(query.excluded, JournalExcludedFilter::Include)
         && query.event_id.is_none()
         && query.note_contains.is_none()
         && query.search.is_none()
-        && query.min_amount.is_none()
-        && query.max_amount.is_none()
 }
 
 pub(super) fn add_asset_predicate(

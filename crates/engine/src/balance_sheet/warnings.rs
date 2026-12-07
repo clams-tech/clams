@@ -73,6 +73,7 @@ pub(super) fn partial_source_warnings(
         let coverage = crate::projection::process::connection_coverage(read, connection_id)?;
         if coverage == JournalSourceCoverage::Partial {
             let label = connection_label(metadata, connection_id);
+            let target = quote_arg(&label);
             warnings.push(BalanceSheetWarning {
                 kind: BalanceSheetWarningKind::PartialSourceCoverage,
                 connection_id: Some(connection_id),
@@ -86,7 +87,7 @@ pub(super) fn partial_source_warnings(
                     "Wallet '{label}' has partial sync coverage; earlier history may be missing."
                 ),
                 next_action: format!(
-                    "clams connection get {connection_id} (check sync coverage or import missing history)"
+                    "clams connection get {target} (check sync coverage or import missing history)"
                 ),
             });
         }
@@ -136,23 +137,24 @@ pub(super) fn negative_owned_balance_warnings(
             .asset(asset_id)
             .map_or_else(|| asset_id.to_string(), |asset| asset.code().to_owned());
         let magnitude = net.amount();
+        let target = quote_arg(&conn_label);
         warnings.push(BalanceSheetWarning {
-            kind: BalanceSheetWarningKind::NegativeOwnedBalance,
-            connection_id: Some(connection_id),
-            connection_label: Some(conn_label.clone()),
-            account_id: Some(account_id),
-            account_label: Some(acct_label.clone()),
-            asset_id: Some(asset_id),
-            asset_code: Some(asset_code.clone()),
-            amount: Some(magnitude),
-            detail: format!(
-                "Wallet '{conn_label}' has a negative {asset_code} balance (-{}) in {acct_label}; earlier funding history or an opening balance is missing.",
-                magnitude.value()
-            ),
-            next_action: format!(
-                "clams connection get {connection_id} (sync or import earlier history, or link missing incoming transfers)"
-            ),
-        });
+                kind: BalanceSheetWarningKind::NegativeOwnedBalance,
+                connection_id: Some(connection_id),
+                connection_label: Some(conn_label.clone()),
+                account_id: Some(account_id),
+                account_label: Some(acct_label.clone()),
+                asset_id: Some(asset_id),
+                asset_code: Some(asset_code.clone()),
+                amount: Some(magnitude),
+                detail: format!(
+                    "Wallet '{conn_label}' has a negative {asset_code} balance (-{}) in {acct_label}; earlier funding history or an opening balance is missing.",
+                    magnitude.value()
+                ),
+                next_action: format!(
+                    "clams connection get {target} (sync or import earlier history, or link missing incoming transfers)"
+                ),
+            });
     }
     Ok(warnings)
 }
@@ -161,4 +163,12 @@ fn connection_label(metadata: &AccountBalanceMetadata, connection_id: Connection
     metadata
         .connection(connection_id)
         .map_or_else(|| connection_id.to_string(), |conn| conn.label().to_owned())
+}
+
+fn quote_arg(label: &str) -> String {
+    if label.contains(char::is_whitespace) {
+        format!("'{label}'")
+    } else {
+        label.to_owned()
+    }
 }

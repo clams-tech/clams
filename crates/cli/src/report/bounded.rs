@@ -4,10 +4,17 @@ use crate::storage::CliResult;
 
 pub(super) const MAX_CLI_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 
-#[doc = r" Renders compact JSON within the CLI output limit."]
+#[doc = r" Renders compact JSON within the CLI output limit, applying global `--fields` when set."]
 pub(super) fn bounded_render<T: serde::Serialize + ?Sized>(value: &T) -> CliResult<String> {
+    let fields = crate::presentation::json_fields();
     let mut output = BoundedOutput::new(MAX_CLI_OUTPUT_BYTES);
-    let encoded = serde_json::to_writer(&mut output, value);
+    let encoded = if fields.is_empty() {
+        serde_json::to_writer(&mut output, value)
+    } else {
+        let projected =
+            crate::presentation::project_json_fields(serde_json::to_value(value)?, &fields);
+        serde_json::to_writer(&mut output, &projected)
+    };
     let text = output.finish()?;
     encoded?;
     Ok(text)

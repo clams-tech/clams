@@ -43,12 +43,12 @@ pub struct StoredLndRecord {
 }
 
 pub(crate) fn decode_record(column: &[u8]) -> Result<LndRecordBytes, StorageError> {
-    let (encoding, bytes) = LndRecordEncoding::decode_tagged(column).ok_or_else(|| {
+    let (encoding, bytes) = crate::codec::decode_record_blob(column).ok_or_else(|| {
         StorageError::Corruption("stored LND record is empty or has unknown encoding".to_owned())
     })?;
     Ok(LndRecordBytes {
         encoding,
-        bytes: bytes.to_vec(),
+        bytes: bytes.into_owned(),
     })
 }
 

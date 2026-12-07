@@ -158,22 +158,23 @@ impl TryFrom<String> for LineId {
     }
 }
 
-#[doc = r" A deterministic identity for one posting line in a journal group."]
+#[doc = r" A deterministic compact identity for one posting line in a journal group."]
 #[doc = r""]
-#[doc = r" Its ASCII `je:v1` representation includes only a base64url encoding of the"]
-#[doc = r" opaque journal ID and the line ID. Classification, source attribution,"]
-#[doc = r" account mapping, amount, and timestamp do not affect posting identity."]
+#[doc = r" Its 25-character ASCII `po_<22-char>` representation hashes the journal ID"]
+#[doc = r" and line ID with length framing so distinct pairs never collide."]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PostingId(String);
 
 impl PostingId {
-    #[doc = r" Constructs a posting identity from validated journal and line IDs."]
-    #[doc = r""]
-    #[doc = r" Encoding takes linear time in the journal and line text lengths."]
+    #[doc = r" Constructs a compact 25-character ASCII posting identity from validated journal and line IDs."]
     #[must_use]
     pub fn new(journal_id: &JournalId, line_id: &LineId) -> Self {
-        let encoded_journal_id = URL_SAFE_NO_PAD.encode(journal_id.as_str().as_bytes());
-        Self(format!("je:v1:{encoded_journal_id}:{}", line_id.as_str()))
+        let jid = journal_id.as_str().as_bytes();
+        let lid = line_id.as_str().as_bytes();
+        let jid_len = u64::try_from(jid.len()).unwrap_or(u64::MAX).to_be_bytes();
+        let lid_len = u64::try_from(lid.len()).unwrap_or(u64::MAX).to_be_bytes();
+        let hash = super::sha256::digest_16(&[b"clams:posting:v1:", &jid_len, jid, &lid_len, lid]);
+        Self(format!("po_{}", URL_SAFE_NO_PAD.encode(hash)))
     }
 
     #[doc = r" Returns the stable posting identity text."]

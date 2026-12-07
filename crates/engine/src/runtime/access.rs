@@ -29,8 +29,21 @@ impl Engine {
     #[doc = r" # Errors"]
     #[doc = r""]
     #[doc = r" Returns a storage error if the snapshot cannot be opened."]
+    #[doc = r" Sets the default stale-generation policy inherited by subsequent [`Self::read`] handles."]
+    pub fn set_stale_policy(&mut self, policy: crate::StalePolicy) {
+        self.stale_policy = policy;
+    }
+
+    #[doc = r" Opens one repeatable committed read view over the engine database."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns backend storage errors."]
     pub fn read(&self) -> Result<EngineRead<'_>, StorageError> {
-        Ok(EngineRead::new(self.store.read_view()?, self))
+        Ok(EngineRead::new(
+            self.store.read_view()?,
+            self,
+            self.stale_policy,
+        ))
     }
 
     #[doc = r" Returns a cloneable, `Send + Sync` read handle sharing this root's process lease."]

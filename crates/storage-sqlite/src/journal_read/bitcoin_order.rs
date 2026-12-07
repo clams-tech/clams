@@ -26,7 +26,7 @@ impl SqliteReadView {
                 at.timestamp(),
                 at.timestamp_subsec_nanos(),
                 UNIT_KIND_BITCOIN_TX,
-                format!("ce:v1:{network}:onchain-transaction:")
+                format!("tx:{network}:")
             ])
             .map_err(read)?;
         let mut ids = Vec::new();

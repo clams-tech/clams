@@ -26,10 +26,17 @@ pub(super) fn sections(
     receipt: &JournalEntriesReceipt,
     btc_unit: BtcDisplayUnit,
 ) -> CliResult<Vec<Section>> {
+    sections_for_rows(receipt, receipt.report.rows(), btc_unit)
+}
+
+#[doc = "The sections of a journal entries report for one displayed row slice."]
+pub(super) fn sections_for_rows(
+    receipt: &JournalEntriesReceipt,
+    displayed_rows: &[JournalEntryRow],
+    btc_unit: BtcDisplayUnit,
+) -> CliResult<Vec<Section>> {
     let mut rows = Vec::new();
-    for (index, group) in receipt
-        .report
-        .rows()
+    for (index, group) in displayed_rows
         .chunk_by(|left, right| left.journal_id() == right.journal_id())
         .enumerate()
     {
@@ -38,7 +45,7 @@ pub(super) fn sections(
         }
         rows.extend(journal_rows(group, btc_unit));
     }
-    let mut blocks = vec![fields(header_fields(receipt))];
+    let mut blocks = vec![fields(header_fields(receipt, displayed_rows))];
     if rows.is_empty() {
         blocks.push(Block::Paragraph(
             "No posting rows in this range.".to_owned(),
@@ -51,7 +58,7 @@ pub(super) fn sections(
         }
         blocks.push(Block::Heading("Entries".to_owned()));
         blocks.push(table(&ROW_HEADINGS, rows));
-        let has_fraction = receipt.report.rows().iter().any(|row| {
+        let has_fraction = displayed_rows.iter().any(|row| {
             is_satoshi(row.unit(), row.amount().precision()) && has_sub_satoshi(row.amount())
         });
         push_fractional_sat_note(&mut blocks, btc_unit, has_fraction);
@@ -67,7 +74,10 @@ pub(super) fn sections(
 }
 
 #[doc = "The range, status, coverage and counts of the report."]
-fn header_fields(receipt: &JournalEntriesReceipt) -> Vec<(&'static str, String)> {
+fn header_fields(
+    receipt: &JournalEntriesReceipt,
+    displayed_rows: &[JournalEntryRow],
+) -> Vec<(&'static str, String)> {
     let range = receipt.report.range();
     vec![
         (
@@ -84,8 +94,8 @@ fn header_fields(receipt: &JournalEntriesReceipt) -> Vec<(&'static str, String)>
             coverage_name(receipt.coverage.input()).to_owned(),
         ),
         ("Journals", journals_summary(receipt)),
-        ("Postings", receipt.report.rows().len().to_string()),
-        ("Networks", networks(receipt)),
+        ("Postings", displayed_rows.len().to_string()),
+        ("Networks", networks(displayed_rows)),
     ]
 }
 
@@ -108,9 +118,9 @@ fn journals_summary(receipt: &JournalEntriesReceipt) -> String {
 }
 
 #[doc = "The networks of the report's postings, each once, in posting order."]
-fn networks(receipt: &JournalEntriesReceipt) -> String {
+fn networks(rows: &[JournalEntryRow]) -> String {
     let mut networks = Vec::new();
-    for row in receipt.report.rows() {
+    for row in rows {
         let network = row.network().unwrap_or(clams_reports::UNSCOPED_NETWORK);
         if !networks.contains(&network) {
             networks.push(network);

@@ -256,7 +256,10 @@ fn store_file(
         )
         .map_err(sql)?;
     for row in &request.rows {
-        let tagged = clams_source::RecordEncoding::OpaqueBytes.encode_tagged(&row.record);
+        let tagged = crate::codec::encode_record_blob(
+            clams_source::RecordEncoding::OpaqueBytes,
+            &row.record,
+        );
         insert
             .execute(params![archive.id, row.row_number, row.ambiguous, tagged])
             .map_err(sql)?;

@@ -23,6 +23,7 @@ pub struct Engine {
     pub(crate) store: SqliteStore,
     pub(crate) sqlite: SqliteConfig,
     pub(crate) seams: Seams,
+    pub(crate) stale_policy: crate::StalePolicy,
 }
 
 impl fmt::Debug for Engine {

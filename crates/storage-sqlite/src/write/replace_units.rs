@@ -60,6 +60,13 @@ fn delete_dirty_issues(
     transaction: &rusqlite::Connection,
     dirty: &DirtyUnits,
 ) -> Result<(), StorageError> {
+    let has_issues = transaction
+        .prepare_cached("SELECT 1 FROM issues LIMIT 1")
+        .and_then(|mut stmt| stmt.exists([]))
+        .map_err(|error| map_sql_error("checking stored unit issues", error))?;
+    if !has_issues {
+        return Ok(());
+    }
     let mut select = transaction
         .prepare_cached("SELECT issue_key, unit_kind, unit_key FROM issues")
         .map_err(|error| map_sql_error("preparing stored unit issue read", error))?;

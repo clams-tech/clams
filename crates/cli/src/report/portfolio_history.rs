@@ -43,23 +43,28 @@ pub(super) fn run(
         .ok_or("at least one fiat currency is required")?;
     let base_request = request(args, &read, primary_fiat, parsed_from, parsed_to, timezone)?;
     let networks = report_networks(&read, args.selection.network.as_deref())?;
-    let mut series = Vec::with_capacity(fiats.len());
-    for fiat in &fiats {
-        let mut req = base_request.clone();
-        req.fiat = fiat.clone();
-        let mut receipts = Vec::with_capacity(networks.len());
-        for network in &networks {
-            let mut selected = req.clone();
-            selected.network = Some(network.clone());
-            let receipt = read
-                .portfolio_history(&selected, cancellation)
-                .map_err(read_error)?;
-            receipts.push(receipt);
-        }
-        series.push(CurrencySeries {
+    let destination = super::output_file::destination(&args.output)?;
+    let active_fiats: &[FiatCode] = if matches!(destination, Some(Destination::Csv(_))) {
+        fiats.get(..1).unwrap_or(&fiats)
+    } else {
+        &fiats
+    };
+    let mut series: Vec<CurrencySeries> = active_fiats
+        .iter()
+        .map(|fiat| CurrencySeries {
             fiat: fiat.clone(),
-            receipts,
-        });
+            receipts: Vec::with_capacity(networks.len()),
+        })
+        .collect();
+    for network in &networks {
+        let mut selected = base_request.clone();
+        selected.network = Some(network.clone());
+        let receipts = read
+            .portfolio_history_multi(&selected, active_fiats, cancellation)
+            .map_err(read_error)?;
+        for (entry, receipt) in series.iter_mut().zip(receipts) {
+            entry.receipts.push(receipt);
+        }
     }
     let breakdowns = match args.by {
         Some(by) => Some(breakdown::compute(&breakdown::BreakdownRequest {
@@ -69,7 +74,7 @@ pub(super) fn run(
             timezone,
             interval: args.interval,
             by,
-            fiats: &fiats,
+            fiats: active_fiats,
             allowed_networks: &networks,
             cancellation,
         })?),
@@ -79,7 +84,7 @@ pub(super) fn run(
         .first()
         .ok_or("at least one fiat currency is required")?
         .receipts;
-    match super::output_file::destination(&args.output)? {
+    match destination {
         Some(Destination::Csv(output)) => {
             let records = csv::records(primary);
             super::output_file::csv(

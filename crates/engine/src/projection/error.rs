@@ -12,7 +12,9 @@ pub enum JournalGenerationError {
     #[error("there is no active journal generation; process journals to publish one")]
     Missing,
     #[doc = "Changes since the last publication affect accounting."]
-    #[error("active journal generation is stale; reprocess journals to refresh it")]
+    #[error(
+        "active journal generation is stale; run `clams journals process` to refresh it, or pass --allow-stale"
+    )]
     Stale,
 }
 

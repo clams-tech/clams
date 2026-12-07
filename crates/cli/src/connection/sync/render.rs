@@ -1,14 +1,16 @@
 #![doc = r" Rendering of sync summaries and failures."]
 
 use clams_engine::connections::{
-    ConnectionSyncDisposition, ConnectionSyncError, ConnectionSyncFamilyDetail, ConnectionSyncRow,
-    ConnectionSyncStatus, ConnectionSyncSummary, SyncRequestReason, SyncStop,
+    ConnectionSyncDisposition, ConnectionSyncError, ConnectionSyncRow, ConnectionSyncStatus,
+    ConnectionSyncSummary, SyncRequestReason, SyncStop,
 };
 use clams_ledger::ConnectionId;
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, error::Error, fmt::Write as _};
 
 use super::FamilySyncResult;
+use super::next::plugin_failure;
+pub(in crate::connection) use super::next::{next_command, row_next_command};
 use crate::{
     connection::sync_control::JOURNALS_NEXT,
     storage::{CliResult, Output, record_output},
@@ -59,81 +61,6 @@ pub(in crate::connection) fn summary_json(
         "next_command": next,
         "rows": encoded_rows,
     }))
-}
-
-#[doc = r" Executable recovery or follow-up command for one sync row, if any."]
-pub(in crate::connection) fn row_next_command(
-    row: &ConnectionSyncRow,
-    override_stop: Option<SyncStop>,
-) -> Option<String> {
-    let id = row.connection_id;
-    let stop = row.stop.or(override_stop);
-    match row.status {
-        ConnectionSyncStatus::Unconfigured => Some(format!("clams connection update {id} --help")),
-        ConnectionSyncStatus::ImportRequired => {
-            Some(format!("clams connection import {id} --help"))
-        }
-        ConnectionSyncStatus::Limited | ConnectionSyncStatus::AdvancedPartial
-            if stop != Some(SyncStop::Cancelled) && row.error_code.is_none() =>
-        {
-            Some(format!("clams connection sync {id}"))
-        }
-        ConnectionSyncStatus::NotAttempted
-            if stop.is_some() && stop != Some(SyncStop::Cancelled) && row.error_code.is_none() =>
-        {
-            Some(format!("clams connection sync {id}"))
-        }
-        ConnectionSyncStatus::Failed => Some(failed_row_next_command(row)),
-        ConnectionSyncStatus::NeedsReview => Some("clams journals process".to_owned()),
-        ConnectionSyncStatus::Completed
-        | ConnectionSyncStatus::Limited
-        | ConnectionSyncStatus::AdvancedPartial
-        | ConnectionSyncStatus::NotAttempted
-        | _ => None,
-    }
-}
-
-fn failed_row_next_command(row: &ConnectionSyncRow) -> String {
-    let id = row.connection_id;
-    if plugin_failure(row).is_some_and(|text| text.contains("authorize")) {
-        return format!("clams connection authorize {id}");
-    }
-    match row.error_code {
-        Some(
-            ConnectionSyncError::RuntimeAccessRequired
-            | ConnectionSyncError::CredentialAuthority(_),
-        ) => format!("clams connection update {id} --help"),
-        Some(ConnectionSyncError::ChainChanged) => format!("clams connection sync {id} --full"),
-        _ => format!("clams connection get {id}"),
-    }
-}
-
-#[doc = r" The next command a user or agent should run after this sync outcome."]
-pub(in crate::connection) fn next_command(
-    rows: &[ConnectionSyncRow],
-    selected_single: Option<ConnectionId>,
-    override_stop: Option<SyncStop>,
-) -> Option<String> {
-    let needs_resume = rows.iter().any(|row| {
-        let stop = row.stop.or(override_stop);
-        stop != Some(SyncStop::Cancelled)
-            && row.error_code.is_none()
-            && (matches!(
-                row.status,
-                ConnectionSyncStatus::Limited | ConnectionSyncStatus::AdvancedPartial
-            ) || (row.status == ConnectionSyncStatus::NotAttempted && stop.is_some()))
-    });
-    if needs_resume {
-        return Some(match selected_single {
-            Some(id) => format!("clams connection sync {id}"),
-            None => "clams connection sync".to_owned(),
-        });
-    }
-    if rows.iter().any(|row| reached_provider(row.status)) {
-        return Some("clams journals process".to_owned());
-    }
-    rows.iter()
-        .find_map(|row| row_next_command(row, override_stop))
 }
 
 #[doc = r" Renders a sync of every connection: one line per connection, with what a `--full` sync did to"]
@@ -222,17 +149,6 @@ const fn disposition_summary(
     }
 }
 
-#[doc = r" Whether a row's sync contacted its provider and so may have archived new facts."]
-const fn reached_provider(status: ConnectionSyncStatus) -> bool {
-    matches!(
-        status,
-        ConnectionSyncStatus::Completed
-            | ConnectionSyncStatus::AdvancedPartial
-            | ConnectionSyncStatus::NeedsReview
-            | ConnectionSyncStatus::Limited
-    )
-}
-
 fn row_outcome(row: &ConnectionSyncRow, source_label: Option<&str>) -> String {
     let stop = row.stop.map_or("an interruption", SyncStop::as_str);
     match row.status {
@@ -268,16 +184,6 @@ fn row_outcome(row: &ConnectionSyncRow, source_label: Option<&str>) -> String {
         },
         _ => "unknown".to_owned(),
     }
-}
-
-#[doc = r" The redacted failure text a plugin connection's row carries, naming the plugin or the"]
-#[doc = r" authorization the connection needs."]
-fn plugin_failure(row: &ConnectionSyncRow) -> Option<&str> {
-    let Some(ConnectionSyncFamilyDetail::Plugin { failure, .. }) = row.family_detail.as_ref()
-    else {
-        return None;
-    };
-    failure.as_deref()
 }
 
 pub(super) fn setup_error(error_code: &'static str, cancelled: bool) -> CliResult<Output> {

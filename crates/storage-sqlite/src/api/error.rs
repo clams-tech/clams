@@ -39,6 +39,12 @@ pub enum StorageError {
         #[doc = r" The live connection that holds it."]
         holder: ConnectionId,
     },
+    #[doc = r" Another live sibling account under the same parent already holds the requested label."]
+    #[error("account label \"{}\" already exists under the same parent", QuotedText(.label))]
+    AccountLabelTaken {
+        #[doc = r" The duplicate sibling label."]
+        label: String,
+    },
     #[doc = r" Something still uses the asset a deletion names."]
     #[error("asset {code} cannot be deleted: {user}")]
     AssetInUse {

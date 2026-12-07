@@ -132,6 +132,7 @@ pub(super) fn registration(
             let transport = match api.unwrap_or(LndApi::Grpc) {
                 LndApi::Grpc => LndTransport::Grpc,
                 LndApi::Rest => LndTransport::Rest,
+                LndApi::Lnc => LndTransport::Lnc,
             };
             (
                 ConnectionKind::Lnd,

@@ -17,7 +17,7 @@ use crate::codec::connection_blob;
 use crate::write::to_sql_u64;
 
 pub(super) fn record_column(record: &LndRecordBytes) -> Vec<u8> {
-    record.encoding.encode_tagged(&record.bytes)
+    crate::codec::encode_record_blob(record.encoding, &record.bytes)
 }
 
 fn optional(value: Option<u64>, what: &'static str) -> Result<Option<i64>, StorageError> {
@@ -227,7 +227,8 @@ pub(super) fn write_channel(
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, (SELECT data_revision + 1 FROM root_state WHERE singleton = 1)) \
          ON CONFLICT(connection_id, provider_id) DO UPDATE SET state = excluded.state, funding_txid = excluded.funding_txid, \
          funding_vout = excluded.funding_vout, capacity_sat = excluded.capacity_sat, opened_height = excluded.opened_height, \
-         closed_height = excluded.closed_height, closing_txid = excluded.closing_txid, push_sat = excluded.push_sat, channel_id = excluded.channel_id, remote_node = excluded.remote_node, record = excluded.record, revision = excluded.revision \
+         closed_height = excluded.closed_height, closing_txid = excluded.closing_txid, push_sat = excluded.push_sat, channel_id = excluded.channel_id, remote_node = excluded.remote_node, record = excluded.record, \
+         revision = CASE WHEN state IS NOT excluded.state OR funding_txid IS NOT excluded.funding_txid OR funding_vout IS NOT excluded.funding_vout OR capacity_sat IS NOT excluded.capacity_sat OR opened_height IS NOT excluded.opened_height OR closed_height IS NOT excluded.closed_height OR closing_txid IS NOT excluded.closing_txid OR push_sat IS NOT excluded.push_sat OR channel_id IS NOT excluded.channel_id OR remote_node IS NOT excluded.remote_node OR ln_channels.revision <= ?14 THEN excluded.revision ELSE ln_channels.revision END \
           WHERE state IS NOT excluded.state OR funding_txid IS NOT excluded.funding_txid OR funding_vout IS NOT excluded.funding_vout OR capacity_sat IS NOT excluded.capacity_sat OR opened_height IS NOT excluded.opened_height OR closed_height IS NOT excluded.closed_height OR closing_txid IS NOT excluded.closing_txid OR push_sat IS NOT excluded.push_sat OR channel_id IS NOT excluded.channel_id OR remote_node IS NOT excluded.remote_node OR record IS NOT excluded.record OR ln_channels.revision <= ?14",
         params![
             connection,

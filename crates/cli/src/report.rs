@@ -7,6 +7,7 @@ mod balance_sheet_json;
 mod balance_text;
 mod bounded;
 mod catalogue;
+pub(crate) mod consolidate;
 mod document;
 mod export;
 pub(crate) mod fiat;
@@ -42,7 +43,7 @@ pub(crate) fn run(
     json_output: bool,
     cancellation: &CancellationToken,
 ) -> CliResult<String> {
-    match command {
+    let output = match command {
         ReportCommand::LightningPnl(args) => lightning_pnl::run(&args, json_output, cancellation),
         ReportCommand::BalanceHistory(args) => {
             balance_history::run(&args, json_output, cancellation)
@@ -61,7 +62,37 @@ pub(crate) fn run(
         ReportCommand::Holdings(args) => holdings::run(&args, json_output, cancellation),
         ReportCommand::RealizedGains(args) => realized_gains::run(&args, json_output, cancellation),
         ReportCommand::Export(args) => export::run(&args, json_output, cancellation),
+    }?;
+    decorate_stale_report(output, json_output)
+}
+
+fn decorate_stale_report(output: String, json_output: bool) -> CliResult<String> {
+    if !crate::presentation::allow_stale() {
+        return Ok(output);
     }
+    let engine = crate::book::open()?;
+    let stale = engine.read()?.is_active_generation_stale()?;
+    if !stale {
+        return Ok(output);
+    }
+    if json_output {
+        if let Ok(mut value) = serde_json::from_str::<Value>(&output)
+            && let Some(obj) = value.as_object_mut()
+        {
+            obj.insert("journals_stale".to_owned(), Value::Bool(true));
+            if obj.get("next_command").is_none_or(Value::is_null) {
+                obj.insert(
+                    "next_command".to_owned(),
+                    Value::String("clams journals process".to_owned()),
+                );
+            }
+            return Ok(serde_json::to_string(&value)?);
+        }
+        return Ok(output);
+    }
+    Ok(format!(
+        "Warning: active journal generation is stale; run `clams journals process` to refresh.\n\n{output}"
+    ))
 }
 
 fn balance_sheet(
@@ -79,7 +110,7 @@ fn balance_sheet(
     };
     let engine = crate::book::open()?;
     let read = engine.read()?;
-    let fiats = fiat::parse_optional(&args.fiat)?;
+    let fiats = fiat::parse_or_configured(&read, &args.fiat)?;
     let request = clams_engine::balance_sheet::BalanceSheetRequest::new(
         as_of,
         basis,
@@ -108,6 +139,14 @@ fn balance_sheet(
             );
         }
         Some(output_file::Destination::Pdf { path, paper }) => {
+            let sections = build_balance_sheet_sections(
+                &read,
+                &receipt,
+                &other_network_issues,
+                &assets,
+                &fiats,
+                args,
+            )?;
             return output_file::pdf(
                 &read,
                 path,
@@ -115,53 +154,95 @@ fn balance_sheet(
                 "clams.balance-sheet-pdf.v1",
                 json_output,
                 balance_sheet_document::TITLE,
-                balance_sheet_document::sections(
-                    &read,
-                    &receipt,
-                    &other_network_issues,
-                    &assets,
-                    &fiats,
-                    balance_sheet_display(args),
-                )?,
+                sections,
             );
         }
         None => {}
     }
-    if json_output {
-        Ok(crate::presentation::format_json(
-            &balance_sheet_json::receipt(
-                &read,
-                &receipt,
-                &other_network_issues,
-                &assets,
-                &fiats,
-                from,
-            )?,
-        )?)
-    } else if crate::presentation::plain() {
-        Ok(crate::presentation::plain_record(
-            &balance_sheet_json::receipt(
-                &read,
-                &receipt,
-                &other_network_issues,
-                &assets,
-                &fiats,
-                from,
-            )?,
-        ))
-    } else {
-        document::text(
-            balance_sheet_document::TITLE,
-            balance_sheet_document::sections(
-                &read,
-                &receipt,
-                &other_network_issues,
-                &assets,
-                &fiats,
-                balance_sheet_display(args),
-            )?,
-        )
+    if json_output || crate::presentation::plain() {
+        let mut doc = balance_sheet_json::receipt(
+            &read,
+            &receipt,
+            &other_network_issues,
+            &assets,
+            &fiats,
+            from,
+        )?;
+        if args.consolidate
+            && let Some(obj) = doc.as_object_mut()
+        {
+            obj.insert(
+                "consolidated".to_owned(),
+                Value::Array(consolidate::balance_sheet_json(&read, &receipt, &fiats)?),
+            );
+        }
+        return if json_output {
+            Ok(crate::presentation::format_json(&doc)?)
+        } else {
+            Ok(crate::presentation::plain_record(&doc))
+        };
     }
+    let sections = build_balance_sheet_sections(
+        &read,
+        &receipt,
+        &other_network_issues,
+        &assets,
+        &fiats,
+        args,
+    )?;
+    document::text(balance_sheet_document::TITLE, sections)
+}
+
+fn build_balance_sheet_sections(
+    read: &clams_engine::EngineRead<'_>,
+    receipt: &clams_engine::balance_sheet::BalanceSheetReceipt,
+    other_network_issues: &[clams_engine::api::JournalIssue],
+    assets: &[clams_reports::AssetMetadata],
+    fiats: &[clams_rates::FiatCode],
+    args: &BalanceSheetArgs,
+) -> CliResult<Vec<clams_reports::document::Section>> {
+    let mut sections = balance_sheet_document::sections(
+        read,
+        receipt,
+        other_network_issues,
+        assets,
+        fiats,
+        balance_sheet_display(args),
+    )?;
+    if args.consolidate {
+        sections.splice(
+            0..0,
+            consolidate::balance_sheet_sections(read, receipt, fiats, args.btc_unit)?,
+        );
+    }
+    Ok(sections)
+}
+
+#[doc = "Loads an inception balance sheet broken down by connection for `clams balances`."]
+pub(crate) fn load_balance_sheet_by_connection(
+    read: &clams_engine::EngineRead<'_>,
+    as_of: clams_ledger::Timestamp,
+    network: Option<&str>,
+    cancellation: &CancellationToken,
+) -> CliResult<(
+    clams_engine::balance_sheet::BalanceSheetReceipt,
+    Vec<clams_reports::AssetMetadata>,
+)> {
+    let request = clams_engine::balance_sheet::BalanceSheetRequest::new(
+        as_of,
+        BalanceBasis::Inception,
+        account_options(Some(BalanceBy::Connection)),
+    )
+    .with_read_limits(JournalReadLimits::default());
+    let prepared = read.prepare_balance_sheet(&request, cancellation)?;
+    let generation_metadata = prepared.generation_report_metadata()?;
+    let chart = persisted_chart_with_history(read, &generation_metadata.account_definitions)?;
+    let assets = catalogue::assets(&generation_metadata)?;
+    let metadata =
+        catalogue::balance_metadata(&generation_metadata, &assets, Some(BalanceBy::Connection))?;
+    let mut receipt = prepared.calculate(&chart, &metadata, cancellation)?;
+    let _other = filter_balance_sheet_networks(read, &mut receipt, network)?;
+    Ok((receipt, assets))
 }
 
 fn filter_balance_sheet_networks(
@@ -261,7 +342,7 @@ const fn journal_coverage(coverage: JournalCoverage) -> &'static str {
     }
 }
 
-const fn balance_status(status: BalanceStatus) -> &'static str {
+pub(crate) const fn balance_status(status: BalanceStatus) -> &'static str {
     match status {
         BalanceStatus::Complete => "complete",
         BalanceStatus::Incomplete => "incomplete",

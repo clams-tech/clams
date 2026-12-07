@@ -41,8 +41,8 @@ pub(super) fn run(
         cancellation,
     )?;
     let connection_label = crate::connection::selector::label(&read, connection)?;
-    let reasons = incomplete_reasons(connection, &report.node);
-    let next = next_command(connection, &report.node);
+    let reasons = incomplete_reasons(&connection_label, &report.node);
+    let next = next_command(&connection_label, &report.node);
     if let Some((path, paper)) =
         super::output_file::pdf_destination(&args.output, "report lightning-pnl")?
     {
@@ -125,10 +125,8 @@ pub(super) fn node_json(
     Ok(Value::Object(map))
 }
 
-pub(super) fn incomplete_reasons(
-    connection: ConnectionId,
-    report: &NodeYieldReport,
-) -> Vec<String> {
+pub(super) fn incomplete_reasons(connection_label: &str, report: &NodeYieldReport) -> Vec<String> {
+    let quoted = format!("\"{}\"", connection_label.replace('"', "\\\""));
     let profit = report.profit();
     let mut reasons: Vec<String> = profit
         .coverage()
@@ -139,7 +137,7 @@ pub(super) fn incomplete_reasons(
     let totals = profit.totals();
     if totals.unresolved_components > 0 {
         reasons.push(format!(
-            "{} unresolved fee component(s) need fee policy classification (`clams config connection policy set {connection}`)",
+            "{} unresolved fee component(s) need fee policy classification (`clams config connection policy set {quoted}`)",
             totals.unresolved_components
         ));
     }
@@ -151,31 +149,30 @@ pub(super) fn incomplete_reasons(
     }
     if report.status() == ReportStatus::Incomplete && reasons.is_empty() {
         reasons.push(format!(
-            "supporting node coverage is incomplete; inspect with `clams connection get {connection}`"
+            "supporting node coverage is incomplete; inspect with `clams connection get {quoted}`"
         ));
     }
     reasons
 }
 
-pub(super) fn next_command(connection: ConnectionId, report: &NodeYieldReport) -> Option<String> {
+pub(super) fn next_command(connection_label: &str, report: &NodeYieldReport) -> Option<String> {
     if report.status() == ReportStatus::Complete {
         return None;
     }
+    let quoted = format!("\"{}\"", connection_label.replace('"', "\\\""));
     let profit = report.profit();
     for issue in profit.coverage().issues() {
         if issue.detail().contains("journals issues list") {
-            return Some(format!(
-                "clams journals issues list --connection {connection}"
-            ));
+            return Some(format!("clams journals issues list --connection {quoted}"));
         }
         if issue.detail().contains("connection sync") {
-            return Some(format!("clams connection sync {connection}"));
+            return Some(format!("clams connection sync {quoted}"));
         }
     }
     if profit.totals().unresolved_components > 0 {
-        return Some(format!("clams config connection policy set {connection}"));
+        return Some(format!("clams config connection policy set {quoted}"));
     }
-    Some(format!("clams connection get {connection}"))
+    Some(format!("clams connection get {quoted}"))
 }
 
 fn channel_summary(channels: &clams_engine::lightning_pnl::ChannelBreakdown) -> CliResult<Value> {

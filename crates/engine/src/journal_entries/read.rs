@@ -6,25 +6,16 @@ use clams_ledger::{JournalGroup, PostingId};
 use clams_reports::{
     MAX_METADATA_TEXT_BYTES,
     journal_entries::{
-        AnnotatedJournal, JournalAnnotation, JournalEntryRow, ReportStreamLimits,
+        AnnotatedJournal, JournalAnnotation, JournalEntryRow,
         build_annotated_journal_entries_report,
     },
 };
-use clams_storage_sqlite::api::StorageError;
-use clams_storage_sqlite::api::journal::{
-    JournalEvent, JournalExcludedFilter, JournalPageOrder, JournalPageQuery, JournalReportQuery,
-};
+use clams_storage_sqlite::api::journal::JournalPageQuery;
 
-use crate::{CancellationToken, EngineRead, JournalEntriesReadError, effective_journal};
+use crate::{CancellationToken, EngineRead, JournalEntriesReadError};
 
+use super::scan::visit_effective_journals;
 use super::{JournalEntriesReceipt, JournalEntriesRequest};
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct JournalScanSummary {
-    pub scanned: u64,
-    pub selected: u64,
-    pub excluded: u64,
-}
 
 impl EngineRead<'_> {
     #[doc = " Builds a bounded whole-journal report from one accepted generation and read snapshot."]
@@ -162,7 +153,7 @@ impl EngineRead<'_> {
 #[doc = " slots per group for report validation and ordering. Metadata strings are charged"]
 #[doc = " at their validated lengths; absent references use the report metadata text limit"]
 #[doc = " so the later projection error does not bypass the resource check."]
-fn materialized_journal_and_rows_bytes(
+pub(crate) fn materialized_journal_and_rows_bytes(
     journal: &JournalGroup,
     annotation: &JournalAnnotation,
     metadata: &clams_reports::ReportMetadata,
@@ -236,150 +227,5 @@ fn add_bytes(total: &mut u64, bytes: usize) -> Result<(), JournalEntriesReadErro
             resource: "materialized report bytes",
             limit: u64::MAX,
         })?;
-    Ok(())
-}
-
-pub(crate) fn visit_effective_journals(
-    read: &EngineRead<'_>,
-    request: &JournalEntriesRequest,
-    selection: &JournalPageQuery,
-    cancellation: &CancellationToken,
-    mut visit: impl FnMut(&JournalGroup, &JournalAnnotation) -> Result<(), JournalEntriesReadError>,
-) -> Result<JournalScanSummary, JournalEntriesReadError> {
-    selection
-        .validate()
-        .map_err(|error| StorageError::InvalidInput(error.to_string()))?;
-    let reader = crate::EngineJournalRead::open(
-        read,
-        super::context::read_limits(
-            request.limits.max_journals(),
-            request.limits.max_rows(),
-            request.limits.max_postings_per_journal(),
-        ),
-    )?;
-    let mut summary = JournalScanSummary {
-        scanned: 0,
-        selected: 0,
-        excluded: 0,
-    };
-    if has_selection_filter(selection) {
-        let mut page_query = selection.clone();
-        page_query.time_from = request.range.start();
-        page_query.time_to = request.range.end();
-        page_query.after = None;
-        page_query.order = JournalPageOrder::Ascending;
-        loop {
-            super::context::check_cancelled(cancellation)?;
-            let page = reader.page(&page_query)?;
-            visit_items(
-                &page.items,
-                request.limits,
-                selection,
-                cancellation,
-                &mut summary,
-                &mut visit,
-            )?;
-            page_query.after = page.next;
-            if page_query.after.is_none() {
-                break;
-            }
-        }
-        return Ok(summary);
-    }
-    let mut query = JournalReportQuery {
-        time_from: request.range.start(),
-        time_to: request.range.end(),
-        account_id: selection.account_id,
-        connection_id: selection.connection_id,
-        asset_ids: selection.asset_ids.clone(),
-        after: None,
-    };
-    loop {
-        super::context::check_cancelled(cancellation)?;
-        let page = reader.report_page(&query)?;
-        visit_items(
-            &page.items,
-            request.limits,
-            selection,
-            cancellation,
-            &mut summary,
-            &mut visit,
-        )?;
-        query.after = page.next;
-        if query.after.is_none() {
-            break;
-        }
-    }
-    Ok(summary)
-}
-
-fn has_selection_filter(selection: &JournalPageQuery) -> bool {
-    selection.kind.is_some()
-        || !selection.tags.is_empty()
-        || !selection.tags_any.is_empty()
-        || !selection.has_fields.is_empty()
-        || selection.excluded != JournalExcludedFilter::Include
-        || selection.event_id.is_some()
-        || selection.note_contains.is_some()
-        || selection.search.is_some()
-        || selection.min_amount.is_some()
-        || selection.max_amount.is_some()
-}
-
-fn visit_items(
-    items: &[JournalEvent],
-    limits: ReportStreamLimits,
-    selection: &JournalPageQuery,
-    cancellation: &CancellationToken,
-    summary: &mut JournalScanSummary,
-    visit: &mut impl FnMut(&JournalGroup, &JournalAnnotation) -> Result<(), JournalEntriesReadError>,
-) -> Result<(), JournalEntriesReadError> {
-    for event in items {
-        super::context::check_cancelled(cancellation)?;
-        summary.scanned = summary
-            .scanned
-            .checked_add(1)
-            .ok_or(JournalEntriesReadError::Limit {
-                resource: "scanned journals",
-                limit: limits.max_journals(),
-            })?;
-        if summary.scanned > limits.max_journals() {
-            return Err(JournalEntriesReadError::Limit {
-                resource: "scanned journals",
-                limit: limits.max_journals(),
-            });
-        }
-        match effective_journal(event)? {
-            Some(journal)
-                if selection.selects_event(journal.id().as_str(), &event.kind, &event.metadata) =>
-            {
-                let annotation = JournalAnnotation::new(
-                    Some(event.metadata.event_id.to_string()),
-                    event.metadata.tags.clone(),
-                    event.metadata.note.clone(),
-                );
-                visit(&journal, &annotation)?;
-                summary.selected =
-                    summary
-                        .selected
-                        .checked_add(1)
-                        .ok_or(JournalEntriesReadError::Limit {
-                            resource: "selected journals",
-                            limit: limits.max_journals(),
-                        })?;
-            }
-            Some(_) => {}
-            None => {
-                summary.excluded =
-                    summary
-                        .excluded
-                        .checked_add(1)
-                        .ok_or(JournalEntriesReadError::Limit {
-                            resource: "excluded journals",
-                            limit: limits.max_journals(),
-                        })?;
-            }
-        }
-    }
     Ok(())
 }

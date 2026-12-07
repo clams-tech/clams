@@ -36,6 +36,7 @@ pub(super) struct RenderRequest<'a> {
     pub assets: &'a [AssetMetadata],
     pub fiats: &'a [FiatCode],
     pub view: BalanceView,
+    pub consolidate: bool,
     pub window: PageWindow,
     pub next: Option<&'a str>,
 }
@@ -70,7 +71,10 @@ pub(super) fn render(req: &RenderRequest<'_>) -> CliResult<String> {
             "samples": samples,
         }));
     }
-    bounded_render(&json!({
+    let consolidated = req
+        .consolidate
+        .then(|| crate::report::consolidate::summarize_network_entries(&networks));
+    let mut doc = json!({
         "schema": "clams.balance-history.v1",
         "selection": catalogue::selection_json(req.assets),
         "accounts": hoisted_accounts,
@@ -87,7 +91,13 @@ pub(super) fn render(req: &RenderRequest<'_>) -> CliResult<String> {
         "next_command": next_command,
         "provenance": {"generation": req.receipt.generation, "root_revision": req.receipt.root_revision, "scanned_journals": req.receipt.scanned_journals, "excluded_journals": req.receipt.excluded_journals, "issue_evidence_complete": req.receipt.issue_evidence_complete},
         "issues": crate::report::issues_json(req.read, &req.receipt.issues)?,
-    })).map_err(crate::failure::context("balance history output is too large or could not be encoded; reduce the range, use a coarser interval, pass a smaller --limit or select an account subtree"))
+    });
+    if let Some(tiers) = consolidated
+        && let Some(obj) = doc.as_object_mut()
+    {
+        obj.insert("consolidated".to_owned(), Value::Array(tiers));
+    }
+    bounded_render(&doc).map_err(crate::failure::context("balance history output is too large or could not be encoded; reduce the range, use a coarser interval, pass a smaller --limit or select an account subtree"))
 }
 
 fn next_action(receipt: &BalanceHistoryReceipt) -> Option<&'static str> {

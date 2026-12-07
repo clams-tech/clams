@@ -13,7 +13,9 @@ use clams_reports::{
 };
 use clams_storage_sqlite::api::{PublishedGeneration, journal::JournalReadLimits};
 
-use super::realized_gains::snapshots::PolicySnapshotRequest;
+use super::realized_gains::snapshots::{
+    PolicySnapshotMultiRequest, PolicySnapshotRequest, PolicySnapshotRun,
+};
 use super::{LotsError, check_cancelled};
 use crate::{CancellationToken, EngineRead, rates::RatesError};
 
@@ -138,9 +140,60 @@ impl EngineRead<'_> {
             },
             cancellation,
         )?;
-        let pair = CurrencyPair::btc_to(request.fiat.clone());
+        self.build_portfolio_receipt(&request.fiat, &hours, run, cancellation)
+    }
+
+    #[doc = "Folds supporting history once across all requested `fiats` for one network."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns calendar, source, cancellation, pricing-hour or exact arithmetic failures."]
+    pub fn portfolio_history_multi(
+        &self,
+        request: &PortfolioHistoryRequest,
+        fiats: &[FiatCode],
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<PortfolioHistoryReceipt>, LotsError> {
+        check_cancelled(cancellation)?;
+        let schedule = SampleSchedule::try_new(
+            request.from,
+            request.to,
+            &request.timezone,
+            request.interval,
+            request.max_samples,
+        )?;
+        let hours = schedule
+            .cutoffs()
+            .iter()
+            .map(|cutoff| UtcHour::floor_unix_seconds(cutoff.timestamp()).map_err(RatesError::from))
+            .collect::<Result<Vec<_>, _>>()?;
+        let runs = self.replay_policy_snapshots_multi(
+            &PolicySnapshotMultiRequest {
+                fiats,
+                policy: &request.policy,
+                network: request.network.clone(),
+                as_of: request.to,
+                cutoffs: schedule.cutoffs(),
+                read_limits: request.read_limits,
+            },
+            cancellation,
+        )?;
+        fiats
+            .iter()
+            .zip(runs)
+            .map(|(fiat, run)| self.build_portfolio_receipt(fiat, &hours, run, cancellation))
+            .collect()
+    }
+
+    fn build_portfolio_receipt(
+        &self,
+        fiat: &FiatCode,
+        hours: &[UtcHour],
+        run: PolicySnapshotRun,
+        cancellation: &CancellationToken,
+    ) -> Result<PortfolioHistoryReceipt, LotsError> {
+        let pair = CurrencyPair::btc_to(fiat.clone());
         let mut samples = Vec::with_capacity(run.cutoffs.len());
-        for (cutoff, hour) in run.cutoffs.into_iter().zip(hours) {
+        for (cutoff, &hour) in run.cutoffs.into_iter().zip(hours) {
             check_cancelled(cancellation)?;
             samples.push(PortfolioSampleInput {
                 as_of: cutoff.as_of,
@@ -153,7 +206,7 @@ impl EngineRead<'_> {
         check_cancelled(cancellation)?;
         Ok(PortfolioHistoryReceipt {
             network: run.folded.network,
-            fiat: request.fiat.clone(),
+            fiat: fiat.clone(),
             policy: run.policy,
             origin: run.folded.inventory.origin().clone(),
             report,

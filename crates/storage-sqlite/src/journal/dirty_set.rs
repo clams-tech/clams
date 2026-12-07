@@ -33,7 +33,7 @@ pub(crate) fn mark(
         )
         .map_err(|error| map_sql_error("finding the journals of dirty units", error))?;
     for network in &dirty.networks {
-        let prefix = format!("ce:v1:{network}:onchain-transaction:");
+        let prefix = format!("tx:{network}:");
         transaction
             .execute(
                 "INSERT OR IGNORE INTO dirty_journals(journal_key) SELECT journal_key FROM journals WHERE canonical_entity_id >= ?1 AND canonical_entity_id < ?1 || char(127) AND canonical_kind = 'onchain-transaction'",

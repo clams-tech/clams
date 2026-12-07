@@ -1,7 +1,9 @@
 #![doc = "Human report sections for directed external inflows, pairwise internal transfers and external outflows."]
 
+use clams_engine::EngineRead;
 use clams_engine::flows::{FlowsReceipt, NetworkFlows};
 use clams_ledger::{Amount, AssetId, Timestamp, Zone};
+use clams_rates::FiatCode;
 use clams_reports::document::{Block, Section};
 
 use super::FlowLabels;
@@ -10,36 +12,41 @@ use crate::args::report::BtcDisplayUnit;
 use crate::display::{has_sub_satoshi, zoned};
 use crate::report::balance_text::{asset_amount, asset_label, is_satoshi_asset};
 use crate::report::document::{fields, issues, push_fractional_sat_note, section, table};
+use crate::report::fiat::FiatPricer;
 use crate::report::journal_coverage;
 use crate::storage::CliResult;
 
 pub(super) const TITLE: &str = "Fund flows";
 
-pub(super) fn sections(
-    receipt: &FlowsReceipt,
-    periods: &[PeriodFlows],
-    labels: &FlowLabels,
-    from: Option<Timestamp>,
-    to: Timestamp,
-    timezone: Zone,
-    btc_unit: BtcDisplayUnit,
-) -> CliResult<Vec<Section>> {
-    let mut out = receipt
-        .networks
-        .iter()
-        .map(|network| network_section(network, labels, from, to, btc_unit))
-        .collect::<Vec<_>>();
-    if !periods.is_empty() {
-        out.push(periods_section(periods, timezone));
+pub(super) struct FlowsDocumentInput<'a> {
+    pub read: &'a EngineRead<'a>,
+    pub receipt: &'a FlowsReceipt,
+    pub periods: &'a [PeriodFlows],
+    pub labels: &'a FlowLabels,
+    pub fiats: &'a [FiatCode],
+    pub from: Option<Timestamp>,
+    pub to: Timestamp,
+    pub timezone: Zone,
+    pub btc_unit: BtcDisplayUnit,
+}
+
+pub(super) fn sections(input: &FlowsDocumentInput<'_>) -> CliResult<Vec<Section>> {
+    let mut pricer = FiatPricer::default();
+    let mut out = Vec::with_capacity(input.receipt.networks.len());
+    for network in &input.receipt.networks {
+        out.push(network_section(input, &mut pricer, network)?);
     }
-    if !receipt.issues.is_empty()
-        || receipt.generation.issue_count != 0
-        || !receipt.issue_evidence_complete
+    if !input.periods.is_empty() {
+        out.push(periods_section(input.periods, input.timezone));
+    }
+    if !input.receipt.issues.is_empty()
+        || input.receipt.generation.issue_count != 0
+        || !input.receipt.issue_evidence_complete
     {
         out.push(issues(
-            &receipt.issues,
-            receipt.generation.issue_count,
-            receipt.issue_evidence_complete,
+            &input.receipt.issues,
+            input.receipt.generation.issue_count,
+            input.receipt.issue_evidence_complete,
         )?);
     }
     Ok(out)
@@ -80,14 +87,12 @@ fn periods_section(periods: &[PeriodFlows], timezone: Zone) -> Section {
 }
 
 fn network_section(
+    input: &FlowsDocumentInput<'_>,
+    pricer: &mut FiatPricer,
     network: &NetworkFlows,
-    labels: &FlowLabels,
-    from: Option<Timestamp>,
-    to: Timestamp,
-    btc_unit: BtcDisplayUnit,
-) -> Section {
-    let mut header = vec![("To (inclusive)", crate::display::utc(to))];
-    if let Some(start) = from {
+) -> CliResult<Section> {
+    let mut header = vec![("To (inclusive)", crate::display::utc(input.to))];
+    if let Some(start) = input.from {
         header.insert(0, ("From (inclusive)", crate::display::utc(start)));
     }
     header.push(("Coverage", journal_coverage(network.coverage).to_owned()));
@@ -97,41 +102,63 @@ fn network_section(
         "External inflows",
         "No external inflows in this period.",
         &network.report.external_inflows,
-        labels,
-        btc_unit,
-    );
-    append_internal(&mut blocks, network, labels, btc_unit);
+        input,
+        pricer,
+    )?;
+    append_internal(&mut blocks, network, input, pricer)?;
     append_external(
         &mut blocks,
         "External outflows",
         "No external outflows in this period.",
         &network.report.external_outflows,
-        labels,
-        btc_unit,
-    );
-    append_unmatched(&mut blocks, network, labels, btc_unit);
+        input,
+        pricer,
+    )?;
+    append_unmatched(&mut blocks, network, input.labels, input.btc_unit);
     let has_fraction = network
         .report
         .external_inflows
         .iter()
         .chain(&network.report.external_outflows)
-        .any(|row| is_satoshi_fraction(labels, row.asset_id, row.amount))
+        .any(|row| is_satoshi_fraction(input.labels, row.asset_id, row.amount))
         || network
             .report
             .internal_transfers
             .iter()
-            .any(|row| is_satoshi_fraction(labels, row.asset_id, row.amount))
+            .any(|row| is_satoshi_fraction(input.labels, row.asset_id, row.amount))
         || network
             .report
             .unmatched_clearing
             .iter()
-            .any(|row| is_satoshi_fraction(labels, row.asset_id, row.amount));
-    push_fractional_sat_note(&mut blocks, btc_unit, has_fraction);
-    section(format!("Network: {}", network.network), blocks)
+            .any(|row| is_satoshi_fraction(input.labels, row.asset_id, row.amount));
+    push_fractional_sat_note(&mut blocks, input.btc_unit, has_fraction);
+    Ok(section(format!("Network: {}", network.network), blocks))
 }
 
 fn is_satoshi_fraction(labels: &FlowLabels, asset_id: AssetId, amount: Amount) -> bool {
     labels.asset(asset_id).is_some_and(is_satoshi_asset) && has_sub_satoshi(amount)
+}
+
+fn fiat_cells(
+    input: &FlowsDocumentInput<'_>,
+    pricer: &mut FiatPricer,
+    asset_id: AssetId,
+    amount: Amount,
+) -> CliResult<Vec<String>> {
+    let code = input
+        .labels
+        .asset(asset_id)
+        .map(clams_reports::AssetMetadata::code);
+    let mut cells = Vec::with_capacity(input.fiats.len());
+    for fiat in input.fiats {
+        let cell = pricer
+            .value_asset(input.read, fiat, input.to, code, amount.value(), None)?
+            .and_then(|v| v.formatted_value().transpose())
+            .transpose()?
+            .unwrap_or_else(|| "-".to_owned());
+        cells.push(cell);
+    }
+    Ok(cells)
 }
 
 fn append_external(
@@ -139,58 +166,63 @@ fn append_external(
     heading: &str,
     empty_note: &str,
     rows: &[clams_reports::flows::ExternalFlow],
-    labels: &FlowLabels,
-    btc_unit: BtcDisplayUnit,
-) {
+    input: &FlowsDocumentInput<'_>,
+    pricer: &mut FiatPricer,
+) -> CliResult<()> {
     blocks.push(Block::Heading(heading.to_owned()));
     if rows.is_empty() {
         blocks.push(Block::Paragraph(empty_note.to_owned()));
-        return;
+        return Ok(());
     }
-    let rendered = rows
-        .iter()
-        .map(|row| {
-            vec![
-                labels.account_label(row.account_id),
-                labels.connection_label(row.connection_id),
-                format_asset_amount(labels, row.asset_id, row.amount, btc_unit),
-            ]
-        })
-        .collect();
-    blocks.push(table(&["Account", "Connection", "Amount"], rendered));
+    let mut headings: Vec<&str> = vec!["Account", "Connection", "Amount"];
+    for fiat in input.fiats {
+        headings.push(fiat.as_str());
+    }
+    let mut rendered = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut cells = vec![
+            input.labels.account_label(row.account_id),
+            input.labels.connection_label(row.connection_id),
+            format_asset_amount(input.labels, row.asset_id, row.amount, input.btc_unit),
+        ];
+        cells.extend(fiat_cells(input, pricer, row.asset_id, row.amount)?);
+        rendered.push(cells);
+    }
+    blocks.push(table(&headings, rendered));
+    Ok(())
 }
 
 fn append_internal(
     blocks: &mut Vec<Block>,
     network: &NetworkFlows,
-    labels: &FlowLabels,
-    btc_unit: BtcDisplayUnit,
-) {
+    input: &FlowsDocumentInput<'_>,
+    pricer: &mut FiatPricer,
+) -> CliResult<()> {
     blocks.push(Block::Heading("Internal transfers".to_owned()));
     if network.report.internal_transfers.is_empty() {
         blocks.push(Block::Paragraph(
             "No paired internal transfers in this period.".to_owned(),
         ));
-        return;
+        return Ok(());
     }
-    let rendered = network
-        .report
-        .internal_transfers
-        .iter()
-        .map(|row| {
-            vec![
-                labels.connection_label(row.from_connection_id),
-                labels.connection_label(row.to_connection_id),
-                row.mechanism.as_str().to_owned(),
-                row.count.to_string(),
-                format_asset_amount(labels, row.asset_id, row.amount, btc_unit),
-            ]
-        })
-        .collect();
-    blocks.push(table(
-        &["From", "To", "Mechanism", "Count", "Amount"],
-        rendered,
-    ));
+    let mut headings: Vec<&str> = vec!["From", "To", "Mechanism", "Count", "Amount"];
+    for fiat in input.fiats {
+        headings.push(fiat.as_str());
+    }
+    let mut rendered = Vec::with_capacity(network.report.internal_transfers.len());
+    for row in &network.report.internal_transfers {
+        let mut cells = vec![
+            input.labels.connection_label(row.from_connection_id),
+            input.labels.connection_label(row.to_connection_id),
+            row.mechanism.as_str().to_owned(),
+            row.count.to_string(),
+            format_asset_amount(input.labels, row.asset_id, row.amount, input.btc_unit),
+        ];
+        cells.extend(fiat_cells(input, pricer, row.asset_id, row.amount)?);
+        rendered.push(cells);
+    }
+    blocks.push(table(&headings, rendered));
+    Ok(())
 }
 
 fn append_unmatched(

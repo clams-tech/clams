@@ -97,10 +97,10 @@ pub(crate) enum AddKind {
     Lnd {
         #[command(flatten)]
         node: lightning::NodeArgs,
-        #[doc = "LND HTTPS endpoint. Supply --node-id and --macaroon-file. gRPC requires a bare origin with an explicit port."]
-        #[arg(long, requires_all = ["node_id", "macaroon_file"], value_name = "URL")]
+        #[doc = "LND endpoint: HTTPS URL for gRPC/REST, or LNC mailbox host:port (for example mailbox.terminal.lightning.today:443) for --transport lnc."]
+        #[arg(long, requires = "node_id", value_name = "URL")]
         endpoint: Option<String>,
-        #[doc = "Transport for --endpoint. Omit for gRPC. Select rest when using LND's REST port."]
+        #[doc = "Transport for --endpoint: grpc (default), rest, or lnc (auto-selected when --lnc-pairing-file is passed)."]
         #[arg(long, value_enum, requires = "endpoint")]
         transport: Option<lightning::LndApi>,
         #[doc = "Bitcoin onchain source UUID or exact label supplying the node wallet's chain history. Omit when exactly one Bitcoin source is registered."]
@@ -114,8 +114,8 @@ pub(crate) enum AddKind {
             value_name = "FILE"
         )]
         macaroon_file: Option<PathBuf>,
-        #[doc = "Lightning Node Connect pairing JSON for the LNC transport. Run clams config connection add lnd --input lnc-pairing for fields and an example."]
-        #[arg(long, requires = "config", value_name = "FILE")]
+        #[doc = "Lightning Node Connect pairing JSON for --transport lnc (or --config FILE). Run clams config connection add lnd --input lnc-pairing for fields."]
+        #[arg(long, requires = "node_input", value_name = "FILE")]
         lnc_pairing_file: Option<PathBuf>,
         #[doc = "PEM authority certificate for a private TLS endpoint."]
         #[arg(long, requires = "node_input", value_name = "FILE")]

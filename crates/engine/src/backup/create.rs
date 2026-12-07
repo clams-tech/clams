@@ -140,6 +140,7 @@ impl Engine {
             store: SqliteStore::open(staging, SqliteConfig::default())?,
             sqlite: SqliteConfig::default(),
             seams: self.seams.clone(),
+            stale_policy: crate::StalePolicy::Reject,
         };
         staged.prepare_backup_credentials()?;
         let info = staged.root_info()?;

@@ -75,6 +75,7 @@ impl Engine {
             store,
             sqlite: factory.sqlite_config(),
             seams: factory.seams().clone(),
+            stale_policy: crate::StalePolicy::Reject,
         };
         engine.validate_root_identity()?;
         Ok(engine)
@@ -95,6 +96,7 @@ impl Engine {
             store,
             sqlite: config,
             seams: self.seams.clone(),
+            stale_policy: self.stale_policy,
         })
     }
 
@@ -117,6 +119,7 @@ impl Engine {
             store,
             sqlite: factory.sqlite_config(),
             seams: factory.seams().clone(),
+            stale_policy: crate::StalePolicy::Reject,
         };
         engine.validate_root_identity()?;
         Ok(engine)

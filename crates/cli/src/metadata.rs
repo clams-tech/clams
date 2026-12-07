@@ -8,7 +8,7 @@ mod edit;
 mod list;
 mod present;
 mod prune;
-mod resolve;
+pub(crate) mod resolve;
 mod tag;
 
 pub(crate) use present::{custody_text, metadata_json, tax_treatment_text};

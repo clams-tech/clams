@@ -111,7 +111,7 @@ pub(super) fn run(args: AddKind) -> CliResult<Output> {
             credentials.macaroon = macaroon_file;
             credentials.lnc_pairing = lnc_pairing_file;
             credentials.ca = ca_file;
-            lightning::registration(node, endpoint, lightning::Service::Lnd(transport, source))?
+            lnd_registration(node, endpoint, transport, source, &credentials)?
         }
         AddKind::Phoenixd {
             node,
@@ -130,6 +130,39 @@ pub(super) fn run(args: AddKind) -> CliResult<Output> {
         }
     };
     register(kind, name, input, &credentials)
+}
+
+fn lnd_registration(
+    node: crate::args::connection::add::lightning::NodeArgs,
+    endpoint: Option<String>,
+    transport: Option<crate::args::connection::add::lightning::LndApi>,
+    source: Option<String>,
+    credentials: &CredentialArgs,
+) -> CliResult<(ConnectionKind, Named, Input)> {
+    use crate::args::connection::add::lightning::LndApi;
+    let effective = if transport.is_none() && credentials.lnc_pairing.is_some() {
+        Some(LndApi::Lnc)
+    } else {
+        transport
+    };
+    if endpoint.is_some() {
+        match effective.unwrap_or(LndApi::Grpc) {
+            LndApi::Lnc if credentials.lnc_pairing.is_none() => {
+                return Err(
+                    "supply --lnc-pairing-file with --transport lnc (run `clams config connection add lnd --input lnc-pairing` for fields)"
+                        .into(),
+                );
+            }
+            LndApi::Grpc | LndApi::Rest if credentials.macaroon.is_none() => {
+                return Err(
+                    "supply --macaroon-file with --endpoint for gRPC/REST (or pass --transport lnc --lnc-pairing-file FILE for LNC)"
+                        .into(),
+                );
+            }
+            LndApi::Grpc | LndApi::Rest | LndApi::Lnc => {}
+        }
+    }
+    lightning::registration(node, endpoint, lightning::Service::Lnd(effective, source))
 }
 
 enum Registration {

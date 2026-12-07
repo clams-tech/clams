@@ -78,8 +78,8 @@ impl crate::SqliteReadView {
         let mut decoded = Vec::new();
         for row in rows {
             let (row_number, ambiguous, tagged) = row.map_err(sql)?;
-            let (encoding, payload) = clams_source::RecordEncoding::decode_tagged(&tagged)
-                .ok_or_else(|| {
+            let (encoding, payload) =
+                crate::codec::decode_record_blob(&tagged).ok_or_else(|| {
                     StorageError::Corruption("missing or invalid statement row encoding tag".into())
                 })?;
             if encoding != clams_source::RecordEncoding::OpaqueBytes {
@@ -90,7 +90,7 @@ impl crate::SqliteReadView {
             decoded.push(StatementSourceRow {
                 row_number,
                 ambiguous,
-                record: payload.to_vec(),
+                record: payload.into_owned(),
             });
         }
         Ok(decoded)

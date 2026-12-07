@@ -10,7 +10,9 @@ use crate::args::Cli;
 
 struct State {
     help_command: Option<String>,
+    rerun_with_yes: Option<String>,
     explicit_root: Option<PathBuf>,
+    allow_stale: bool,
     format: Format,
     tone: Tone,
     lines: usize,
@@ -21,6 +23,7 @@ struct State {
 struct Format {
     plain: bool,
     json: bool,
+    fields: Vec<String>,
 }
 
 struct Tone {
@@ -112,10 +115,19 @@ pub(crate) fn install(cli: &Cli, mut matches: &clap::ArgMatches) -> SessionGuard
     }
     let state = State {
         help_command: has_subcommand.then_some(help_command),
+        rerun_with_yes: build_rerun_with_yes(),
         explicit_root: cli.root.clone(),
+        allow_stale: false,
         format: Format {
             plain: cli.output.plain,
             json: cli.output.json,
+            fields: cli
+                .output
+                .json_fields
+                .iter()
+                .map(|field| field.trim().to_owned())
+                .filter(|field| !field.is_empty())
+                .collect(),
         },
         tone: Tone {
             quiet: cli.output.quiet,
@@ -146,6 +158,49 @@ pub(super) fn help_command() -> Option<String> {
     })
 }
 
+pub(super) fn rerun_with_yes() -> Option<String> {
+    SESSION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .and_then(|state| state.rerun_with_yes.clone())
+    })
+}
+
+pub(crate) fn allow_stale() -> bool {
+    flag(|state| state.allow_stale)
+}
+
+pub(crate) fn set_allow_stale(allow: bool) {
+    SESSION.with(|slot| {
+        if let Some(state) = slot.borrow_mut().as_mut() {
+            state.allow_stale = allow;
+        }
+    });
+}
+
+fn build_rerun_with_yes() -> Option<String> {
+    let mut parts = vec!["clams".to_owned()];
+    let mut has_yes = false;
+    for raw in std::env::args_os().skip(1) {
+        let arg = raw.to_string_lossy();
+        if arg == "--yes" || arg == "-y" {
+            has_yes = true;
+        }
+        if arg.contains(char::is_whitespace) || arg.contains('\'') {
+            parts.push(format!("'{}'", arg.replace('\'', "'\\''")));
+        } else {
+            parts.push(arg.into_owned());
+        }
+    }
+    if parts.len() <= 1 {
+        return None;
+    }
+    if !has_yes {
+        parts.push("--yes".to_owned());
+    }
+    Some(parts.join(" "))
+}
+
 pub(crate) fn plain() -> bool {
     flag(|state| state.format.plain)
 }
@@ -156,6 +211,14 @@ pub(crate) fn quiet() -> bool {
 
 pub(crate) fn json_mode() -> bool {
     flag(|state| state.format.json)
+}
+
+pub(crate) fn json_fields() -> Vec<String> {
+    SESSION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map_or_else(Vec::new, |state| state.format.fields.clone())
+    })
 }
 
 pub(crate) fn color_enabled() -> bool {

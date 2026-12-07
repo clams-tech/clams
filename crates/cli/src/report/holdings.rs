@@ -183,29 +183,38 @@ fn display_report(
     }
     let build_json = || -> CliResult<serde_json::Value> {
         let mut primary_networks = Vec::with_capacity(receipts.len());
-        for receipt in receipts {
-            primary_networks.push(json::receipt(read, receipt, labels, summary_only)?);
+        for (net_idx, receipt) in receipts.iter().enumerate() {
+            let mut val = json::receipt(read, receipt, labels, summary_only)?;
+            if by_fiat.len() > 1
+                && let Some(obj) = val.as_object_mut()
+            {
+                let mut currencies = serde_json::Map::new();
+                for set in by_fiat {
+                    if let Some(fiat_receipt) = set.get(net_idx) {
+                        currencies.insert(
+                            fiat_receipt.fiat.as_str().to_owned(),
+                            json::receipt(read, fiat_receipt, labels, summary_only)?,
+                        );
+                    }
+                }
+                obj.insert(
+                    "currencies".to_owned(),
+                    serde_json::Value::Object(currencies),
+                );
+            }
+            primary_networks.push(val);
         }
+        let consolidated = args
+            .consolidate
+            .then(|| super::consolidate::summarize_network_entries(&primary_networks));
         let mut map = serde_json::Map::from_iter([
             ("schema".to_owned(), json!("clams.holdings.v1")),
             ("networks".to_owned(), json!(primary_networks)),
             ("next".to_owned(), json!(next)),
             ("next_command".to_owned(), json!(next_command)),
         ]);
-        if by_fiat.len() > 1 {
-            let mut currencies = Vec::with_capacity(by_fiat.len());
-            for set in by_fiat {
-                let fiat = set.first().map_or("", |item| item.fiat.as_str());
-                let mut networks = Vec::with_capacity(set.len());
-                for receipt in set {
-                    networks.push(json::receipt(read, receipt, labels, summary_only)?);
-                }
-                currencies.push(json!({
-                    "fiat": fiat,
-                    "networks": networks,
-                }));
-            }
-            map.insert("currencies".to_owned(), json!(currencies));
+        if let Some(tiers) = consolidated {
+            map.insert("consolidated".to_owned(), serde_json::Value::Array(tiers));
         }
         Ok(serde_json::Value::Object(map))
     };

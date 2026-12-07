@@ -12,6 +12,16 @@ use crate::{
     CancellationToken, Engine, EngineJournalRead, ProjectionError, journal_read::JournalReadError,
 };
 
+#[doc = r" Policy controlling whether read reports reject or accept a stale published journal generation."]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StalePolicy {
+    #[doc = r" Reject reads when the published journal generation is stale."]
+    #[default]
+    Reject,
+    #[doc = r" Permit read-only inspection of the last published generation even when stale."]
+    Allow,
+}
+
 #[doc = r" One repeatable committed view tied to the lifetime of its engine root lease."]
 #[doc = r""]
 #[doc = r" Related calls through this value observe the same database revision. Holding"]
@@ -19,11 +29,52 @@ use crate::{
 pub struct EngineRead<'engine> {
     view: SqliteReadView,
     engine: &'engine Engine,
+    stale_policy: StalePolicy,
 }
 
 impl<'engine> EngineRead<'engine> {
-    pub(crate) const fn new(view: SqliteReadView, engine: &'engine Engine) -> Self {
-        Self { view, engine }
+    pub(crate) const fn new(
+        view: SqliteReadView,
+        engine: &'engine Engine,
+        stale_policy: StalePolicy,
+    ) -> Self {
+        Self {
+            view,
+            engine,
+            stale_policy,
+        }
+    }
+
+    #[doc = r" Returns the active stale-generation policy for this read view."]
+    #[must_use]
+    pub const fn stale_policy(&self) -> StalePolicy {
+        self.stale_policy
+    }
+
+    #[doc = r" Returns a copy of this read view using `policy` for stale-generation checks."]
+    #[must_use]
+    pub const fn with_stale_policy(mut self, policy: StalePolicy) -> Self {
+        self.stale_policy = policy;
+        self
+    }
+
+    #[doc = r" Returns whether the active published journal generation is stale relative to current data."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns backend storage errors."]
+    pub fn is_active_generation_stale(&self) -> Result<bool, StorageError> {
+        let Some(active) = self.view.active_generation()? else {
+            return Ok(false);
+        };
+        let root = self.view.root_info()?;
+        crate::projection::dirty::generation_is_stale(&self.view, &active, &root)
+    }
+
+    pub(crate) fn select_active_generation(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<PublishedGeneration, ProjectionError> {
+        Engine::select_generation_from_read(self.view(), self.stale_policy, cancellation)
     }
 
     pub(crate) const fn view(&self) -> &SqliteReadView {
@@ -117,7 +168,7 @@ impl<'engine> EngineRead<'engine> {
     #[doc = r" # Errors"]
     #[doc = r" Returns a missing or stale journal generation error, or a storage failure."]
     pub fn fresh_generation(&self) -> Result<PublishedGeneration, ProjectionError> {
-        Engine::select_active_generation_from_read(self.view(), &CancellationToken::default())
+        self.select_active_generation(&CancellationToken::default())
     }
 
     #[doc = r" Returns whether `connection_id` already stores mapped Lightning CSV records."]

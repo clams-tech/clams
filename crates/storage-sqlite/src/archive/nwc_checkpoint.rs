@@ -273,7 +273,7 @@ fn write_transaction(
                 fees,
                 created,
                 settled,
-                clams_source::RecordEncoding::Json.encode_tagged(&row.record),
+                crate::codec::encode_record_blob(clams_source::RecordEncoding::Json, &row.record),
                 restamp
             ])
         })

@@ -43,16 +43,23 @@ fn global_flag_names(root: &Command) -> Vec<String> {
 }
 
 fn command(command: &Command, include_globals: bool, depth: Option<usize>) -> Value {
-    let args = command.get_arguments().filter(|arg| {
-        !arg.is_hide_set()
-            && (include_globals || !arg.is_global_set())
-            && !matches!(
-                arg.get_action(),
-                ArgAction::Help | ArgAction::HelpShort | ArgAction::HelpLong | ArgAction::Version
-            )
-    });
-    let groups = command.get_groups().filter_map(group);
-    let subcommands = match depth {
+    let args: Vec<Value> = command
+        .get_arguments()
+        .filter(|arg| {
+            !arg.is_hide_set()
+                && (include_globals || !arg.is_global_set())
+                && !matches!(
+                    arg.get_action(),
+                    ArgAction::Help
+                        | ArgAction::HelpShort
+                        | ArgAction::HelpLong
+                        | ArgAction::Version
+                )
+        })
+        .map(|arg| argument(command, arg))
+        .collect();
+    let groups: Vec<Value> = command.get_groups().filter_map(group).collect();
+    let subcommands: Vec<Value> = match depth {
         Some(0) => Vec::new(),
         remaining => {
             let next_depth = remaining.map(|value| value.saturating_sub(1));
@@ -69,15 +76,26 @@ fn command(command: &Command, include_globals: bool, depth: Option<usize>) -> Va
         .split_whitespace()
         .skip(1)
         .collect();
-    json!({
-        "name": command.get_name(),
-        "about": command.get_about().map(ToString::to_string),
-        "usage": command.clone().render_usage().to_string(),
-        "config_reference": crate::config::reference_command(&path),
-        "args": args.map(|arg| argument(command, arg)).collect::<Vec<_>>(),
-        "groups": groups.collect::<Vec<_>>(),
-        "subcommands": subcommands,
-    })
+    let mut map = serde_json::Map::new();
+    map.insert("name".to_owned(), json!(command.get_name()));
+    insert_opt(
+        &mut map,
+        "about",
+        command.get_about().map(ToString::to_string),
+    );
+    map.insert(
+        "usage".to_owned(),
+        json!(command.clone().render_usage().to_string()),
+    );
+    insert_opt(
+        &mut map,
+        "config_reference",
+        crate::config::reference_command(&path),
+    );
+    insert_vec(&mut map, "args", &args);
+    insert_vec(&mut map, "groups", &groups);
+    insert_vec(&mut map, "subcommands", &subcommands);
+    Value::Object(map)
 }
 
 fn group(group: &ArgGroup) -> Option<Value> {
@@ -101,43 +119,101 @@ fn argument(command: &Command, argument: &Arg) -> Value {
         .filter_map(|value| {
             value
                 .get_help()
-                .map(|help| (value.get_name(), help.to_string()))
+                .map(|help| (value.get_name().to_owned(), help.to_string()))
         })
         .collect::<std::collections::BTreeMap<_, _>>();
-    let choices = visible
+    let choices: Vec<&str> = visible
         .map(clap::builder::PossibleValue::get_name)
-        .collect::<Vec<_>>();
-    let defaults = argument
+        .collect();
+    let defaults: Vec<String> = argument
         .get_default_values()
         .iter()
-        .map(|value| value.to_string_lossy())
-        .collect::<Vec<_>>();
-    let conflicts = command
+        .map(|value| value.to_string_lossy().into_owned())
+        .collect();
+    let conflicts: Vec<&str> = command
         .get_arg_conflicts_with(argument)
         .into_iter()
         .map(|arg| arg.get_id().as_str())
-        .collect::<Vec<_>>();
+        .collect();
+    let value_names: Vec<&str> = argument
+        .get_value_names()
+        .unwrap_or_default()
+        .iter()
+        .map(clap::builder::Str::as_str)
+        .collect();
     let range = argument.get_num_args().unwrap_or_default();
     let about = argument
         .get_long_help()
         .or_else(|| argument.get_help())
         .map(ToString::to_string);
-    json!({
-        "name": argument.get_id().as_str(),
-        "long": argument.get_long().map(|name| format!("--{name}")),
-        "short": argument.get_short().map(|name| format!("-{name}")),
-        "position": argument.get_index(),
-        "global": argument.is_global_set(),
-        "about": about,
-        "required": argument.is_required_set(),
-        "value_names": argument.get_value_names().unwrap_or_default().iter().map(clap::builder::Str::as_str).collect::<Vec<_>>(),
-        "min_values": range.min_values(),
-        "max_values": (range.max_values() != usize::MAX).then_some(range.max_values()),
-        "repeatable": matches!(argument.get_action(), ArgAction::Append | ArgAction::Count),
-        "value_delimiter": argument.get_value_delimiter().map(|delimiter| delimiter.to_string()),
-        "defaults": defaults,
-        "possible_values": choices,
-        "value_descriptions": descriptions,
-        "conflicts": conflicts,
-    })
+    let mut map = serde_json::Map::new();
+    map.insert("name".to_owned(), json!(argument.get_id().as_str()));
+    insert_opt(
+        &mut map,
+        "long",
+        argument.get_long().map(|name| format!("--{name}")),
+    );
+    insert_opt(
+        &mut map,
+        "short",
+        argument.get_short().map(|name| format!("-{name}")),
+    );
+    insert_opt(&mut map, "position", argument.get_index());
+    insert_true(&mut map, "global", argument.is_global_set());
+    insert_opt(&mut map, "about", about);
+    insert_true(&mut map, "required", argument.is_required_set());
+    insert_vec(&mut map, "value_names", &value_names);
+    insert_opt(
+        &mut map,
+        "min_values",
+        (range.min_values() > 0).then_some(range.min_values()),
+    );
+    insert_opt(
+        &mut map,
+        "max_values",
+        (range.max_values() > 0 && range.max_values() != usize::MAX).then_some(range.max_values()),
+    );
+    insert_true(
+        &mut map,
+        "repeatable",
+        matches!(argument.get_action(), ArgAction::Append | ArgAction::Count),
+    );
+    insert_opt(
+        &mut map,
+        "value_delimiter",
+        argument.get_value_delimiter().map(|d| d.to_string()),
+    );
+    insert_vec(&mut map, "defaults", &defaults);
+    insert_vec(&mut map, "possible_values", &choices);
+    if !descriptions.is_empty() {
+        map.insert("value_descriptions".to_owned(), json!(descriptions));
+    }
+    insert_vec(&mut map, "conflicts", &conflicts);
+    Value::Object(map)
+}
+
+fn insert_opt<T: serde::Serialize>(
+    map: &mut serde_json::Map<String, Value>,
+    key: &str,
+    value: Option<T>,
+) {
+    if let Some(value) = value {
+        map.insert(key.to_owned(), json!(value));
+    }
+}
+
+fn insert_true(map: &mut serde_json::Map<String, Value>, key: &str, flag: bool) {
+    if flag {
+        map.insert(key.to_owned(), Value::Bool(true));
+    }
+}
+
+fn insert_vec<T: serde::Serialize>(
+    map: &mut serde_json::Map<String, Value>,
+    key: &str,
+    items: &[T],
+) {
+    if !items.is_empty() {
+        map.insert(key.to_owned(), json!(items));
+    }
 }

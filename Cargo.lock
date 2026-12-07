@@ -935,6 +935,7 @@ dependencies = [
  "clams-liquid-wallet",
  "clams-source",
  "elements 0.26.2",
+ "flate2",
  "rusqlite",
  "rust_decimal",
  "serde",

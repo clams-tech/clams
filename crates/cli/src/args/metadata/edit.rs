@@ -25,8 +25,8 @@ pub(crate) struct BulkMetadataFilters {
     #[doc = "Exclusive RFC 3339 or YYYY-MM-DD upper timestamp bound (bulk mode)."]
     #[arg(long, value_name = "TIMESTAMP", conflicts_with = "event_id")]
     pub to: Option<String>,
-    #[doc = "Match journals posting to this connection UUID or exact label (bulk mode)."]
-    #[arg(long, value_name = "UUID_OR_LABEL", conflicts_with = "event_id")]
+    #[doc = "Match journals posting to this connection UUID or label (bulk filter, or disambiguates a payment hash/txid)."]
+    #[arg(long, value_name = "UUID_OR_LABEL")]
     pub connection: Option<String>,
     #[doc = "Match journals posting to this effective account UUID or exact label (bulk mode)."]
     #[arg(long, value_name = "UUID_OR_LABEL", conflicts_with = "event_id")]
@@ -107,6 +107,7 @@ impl BulkMetadataFilters {
             to: self.to.clone(),
             connection: self.connection.clone(),
             kind: self.kind.clone(),
+            exclude_kinds: Vec::new(),
             assets: self.assets.clone(),
             tags: self.match_tags.clone(),
             tags_any: self.match_tags_any.clone(),
@@ -125,7 +126,7 @@ impl BulkMetadataFilters {
     "note", "tags", "remove_tags", "exclude", "include", "rate", "treatment"
 ])))]
 #[command(
-    after_help = "Examples:\n  clams metadata set '<EVENT_ID_OR_JOURNAL_ID_OR_TXID>' --note 'Paid invoice 42' --tag business --tag q3\n  clams metadata set '<EVENT_ID>' --rate 65000.25 --fiat USD --dry-run --json\n  clams metadata set '<EVENT_ID>' --exclude\n  clams metadata set --account 'Sales Revenue' --from 2026-01-01 --tag revenue --dry-run --json\n  clams metadata set --connection 'Alby Hub' --kind lightning.send --note 'Operating payment' --tag opex\n\nAccepts an event ID, journal ID or unique 64-hex txid/payment hash for single-event edits, OR omit the positional ID and pass journal filter flags (--from, --to, --connection, --account, --kind, --asset, --match-tag, --search, --min-amount, --max-amount) to bulk-apply the edits to every matching event. All supplied fields commit without reprocessing journals and apply to every journal produced by each event. Omitted fields are preserved. Tags are trimmed and lowercased, nonempty, at most 256 UTF-8 bytes, with no comma or control characters. Repeating existing values reports unchanged and writes nothing.\n\nUse `clams metadata account set` or `remap` to remap posting accounts. Use `clams metadata clear` to clear fields on one event. Single-event JSON uses schema clams.metadata-set.v1; bulk JSON uses schema clams.metadata-set-bulk.v1. --dry-run validates and previews without writing. Results go to stdout; errors go to stderr. Exit 0 means applied, unchanged or previewed; 1 means invalid values, unknown/ambiguous event or storage failure; 2 means invalid arguments."
+    after_help = "Examples:\n  clams metadata set '<EVENT_ID_OR_JOURNAL_ID_OR_TXID>' --note 'Paid invoice 42' --tag business --tag q3\n  clams metadata set '<EVENT_ID>' --rate 65000.25 --fiat USD --dry-run --json\n  clams metadata set '<EVENT_ID>' --exclude\n  clams metadata set --account 'Sales Revenue' --from 2026-01-01 --tag revenue --dry-run --json\n  clams metadata set --connection 'Alby Hub' --kind payment --note 'Operating payment' --tag opex\n\nAccepts an event ID, journal ID or unique 64-hex txid/payment hash for single-event edits, OR omit the positional ID and pass journal filter flags (--from, --to, --connection, --account, --kind, --asset, --match-tag, --search, --min-amount, --max-amount) to bulk-apply the edits to every matching event. All supplied fields commit without reprocessing journals and apply to every journal produced by each event. Omitted fields are preserved. Tags are trimmed and lowercased, nonempty, at most 256 UTF-8 bytes, with no comma or control characters. Repeating existing values reports unchanged and writes nothing.\n\nUse `clams metadata account set` or `remap` to remap posting accounts. Use `clams metadata clear` to clear fields on one event. Single-event JSON uses schema clams.metadata-set.v1; bulk JSON uses schema clams.metadata-set-bulk.v1. --dry-run validates and previews without writing. Results go to stdout; errors go to stderr. Exit 0 means applied, unchanged or previewed; 1 means invalid values, unknown/ambiguous event or storage failure; 2 means invalid arguments."
 )]
 pub(crate) struct SetArgs {
     #[doc = "Event ID, journal ID, or unique 64-hex txid/payment hash; omit to bulk-edit events matching filter flags."]

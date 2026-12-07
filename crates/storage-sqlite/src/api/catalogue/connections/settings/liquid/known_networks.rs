@@ -42,14 +42,18 @@ const LIQUID_MAINNET_GENESIS_HEX: &str =
     "1466275836220db2944ca059a3a10ef6fd2ea684b0688d2c379296888a206003";
 const LIQUID_TESTNET_GENESIS_HEX: &str =
     "a771da8e52ee6ad581ed1e9a99825e5b3b7992225534eaa2ae23244fe26ab1c1";
+const LIQUID_REGTEST_GENESIS_HEX: &str =
+    "cd179c84c35f51825f20a3b91a18d45f0c53b5ceb744a5b6ef8f0babe809396f";
 
-#[doc = r" Friendly display name for Liquid mainnet/testnet genesis hashes, falling back to `liquid:<hash>`."]
+#[doc = r" Friendly display name for Liquid mainnet/testnet/regtest genesis hashes, falling back to `liquid:<hash>`."]
 #[must_use]
 pub fn liquid_network_name(genesis_hex: &str) -> String {
     if genesis_hex.eq_ignore_ascii_case(LIQUID_MAINNET_GENESIS_HEX) {
         "liquid".to_owned()
     } else if genesis_hex.eq_ignore_ascii_case(LIQUID_TESTNET_GENESIS_HEX) {
         "liquid-testnet".to_owned()
+    } else if genesis_hex.eq_ignore_ascii_case(LIQUID_REGTEST_GENESIS_HEX) {
+        "liquid-regtest".to_owned()
     } else {
         format!("liquid:{genesis_hex}")
     }

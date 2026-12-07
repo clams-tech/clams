@@ -3,9 +3,7 @@
 use std::collections::BTreeSet;
 
 use clams_engine::api::journal::JournalReadLimits;
-use clams_engine::{
-    Engine, EventAnnotationBatchRequest, EventAnnotationEdit, EventAnnotationOutcome,
-};
+use clams_engine::{Engine, EventAnnotationBatchRequest, EventAnnotationEdit};
 use clams_source::EventId;
 use serde_json::json;
 
@@ -23,22 +21,16 @@ pub(super) fn run(
 ) -> CliResult<Output> {
     let (matched_journals, matched_events) = collect_events(engine, args)?;
     let matched_event_count = u64::try_from(matched_events.len())?;
-    let mut changed_events: u64 = 0;
-    for event_id in &matched_events {
-        let request = EventAnnotationBatchRequest::new(event_id.clone(), edits.to_vec());
-        let changed = if args.dry_run {
-            engine.read()?.plan_event_annotations(&request)?.changed
-        } else {
-            match engine.edit_event_annotations(&request)? {
-                EventAnnotationOutcome::Applied { .. } => true,
-                EventAnnotationOutcome::Unchanged { .. } => false,
-                _ => return Err("unsupported event annotation outcome".into()),
-            }
-        };
-        if changed {
-            changed_events = changed_events.saturating_add(1);
-        }
-    }
+    let requests: Vec<EventAnnotationBatchRequest> = matched_events
+        .iter()
+        .map(|event_id| EventAnnotationBatchRequest::new(event_id.clone(), edits.to_vec()))
+        .collect();
+    let changed_events = if args.dry_run {
+        let plans = engine.read()?.plan_event_annotations_batch(&requests)?;
+        u64::try_from(plans.iter().filter(|plan| plan.changed).count())?
+    } else {
+        engine.edit_event_annotations_batch(&requests)?
+    };
     let status = if args.dry_run {
         WriteStatus::DryRun {
             would_change: changed_events > 0,

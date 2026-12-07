@@ -72,7 +72,7 @@ fn matches_of(
     for (raw_key, statements) in &statements_by_key {
         match TransferLinkKey::parse(raw_key) {
             Some(TransferLinkKey::Txid { network, txid }) => {
-                onchain_entities.insert(format!("ce:v1:{network}:onchain-transaction:{txid}"));
+                onchain_entities.insert(format!("tx:{network}:{txid}"));
             }
             Some(TransferLinkKey::PaymentHash { network, hash }) => {
                 for candidate in statements {
@@ -95,7 +95,7 @@ fn matches_of(
         };
         let settlements = match key {
             TransferLinkKey::Txid { network, txid } => onchain_by_entity
-                .remove(&format!("ce:v1:{network}:onchain-transaction:{txid}"))
+                .remove(&format!("tx:{network}:{txid}"))
                 .unwrap_or_default(),
             TransferLinkKey::PaymentHash { network, hash } => {
                 let assets = statements

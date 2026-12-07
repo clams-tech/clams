@@ -129,6 +129,7 @@ pub(super) fn summary_note_cell(event: &JournalEvent) -> String {
         parts.push(note.to_owned());
     } else if let Some(memo) = event.details.memo.as_deref()
         && !memo.is_empty()
+        && !is_raw_lightning_invoice(memo)
     {
         parts.push(memo.to_owned());
     } else if let Some(label) = event.details.label.as_deref()
@@ -144,6 +145,18 @@ pub(super) fn summary_note_cell(event: &JournalEvent) -> String {
         parts.push(format!("[{}]", event.metadata.tags.join(", ")));
     }
     parts.join(" ")
+}
+
+fn is_raw_lightning_invoice(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.contains(char::is_whitespace) || trimmed.len() < 32 {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("lnbc")
+        || lower.starts_with("lntb")
+        || lower.starts_with("lnbcrt")
+        || lower.starts_with("lno1")
 }
 
 #[doc = "Builds the key/value header fields for `journals get` including source-derived details."]

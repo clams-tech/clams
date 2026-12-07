@@ -7,7 +7,7 @@ use clams_lots::{CarryoverBasis, EvidenceRef, FoldEvent, Gap, LotFold, PoolScope
 use clams_rates::{CurrencyPair, UtcHour};
 use clams_reports::realized_gains::GainsRange;
 use clams_storage_sqlite::api::PublishedGeneration;
-use clams_storage_sqlite::api::journal::{JournalEvent, JournalReportQuery};
+use clams_storage_sqlite::api::journal::{JournalEvent, JournalReportPage, JournalReportQuery};
 
 use super::super::manual::ManualTransfers;
 use super::super::network::NetworkSelection;
@@ -56,8 +56,7 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
         cancellation: &'run CancellationToken,
         provenance_range: Option<GainsRange>,
     ) -> Result<Self, LotsError> {
-        let generation =
-            crate::Engine::select_active_generation_from_read(read.view(), cancellation)?;
+        let generation = read.select_active_generation(cancellation)?;
         let network = super::super::network::select(read, request)?;
         let scope = scope(network.asset, request.basis_asset, &network.label)?;
         let reference =
@@ -111,17 +110,38 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
         self.unpaired.contains(journal) || self.manual.unknown.contains(journal)
     }
 
-    #[doc = r" Folds the next journal page and returns its lot events in causal order, or none once"]
-    #[doc = r" every page is folded. Events are empty unless the run records them."]
-    pub(in crate::lots) fn next_page(&mut self) -> Result<Option<Vec<FoldEvent>>, LotsError> {
+    #[doc = r" Reads the next journal page and its Lightning peers without folding yet."]
+    pub(in crate::lots) fn read_next_journal_page(
+        &mut self,
+    ) -> Result<Option<JournalReportPage>, LotsError> {
         if self.finished {
             return Ok(None);
         }
         super::super::check_cancelled(self.cancellation)?;
         let page = self.reader.report_page(&self.query)?;
-        let page_peers = self
+        self.query.after.clone_from(&page.next);
+        self.finished = self.query.after.is_none();
+        Ok(Some(page))
+    }
+
+    #[doc = r" Computes Lightning unit peers for one already-loaded journal page."]
+    pub(in crate::lots) fn load_page_peers<'page>(
+        &self,
+        page: &'page JournalReportPage,
+    ) -> Result<crate::journal_read::LightningUnitPeers<'page>, LotsError> {
+        Ok(self
             .reader
-            .lightning_unit_peers(&page.items, self.request.bitcoin_asset)?;
+            .lightning_unit_peers(&page.items, self.request.bitcoin_asset)?)
+    }
+
+    #[doc = r" Folds one already-loaded journal page and its pre-fetched Lightning peers."]
+    pub(in crate::lots) fn fold_loaded_page(
+        &mut self,
+        page: &JournalReportPage,
+        page_peers: &crate::journal_read::LightningUnitPeers<'_>,
+    ) -> Result<Vec<FoldEvent>, LotsError> {
+        self.query.after.clone_from(&page.next);
+        self.finished = self.query.after.is_none();
         let mut events = page.items.iter().peekable();
         while let Some(original) = events.next() {
             super::super::check_cancelled(self.cancellation)?;
@@ -132,7 +152,7 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
                 .map_or(page.next.is_some(), |next| next.journal.timestamp() == at);
             let replacement = self.slot_replacement(original, may_tie)?;
             let event = replacement.as_ref().unwrap_or(original);
-            let peers_cache = replacement.is_none().then_some(&page_peers);
+            let peers_cache = replacement.is_none().then_some(page_peers);
             self.manual.apply(event, &mut self.fold)?;
             let Some((mut input, unknown)) = super::super::lightning::input(
                 &self.reader,
@@ -189,9 +209,17 @@ impl<'run, 'engine> FoldRun<'run, 'engine> {
                 self.capture_provenance(event)?;
             }
         }
-        self.query.after = page.next;
-        self.finished = self.query.after.is_none();
-        Ok(Some(self.fold.take_events()))
+        Ok(self.fold.take_events())
+    }
+
+    #[doc = r" Folds the next journal page and returns its lot events in causal order, or none once"]
+    #[doc = r" every page is folded. Events are empty unless the run records them."]
+    pub(in crate::lots) fn next_page(&mut self) -> Result<Option<Vec<FoldEvent>>, LotsError> {
+        let Some(page) = self.read_next_journal_page()? else {
+            return Ok(None);
+        };
+        let page_peers = self.load_page_peers(&page)?;
+        self.fold_loaded_page(&page, &page_peers).map(Some)
     }
 
     fn capture_provenance(&mut self, event: &JournalEvent) -> Result<(), LotsError> {

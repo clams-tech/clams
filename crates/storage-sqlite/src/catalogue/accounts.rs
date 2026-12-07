@@ -35,7 +35,9 @@ pub(super) fn validate_chart(
     let mut labels = BTreeSet::new();
     for record in records.values() {
         if !labels.insert((record.definition.parent_id, &record.definition.label)) {
-            return Err(invalid("sibling account labels must be unique"));
+            return Err(StorageError::AccountLabelTaken {
+                label: record.definition.label.clone(),
+            });
         }
     }
     let accounts = records

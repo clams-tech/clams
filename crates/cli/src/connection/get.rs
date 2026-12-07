@@ -139,7 +139,11 @@ fn next_action(
 
 fn append_summary(rows: &mut Vec<Vec<String>>, label: &str, value: &Value) {
     if let Some(fields) = value.as_object() {
+        let has_scan_summary = fields.contains_key("scan_scope_summary");
         for (name, value) in fields {
+            if name == "scan_scope" && has_scan_summary {
+                continue;
+            }
             rows.push(vec![
                 format!("{label} {}", name.replace('_', " ")),
                 present(value),
@@ -154,8 +158,24 @@ fn present(value: &Value) -> String {
     match value {
         Value::Null => "Unknown".into(),
         Value::String(value) => value.clone(),
-        value @ (Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => {
-            value.to_string()
+        Value::Bool(flag) => flag.to_string(),
+        Value::Number(num) => num.to_string(),
+        Value::Array(items) => {
+            if items.is_empty() {
+                "none".into()
+            } else {
+                items.iter().map(present).collect::<Vec<_>>().join(", ")
+            }
+        }
+        Value::Object(map) => {
+            if map.is_empty() {
+                "none".into()
+            } else {
+                map.iter()
+                    .map(|(k, v)| format!("{k}={}", present(v)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
         }
     }
 }

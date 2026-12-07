@@ -13,6 +13,7 @@ use thiserror::Error;
 use uuid::{Uuid, Variant};
 
 mod journal_ids;
+mod sha256;
 pub use journal_ids::{JournalId, JournalIdError, LineId, PostingId};
 
 #[doc = r" Failure to parse a hyphenated UUID string."]

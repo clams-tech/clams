@@ -94,7 +94,7 @@ pub(super) fn run(
         .unwrap_or_else(crate::display::now_timestamp);
     let engine = crate::book::open()?;
     let read = engine.read()?;
-    let fiats = super::fiat::parse_optional(&args.fiat)?;
+    let fiats = super::fiat::parse_or_configured(&read, &args.fiat)?;
     let connection = args
         .connection
         .as_deref()
@@ -157,6 +157,7 @@ pub(super) fn run(
         to,
         interval: interval_name,
         timezone,
+        consolidate: args.consolidate,
     };
     if json_output {
         Ok(crate::presentation::format_json(&json_receipt(
@@ -169,15 +170,17 @@ pub(super) fn run(
     } else {
         super::document::text(
             document::TITLE,
-            document::sections(
-                &receipt,
-                &period_flows,
-                &labels,
+            document::sections(&document::FlowsDocumentInput {
+                read: &read,
+                receipt: &receipt,
+                periods: &period_flows,
+                labels: &labels,
+                fiats: &fiats,
                 from,
                 to,
                 timezone,
-                args.btc_unit,
-            )?,
+                btc_unit: args.btc_unit,
+            })?,
         )
     }
 }
@@ -192,6 +195,7 @@ struct FlowsRenderCtx<'a> {
     to: Timestamp,
     interval: Option<&'static str>,
     timezone: Zone,
+    consolidate: bool,
 }
 
 fn json_receipt(ctx: &FlowsRenderCtx<'_>) -> CliResult<Value> {
@@ -215,12 +219,47 @@ fn json_receipt(ctx: &FlowsRenderCtx<'_>) -> CliResult<Value> {
         at: ctx.to,
         labels: ctx.labels,
     };
-    let networks = ctx
-        .receipt
-        .networks
-        .iter()
-        .map(|network| periods::network_json(network, &mut row_ctx))
-        .collect::<CliResult<Vec<_>>>()?;
+    let mut networks = Vec::with_capacity(ctx.receipt.networks.len());
+    for network in &ctx.receipt.networks {
+        row_ctx.at = ctx.to;
+        let mut net_val = periods::network_json(network, &mut row_ctx)?;
+        if ctx.interval.is_some()
+            && let Some(obj) = net_val.as_object_mut()
+        {
+            let mut net_periods = Vec::with_capacity(ctx.periods.len());
+            for period in ctx.periods {
+                row_ctx.at = period.to;
+                if let Some(pnet) = period
+                    .receipt
+                    .networks
+                    .iter()
+                    .find(|n| n.network == network.network)
+                {
+                    let mut pval = periods::network_json(pnet, &mut row_ctx)?;
+                    if let Some(pobj) = pval.as_object_mut() {
+                        pobj.remove("network");
+                        pobj.insert("from".to_owned(), json!(period.from.to_rfc3339()));
+                        pobj.insert("to".to_owned(), json!(period.to.to_rfc3339()));
+                    }
+                    net_periods.push(pval);
+                } else {
+                    net_periods.push(json!({
+                        "from": period.from.to_rfc3339(),
+                        "to": period.to.to_rfc3339(),
+                        "external_inflows": [],
+                        "internal_transfers": [],
+                        "external_outflows": [],
+                        "unmatched_clearing": [],
+                    }));
+                }
+            }
+            obj.insert("periods".to_owned(), Value::Array(net_periods));
+        }
+        networks.push(net_val);
+    }
+    let consolidated = ctx
+        .consolidate
+        .then(|| super::consolidate::summarize_network_entries(&networks));
     let mut map = Map::from_iter([
         ("schema".to_owned(), json!("clams.flows.v1")),
         (
@@ -251,22 +290,9 @@ fn json_receipt(ctx: &FlowsRenderCtx<'_>) -> CliResult<Value> {
     if let Some(interval) = ctx.interval {
         map.insert("interval".to_owned(), json!(interval));
         map.insert("timezone".to_owned(), json!(ctx.timezone.to_string()));
-        let mut period_items = Vec::with_capacity(ctx.periods.len());
-        for period in ctx.periods {
-            row_ctx.at = period.to;
-            let period_nets = period
-                .receipt
-                .networks
-                .iter()
-                .map(|network| periods::network_json(network, &mut row_ctx))
-                .collect::<CliResult<Vec<_>>>()?;
-            period_items.push(json!({
-                "from": period.from.to_rfc3339(),
-                "to": period.to.to_rfc3339(),
-                "networks": period_nets,
-            }));
-        }
-        map.insert("periods".to_owned(), Value::Array(period_items));
+    }
+    if let Some(tiers) = consolidated {
+        map.insert("consolidated".to_owned(), Value::Array(tiers));
     }
     Ok(Value::Object(map))
 }

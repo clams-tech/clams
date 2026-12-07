@@ -52,8 +52,8 @@ fn transaction(row: &Row<'_>) -> Result<NwcTransaction, StorageError> {
     let amount: i64 = row.get(4).map_err(read_error)?;
     let created: i64 = row.get(6).map_err(read_error)?;
     let raw_record: Vec<u8> = row.get(8).map_err(read_error)?;
-    let (_, record_bytes) = clams_source::RecordEncoding::decode_tagged(&raw_record)
-        .ok_or_else(|| corrupt("record encoding"))?;
+    let (_, record_bytes) =
+        crate::codec::decode_record_blob(&raw_record).ok_or_else(|| corrupt("record encoding"))?;
     Ok(NwcTransaction {
         provider_id: row.get(0).map_err(read_error)?,
         direction: NwcDirection::from_code(direction).ok_or_else(|| corrupt("direction"))?,
@@ -63,7 +63,7 @@ fn transaction(row: &Row<'_>) -> Result<NwcTransaction, StorageError> {
         fees_paid_msat: optional_unsigned(row, 5)?,
         created_at: unsigned(created)?,
         settled_at: optional_unsigned(row, 7)?,
-        record: record_bytes.to_vec(),
+        record: record_bytes.into_owned(),
     })
 }
 

@@ -139,6 +139,9 @@ pub(crate) fn onchain_network(canonical_kind: &str, canonical_entity_id: &str) -
     if canonical_kind != ONCHAIN_ENTITY_KIND {
         return None;
     }
+    if let Some(rest) = canonical_entity_id.strip_prefix("tx:") {
+        return rest.split_once(':').map(|(network, _)| network.to_owned());
+    }
     let mut fields = canonical_entity_id.splitn(4, ':');
     fields.nth(2).map(str::to_owned)
 }

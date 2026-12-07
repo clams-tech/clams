@@ -1,8 +1,25 @@
 #![doc = "Canonical entity identifiers for normalized records."]
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use bitcoin::hashes::{Hash as _, sha256};
+
 use super::{
     BitcoinNetwork, CanonicalEntityId, DecodedFact, DecodedRecord, IdentityError,
     NormalizationContext, encode_component, hex,
 };
+
+#[doc = "Compresses a full canonical identity tuple into a deterministic 25-character `ev_<22-char>` ID."]
+fn short_event_id(canonical: &str) -> Result<CanonicalEntityId, IdentityError> {
+    let digest = sha256::Hash::hash(canonical.as_bytes());
+    let prefix = digest
+        .as_byte_array()
+        .get(..16)
+        .ok_or(IdentityError::Empty {
+            kind: "canonical entity hash",
+        })?;
+    let encoded = URL_SAFE_NO_PAD.encode(prefix);
+    CanonicalEntityId::new(&format!("ev_{encoded}"))
+}
 
 #[doc = r" Builds the stable canonical identity for a decoded source fact."]
 #[doc = r""]
@@ -71,23 +88,19 @@ pub fn canonical_entity_id(
             return onchain_transaction_id(context.network, value.txid);
         }
     };
-    CanonicalEntityId::new(&identity)
+    short_event_id(&identity)
 }
 
 #[doc = r" Builds the stable canonical identity for an on-chain transaction."]
 #[doc = r""]
 #[doc = r" # Errors"]
 #[doc = r""]
-#[doc = r" Returns an identity error if the constructed versioned identity is invalid."]
+#[doc = r" Returns an identity error if the constructed identity is invalid."]
 pub fn onchain_transaction_id(
     network: BitcoinNetwork,
     txid: [u8; 32],
 ) -> Result<CanonicalEntityId, IdentityError> {
-    CanonicalEntityId::new(&format!(
-        "ce:v1:{}:onchain-transaction:{}",
-        network.label(),
-        hex(&txid)
-    ))
+    CanonicalEntityId::new(&format!("tx:{}:{}", network.label(), hex(&txid)))
 }
 
 fn lightning_channel_id(
@@ -95,9 +108,10 @@ fn lightning_channel_id(
     funding_txid: [u8; 32],
     funding_output_index: u32,
 ) -> Result<CanonicalEntityId, IdentityError> {
-    CanonicalEntityId::new(&format!(
+    let canonical = format!(
         "ce:v1:{}:lightning-channel:{}:{funding_output_index}",
         network.label(),
         hex(&funding_txid)
-    ))
+    );
+    short_event_id(&canonical)
 }

@@ -60,6 +60,9 @@ pub(crate) fn create_with_info(
     {
         return Err(StorageError::InvalidInput("initial reporting currency must name a supplied native-fiat asset in currency units at precision 2".to_owned()));
     }
+    connection
+        .pragma_update(None, "auto_vacuum", "INCREMENTAL")
+        .map_err(|error| map_sql_error("enabling incremental auto_vacuum", error))?;
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|error| map_sql_error("starting root creation", error))?;

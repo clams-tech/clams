@@ -36,6 +36,12 @@ impl JournalWriteCache {
             daily_rollups: Some(HashMap::new()),
         }
     }
+
+    #[doc = "Creates a cache that accumulates `posting_daily_totals` deltas in memory for one batch apply at the end of an incremental build."]
+    #[must_use]
+    pub fn for_incremental_build() -> Self {
+        Self::for_full_build()
+    }
 }
 
 const JOURNAL_INDEXES: &str = include_str!("../journals_indexes.sql");
@@ -125,6 +131,21 @@ impl SqliteStorage {
         if let Some(totals) = cache.daily_rollups.as_mut() {
             rollups::insert_fresh(&self.connection, totals)?;
             totals.clear();
+        }
+        Ok(())
+    }
+
+    #[doc = "Applies batched incremental daily posting deltas from `cache` to `posting_daily_totals`."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns a storage error when applying the rollup deltas fails."]
+    pub fn apply_posting_daily_totals(
+        &self,
+        cache: &mut JournalWriteCache,
+    ) -> Result<(), StorageError> {
+        if let Some(deltas) = cache.daily_rollups.as_mut() {
+            rollups::apply_deltas(&self.connection, deltas)?;
+            deltas.clear();
         }
         Ok(())
     }

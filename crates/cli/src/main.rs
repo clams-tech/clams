@@ -4,6 +4,7 @@ mod args;
 extern crate serde_json;
 
 mod asset;
+mod balances;
 mod book;
 mod chart;
 mod completions;
@@ -172,15 +173,22 @@ fn dispatch_command(
         Command::Spec { depth, path } => run_output(spec::run(&path, depth), json),
         Command::Completions { shell } => rendered(completions::run(shell)),
         Command::Status(_) => run_output(status::run(), json),
+        Command::Balances(args) => rendered(balances::run(&args, json, cancellation)),
         Command::Setup(args) => run_output(setup::run(&args, json), json),
         Command::Settings(args) => run_output(settings::run(args.command), json),
         Command::Connection(options) => {
             run_output(connection::run(options.command, cancellation), json)
         }
-        Command::Journals(options) => run_output(journals::run(options.command), json),
+        Command::Journals(options) => {
+            presentation::set_allow_stale(options.command.allow_stale());
+            run_output(journals::run(options.command), json)
+        }
         Command::Onchain(options) => run_output(onchain::run(options.command), json),
         Command::Plugin(options) => run_output(plugin::run(options.command), json),
-        Command::Report(options) => rendered(report::run(options.command, json, cancellation)),
+        Command::Report(options) => {
+            presentation::set_allow_stale(options.command.allow_stale());
+            rendered(report::run(options.command, json, cancellation))
+        }
         Command::Rates(options) => run_output(rates::run(options.command, cancellation), json),
         Command::Logs(options) => run_output(logs::run(options.command), json),
         Command::Book(command) => run_output(book_command(command, cancellation), json),

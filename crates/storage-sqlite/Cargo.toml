@@ -17,6 +17,7 @@ clams-journal = { path = "../journal" }
 clams-liquid-wallet = { path = "../liquid-wallet" }
 clams-ledger = { path = "../ledger" }
 clams-source = { path = "../source", features = ["lnd-grpc"] }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 rusqlite.workspace = true
 rust_decimal.workspace = true
 serde.workspace = true

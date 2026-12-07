@@ -112,6 +112,16 @@ pub(crate) struct OutputFlags {
         display_order = 903
     )]
     pub quiet: bool,
+    #[doc = r" Project --json output to the named comma-separated fields (top-level and collection items)."]
+    #[arg(
+        long = "fields",
+        global = true,
+        value_delimiter = ',',
+        value_name = "FIELDS",
+        help_heading = "Global Options",
+        display_order = 904
+    )]
+    pub json_fields: Vec<String>,
 }
 
 #[derive(Args)]
@@ -168,6 +178,8 @@ pub(crate) enum Command {
     },
     #[doc = "Show book readiness, connections, journals, rates and the next recommended command without modifying anything."]
     Status(crate::status::StatusArgs),
+    #[doc = "Show per-connection, per-asset wallet balances with fiat valuations and consolidated totals."]
+    Balances(crate::balances::BalancesArgs),
     #[doc = "Set up Bitcoin, the standard chart, a reporting fiat and a Bitcoin data source; guides terminal users through missing choices."]
     Setup(setup::SetupArgs),
     #[doc = "Show, set and unset per-book reporting defaults and proxy choices."]
@@ -228,7 +240,7 @@ pub(crate) struct JournalsArgs {
 
 #[derive(Args)]
 #[command(
-    after_help = "Start with clams report balance-sheet. If journals are missing or stale, run clams journals process and repeat the report. For lot and gains reports, inspect the reporting currency and saved methods with clams settings get. Use clams rates sync to fetch missing historical BTC rates."
+    after_help = "Start with clams report balance-sheet. If journals are missing or stale, run clams journals process and repeat the report, or pass --allow-stale. For lot and gains reports, inspect the reporting currency and saved methods with clams settings get. Use clams rates sync to fetch missing historical BTC rates."
 )]
 pub(crate) struct ReportArgs {
     #[command(subcommand)]

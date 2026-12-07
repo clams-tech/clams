@@ -32,8 +32,7 @@ impl<'engine> EngineRead<'engine> {
         cancellation: &CancellationToken,
     ) -> Result<PreparedBalanceSheetRead<'read, 'engine, 'opening>, BalanceSheetReadError> {
         check_cancelled(cancellation)?;
-        let generation =
-            crate::Engine::select_active_generation_from_read(self.view(), cancellation)?;
+        let generation = self.select_active_generation(cancellation)?;
         Ok(PreparedBalanceSheetRead {
             read: self,
             generation,

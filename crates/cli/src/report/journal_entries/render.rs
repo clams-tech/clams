@@ -16,12 +16,12 @@ pub(super) fn json_receipt(
     read: &clams_engine::EngineRead<'_>,
     receipt: &JournalEntriesReceipt,
     fiats: &[FiatCode],
-    window: crate::report::pagination::PageWindow,
+    sliced: &[JournalEntryRow],
+    total_rows: Option<usize>,
     next: Option<&str>,
 ) -> CliResult<String> {
     let mut output = CappedBytes::new(DISPLAY_BYTES);
     let mut pricer = FiatPricer::default();
-    let sliced = window.slice(receipt.report.rows());
     let next_command = (!receipt.issues.is_empty()).then_some("clams journals issues list");
     let header = ::serde_json::json!({
         "schema": "clams.journal-entries.v1",
@@ -42,7 +42,7 @@ pub(super) fn json_receipt(
             "endpoints_inclusive": false,
         },
         "journal_count": receipt.report.journal_count(),
-        "total_rows": receipt.report.rows().len(),
+        "total_rows": total_rows,
         "row_count": sliced.len(),
         "next": next,
         "next_command": next_command,

@@ -1,4 +1,4 @@
-#![doc = "Paginated JSON presentation of scalar portfolio samples and their shared source boundary."]
+#![doc = "Paginated JSON presentation of scalar portfolio samples unified under top-level `networks[]` without duplicating `coverage_issues` per fiat."]
 
 use std::collections::BTreeSet;
 
@@ -29,16 +29,17 @@ pub(super) struct RenderRequest<'a> {
 }
 
 pub(super) fn render(req: &RenderRequest<'_>) -> CliResult<String> {
-    let primary = req
-        .series
-        .first()
-        .map_or(&[][..], |entry| entry.receipts.as_slice());
     let top_next_command = req
         .series
         .iter()
         .flat_map(|entry| entry.receipts.iter())
         .find_map(selection::rate_hint);
-    let primary_networks = render_networks(primary, req.args, req.breakdowns, req.window)?;
+    let networks = render_networks(req.series, req.args, req.breakdowns, req.window)?;
+    let consolidated = req
+        .args
+        .consolidate
+        .then(|| crate::report::consolidate::summarize_network_entries(&networks));
+    let fiats: Vec<&str> = req.series.iter().map(|s| s.fiat.as_str()).collect();
     let mut map = Map::from_iter([
         ("schema".to_owned(), json!("clams.portfolio-history.v1")),
         (
@@ -58,27 +59,16 @@ pub(super) fn render(req: &RenderRequest<'_>) -> CliResult<String> {
             "metric".to_owned(),
             json!(selection::metric_name(req.args.metric)),
         ),
+        ("fiats".to_owned(), json!(fiats)),
         ("next".to_owned(), json!(req.next)),
         ("next_command".to_owned(), json!(top_next_command)),
-        ("networks".to_owned(), Value::Array(primary_networks)),
+        ("networks".to_owned(), Value::Array(networks)),
     ]);
     if let Some(by) = req.args.by {
         map.insert("by".to_owned(), json!(by.as_str()));
     }
-    if req.series.len() > 1 {
-        let mut currencies = Vec::with_capacity(req.series.len());
-        for entry in req.series {
-            currencies.push(json!({
-                "fiat": entry.fiat.as_str(),
-                "networks": render_networks(
-                    &entry.receipts,
-                    req.args,
-                    req.breakdowns,
-                    req.window,
-                )?,
-            }));
-        }
-        map.insert("currencies".to_owned(), Value::Array(currencies));
+    if let Some(tiers) = consolidated {
+        map.insert("consolidated".to_owned(), Value::Array(tiers));
     }
     bounded_render(&Value::Object(map)).map_err(crate::failure::context(
         "portfolio history output is too large or could not be encoded; reduce the range, use a coarser interval or pass a smaller --limit",
@@ -86,22 +76,62 @@ pub(super) fn render(req: &RenderRequest<'_>) -> CliResult<String> {
 }
 
 fn render_networks(
-    receipts: &[PortfolioHistoryReceipt],
+    series: &[CurrencySeries],
     args: &PortfolioHistoryArgs,
     breakdowns: Option<&BreakdownMap>,
     window: PageWindow,
 ) -> CliResult<Vec<Value>> {
-    let mut out = Vec::with_capacity(receipts.len());
-    for receipt in receipts {
+    let Some(primary_series) = series.first() else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::with_capacity(primary_series.receipts.len());
+    for (net_idx, receipt) in primary_series.receipts.iter().enumerate() {
+        let extra_receipts: Vec<(&str, &PortfolioHistoryReceipt)> = series
+            .iter()
+            .filter_map(|entry| {
+                entry
+                    .receipts
+                    .get(net_idx)
+                    .map(|r| (entry.fiat.as_str(), r))
+            })
+            .collect();
         let sliced = window.slice(&receipt.report.samples);
         let mut samples = Vec::with_capacity(sliced.len());
-        for sample in sliced {
-            samples.push(point(&receipt.network, sample, args, breakdowns)?);
+        for (sample_idx, sample) in sliced.iter().enumerate() {
+            let mut val = point(&receipt.network, sample, args, breakdowns)?;
+            if series.len() > 1
+                && let Some(obj) = val.as_object_mut()
+            {
+                let mut valuations = Map::new();
+                for (fiat_code, fiat_receipt) in &extra_receipts {
+                    let fiat_sliced = window.slice(&fiat_receipt.report.samples);
+                    if let Some(fs) = fiat_sliced.get(sample_idx) {
+                        valuations.insert(
+                            (*fiat_code).to_owned(),
+                            json!({
+                                "status": fs.status().as_str(),
+                                "market_rate": market_rate(&fs.price),
+                                "amount": selection::amount(fs, args.metric).map(amount_json),
+                                "totals": {
+                                    "known_basis": amount_json(fs.totals.known_basis),
+                                    "unknown_basis_quantity": amount_json(fs.totals.unknown_basis_quantity),
+                                    "basis": fs.basis.map(amount_json),
+                                    "value": fs.value.map(amount_json),
+                                },
+                            }),
+                        );
+                    }
+                }
+                obj.insert("valuations".to_owned(), Value::Object(valuations));
+            }
+            samples.push(val);
         }
+        let fiats: Vec<&str> = extra_receipts.iter().map(|(code, _)| *code).collect();
         out.push(json!({
             "network": receipt.network,
-            "next_command": selection::rate_hint(receipt),
+            "next_command": extra_receipts.iter().find_map(|(_, r)| selection::rate_hint(r)),
             "fiat": receipt.fiat.as_str(),
+            "fiats": fiats,
             "unit": selection::unit(args.metric, &receipt.fiat),
             "selection_policy": receipt.policy.first().order().as_str(),
             "gains_policies": crate::report::gains_policy::schedule_json(&receipt.policy),

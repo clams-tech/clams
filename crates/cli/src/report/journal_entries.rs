@@ -30,7 +30,8 @@ pub(super) fn run(
 ) -> CliResult<String> {
     let range = parse_range(args)?;
     let destination = super::output_file::destination(&args.output)?;
-    let limits = if matches!(destination, Some(Destination::Csv(_))) {
+    let paged_display = destination.is_none() && (args.limit.is_some() || args.cursor.is_some());
+    let limits = if matches!(destination, Some(Destination::Csv(_))) || paged_display {
         ReportStreamLimits::try_new(MAX_JOURNALS, MAX_ROWS, MAX_POSTINGS_PER_JOURNAL)?
     } else {
         ReportStreamLimits::try_new(DISPLAY_JOURNALS, DISPLAY_ROWS, MAX_POSTINGS_PER_JOURNAL)?
@@ -38,7 +39,7 @@ pub(super) fn run(
     let request = JournalEntriesRequest::new(range, limits, DISPLAY_MATERIALIZED_BYTES);
     let engine = crate::book::open()?;
     let read = engine.read()?;
-    let fiats = super::fiat::parse_optional(&args.fiat)?;
+    let fiats = super::fiat::parse_or_configured(&read, &args.fiat)?;
     let selection = crate::journals::selection(&args.filters, &engine, &read)?;
     if let Some(Destination::Csv(output)) = destination {
         return export_csv(
@@ -46,6 +47,17 @@ pub(super) fn run(
             output,
             request,
             &selection,
+            json_output,
+            cancellation,
+        );
+    }
+    if paged_display {
+        return render_paged(
+            &read,
+            &request,
+            &selection,
+            args,
+            &fiats,
             json_output,
             cancellation,
         );
@@ -69,38 +81,116 @@ pub(super) fn run(
             document::sections(&receipt, args.btc_unit)?,
         );
     }
+    let rows = receipt.report.rows();
+    render_rows(
+        &read,
+        &RenderPage {
+            receipt: &receipt,
+            sliced: rows,
+            total_rows: Some(rows.len()),
+            fiats: &fiats,
+            next: None,
+            btc_unit: args.btc_unit,
+            json_output,
+        },
+    )
+}
+
+struct RenderPage<'a> {
+    receipt: &'a clams_engine::JournalEntriesReceipt,
+    sliced: &'a [clams_reports::journal_entries::JournalEntryRow],
+    total_rows: Option<usize>,
+    fiats: &'a [clams_rates::FiatCode],
+    next: Option<&'a str>,
+    btc_unit: crate::args::report::BtcDisplayUnit,
+    json_output: bool,
+}
+
+fn render_paged(
+    read: &clams_engine::EngineRead<'_>,
+    request: &JournalEntriesRequest,
+    selection: &clams_engine::api::journal::JournalPageQuery,
+    args: &JournalEntriesArgs,
+    fiats: &[clams_rates::FiatCode],
+    json_output: bool,
+    cancellation: &CancellationToken,
+) -> CliResult<String> {
+    let generation = read.fresh_generation()?.generation.0;
+    let root_revision = read.root_info()?.data_revision.0;
     let window = PageWindow::decode(
         "journal entries",
-        receipt.generation.0,
-        receipt.root_revision.0,
+        generation,
+        root_revision,
         args.limit,
         None,
         args.cursor.as_deref(),
     )?;
-    let next = window.next_cursor(
+    let page = match read.journal_entries_page_selected(
+        request,
+        selection,
+        window.offset,
+        window.limit,
+        cancellation,
+    ) {
+        Ok(page) => page,
+        Err(JournalEntriesReadError::Limit { .. }) => {
+            return Err(display_limit_message().into());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let local_window = PageWindow {
+        offset: page.page_row_start,
+        limit: page.page_row_limit,
+    };
+    let sliced = local_window.slice(page.receipt.report.rows());
+    let next = window.next_cursor_if_more(
         "journal entries",
-        receipt.generation.0,
-        receipt.root_revision.0,
-        receipt.report.rows().len(),
+        page.receipt.generation.0,
+        page.receipt.root_revision.0,
+        page.has_more,
     )?;
-    if json_output {
-        json_receipt(&read, &receipt, &fiats, window, next.as_deref())
+    let total_rows = (!page.has_more).then_some(window.offset.saturating_add(sliced.len()));
+    render_rows(
+        read,
+        &RenderPage {
+            receipt: &page.receipt,
+            sliced,
+            total_rows,
+            fiats,
+            next: next.as_deref(),
+            btc_unit: args.btc_unit,
+            json_output,
+        },
+    )
+}
+
+fn render_rows(read: &clams_engine::EngineRead<'_>, page: &RenderPage<'_>) -> CliResult<String> {
+    if page.json_output {
+        json_receipt(
+            read,
+            page.receipt,
+            page.fiats,
+            page.sliced,
+            page.total_rows,
+            page.next,
+        )
     } else if crate::presentation::plain() {
         let document: serde_json::Value = serde_json::from_str(&json_receipt(
-            &read,
-            &receipt,
-            &fiats,
-            window,
-            next.as_deref(),
+            read,
+            page.receipt,
+            page.fiats,
+            page.sliced,
+            page.total_rows,
+            page.next,
         )?)?;
         Ok(crate::presentation::plain_record(&document))
     } else {
         let mut text = super::document::text_within(
             document::TITLE,
-            document::sections(&receipt, args.btc_unit)?,
+            document::sections_for_rows(page.receipt, page.sliced, page.btc_unit)?,
             DISPLAY_BYTES,
         )?;
-        if let Some(cursor) = next.as_deref() {
+        if let Some(cursor) = page.next {
             crate::presentation::push_continuation(&mut text, cursor);
         }
         Ok(text)
@@ -130,7 +220,7 @@ fn export_csv(
         request,
         target.path().to_path_buf(),
         uuid::Uuid::new_v4(),
-        crate::limits::MAX_REPORT_FILE_BYTES,
+        crate::limits::MAX_STREAMING_CSV_BYTES,
     );
     let receipt = read.write_journal_entries_csv_selected(&request, selection, cancellation)?;
     let shown = target.commit()?;

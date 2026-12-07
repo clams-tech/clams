@@ -5,20 +5,17 @@ use clap::Args;
 use super::{BtcDisplayUnit, PostingFilters, ReportOutputArgs, balance_history::HistoryInterval};
 
 #[derive(Args)]
-#[command(after_help = r#"Examples:
+#[command(
+    after_help = "Example:\n  clams report income-statement --from 2026-01-01 --interval month --fiat USD --json\n\nJSON schema: clams.income-statement.v1 (CSV: clams.income-statement-csv.v1, PDF: clams.income-statement-pdf.v1). Run with --help for details.",
+    after_long_help = r#"Examples:
   clams report income-statement --fiat USD
   clams report income-statement --from 2026-01-01 --to 2027-01-01 --interval month --fiat USD,EUR --json
-  clams report income-statement --from 2026-11-01 --to 2026-12-01 --btc-unit btc
   clams report income-statement --fiat USD --output pnl.csv --json
-  clams report income-statement --fiat USD --output pnl.pdf
 
-Reads a fresh accepted journal generation offline without modifying the book. Aggregates Income (credit minus debit) and Expense (debit minus credit) postings over the half-open window [--from, --to).
+Aggregates Income (credit minus debit) and Expense (debit minus credit) postings over half-open [--from, --to) offline (pass --allow-stale to read the last published generation when stale).
 
-When --fiat is passed (comma-separated, e.g. USD,EUR), each income and expense posting is valued at its own journal timestamp using stored exchange rates (honoring any manual event rate set via metadata set --rate). Missing or stale rates remain explicit and never default to zero.
-
-Pass --interval (day, week, month, quarter or year) with --tz to break the income statement into consecutive calendar periods in one call.
-
-JSON uses schema clams.income-statement.v1. Results go to stdout; errors go to stderr. Exit 0 means a report was produced, including unpriced rows; exit 1 means invalid input, missing book or unavailable/stale journals; exit 2 means invalid command arguments."#)]
+--fiat defaults to the saved reporting currency and accepts comma-separated codes (e.g. USD,EUR). Each posting is valued at its own timestamp using manual event rates (`metadata set --rate`) or cached rates, summed at full precision before rounding. Missing rates stay explicit. Pass --interval with --tz for periodic buckets and --consolidate for cross-network tier summaries. JSON uses schema clams.income-statement.v1."#
+)]
 pub(crate) struct IncomeStatementArgs {
     #[doc = "Optional inclusive RFC 3339 or YYYY-MM-DD period start (interpreted in --tz)."]
     #[arg(long, value_name = "TIMESTAMP")]
@@ -48,6 +45,12 @@ pub(crate) struct IncomeStatementArgs {
     #[doc = "Display unit for Bitcoin quantities in human and PDF output (default: sat)."]
     #[arg(long, value_enum, value_name = "UNIT", default_value_t = BtcDisplayUnit::Sat)]
     pub btc_unit: BtcDisplayUnit,
+    #[doc = "Consolidate compatible networks (e.g. bitcoin + liquid) into a tier summary alongside per-network sections."]
+    #[arg(long)]
+    pub consolidate: bool,
+    #[doc = "Allow running on the last published journal generation when stale."]
+    #[arg(long)]
+    pub allow_stale: bool,
     #[command(flatten)]
     pub output: ReportOutputArgs,
 }

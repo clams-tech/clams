@@ -87,6 +87,50 @@ impl JournalOrigin {
 pub struct JournalKindError;
 
 impl JournalKind {
+    #[doc = r" All canonical journal kinds stored by production planners."]
+    pub const CANONICAL_STORED: &'static [&'static str] = &[
+        "receive",
+        "send",
+        "transfer",
+        "consolidation",
+        "bitcoin.mining",
+        "invoice",
+        "payment",
+        "payment-part",
+        "forward",
+        "channel.open",
+        "channel.push",
+        "channel.splice",
+        "channel.close",
+        "channel.htlc_resolution",
+        "channel.sweep",
+        "channel.anchor",
+        "channel.penalty",
+        "channel.penalty_loss",
+        "channel.rounding",
+        "managed.receive",
+        "managed.send",
+        "managed.transfer",
+        "managed.mining_payout",
+        "managed.interest_payout",
+        "deposit",
+        "withdrawal",
+        "charges",
+        "liquid.receive",
+        "liquid.send",
+        "liquid.transfer",
+        "liquid.consolidation",
+        "liquid.issuance",
+        "liquid.peg",
+        "trade",
+    ];
+
+    #[doc = r" Whether `kind` is one of the canonical stored journal kinds."]
+    #[must_use]
+    pub fn is_canonical_stored(kind: &str) -> bool {
+        Self::CANONICAL_STORED.contains(&kind)
+    }
+
     #[doc = r" Validates an explicit kind, independently of the journal identity."]
     #[doc = r""]
     #[doc = r" # Errors"]
