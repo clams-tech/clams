@@ -107,7 +107,7 @@
 /// protocol covers only fetching a license the user bought from the
 /// publisher on the publisher's own page.
 ///
-/// Fetch. `clams-cli plugin license fetch --plugin <id> [--tax-year <yyyy>]
+/// Fetch. `clams plugin license fetch <id> [--tax-year <yyyy>]
 /// --key-file FILE` sends one request, built by the host alone, to the
 /// manifest's server and nowhere else:
 ///
@@ -211,7 +211,7 @@ interface report {
 
   /// A connection of the book: one wallet, node or account the user synced.
   record connection {
-    /// Its id, as `clams-cli connection list` prints it.
+    /// Its id, as `clams connection list` prints it.
     id: string,
     /// Its label, as the user named it.
     label: string,

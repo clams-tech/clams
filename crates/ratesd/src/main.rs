@@ -76,14 +76,14 @@ volume, stage the exported FRED key as a runtime secret, and deploy:
 
 ```sh
 fly apps create your-rates-app
-fly volumes create rates --app your-rates-app --region iad --size 1
+fly volumes create exchange_rates --app your-rates-app --region iad --size 1
 fly secrets set --stage --app your-rates-app \
 	RATESD_FRED_API_KEY="$RATESD_FRED_API_KEY"
 fly deploy --config crates/ratesd/fly.toml --app your-rates-app
 ```
 
 The `--app` flag overrides the Clams app name in the supplied configuration. That
-configuration mounts the `rates` volume at `/data`, provides public HTTPS, and sets
+configuration mounts the `exchange_rates` volume at `/data`, provides public HTTPS, and sets
 `RATESD_CLIENT_IP_HEADER=fly-client-ip` for Fly's proxy. To run without FRED updates,
 skip the `fly secrets set` command.
 

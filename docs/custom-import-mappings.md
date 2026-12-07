@@ -16,8 +16,8 @@ Follow this loop when creating a mapping for a new exchange or wallet export:
    - Whether each amount is gross or net of fees, and whether summary/footer or non-BTC rows should be skipped (`ignore`).
 3. **Set `"version": "1.0"`** (the default schema version). Clams validates `version` before parsing fields so unsupported future versions fail with a clear upgrade error instead of syntax errors.
 4. **Register any stablecoin quote assets** in the book before saving the mapping (see [Quote currencies and stablecoins](#quote-currencies-and-stablecoins)). Saving a mapping registers the fiat currencies it quotes.
-5. **Iterate with `--preview --mapping FILE --json` until clean.** Preview validates the draft mapping and returns every decoded row's outcome without writing to the book or saving the mapping. Keep adjusting `layouts` and `patterns` until `review_rows` is `0` (or only intentionally flagged rows remain) and every interpreted event, timestamp, amount, asset and fee matches the source.
-6. **Save, import, process and check reports.** Save the mapping with `clams connection configure --connection LABEL --mapping FILE`, run the import without `--preview` or `--mapping`, run `clams journals process`, and verify `clams report journal-entries` (and `holdings` / `realized-gains` for trades).
+5. **Iterate with `--dry-run --mapping FILE --json` until clean.** Dry-run preview validates the draft mapping and returns every decoded row's outcome without writing to the book or saving the mapping. Keep adjusting `layouts` and `patterns` until `review_rows` is `0` (or only intentionally flagged rows remain) and every interpreted event, timestamp, amount, asset and fee matches the source.
+6. **Save, import, process and check reports.** Save the mapping with `clams connection update LABEL --mapping FILE`, run the import without `--dry-run` or `--mapping`, run `clams journals process`, and verify `clams report journal-entries` (and `holdings` / `realized-gains` for trades).
 
 ## Choose a starting point
 
@@ -168,13 +168,13 @@ Create the connection with its mapping, then preview. The connection saves the m
 
 ```sh
 clams connection add custom --label "Example exchange" --mapping deposits.mapping.json
-clams connection import --connection "Example exchange" --input deposits.csv --preview --json
+clams connection import "Example exchange" deposits.csv --dry-run --json
 ```
 
-Check the preview against the source. This row should give one BTC deposit of 125,000 sats with zero fee and no review rows. If an amount is net of fees or uses a different unit, preview the edited draft with `--preview --mapping deposits.mapping.json`, then save it with `clams connection configure --connection "Example exchange" --mapping deposits.mapping.json`. To write the events, run the import again without `--preview`. Then process the book and inspect its journal entries.
+Check the preview against the source. This row should give one BTC deposit of 125,000 sats with zero fee and no review rows. If an amount is net of fees or uses a different unit, preview the edited draft with `--dry-run --mapping deposits.mapping.json`, then save it with `clams connection update "Example exchange" --mapping deposits.mapping.json`. To write the events, run the import again without `--dry-run`. Then process the book and inspect its journal entries.
 
 ```sh
-clams connection import --connection "Example exchange" --input deposits.csv
+clams connection import "Example exchange" deposits.csv
 clams journals process
 clams report journal-entries
 ```
@@ -211,20 +211,20 @@ Set `json_records` to the JSON Pointer for the records in your export. Use `""` 
 
 ```sh
 clams connection add custom --label "Example node" --mapping invoices.mapping.json
-clams connection import --connection "Example node" --input invoices.json --preview --json
+clams connection import "Example node" invoices.json --dry-run --json
 ```
 
-The preview should show one settled invoice for **25.001 sats**, with a settlement time of **2025-01-01 00:00:00.123 UTC**. Remove `--preview` to import it. For other Lightning exports, choose the corresponding `kind` from the `lightning` field reference. For example, a forward needs the incoming and outgoing channels and amounts. A channel's funding outpoint identifies it. Opening contributions and closing allocations need additional movement evidence.
+The preview should show one settled invoice for **25.001 sats**, with a settlement time of **2025-01-01 00:00:00.123 UTC**. Remove `--dry-run` to import it. For other Lightning exports, choose the corresponding `kind` from the `lightning` field reference. For example, a forward needs the incoming and outgoing channels and amounts. A channel's funding outpoint identifies it. Opening contributions and closing allocations need additional movement evidence.
 
 ## Import Bitcoin or Liquid transactions by ID
 
 Generate an `onchain` or `liquid` mapping and point its `txid` column at your export's transaction hash. For wallet accounting, select the owning Bitcoin Address, Xpub or Descriptor connection, or the owning Liquid descriptor connection. A txid alone identifies a transaction. The wallet and its inputs and outputs establish what belongs to you.
 
-These imports go into the wallet connection, which has no saved mapping, so pass `--mapping` (or `--template`) on each import. The wallet's configured network applies. Preview the mapping first. To look up missing transaction details during import, omit `--preview` and pass `--hydrate`, which uses the wallet's configured onchain source. For example, with a Bitcoin wallet named `Savings`:
+These imports go into the wallet connection, which has no saved mapping, so pass `--mapping` (or `--template`) on each import. The wallet's configured network applies. Preview the mapping first. To look up missing transaction details during import, omit `--dry-run` and pass `--hydrate`, which uses the wallet's configured onchain source. For example, with a Bitcoin wallet named `Savings`:
 
 ```sh
-clams connection import --connection "Savings" \
-  --mapping onchain.mapping.json --input transactions.csv --hydrate
+clams connection import "Savings" transactions.csv \
+  --mapping onchain.mapping.json --hydrate
 ```
 
 For Liquid, an offline first import into a wallet that has not synced binds Liquid mainnet; pass `--liquid-genesis HASH` for another Liquid network. Confidential asset IDs and values require wallet evidence to resolve them.
