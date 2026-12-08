@@ -6,7 +6,7 @@ description = "An example Clams connector plugin for a fictional bank API"
 version = "1.0.0"
 edition = "2024"
 rust-version = "1.99.0"
-license = "AGPL-3.0-only"
+license = "MIT"
 publish = false
 
 [lib]

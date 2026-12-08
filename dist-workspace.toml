@@ -20,3 +20,6 @@ source-tarball = true
 pr-run-mode = "skip"
 github-build-setup = "setup-protoc.steps"
 include = ["licenses/NotoSans-OFL.txt"]
+
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"

@@ -4,9 +4,63 @@ Local accounting for Bitcoin and Lightning. Clams turns the data from your own
 wallets and nodes, plus your explicit choices, into deterministic, explainable
 accounting that stays on your machine.
 
-This repository holds the source of the `clams-cli` command-line application,
-the libraries it is built from, and `clams-ratesd`, the exchange-rate server
-behind `exchange-rates.clams.tech` that you can run yourself.
+This repository holds the source of the `clams` (`clams-cli`) command-line
+application, the Rust libraries it is built from, and `clams-ratesd`, the
+exchange-rate server behind `exchange-rates.clams.tech` that you can run
+yourself.
+
+## How Clams works
+
+Clams syncs read-only data from your wallets, nodes and statements into a local
+SQLite archive, builds double-entry journal entries across your whole book, and
+computes balances, financial statements and lot-level capital gains locally.
+
+- **Local and private.** Wallet data, accounting records, metadata and report
+  calculations stay on your machine with no telemetry or cloud sync. Exchange
+  rates download as bulk and recent archives independent of your transactions,
+  so reporting works offline from the local cache.
+- **Read-only.** Clams never holds spending keys, signs transactions, or issues
+  receive addresses or invoices. Credentials and descriptors are read-only.
+- **Deterministic double-entry accounting.** Results come from archived source
+  facts, explicit policies and user metadata—never guesswork. Adding or syncing
+  connections in any order produces the same book, links cross-wallet and
+  Lightning transfers automatically, and keeps missing inputs or stale rates
+  explicit in every report.
+
+### Supported connections
+
+- **Bitcoin wallets:** Extended public keys (`xpub`), public output descriptors
+  (`descriptor`), and fixed address sets (`address`), backed by Electrum,
+  Esplora or Bitcoin Core RPC (with optional Tor proxy, private CA or TLS
+  pinning).
+- **Lightning nodes and wallets:** LND (gRPC, REST, Lightning Node Connect, or
+  offline raw JSON), Core Lightning (REST, Commando, or offline raw JSON),
+  Phoenixd (read-only HTTP API or CSV), Phoenix (CSV), and Nostr Wallet Connect
+  (`nwc`).
+- **Liquid wallets:** Watch-only confidential descriptors (`liquid-descriptor`)
+  via Electrum or Esplora.
+- **Exchanges and custom exports:** Built-in River CSV importer, bundled
+  templates (`gemini`, `kraken`, `node-invoices`), and user-defined CSV/JSON
+  mappings.
+- **Banks, cards and third-party accounts:** Sandboxed WebAssembly connector
+  plugins.
+
+### Reports and accounting tools
+
+Clams ships with 10 built-in reports under `clams report`: `balance-sheet`,
+`income-statement`, `balance-history`, `portfolio-history`, `flows`,
+`journal-entries`, `holdings`, `realized-gains`, `lightning-pnl`, and `export`
+(for tax-year report plugins). You can customize your chart of accounts
+(`clams chart`), attach notes, tags, exclusions, manual rates, custody
+classifications and account remaps (`clams metadata`), designate specific lots
+(`clams designation`), and choose from 9 cost-basis methods (`fifo`, `lifo`,
+`hifo`, `lofo`, `specific-identification`, `average-cost`, `periodic-average`,
+`portfolio-proportional`, `tax-optimized`) with configurable holding-period and
+loss-deferral rules.
+
+Every command supports `--json` and `--plain` output, `clams config COMMAND`
+prints structured input schemas and examples, and `clams spec COMMAND` exposes
+machine-readable command trees for scripts and AI agents.
 
 ## Install
 
@@ -30,7 +84,34 @@ Then run:
 clams --help
 ```
 
-Your books live in `~/.clams/data` unless you pass `--root` or set `CLAMS_ROOT`.
+Your book lives in `~/.clams/data` (or `$CLAMS_HOME/data`) unless you pass
+`--root` or set `CLAMS_ROOT`. Use `clams backup` and `clams restore` to back up
+or move a book cleanly.
+
+## Quickstart
+
+```sh
+# 1. Initialize your book, reporting currency and Bitcoin onchain source
+clams setup
+
+# 2. Register a wallet, node or CSV connection (run `clams connection add --help` for all kinds)
+clams connection add xpub --label "Savings" --xpub-file xpub.txt --script-type wpkh
+
+# 3. Sync connections (automatically processes journals) and download exchange rates
+clams connection sync "Savings"
+clams rates sync
+
+# 4. Inspect balances, statements and capital gains
+clams status
+clams balances
+clams report balance-sheet
+clams report realized-gains
+```
+
+After offline CSV/JSON imports or metadata and policy changes, run
+`clams journals process` to update published journals. Run `clams help COMMAND`
+for usage, `clams config COMMAND` for JSON config fields and examples, or
+`clams config guide` for optional book customizations.
 
 ## Import a wallet, exchange or node export
 
@@ -53,14 +134,58 @@ Each archive also has a `.sha256` file next to it.
 
 ## Build from source
 
-The Rust toolchain version is pinned in [`rust-toolchain.toml`](rust-toolchain.toml);
-`rustup` installs it on first build. The build also needs `protoc` (Protocol
-Buffers compiler) 3.15 or later on your `PATH`.
+### Prerequisites
+
+- **Rust toolchain:** Installed via [`rustup`](https://rustup.rs); the version
+  is pinned in [`rust-toolchain.toml`](rust-toolchain.toml) and downloaded
+  automatically on first build.
+- **`protoc` (Protocol Buffers compiler) 3.15 or later** on `PATH` (needed for
+  LND gRPC bindings):
+  - macOS: `brew install protobuf`
+  - Debian / Ubuntu: `sudo apt-get install protobuf-compiler`
+  - Windows: download `protoc-*-win64.zip` from
+    [protobuf releases](https://github.com/protocolbuffers/protobuf/releases)
+    and add its `bin/` directory to `PATH` (or set `PROTOC`).
+- **C compiler, `cmake`, and `git`:** Needed to build bundled SQLite and crypto
+  dependencies (`rusqlite`, `secp256k1`, `aws-lc-sys`) and fetch git
+  dependencies.
+
+### Build and install
 
 ```sh
+git clone https://github.com/clams-tech/clams.git
+cd clams
 cargo build --release --locked -p clams-cli
 target/release/clams --help
 ```
+
+To install `clams` into your Cargo bin directory (`~/.cargo/bin`), or to build
+the self-hosted rates server:
+
+```sh
+cargo install --locked --path crates/cli
+cargo build --release --locked -p clams-ratesd
+```
+
+### Repository layout
+
+- `crates/cli` — the `clams` command-line application and PDF/table/JSON
+  presentation
+- `crates/engine` — sync orchestration, journal rebuilds, plugin lifecycle and
+  book workflows
+- `crates/storage-sqlite` — SQLite archive, catalogue and published journal
+  storage
+- `crates/core`, `crates/bitcoin`, `crates/journal`, `crates/ledger`,
+  `crates/lots`, `crates/chart`, `crates/reports`, `crates/source` — pure
+  domain and accounting libraries
+- `crates/electrum`, `crates/esplora`, `crates/bitcoind`, `crates/lnd`,
+  `crates/cln`, `crates/phoenixd`, `crates/nwc`, `crates/bitcoin-wallet`,
+  `crates/liquid-wallet`, `crates/plugin-host` — chain, node, wallet and
+  WebAssembly plugin adapters
+- `crates/rates`, `crates/ratesd` — exchange-rate client library and public
+  archive server
+- `examples/` — starter WebAssembly connector and report plugins
+- `docs/` — custom import mapping guide
 
 ## Plugins
 
@@ -339,19 +464,22 @@ currencies other than USD. The full self-hosting guide, covering the binary,
 Docker and Fly.io, is the module documentation at the top of
 [`crates/ratesd/src/main.rs`](crates/ratesd/src/main.rs).
 
+## Security and support
+
+- **Security vulnerabilities:** Please report security issues privately to
+  [hello@clams.tech](mailto:hello@clams.tech) rather than opening a public
+  GitHub issue.
+- **Bug reports and questions:** Open an issue on
+  [GitHub](https://github.com/clams-tech/clams/issues). You can export
+  automatically redacted local logs to attach to a bug report with
+  `clams logs export --output clams-logs.txt`.
+
 ## Licensing
 
-Clams is free software under the
-[GNU Affero General Public License version 3 only](LICENSE) (`AGPL-3.0-only`).
-If you run a modified version as a network service, the AGPL requires you to
-offer its users the corresponding source. Third-party material retains its
+Clams is open-source software licensed under the [MIT License](LICENSE)
+(`MIT`). Third-party material (including the bundled Noto Sans fonts under
+[`licenses/NotoSans-OFL.txt`](licenses/NotoSans-OFL.txt)) retains its
 applicable terms.
-
-Clams LLC may offer commercial licenses to organizations that want to use,
-modify, distribute or incorporate the software without the obligations of
-`AGPL-3.0-only`. Unless you have a separate written agreement with Clams LLC,
-`AGPL-3.0-only` governs your use of this repository. Contact
-[hello@clams.tech](mailto:hello@clams.tech).
 
 "Clams" and the Clams logo are trademarks of Clams LLC. The license does not
 grant permission to use them: a modified or redistributed version must not use

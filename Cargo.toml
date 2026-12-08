@@ -6,7 +6,7 @@ resolver = "3"
 version = "2.0.0"
 edition = "2024"
 rust-version = "1.99.0"
-license = "AGPL-3.0-only"
+license = "MIT"
 repository = "https://github.com/clams-tech/clams"
 publish = false
 
@@ -72,6 +72,10 @@ lto = "fat"
 codegen-units = 1
 strip = "symbols"
 debug-assertions = false
+
+[profile.dist]
+inherits = "release"
+lto = "thin"
 
 [profile.dev]
 debug = "line-tables-only"
