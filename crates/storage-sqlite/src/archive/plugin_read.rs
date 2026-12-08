@@ -98,6 +98,28 @@ impl SqliteStorage {
             .map_err(|error| map_sql_error("counting plugin records", error))
     }
 
+    #[doc = "Returns the Unix-second timestamp of the connection's last completed plugin sync, if any."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Fails on database errors or a malformed completion marker."]
+    pub fn plugin_last_sync(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<Option<u64>, StorageError> {
+        let Some(bytes) =
+            self.source_cursor(connection_id, super::plugin_checkpoint::PLUGIN_SYNC_STREAM)?
+        else {
+            return Ok(None);
+        };
+        let array: [u8; 8] = bytes
+            .as_slice()
+            .try_into()
+            .map_err(StorageError::corrupt_because(
+                "stored plugin sync completion time is malformed",
+            ))?;
+        Ok(Some(u64::from_be_bytes(array)))
+    }
+
     #[doc = "Every deposit and credit account instrument the book's plugin connections reported."]
     #[doc = ""]
     #[doc = "# Errors"]

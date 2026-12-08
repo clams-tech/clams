@@ -63,10 +63,10 @@ pub use archive::{
     MAX_PLUGIN_PAGE_ROWS, MAX_SCRIPT_BYTES, MovementLinkKind, MovementRef, NWC_TRANSACTION_ORIGIN,
     NwcBackfill, NwcBackfillUpdate, NwcCheckpoint, NwcCursor, NwcDirection, NwcState,
     NwcTransaction, ONCHAIN_TRANSACTION_ORIGIN, PHOENIXD_PAYMENT_ORIGIN, PLUGIN_STREAM,
-    PaymentHashKeyFormat, PaymentHashKeys, PhoenixdCheckpoint, PhoenixdCursor, PhoenixdDirection,
-    PhoenixdPayment, PhoenixdProgress, PhoenixdTraversal, PreparedMovement, RecordKeyOverride,
-    RecordMovementSource, RemapAction, ScanCompletion, SourceCursor, StopReason, StoredFrontier,
-    StoredLndRecord, StoredPluginRecord, StoredSource, WatchedScript,
+    PLUGIN_SYNC_STREAM, PaymentHashKeyFormat, PaymentHashKeys, PhoenixdCheckpoint, PhoenixdCursor,
+    PhoenixdDirection, PhoenixdPayment, PhoenixdProgress, PhoenixdTraversal, PreparedMovement,
+    RecordKeyOverride, RecordMovementSource, RemapAction, ScanCompletion, SourceCursor, StopReason,
+    StoredFrontier, StoredLndRecord, StoredPluginRecord, StoredSource, WatchedScript,
 };
 pub use backup::inspect_database;
 pub use codec::record_blob::decode_record_blob;

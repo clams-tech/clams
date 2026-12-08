@@ -213,7 +213,8 @@ impl<'p> PluginSession<'p> {
             } else {
                 SyncMode::Incremental
             };
-            let request = PageRequest::new(self.credential.clone(), mode, now_millis()?)
+            let now_ms = now_millis()?;
+            let request = PageRequest::new(self.credential.clone(), mode, now_ms)
                 .with_cursor(cursor.take())
                 .with_session_state(session_state.take())
                 .with_options(self.input.options.clone())
@@ -242,12 +243,17 @@ impl<'p> PluginSession<'p> {
                 session_state = page.session_state;
                 continue;
             }
+            let completed_at = page
+                .done
+                .then(|| u64::try_from(now_ms / 1000).or(Err(PluginSyncError::Clock)))
+                .transpose()?;
             let checkpoint = page.checkpoint;
             engine.store.write_plugin_checkpoint_with_secret(
                 &checkpoint,
                 &page.deleted,
                 pass.as_ref().map(|pass| pass.pass(page.done)),
                 page.updated_credential.as_ref().map(Credential::as_bytes),
+                completed_at,
             )?;
             if let Some(rotated) = page.updated_credential {
                 self.credential = rotated;

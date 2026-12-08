@@ -20,6 +20,8 @@ use crate::codec::{connection_blob, map_sql_error};
 
 #[doc = "The `source_cursors` stream of a plugin connection's cursor."]
 pub const PLUGIN_STREAM: &str = "plugin";
+#[doc = "The `source_cursors` stream recording a plugin connection's last completed sync time in Unix seconds."]
+pub const PLUGIN_SYNC_STREAM: &str = "plugin_sync";
 
 fn cursor(checkpoint: &PluginCheckpoint) -> SourceCursor {
     SourceCursor {
@@ -232,6 +234,21 @@ pub(super) fn store_outcome(
     }
 }
 
+fn upsert_completion(
+    transaction: &Transaction<'_>,
+    connection_id: ConnectionId,
+    completed_at: Option<u64>,
+) -> Result<usize, StorageError> {
+    let Some(completed_at) = completed_at else {
+        return Ok(0);
+    };
+    let marker = SourceCursor {
+        stream: PLUGIN_SYNC_STREAM.to_owned(),
+        cursor: completed_at.to_be_bytes().to_vec(),
+    };
+    upsert_cursor(transaction, connection_id, &marker)
+}
+
 impl SqliteStorage {
     #[doc = "Commits one page of plugin sync atomically: the managed accounts as instruments with their"]
     #[doc = "latest labels, each record overwritten with the provider's latest answer, each record's activity"]
@@ -253,11 +270,12 @@ impl SqliteStorage {
         deleted: &[String],
         full_pass: Option<FullPass>,
     ) -> Result<Revision, StorageError> {
-        self.write_plugin_checkpoint_with_secret(checkpoint, deleted, full_pass, None)
+        self.write_plugin_checkpoint_with_secret(checkpoint, deleted, full_pass, None, None)
     }
 
-    #[doc = "Like [`Self::write_plugin_checkpoint`], and when `updated_secret` is `Some`, updates the"]
-    #[doc = "connection's stored `plugin_secret` in the exact same transaction as the checkpoint and cursor."]
+    #[doc = "Like [`Self::write_plugin_checkpoint`], and in the same transaction updates the stored"]
+    #[doc = "`plugin_secret` when `updated_secret` is `Some` and records `completed_at` (Unix seconds)"]
+    #[doc = "under [`PLUGIN_SYNC_STREAM`] when the sync finishes."]
     #[doc = ""]
     #[doc = "# Errors"]
     #[doc = "Rejects invalid checkpoints, inactive or non-plugin connections, or storage errors without writing."]
@@ -267,6 +285,7 @@ impl SqliteStorage {
         deleted: &[String],
         full_pass: Option<FullPass>,
         updated_secret: Option<&[u8]>,
+        completed_at: Option<u64>,
     ) -> Result<Revision, StorageError> {
         let instruments = checkpoint
             .validate()
@@ -325,6 +344,11 @@ impl SqliteStorage {
         } else {
             0
         };
+        progress = progress.saturating_add(upsert_completion(
+            transaction,
+            checkpoint.connection_id,
+            completed_at,
+        )?);
         if let Some(secret) = updated_secret {
             let rotated = transaction
                 .prepare_cached(

@@ -16,8 +16,7 @@ pub enum LastSync {
     #[doc = r" The connection last finished syncing at this time."]
     At(Timestamp),
     #[doc = r" The archive keeps no completion time for this connection: an unknown connection, or a"]
-    #[doc = r" kind whose time lives with its own sync status (Core Lightning, LND, Liquid) or is not kept"]
-    #[doc = r" (plugins)."]
+    #[doc = r" kind whose time lives with its own sync status (Core Lightning, LND, Liquid)."]
     NotRecorded,
 }
 
@@ -49,7 +48,7 @@ fn timestamp(seconds: u64) -> Result<Timestamp, StorageError> {
 }
 
 impl EngineRead<'_> {
-    #[doc = r" Returns when an address, xpub, descriptor, NWC, Phoenixd or statement connection last synced."]
+    #[doc = r" Returns when an address, xpub, descriptor, NWC, Phoenixd, plugin or statement connection last synced."]
     #[doc = r""]
     #[doc = r" Chain connections report scan completion, NWC the time its stored"]
     #[doc = r" cursor has fetched history through, and statement connections their newest import."]
@@ -87,11 +86,10 @@ impl EngineRead<'_> {
             ConnectionKind::Phoenix | ConnectionKind::Custom | ConnectionKind::River => {
                 import_seconds(store, connection_id)?
             }
-            ConnectionKind::CoreLn
-            | ConnectionKind::Lnd
-            | ConnectionKind::LiquidDescriptor
-            | ConnectionKind::Plugin
-            | _ => return Ok(LastSync::NotRecorded),
+            ConnectionKind::Plugin => store.plugin_last_sync(connection_id)?,
+            ConnectionKind::CoreLn | ConnectionKind::Lnd | ConnectionKind::LiquidDescriptor | _ => {
+                return Ok(LastSync::NotRecorded);
+            }
         };
         Ok(LastSync::recorded(seconds.map(timestamp).transpose()?))
     }

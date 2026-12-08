@@ -114,7 +114,7 @@ pub use phoenixd_checkpoint::{
     PhoenixdCursor, PhoenixdDirection, PhoenixdPayment, PhoenixdProgress, PhoenixdTraversal,
 };
 pub use phoenixd_read::MAX_PHOENIXD_PAGE_ROWS;
-pub use plugin_checkpoint::PLUGIN_STREAM;
+pub use plugin_checkpoint::{PLUGIN_STREAM, PLUGIN_SYNC_STREAM};
 pub use plugin_read::{MAX_PLUGIN_PAGE_ROWS, StoredPluginRecord};
 pub use plugin_remap::RemapAction;
 pub use record_movements::{
