@@ -66,7 +66,7 @@ pub(crate) struct InstallArgs {
 const REGISTRY: &str = "https://account.clams.tech/v1/plugins/";
 
 #[doc = "The minisign public key every plugin in the Clams plugin registry is signed with."]
-const CLAMS_PUBLISHER_KEY: &str = "RWSWmdUZMKk7/zCwu71CL0uB6mxr5ZPe0PbLmSRmigJsjA1JchM+XrHM";
+const CLAMS_PUBLISHER_KEY: &str = "RWSFqVu41UN9chx9JQEE/3VXIfEqUJcjGZwitpTcOcrE52bh1VmU5ozR";
 
 #[doc = "The key the Clams plugin registry signs with: `CLAMS_PLUGIN_REGISTRY_KEY` when set, for a registry you run yourself, else the Clams publisher key."]
 pub(crate) fn clams_registry_key() -> crate::storage::CliResult<clams_engine::plugins::PublisherKey>
