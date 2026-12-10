@@ -1,5 +1,7 @@
 #![doc = "Presents the current Clap command definitions as the public command spec."]
 
+mod safety;
+
 use crate::{
     args::Cli,
     storage::{CliResult, Output, output},
@@ -17,7 +19,7 @@ pub(crate) fn run(path: &[String], depth: Option<usize>) -> CliResult<Output> {
             .ok_or_else(|| format!("unexpected argument '{name}' in command path; run {} --help for available commands", selected.get_bin_name().unwrap_or("clams")))?;
     }
     let include_globals = path.is_empty();
-    let mut spec = command(selected, include_globals, depth);
+    let mut spec = command(selected, include_globals, depth)?;
     if let Some(object) = spec.as_object_mut() {
         if !path.is_empty() {
             object.insert("global_args".into(), json!(global_flag_names(&root)));
@@ -31,6 +33,50 @@ pub(crate) fn run(path: &[String], depth: Option<usize>) -> CliResult<Output> {
     output("", spec)
 }
 
+fn visible_subcommands(command: &Command) -> impl Iterator<Item = &Command> {
+    command
+        .get_subcommands()
+        .filter(|child| !child.is_hide_set() && child.get_name() != "help")
+}
+
+fn is_visible_arg(arg: &Arg, include_globals: bool) -> bool {
+    !arg.is_hide_set()
+        && (include_globals || !arg.is_global_set())
+        && !matches!(
+            arg.get_action(),
+            ArgAction::Help | ArgAction::HelpShort | ArgAction::HelpLong | ArgAction::Version
+        )
+}
+
+fn has_visible_long_flag(command: &Command, long: &str) -> bool {
+    command
+        .get_arguments()
+        .any(|arg| !arg.is_hide_set() && arg.get_long() == Some(long))
+}
+
+fn insert_leaf_safety(
+    map: &mut serde_json::Map<String, Value>,
+    command: &Command,
+    path: &[&str],
+) -> CliResult<()> {
+    let metadata = safety::for_path(path).ok_or_else(|| {
+        format!(
+            "leaf command '{}' is missing safety metadata",
+            path.join(" ")
+        )
+    })?;
+    map.insert("effect".to_owned(), json!(metadata.effect.as_str()));
+    map.insert("book".to_owned(), json!(metadata.book.as_str()));
+    map.insert("network".to_owned(), json!(metadata.network.as_str()));
+    insert_true(
+        map,
+        "supports_dry_run",
+        has_visible_long_flag(command, "dry-run"),
+    );
+    insert_true(map, "supports_yes", has_visible_long_flag(command, "yes"));
+    Ok(())
+}
+
 fn global_flag_names(root: &Command) -> Vec<String> {
     root.get_arguments()
         .filter(|arg| arg.is_global_set() && !arg.is_hide_set())
@@ -42,40 +88,29 @@ fn global_flag_names(root: &Command) -> Vec<String> {
         .collect()
 }
 
-fn command(command: &Command, include_globals: bool, depth: Option<usize>) -> Value {
-    let args: Vec<Value> = command
-        .get_arguments()
-        .filter(|arg| {
-            !arg.is_hide_set()
-                && (include_globals || !arg.is_global_set())
-                && !matches!(
-                    arg.get_action(),
-                    ArgAction::Help
-                        | ArgAction::HelpShort
-                        | ArgAction::HelpLong
-                        | ArgAction::Version
-                )
-        })
-        .map(|arg| argument(command, arg))
-        .collect();
-    let groups: Vec<Value> = command.get_groups().filter_map(group).collect();
-    let subcommands: Vec<Value> = match depth {
-        Some(0) => Vec::new(),
-        remaining => {
-            let next_depth = remaining.map(|value| value.saturating_sub(1));
-            command
-                .get_subcommands()
-                .filter(|child| !child.is_hide_set() && child.get_name() != "help")
-                .map(|child| self::command(child, false, next_depth))
-                .collect()
-        }
-    };
+fn command(command: &Command, include_globals: bool, depth: Option<usize>) -> CliResult<Value> {
     let path: Vec<_> = command
         .get_bin_name()
         .unwrap_or(command.get_name())
         .split_whitespace()
         .skip(1)
         .collect();
+    let args: Vec<Value> = command
+        .get_arguments()
+        .filter(|arg| is_visible_arg(arg, include_globals))
+        .map(|arg| argument(command, &path, arg))
+        .collect();
+    let groups: Vec<Value> = command.get_groups().filter_map(group).collect();
+    let is_leaf = visible_subcommands(command).next().is_none();
+    let subcommands: Vec<Value> = match depth {
+        Some(0) => Vec::new(),
+        remaining => {
+            let next_depth = remaining.map(|value| value.saturating_sub(1));
+            visible_subcommands(command)
+                .map(|child| self::command(child, false, next_depth))
+                .collect::<CliResult<Vec<_>>>()?
+        }
+    };
     let mut map = serde_json::Map::new();
     map.insert("name".to_owned(), json!(command.get_name()));
     insert_opt(
@@ -92,10 +127,13 @@ fn command(command: &Command, include_globals: bool, depth: Option<usize>) -> Va
         "config_reference",
         crate::config::reference_command(&path),
     );
+    if is_leaf {
+        insert_leaf_safety(&mut map, command, &path)?;
+    }
     insert_vec(&mut map, "args", &args);
     insert_vec(&mut map, "groups", &groups);
     insert_vec(&mut map, "subcommands", &subcommands);
-    Value::Object(map)
+    Ok(Value::Object(map))
 }
 
 fn group(group: &ArgGroup) -> Option<Value> {
@@ -111,7 +149,7 @@ fn group(group: &ArgGroup) -> Option<Value> {
     })
 }
 
-fn argument(command: &Command, argument: &Arg) -> Value {
+fn argument(command: &Command, path: &[&str], argument: &Arg) -> Value {
     let values = argument.get_possible_values();
     let visible = values.iter().filter(|value| !value.is_hide_set());
     let descriptions = visible
@@ -162,6 +200,11 @@ fn argument(command: &Command, argument: &Arg) -> Value {
     insert_true(&mut map, "global", argument.is_global_set());
     insert_opt(&mut map, "about", about);
     insert_true(&mut map, "required", argument.is_required_set());
+    insert_true(
+        &mut map,
+        "secret",
+        safety::is_secret_arg(path, argument.get_long()),
+    );
     insert_vec(&mut map, "value_names", &value_names);
     insert_opt(
         &mut map,
@@ -217,3 +260,4 @@ fn insert_vec<T: serde::Serialize>(
         map.insert(key.to_owned(), json!(items));
     }
 }
+
