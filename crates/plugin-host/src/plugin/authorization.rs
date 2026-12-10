@@ -2,13 +2,13 @@
 
 use url::Url;
 
-use super::Plugin;
+use super::{Plugin, secret_slices};
 use crate::authorization::{
     AuthorizationStart, AuthorizationStatus, MAX_AUTHORIZATION_URL_BYTES, MAX_POLL_STATE_BYTES,
     PollState,
 };
 use crate::connection::UserEndpoint;
-use crate::error::{PluginError, plugin_text};
+use crate::error::{PluginError, plugin_text, redacted};
 use crate::input::Credential;
 use crate::license::License;
 use crate::manifest::PluginOption;
@@ -60,27 +60,35 @@ impl Plugin {
         let endpoint_fetcher = self.endpoint_fetcher(endpoint)?;
         let endpoint_str = endpoint.map(|ep| ep.as_str().to_owned());
         let lowered_options = wit::lower_options(options);
-        let (started,): BeginResult =
-            self.runner
-                .run_with_endpoint(endpoint_fetcher, control, |store, instance| {
-                    let params = (
-                        license.map(|license| wit::license(license, now)),
-                        existing_credential.map(Credential::lower),
-                        endpoint_str,
-                        lowered_options,
-                    );
-                    self.call(store, instance, &self.exports.begin_authorization, params)
-                })?;
-        let mut secrets: Vec<&[u8]> = license.into_iter().flat_map(License::secrets).collect();
+        let mut static_secrets: Vec<&[u8]> =
+            license.into_iter().flat_map(License::secrets).collect();
         if let Some(existing) = existing_credential {
-            secrets.extend(existing.secrets());
+            static_secrets.extend(existing.secrets());
         }
-        let started = started.map_err(|error| self.plugin_error(error, &secrets))?;
-        self.approved_page(&started.url, endpoint, &secrets)?;
+        let ((started,), secrets): (BeginResult, Vec<Vec<u8>>) = self.runner.run_with_endpoint(
+            endpoint_fetcher,
+            control,
+            &static_secrets,
+            |store, instance| {
+                let params = (
+                    license.map(|license| wit::license(license, now)),
+                    existing_credential.map(Credential::lower),
+                    endpoint_str,
+                    lowered_options,
+                );
+                self.call(store, instance, &self.exports.begin_authorization, params)
+            },
+        )?;
+        let secret_slices = secret_slices(&secrets);
+        let started = started.map_err(|error| self.plugin_error(error, &secret_slices))?;
+        self.approved_page(&started.url, endpoint, &secret_slices)?;
         if started.poll_state.len() > MAX_POLL_STATE_BYTES {
-            return Err(self.invalid(format!(
-                "the authorization poll state is longer than {MAX_POLL_STATE_BYTES} bytes"
-            )));
+            return Err(self.invalid(
+                &format!(
+                    "the authorization poll state is longer than {MAX_POLL_STATE_BYTES} bytes"
+                ),
+                &secret_slices,
+            ));
         }
         Ok(AuthorizationStart {
             url: started.url,
@@ -116,20 +124,25 @@ impl Plugin {
         let endpoint_fetcher = self.endpoint_fetcher(endpoint)?;
         let endpoint_str = endpoint.map(|ep| ep.as_str().to_owned());
         let lowered_options = wit::lower_options(options);
-        let (status,): PollResult =
-            self.runner
-                .run_with_endpoint(endpoint_fetcher, control, |store, instance| {
-                    let params = (poll_state.0.clone(), endpoint_str, lowered_options);
-                    self.call(store, instance, &self.exports.poll_authorization, params)
-                })?;
+        let static_secrets = [poll_state.0.as_slice()];
+        let ((status,), secrets): (PollResult, Vec<Vec<u8>>) = self.runner.run_with_endpoint(
+            endpoint_fetcher,
+            control,
+            &static_secrets,
+            |store, instance| {
+                let params = (poll_state.0.clone(), endpoint_str, lowered_options);
+                self.call(store, instance, &self.exports.poll_authorization, params)
+            },
+        )?;
+        let secret_slices = secret_slices(&secrets);
         Ok(
-            match status.map_err(|error| self.plugin_error(error, &[&poll_state.0]))? {
+            match status.map_err(|error| self.plugin_error(error, &secret_slices))? {
                 wit::AuthorizationStatus::Pending => AuthorizationStatus::Pending,
                 wit::AuthorizationStatus::Authorized(bytes) => {
                     AuthorizationStatus::Authorized(Credential::new(bytes))
                 }
                 wit::AuthorizationStatus::Denied(reason) => {
-                    AuthorizationStatus::Denied(plugin_text(&reason, &[&poll_state.0]))
+                    AuthorizationStatus::Denied(plugin_text(&reason, &secret_slices))
                 }
             },
         )
@@ -173,20 +186,24 @@ impl Plugin {
         let endpoint_fetcher = self.endpoint_fetcher(endpoint)?;
         let endpoint_str = endpoint.map(|ep| ep.as_str().to_owned());
         let lowered_options = wit::lower_options(options);
-        let (validated,): UnitResult =
-            self.runner
-                .run_with_endpoint(endpoint_fetcher, control, |store, instance| {
-                    let params = (
-                        credential.lower(),
-                        license.map(|license| wit::license(license, now)),
-                        endpoint_str,
-                        lowered_options,
-                    );
-                    self.call(store, instance, &self.exports.validate_credential, params)
-                })?;
-        let mut secrets: Vec<&[u8]> = credential.secrets().collect();
-        secrets.extend(license.into_iter().flat_map(License::secrets));
-        validated.map_err(|error| self.plugin_error(error, &secrets))
+        let mut static_secrets: Vec<&[u8]> = credential.secrets().collect();
+        static_secrets.extend(license.into_iter().flat_map(License::secrets));
+        let ((validated,), secrets): (UnitResult, Vec<Vec<u8>>) = self.runner.run_with_endpoint(
+            endpoint_fetcher,
+            control,
+            &static_secrets,
+            |store, instance| {
+                let params = (
+                    credential.lower(),
+                    license.map(|license| wit::license(license, now)),
+                    endpoint_str,
+                    lowered_options,
+                );
+                self.call(store, instance, &self.exports.validate_credential, params)
+            },
+        )?;
+        let secret_slices = secret_slices(&secrets);
+        validated.map_err(|error| self.plugin_error(error, &secret_slices))
     }
 
     #[doc = r" Revokes `credential` at the server that issued it."]
@@ -216,14 +233,18 @@ impl Plugin {
         let endpoint_fetcher = self.endpoint_fetcher(endpoint)?;
         let endpoint_str = endpoint.map(|ep| ep.as_str().to_owned());
         let lowered_options = wit::lower_options(options);
-        let (revoked,): UnitResult =
-            self.runner
-                .run_with_endpoint(endpoint_fetcher, control, |store, instance| {
-                    let params = (credential.lower(), endpoint_str, lowered_options);
-                    self.call(store, instance, &self.exports.revoke, params)
-                })?;
-        let secrets: Vec<&[u8]> = credential.secrets().collect();
-        revoked.map_err(|error| self.plugin_error(error, &secrets))
+        let static_secrets: Vec<&[u8]> = credential.secrets().collect();
+        let ((revoked,), secrets): (UnitResult, Vec<Vec<u8>>) = self.runner.run_with_endpoint(
+            endpoint_fetcher,
+            control,
+            &static_secrets,
+            |store, instance| {
+                let params = (credential.lower(), endpoint_str, lowered_options);
+                self.call(store, instance, &self.exports.revoke, params)
+            },
+        )?;
+        let secret_slices = secret_slices(&secrets);
+        revoked.map_err(|error| self.plugin_error(error, &secret_slices))
     }
 
     fn approved_page(
@@ -233,12 +254,18 @@ impl Plugin {
         secrets: &[&[u8]],
     ) -> Result<(), PluginError> {
         if url.len() > MAX_AUTHORIZATION_URL_BYTES {
-            return Err(self.invalid(format!(
-                "the authorization page URL is longer than {MAX_AUTHORIZATION_URL_BYTES} bytes"
-            )));
+            return Err(self.invalid(
+                &format!(
+                    "the authorization page URL is longer than {MAX_AUTHORIZATION_URL_BYTES} bytes"
+                ),
+                secrets,
+            ));
         }
         let parsed = Url::parse(url).map_err(|error| {
-            self.invalid(format!("the authorization page is not a URL: {error}"))
+            self.invalid(
+                &format!("the authorization page is not a URL: {error}"),
+                secrets,
+            )
         })?;
         if let Some(user_endpoint) = endpoint
             && parsed.scheme() == user_endpoint.url().scheme()
@@ -247,7 +274,7 @@ impl Plugin {
             return Ok(());
         }
         if parsed.scheme() != "https" {
-            return Err(self.invalid("the authorization page is not an https URL".to_owned()));
+            return Err(self.invalid("the authorization page is not an https URL", secrets));
         }
         if self
             .manifest
@@ -257,17 +284,20 @@ impl Plugin {
         {
             return Ok(());
         }
-        Err(self.invalid(format!(
-            "the authorization page is on {}, which the manifest does not approve",
-            plugin_text(&parsed.origin().ascii_serialization(), secrets)
-        )))
+        Err(self.invalid(
+            &format!(
+                "the authorization page is on {}, which the manifest does not approve",
+                plugin_text(&parsed.origin().ascii_serialization(), secrets)
+            ),
+            secrets,
+        ))
     }
 
-    fn invalid(&self, reason: String) -> PluginError {
+    fn invalid(&self, reason: &str, secrets: &[&[u8]]) -> PluginError {
         PluginError::InvalidOutput {
             plugin: self.manifest.id().clone(),
             provider: None,
-            reason,
+            reason: redacted(reason, secrets),
         }
     }
 }

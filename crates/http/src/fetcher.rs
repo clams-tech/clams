@@ -264,7 +264,7 @@ impl Fetcher {
             if Instant::now() >= deadline {
                 Error::Timeout
             } else {
-                Error::ClientBuild(source)
+                Error::client_build(source)
             }
         })?;
         ensure_unexpired(deadline)?;

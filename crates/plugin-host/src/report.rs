@@ -8,7 +8,7 @@ use clams_journal::plugin::PluginId;
 use clams_ledger::Zone;
 use wasmtime::component::{ComponentExportIndex, Instance, Linker};
 
-use crate::error::PluginError;
+use crate::error::{PluginError, redacted};
 use crate::fetch::Fetchers;
 use crate::limits::HostLimits;
 use crate::manifest::{Manifest, PluginKind, ReportRequirements, World};
@@ -146,10 +146,11 @@ impl StreamingReportSession<'_> {
             (),
         )?;
         let raw = rendered.map_err(|message| self.failed(&message))?;
+        let slices = self.secret_slices();
         output::validate(raw).map_err(|reason| PluginError::InvalidOutput {
             plugin: self.plugin.plugin().clone(),
             provider: None,
-            reason,
+            reason: redacted(&reason, &slices),
         })
     }
 }
@@ -276,13 +277,13 @@ impl ReportPlugin {
             .flat_map(crate::license::License::secrets)
             .map(<[u8]>::to_vec)
             .collect();
-        let (mut store, instance) = self.runner.instantiate_with(control)?;
+        let slices: Vec<&[u8]> = secrets.iter().map(Vec::as_slice).collect();
+        let (mut store, instance) = self.runner.instantiate_with(control, &slices)?;
         let lowered = (header.lower(self.requirements.holding_periods()),);
         let (started,): UnitResult =
             self.runner
                 .call(&mut store, &instance, &exports.begin_report, lowered)?;
         if let Err(message) = started {
-            let slices: Vec<&[u8]> = secrets.iter().map(Vec::as_slice).collect();
             return Err(self.runner.failed(&message, &slices));
         }
         Ok(StreamingReportSession {
@@ -323,15 +324,15 @@ impl ReportPlugin {
                     .flat_map(crate::license::License::secrets)
                     .collect();
                 let input = (request.lower(self.requirements.holding_periods()),);
-                let (rendered,): RenderResult =
-                    self.runner.run_with(control, |store, instance| {
+                let ((rendered,), _recorded): (RenderResult, Vec<Vec<u8>>) =
+                    self.runner.run_with(control, &secrets, |store, instance| {
                         self.runner.call(store, instance, render, input)
                     })?;
                 let raw = rendered.map_err(|message| self.runner.failed(&message, &secrets))?;
                 output::validate(raw).map_err(|reason| PluginError::InvalidOutput {
                     plugin: self.plugin().clone(),
                     provider: None,
-                    reason,
+                    reason: redacted(&reason, &secrets),
                 })
             }
             ReportExports::Streaming(_) => {

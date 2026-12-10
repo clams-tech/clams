@@ -182,7 +182,9 @@ impl GrpcMacaroon {
             Err(malformed) => return Err(Failure::Macaroon(malformed).into()),
         }
         let key = AsciiMetadataKey::from_static(MACAROON_KEY);
-        let value = AsciiMetadataValue::try_from(lower_hex(bytes)).map_err(Failure::Metadata)?;
+        let mut value =
+            AsciiMetadataValue::try_from(lower_hex(bytes)).map_err(Failure::Metadata)?;
+        value.set_sensitive(true);
         Ok(Self { key, value })
     }
 
@@ -196,3 +198,4 @@ impl fmt::Debug for GrpcMacaroon {
         f.write_str("GrpcMacaroon([redacted])")
     }
 }
+

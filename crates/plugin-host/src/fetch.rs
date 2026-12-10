@@ -120,62 +120,61 @@ fn validate_body_size(body: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-#[doc = r" Sends `request` when its URL is on an approved origin, before `call_deadline`."]
-pub(crate) fn fetch(
-    fetchers: &Fetchers,
-    call_deadline: Instant,
-    cancellation: &CancellationToken,
+#[doc = r" A validated outbound plugin HTTP request ready to dispatch."]
+pub(crate) struct PreparedRequest<'a> {
+    fetcher: &'a Fetcher,
+    url: Url,
+    method: Method,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+#[doc = r" Validates `request` against `fetchers`, records any sensitive URL or header values into"]
+#[doc = r" `outbound_secrets`, and prepares it for dispatch without performing network I/O."]
+pub(crate) fn prepare_request<'a>(
+    fetchers: &'a Fetchers,
     request: Request,
-) -> Result<Result<Response, String>, Refused> {
+    outbound_secrets: &mut Vec<Vec<u8>>,
+) -> Result<Result<PreparedRequest<'a>, String>, Refused> {
     let url = match Url::parse(&request.url) {
         Ok(url) => url,
         Err(error) => return Ok(Err(format!("invalid request URL: {error}"))),
     };
+    outbound_secrets.extend(clams_http::extract_url_secrets(&url));
     let Some(target) = fetchers.admitting(&url) else {
         return Err(Refused(refused_origin(&url)));
+    };
+    let headers = match request_headers(&request.headers, outbound_secrets) {
+        Ok(headers) => headers,
+        Err(message) => return Ok(Err(message)),
     };
     if let Err(message) = validate_body_size(&request.body) {
         return Ok(Err(message));
     }
-    Ok(send(
-        &target.fetcher,
-        call_deadline,
-        cancellation,
+    let method = match Method::from_bytes(request.method.as_bytes()) {
+        Ok(method) => method,
+        Err(error) => return Ok(Err(format!("invalid request method: {error}"))),
+    };
+    Ok(Ok(PreparedRequest {
+        fetcher: &target.fetcher,
         url,
-        request,
-    ))
+        method,
+        headers,
+        body: request.body,
+    }))
 }
 
-#[doc = r" Validates every URL and body size in `requests` up front, then sends up to [`MAX_BATCH_REQUESTS`] requests concurrently."]
-pub(crate) fn fetch_batch(
-    fetchers: &Fetchers,
+#[doc = r" Dispatches up to [`MAX_BATCH_REQUESTS`] already-validated requests concurrently."]
+pub(crate) fn send_batch(
+    prepared: Vec<Result<PreparedRequest<'_>, String>>,
     call_deadline: Instant,
     cancellation: &CancellationToken,
-    requests: Vec<Request>,
-) -> Result<Vec<Result<Response, String>>, Refused> {
-    let mut prepared = Vec::with_capacity(requests.len());
-    for request in requests {
-        match Url::parse(&request.url) {
-            Err(error) => prepared.push(Err(format!("invalid request URL: {error}"))),
-            Ok(url) => {
-                let Some(target) = fetchers.admitting(&url) else {
-                    return Err(Refused(refused_origin(&url)));
-                };
-                if let Err(message) = validate_body_size(&request.body) {
-                    prepared.push(Err(message));
-                } else {
-                    prepared.push(Ok((&target.fetcher, url, request)));
-                }
-            }
-        }
-    }
-    Ok(std::thread::scope(|scope| {
+) -> Vec<Result<Response, String>> {
+    std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(prepared.len());
         for entry in prepared {
             handles.push(scope.spawn(move || match entry {
-                Ok((fetcher, url, request)) => {
-                    send(fetcher, call_deadline, cancellation, url, request)
-                }
+                Ok(request) => send(request, call_deadline, cancellation),
                 Err(message) => Err(message),
             }));
         }
@@ -193,7 +192,7 @@ pub(crate) fn fetch_batch(
                 }
             })
             .collect()
-    }))
+    })
 }
 
 fn refused_origin(url: &Url) -> String {
@@ -204,41 +203,51 @@ fn refused_origin(url: &Url) -> String {
     }
 }
 
-fn send(
-    fetcher: &Fetcher,
+#[doc = r" Dispatches one validated request before `call_deadline`, observing `cancellation`."]
+pub(crate) fn send(
+    prepared: PreparedRequest<'_>,
     call_deadline: Instant,
     cancellation: &CancellationToken,
-    url: Url,
-    request: Request,
 ) -> Result<Response, String> {
-    let method = Method::from_bytes(request.method.as_bytes())
-        .map_err(|error| format!("invalid request method: {error}"))?;
-    let headers = request_headers(&request.headers)?;
-    let deadline = fetcher
+    let deadline = prepared
+        .fetcher
         .deadline(Some(call_deadline))
         .map_err(|error| error.to_string())?;
     let is_cancelled = || cancellation.is_cancelled();
-    let reply = fetcher
+    let reply = prepared
+        .fetcher
         .execute_cancellable(deadline, &is_cancelled, |client| {
             client
-                .request(method, url)
-                .headers(headers)
-                .body(request.body)
+                .request(prepared.method, prepared.url)
+                .headers(prepared.headers)
+                .body(prepared.body)
         })
         .map_err(|error| error.to_string())?;
     response(reply)
 }
 
-fn request_headers(pairs: &[(String, String)]) -> Result<HeaderMap, String> {
-    let mut headers = HeaderMap::with_capacity(pairs.len());
+fn fill_request_headers(pairs: &[(String, String)], headers: &mut HeaderMap) -> Result<(), String> {
     for (name, value) in pairs {
         let name = HeaderName::from_bytes(name.as_bytes())
             .map_err(|error| format!("invalid request header name: {error}"))?;
-        let value = HeaderValue::from_str(value)
+        let mut value = HeaderValue::from_str(value)
             .map_err(|error| format!("invalid value for request header {name}: {error}"))?;
+        if clams_http::is_sensitive_header_name(&name) {
+            value.set_sensitive(true);
+        }
         headers.append(name, value);
     }
-    Ok(headers)
+    Ok(())
+}
+
+fn request_headers(
+    pairs: &[(String, String)],
+    outbound_secrets: &mut Vec<Vec<u8>>,
+) -> Result<HeaderMap, String> {
+    let mut headers = HeaderMap::with_capacity(pairs.len());
+    let result = fill_request_headers(pairs, &mut headers);
+    outbound_secrets.extend(clams_http::extract_header_secrets(&headers));
+    result.map(|()| headers)
 }
 
 fn response(reply: Reply) -> Result<Response, String> {
@@ -255,3 +264,4 @@ fn response(reply: Reply) -> Result<Response, String> {
         body: reply.body,
     })
 }
+

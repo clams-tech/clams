@@ -1,6 +1,6 @@
 #![doc = r" Per-call sandbox state: shared Wasmtime engine with an on-demand epoch ticker, memory and table bounds, cancellation, and stop classification."]
 
-use std::fmt;
+use std::collections::BTreeSet;
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -9,12 +9,18 @@ use clams_journal::plugin::PluginId;
 use clams_ledger::CancellationToken;
 use wasmtime::{Config, Engine, ResourceLimiter, Trap};
 
-use crate::error::PluginError;
+use crate::error::{PluginError, redacted};
 use crate::fetch::Fetchers;
 use crate::limits::MAX_TABLE_ELEMENTS;
 
+mod control;
+pub use control::CallControl;
+
 #[doc = r" Interval at which the on-demand epoch ticker advances running stores' epoch."]
 const EPOCH_TICK: Duration = Duration::from_millis(25);
+
+#[doc = r" Maximum retained bytes of unique outbound secrets recorded per plugin call."]
+pub(crate) const MAX_RECORDED_SECRET_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Copy)]
 struct TickerState {
@@ -85,84 +91,6 @@ fn run_epoch_ticker(engine: &Engine) {
     }
 }
 
-#[doc = r" Caller-supplied cancellation and deadline control for one plugin call."]
-#[non_exhaustive]
-#[derive(Clone, Default)]
-pub struct CallControl {
-    #[doc = r" Optional absolute deadline; the call stops at the earlier of this and its wall-time bound."]
-    pub deadline: Option<Instant>,
-    cancellation: CancellationToken,
-}
-
-impl CallControl {
-    #[doc = r" Creates call control with an optional deadline and cancellation token."]
-    #[must_use]
-    pub const fn new(deadline: Option<Instant>, cancellation: CancellationToken) -> Self {
-        Self {
-            deadline,
-            cancellation,
-        }
-    }
-
-    #[doc = r" Creates call control with an absolute deadline."]
-    #[must_use]
-    pub fn with_deadline(deadline: Instant) -> Self {
-        Self {
-            deadline: Some(deadline),
-            cancellation: CancellationToken::new(),
-        }
-    }
-
-    #[doc = r" Creates call control observing `cancellation`."]
-    #[must_use]
-    pub const fn with_cancellation(cancellation: CancellationToken) -> Self {
-        Self {
-            deadline: None,
-            cancellation,
-        }
-    }
-
-    #[doc = r" The optional caller deadline."]
-    #[must_use]
-    pub const fn deadline(&self) -> Option<Instant> {
-        self.deadline
-    }
-
-    #[doc = r" The cooperative cancellation token."]
-    #[must_use]
-    pub const fn cancellation(&self) -> &CancellationToken {
-        &self.cancellation
-    }
-
-    #[doc = r" Reports whether cancellation has been requested."]
-    #[must_use]
-    pub fn is_cancelled(&self) -> bool {
-        self.cancellation.is_cancelled()
-    }
-}
-
-impl From<CancellationToken> for CallControl {
-    fn from(cancellation: CancellationToken) -> Self {
-        Self::with_cancellation(cancellation)
-    }
-}
-
-impl From<&CancellationToken> for CallControl {
-    fn from(cancellation: &CancellationToken) -> Self {
-        Self::with_cancellation(cancellation.clone())
-    }
-}
-
-impl fmt::Debug for CallControl {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("CallControl")
-            .field("deadline", &self.deadline)
-            .field("is_cancelled", &self.cancellation.is_cancelled())
-            .finish()
-    }
-}
-
 #[doc = r" Why the sandbox stopped a call, recorded before the trap unwinds."]
 #[derive(Clone)]
 enum Stop {
@@ -182,6 +110,8 @@ pub(crate) struct CallState {
     memory_used: usize,
     table_elements: usize,
     stop: Option<Stop>,
+    secrets: BTreeSet<Vec<u8>>,
+    secret_bytes: usize,
     _epoch_guard: ActiveCallGuard,
 }
 
@@ -197,16 +127,18 @@ impl CallState {
             .checked_add(wall_time)
             .unwrap_or_else(Instant::now);
         let deadline = control
-            .deadline
+            .deadline()
             .map_or(wall_deadline, |caller| caller.min(wall_deadline));
         Self {
             fetchers,
             deadline,
-            cancellation: control.cancellation.clone(),
+            cancellation: control.cancellation().clone(),
             memory_bytes,
             memory_used: 0,
             table_elements: 0,
             stop: None,
+            secrets: BTreeSet::new(),
+            secret_bytes: 0,
             _epoch_guard: epoch_guard,
         }
     }
@@ -239,6 +171,44 @@ impl CallState {
         self.stop = Some(Stop::Origin(origin));
     }
 
+    pub(crate) fn record_secret_slices(&mut self, secrets: &[&[u8]]) {
+        for &secret in secrets {
+            if !secret.is_empty() && !self.secrets.contains(secret) {
+                self.secrets.insert(secret.to_vec());
+            }
+        }
+    }
+
+    pub(crate) fn record_outbound_secrets(
+        &mut self,
+        secrets: Vec<Vec<u8>>,
+    ) -> wasmtime::Result<()> {
+        let limit = self.memory_bytes.min(MAX_RECORDED_SECRET_BYTES);
+        for secret in secrets {
+            if secret.is_empty() || self.secrets.contains(&secret) {
+                continue;
+            }
+            let Some(next) = self
+                .secret_bytes
+                .checked_add(secret.len())
+                .filter(|total| *total <= limit)
+            else {
+                self.stop = Some(Stop::Memory);
+                return Err(wasmtime::Error::msg(
+                    "the plugin exceeded its recorded secret memory bound",
+                ));
+            };
+            self.secret_bytes = next;
+            self.secrets.insert(secret);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn take_secrets(&mut self) -> Vec<Vec<u8>> {
+        self.secret_bytes = 0;
+        std::mem::take(&mut self.secrets).into_iter().collect()
+    }
+
     #[doc = r" Names why a call that failed with `error` was stopped."]
     pub(crate) fn classify(
         &self,
@@ -268,10 +238,13 @@ impl CallState {
                     limit: wall_time,
                 }
             }
-            None => PluginError::Trap {
-                plugin,
-                message: error.to_string(),
-            },
+            None => {
+                let slices: Vec<&[u8]> = self.secrets.iter().map(Vec::as_slice).collect();
+                PluginError::Trap {
+                    plugin,
+                    message: redacted(&error.to_string(), &slices),
+                }
+            }
         }
     }
 

@@ -2,7 +2,7 @@
 
 use clams_ledger::ConnectionId;
 
-use super::Plugin;
+use super::{Plugin, secret_slices};
 use crate::error::PluginError;
 use crate::manifest::PluginOption;
 use crate::output::{CatalogueAsset, Outcome};
@@ -14,6 +14,7 @@ const REMAP_INSTANCE_BATCH: usize = 256;
 
 type RemapResult = (Result<wit::Outcome, wit::PluginError>,);
 type RemapParams = (String, Vec<u8>, Option<String>, Vec<wit::PluginOption>);
+type RemapChunk = (Vec<Result<wit::Outcome, wit::PluginError>>, Vec<Vec<u8>>);
 
 #[doc = r" Stored provider records and connection metadata for one offline [`Plugin::remap_batch_with`] call."]
 #[non_exhaustive]
@@ -108,12 +109,19 @@ impl Plugin {
                 message: "the manifest does not set user_endpoint = true, so the plugin reaches only its approved origins".to_owned(),
             });
         }
-        let validation = self.validation(batch.connection, batch.mapping_version, assets, &[]);
         let mut outcomes = Vec::with_capacity(batch.records.len());
         for chunk in batch.records.chunks(REMAP_INSTANCE_BATCH) {
-            let mapped = self.remap_chunk(chunk, batch.endpoint, batch.options, control)?;
+            let (mapped, secrets) =
+                self.remap_chunk(chunk, batch.endpoint, batch.options, control)?;
+            let secret_slices = secret_slices(&secrets);
+            let validation = self.validation(
+                batch.connection,
+                batch.mapping_version,
+                assets,
+                &secret_slices,
+            );
             for ((provider_id, _), raw) in chunk.iter().zip(mapped) {
-                let raw = raw.map_err(|error| self.plugin_error(error, &[]))?;
+                let raw = raw.map_err(|error| self.plugin_error(error, &secret_slices))?;
                 outcomes.push(validation.outcome(provider_id, raw)?);
             }
         }
@@ -126,8 +134,8 @@ impl Plugin {
         endpoint: Option<&str>,
         options: &[PluginOption],
         control: &CallControl,
-    ) -> Result<Vec<Result<wit::Outcome, wit::PluginError>>, PluginError> {
-        self.runner.run_with(control, |store, instance| {
+    ) -> Result<RemapChunk, PluginError> {
+        self.runner.run_with(control, &[], |store, instance| {
             let mut results = Vec::with_capacity(chunk.len());
             let function = instance
                 .get_typed_func::<RemapParams, RemapResult>(&mut *store, &self.exports.remap)

@@ -1,26 +1,20 @@
 #![doc = r" A loaded connector plugin: links only the HTTP import, and validates each call's output."]
 
 mod authorization;
+mod link;
 mod remap;
 
 pub use remap::RemapBatch;
 
-use std::time::Instant;
-
 use clams_http::Tls;
 use clams_journal::plugin::PluginId;
 use clams_ledger::ConnectionId;
-use wasmtime::component::{
-    ComponentExportIndex, ComponentNamedList, Instance, Lift, Linker, Lower,
-};
-use wasmtime::{Engine, Store, StoreContextMut};
+use wasmtime::Store;
+use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Instance, Lift, Lower};
 
 use crate::connection::UserEndpoint;
 use crate::error::{PluginError, plugin_text};
-use crate::fetch::{
-    MAX_BATCH_REQUESTS, OriginFetcher, Refused, endpoint_fetcher, fetch, fetch_batch,
-    origin_fetchers,
-};
+use crate::fetch::{OriginFetcher, endpoint_fetcher, origin_fetchers};
 use crate::input::PageRequest;
 use crate::limits::HostLimits;
 use crate::manifest::{Manifest, PluginKind, World};
@@ -28,6 +22,7 @@ use crate::output::{CatalogueAsset, Page, Validation};
 use crate::runner::{ImportRule, Runner, export_functions};
 use crate::sandbox::{CallControl, CallState};
 use crate::wit;
+use link::link_http;
 
 type SyncPageResult = (Result<wit::PageOutput, wit::SyncError>,);
 
@@ -85,7 +80,7 @@ impl Plugin {
             wasm,
             limits,
             &rule,
-            |engine| link(engine, &http_interface),
+            |engine| link_http(engine, &http_interface),
             fetchers,
         )?;
         let [
@@ -184,18 +179,22 @@ impl Plugin {
     ) -> Result<Page, PluginError> {
         let endpoint_fetcher = self.endpoint_fetcher(endpoint)?;
         let endpoint_str = endpoint.map(UserEndpoint::as_str);
-        let (mapping_version, (output,)) =
-            self.runner
-                .run_with_endpoint(endpoint_fetcher, control, |store, instance| {
-                    let version = self.version(store, instance)?;
-                    let input = (request.lower(endpoint_str),);
-                    let result: SyncPageResult =
-                        self.call(store, instance, &self.exports.sync_page, input)?;
-                    Ok((version, result))
-                })?;
-        let secrets = request.secrets();
-        let output = output.map_err(|error| self.sync_error(error, &secrets))?;
-        self.validation(connection, mapping_version, assets, &secrets)
+        let static_secrets = request.secrets();
+        let ((mapping_version, (output,)), secrets) = self.runner.run_with_endpoint(
+            endpoint_fetcher,
+            control,
+            &static_secrets,
+            |store, instance| {
+                let version = self.version(store, instance)?;
+                let input = (request.lower(endpoint_str),);
+                let result: SyncPageResult =
+                    self.call(store, instance, &self.exports.sync_page, input)?;
+                Ok((version, result))
+            },
+        )?;
+        let secret_slices = secret_slices(&secrets);
+        let output = output.map_err(|error| self.sync_error(error, &secret_slices))?;
+        self.validation(connection, mapping_version, assets, &secret_slices)
             .page(output)
     }
 
@@ -204,14 +203,12 @@ impl Plugin {
     #[doc = r" # Errors"]
     #[doc = r" Returns [`PluginError`] when the plugin breaks a bound or the sandbox."]
     pub fn mapping_version(&self) -> Result<u32, PluginError> {
-        self.run(|store, instance| self.version(store, instance))
-    }
-
-    fn run<T>(
-        &self,
-        calls: impl FnOnce(&mut Store<CallState>, &Instance) -> Result<T, PluginError>,
-    ) -> Result<T, PluginError> {
-        self.runner.run_with(&CallControl::default(), calls)
+        let (version, _secrets) =
+            self.runner
+                .run_with(&CallControl::default(), &[], |store, instance| {
+                    self.version(store, instance)
+                })?;
+        Ok(version)
     }
 
     fn version(
@@ -310,75 +307,6 @@ impl Plugin {
     }
 }
 
-fn check_stop(store: &mut StoreContextMut<'_, CallState>) -> wasmtime::Result<()> {
-    if store.data().is_cancelled() {
-        store.data_mut().mark_cancelled();
-        return Err(wasmtime::Error::msg("the plugin call was cancelled"));
-    }
-    if Instant::now() >= store.data().deadline() {
-        store.data_mut().mark_wall_time();
-        return Err(wasmtime::Error::msg("the plugin exceeded its wall time"));
-    }
-    Ok(())
-}
-
-fn link(engine: &Engine, http: &str) -> wasmtime::Result<Linker<CallState>> {
-    let mut linker = Linker::new(engine);
-    let mut instance = linker.instance(http)?;
-    instance.func_wrap(
-        "fetch",
-        |mut store: StoreContextMut<'_, CallState>, (request,): (wit::Request,)| {
-            check_stop(&mut store)?;
-            let outcome = {
-                let state = store.data();
-                fetch(
-                    state.fetchers(),
-                    state.deadline(),
-                    state.cancellation(),
-                    request,
-                )
-            };
-            check_stop(&mut store)?;
-            match outcome {
-                Ok(response) => Ok((response,)),
-                Err(Refused(origin)) => {
-                    store.data_mut().refuse_origin(origin);
-                    Err(wasmtime::Error::msg(
-                        "the plugin fetched an unapproved origin",
-                    ))
-                }
-            }
-        },
-    )?;
-    instance.func_wrap(
-        "fetch-batch",
-        |mut store: StoreContextMut<'_, CallState>, (requests,): (Vec<wit::Request>,)| {
-            check_stop(&mut store)?;
-            if requests.len() > MAX_BATCH_REQUESTS {
-                return Err(wasmtime::Error::msg(format!(
-                    "fetch-batch accepts at most {MAX_BATCH_REQUESTS} requests"
-                )));
-            }
-            let outcome = {
-                let state = store.data();
-                fetch_batch(
-                    state.fetchers(),
-                    state.deadline(),
-                    state.cancellation(),
-                    requests,
-                )
-            };
-            check_stop(&mut store)?;
-            match outcome {
-                Ok(responses) => Ok((responses,)),
-                Err(Refused(origin)) => {
-                    store.data_mut().refuse_origin(origin);
-                    Err(wasmtime::Error::msg(
-                        "the plugin fetched an unapproved origin",
-                    ))
-                }
-            }
-        },
-    )?;
-    Ok(linker)
+pub(super) fn secret_slices(secrets: &[Vec<u8>]) -> Vec<&[u8]> {
+    secrets.iter().map(Vec::as_slice).collect()
 }

@@ -6,7 +6,7 @@ use crate::{Error, root::is_onion};
 
 pub(crate) fn build_socks5h_proxy(proxy: url::Url) -> Result<reqwest::Proxy, Error> {
     validate_socks5h_url(&proxy)?;
-    reqwest::Proxy::all(proxy).map_err(Error::ClientBuild)
+    reqwest::Proxy::all(proxy).map_err(Error::client_build)
 }
 
 pub(crate) fn parse_socks5h_proxy(input: &str) -> Result<reqwest::Proxy, Error> {

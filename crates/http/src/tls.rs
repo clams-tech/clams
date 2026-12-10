@@ -87,7 +87,7 @@ fn additional_roots(pem: &[u8], max_pem_bytes: usize) -> Result<Tls, Error> {
             .add(certificate.clone())
             .map_err(Error::CertificateRejected)?;
         certificates
-            .push(Certificate::from_der(certificate.as_ref()).map_err(Error::CertificateConvert)?);
+            .push(Certificate::from_der(certificate.as_ref()).map_err(Error::certificate_convert)?);
     }
     Ok(Tls::AdditionalRoots(certificates))
 }

@@ -96,6 +96,7 @@ impl Runner {
         &self,
         endpoint: Option<OriginFetcher>,
         control: &CallControl,
+        secrets: &[&[u8]],
     ) -> Result<Store<CallState>, PluginError> {
         let epoch_guard =
             ActiveCallGuard::enter(&self.engine).map_err(|message| PluginError::Load {
@@ -106,13 +107,14 @@ impl Runner {
             Some(fetcher) => self.fetchers.with_endpoint(Some(fetcher)),
             None => self.fetchers.clone(),
         };
-        let state = CallState::new(
+        let mut state = CallState::new(
             fetchers,
             self.limits.wall_time(),
             self.limits.memory_bytes(),
             control,
             epoch_guard,
         );
+        state.record_secret_slices(secrets);
         let mut store = Store::new(&self.engine, state);
         store.limiter(|state| state);
         store.set_epoch_deadline(1);
@@ -134,8 +136,9 @@ impl Runner {
     pub(crate) fn instantiate_with(
         &self,
         control: &CallControl,
+        secrets: &[&[u8]],
     ) -> Result<(Store<CallState>, Instance), PluginError> {
-        let mut store = self.store(None, control)?;
+        let mut store = self.store(None, control, secrets)?;
         if store.data().is_cancelled() {
             return Err(PluginError::Cancelled {
                 plugin: self.plugin.clone(),
@@ -154,23 +157,27 @@ impl Runner {
         Ok((store, instance))
     }
 
-    #[doc = r" Runs `calls` against a fresh instance in a fresh store, respecting `control`."]
+    #[doc = r" Runs `calls` against a fresh instance in a fresh store, respecting `control`,"]
+    #[doc = r" and returns the call value alongside all static and outbound secrets recorded."]
     pub(crate) fn run_with<T>(
         &self,
         control: &CallControl,
+        secrets: &[&[u8]],
         calls: impl FnOnce(&mut Store<CallState>, &Instance) -> Result<T, PluginError>,
-    ) -> Result<T, PluginError> {
-        self.run_with_endpoint(None, control, calls)
+    ) -> Result<(T, Vec<Vec<u8>>), PluginError> {
+        self.run_with_endpoint(None, control, secrets, calls)
     }
 
-    #[doc = r" Runs `calls` against a fresh instance in a fresh store, admitting `endpoint` for this call only."]
+    #[doc = r" Runs `calls` against a fresh instance in a fresh store, admitting `endpoint` for this call only,"]
+    #[doc = r" and returns the call value alongside all static and outbound secrets recorded."]
     pub(crate) fn run_with_endpoint<T>(
         &self,
         endpoint: Option<OriginFetcher>,
         control: &CallControl,
+        secrets: &[&[u8]],
         calls: impl FnOnce(&mut Store<CallState>, &Instance) -> Result<T, PluginError>,
-    ) -> Result<T, PluginError> {
-        let mut store = self.store(endpoint, control)?;
+    ) -> Result<(T, Vec<Vec<u8>>), PluginError> {
+        let mut store = self.store(endpoint, control, secrets)?;
         if store.data().is_cancelled() {
             return Err(PluginError::Cancelled {
                 plugin: self.plugin.clone(),
@@ -182,10 +189,12 @@ impl Runner {
                 limit: self.limits.wall_time(),
             });
         }
-        self.instance
+        let value = self
+            .instance
             .instantiate(&mut store)
             .map_err(|error| self.stopped(&store, &error))
-            .and_then(|instance| calls(&mut store, &instance))
+            .and_then(|instance| calls(&mut store, &instance))?;
+        Ok((value, store.data_mut().take_secrets()))
     }
 
     #[doc = r" Calls `export` with `params` in `instance`."]

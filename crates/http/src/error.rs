@@ -123,9 +123,18 @@ impl Error {
         Self::Credential(Box::new(source))
     }
 
+    pub(crate) fn client_build(source: reqwest::Error) -> Self {
+        Self::ClientBuild(source.without_url())
+    }
+
+    pub(crate) fn certificate_convert(source: reqwest::Error) -> Self {
+        Self::CertificateConvert(source.without_url())
+    }
+
     #[doc = r" Classify a request-send failure against the request deadline."]
     #[must_use]
     pub fn from_send(source: reqwest::Error, deadline: Instant) -> Self {
+        let source = source.without_url();
         if source.is_timeout() || Instant::now() >= deadline {
             Self::Timeout
         } else if source.is_builder() {
@@ -147,7 +156,7 @@ impl Error {
         {
             Self::Timeout
         } else {
-            Self::BodyRead(source)
+            Self::BodyRead(strip_body_error_url(source))
         }
     }
 
@@ -195,6 +204,24 @@ impl Error {
             Self::Timeout => Kind::Timeout,
             Self::ResponseTooLarge => Kind::ResponseTooLarge,
         }
+    }
+}
+
+fn strip_body_error_url(source: io::Error) -> io::Error {
+    let has_reqwest_url = source
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<reqwest::Error>())
+        .is_some_and(|error| error.url().is_some());
+    if !has_reqwest_url {
+        return source;
+    }
+    let kind = source.kind();
+    match source.into_inner() {
+        Some(inner) => match inner.downcast::<reqwest::Error>() {
+            Ok(reqwest_error) => io::Error::new(kind, reqwest_error.without_url()),
+            Err(other) => io::Error::new(kind, other),
+        },
+        None => io::Error::from(kind),
     }
 }
 
