@@ -2,7 +2,7 @@
 
 mod render;
 
-use clams_engine::api::{ConnectionKind, MAX_PAGE_ROWS, StorageError};
+use clams_engine::api::{ConnectionKind, ConnectionState, MAX_PAGE_ROWS, StorageError};
 use clams_engine::lightning_pnl::{LightningPnlReport, LightningPnlRequest};
 use clams_engine::{CancellationToken, Engine, EngineRead, JournalReadError};
 use clams_ledger::{Amount, ConnectionId, ExactRatio, Timestamp};
@@ -156,6 +156,9 @@ fn lightning_connections(read: &EngineRead<'_>) -> CliResult<Vec<(ConnectionId, 
     loop {
         let page = read.connections(cursor.as_ref(), limit)?;
         for record in page.items {
+            if record.state != ConnectionState::Active {
+                continue;
+            }
             if matches!(
                 record.kind,
                 ConnectionKind::CoreLn

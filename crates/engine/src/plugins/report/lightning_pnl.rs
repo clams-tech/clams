@@ -3,7 +3,7 @@
 use clams_plugin_host::{ReportConnection, ReportLightningPnl};
 use clams_reports::lightning_profitability::OperatingResult;
 use clams_reports::lightning_yield::{SignedYield, YieldOutcome};
-use clams_storage_sqlite::api::{ConnectionKind, PageLimit};
+use clams_storage_sqlite::api::{ConnectionKind, ConnectionState, PageLimit};
 
 use super::datasets::connection_labels;
 use super::gains_convert::qty_msat;
@@ -88,13 +88,15 @@ pub(super) fn lightning_pnl(
         }
         let page = read.connections(cursor.as_ref(), PageLimit::default())?;
         for record in page.items {
-            if !matches!(
-                record.kind,
-                ConnectionKind::CoreLn
-                    | ConnectionKind::Lnd
-                    | ConnectionKind::Phoenixd
-                    | ConnectionKind::Nwc
-            ) {
+            if record.state != ConnectionState::Active
+                || !matches!(
+                    record.kind,
+                    ConnectionKind::CoreLn
+                        | ConnectionKind::Lnd
+                        | ConnectionKind::Phoenixd
+                        | ConnectionKind::Nwc
+                )
+            {
                 continue;
             }
             let report = read
