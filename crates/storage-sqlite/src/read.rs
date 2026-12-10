@@ -111,6 +111,7 @@ impl Drop for SqliteReadView {
 
 mod connections;
 mod event_metadata;
+pub use event_metadata::extract_onchain_txid;
 mod projections;
 mod settings;
 mod state;

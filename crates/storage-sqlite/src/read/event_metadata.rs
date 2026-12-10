@@ -10,6 +10,8 @@ use rusqlite::params;
 
 mod entries;
 mod tagged;
+mod txid;
+pub use txid::extract_onchain_txid;
 
 impl SqliteReadView {
     #[doc = r" Reads bounded live event metadata while preserving request order and duplicates."]

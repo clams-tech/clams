@@ -38,7 +38,7 @@ Workflow notes:
   `asset add` generates an asset UUID; `asset update` edits an existing asset; `asset delete` removes one nothing uses. A Liquid connection's first sync registers its network's L-BTC.
   `chart update` edits labels and descriptions; parent accounts cannot change. `chart retire` keeps the account identity and postings; `chart unretire` returns a retired custom subaccount.
   `metadata list/get/set/clear/prune` manages user metadata on source events (notes, tags, exclusion, manual rates, tax treatments and account remaps); copy `event_id` from `journals list` or `journals get`.
-  `metadata account set/clear` remaps one journal posting line; `metadata custody set/clear` classifies a source event as third-party custody; `metadata tag list/rename/delete` manages tags across every event.
+  `metadata account set/clear` remaps one journal posting line; `metadata custody set/clear` classifies a source event as third-party custody; `metadata tag list/rename/delete` manages tags across every event; `metadata bip329 import/export` transfers on-chain transaction notes as BIP-329 JSONL.
   `connection policy set` replaces a connection's whole policy; an empty `{}` file clears it.
 
 Discovery:

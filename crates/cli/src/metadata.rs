@@ -1,6 +1,7 @@
 #![doc = "Inspects, sets, clears and prunes user-authored event metadata, account remaps and tags."]
 
 mod account;
+mod bip329;
 mod bulk;
 mod cursor;
 mod custody;
@@ -26,5 +27,6 @@ pub(crate) fn run(command: MetadataCommand) -> CliResult<Output> {
         MetadataCommand::Account(args) => account::run(args.command),
         MetadataCommand::Custody(args) => custody::run(args.command),
         MetadataCommand::Tag(args) => tag::run(args.command),
+        MetadataCommand::Bip329(args) => bip329::run(args.command),
     }
 }

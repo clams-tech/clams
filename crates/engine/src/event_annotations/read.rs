@@ -1,5 +1,7 @@
 #![doc = "Reads live event metadata pages, single-event detail, counts and deletion impact."]
 
+use std::collections::BTreeMap;
+
 use clams_ledger::ConnectionId;
 use clams_source::EventId;
 use clams_storage_sqlite::api::event_metadata::{
@@ -97,5 +99,29 @@ impl EngineRead<'_> {
         limit: PageLimit,
     ) -> Result<Page<EventTagUse, String>, StorageError> {
         self.view().event_tag_page(after, limit)
+    }
+
+    #[doc = "Returns the sorted deduplicated retained event IDs matching an on-chain Bitcoin or Liquid transaction ID, optionally restricted to one connection."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns stored-identity or SQLite read errors."]
+    pub fn onchain_txid_event_ids(
+        &self,
+        txid_hex: &str,
+        connection: Option<ConnectionId>,
+    ) -> Result<Vec<EventId>, StorageError> {
+        self.view().onchain_txid_event_ids(txid_hex, connection)
+    }
+
+    #[doc = "Returns sorted deduplicated retained event IDs keyed by normalized lowercase 64-hex transaction ID, optionally restricted to one connection."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns stored-identity or SQLite read errors."]
+    pub fn onchain_txid_event_ids_batch(
+        &self,
+        txids: &[String],
+        connection: Option<ConnectionId>,
+    ) -> Result<BTreeMap<String, Vec<EventId>>, StorageError> {
+        self.view().onchain_txid_event_ids_batch(txids, connection)
     }
 }

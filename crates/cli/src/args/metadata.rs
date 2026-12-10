@@ -1,6 +1,7 @@
 #![doc = "Arguments for inspecting, setting, clearing and pruning event metadata, account remaps and tags."]
 
 pub(crate) mod account;
+pub(crate) mod bip329;
 pub(crate) mod custody;
 pub(crate) mod edit;
 pub(crate) mod list;
@@ -10,7 +11,7 @@ use super::{Args, Subcommand, removal};
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  clams metadata list\n  clams metadata list --orphaned\n  clams metadata get '<EVENT_ID>'\n  clams metadata set '<EVENT_ID>' --note 'Invoice 42' --tag business\n  clams metadata account remap --from-account 'Uncategorized Income' --to-account 'Mining Income' --connection miner --dry-run\n  clams metadata custody set '<EVENT_ID>' --liability 'Funds Held for Others'\n  clams metadata clear '<EVENT_ID>' --all --dry-run\n  clams metadata prune --dry-run\n  clams metadata tag list\n\nManages user-authored metadata attached to source events: notes, tags, report exclusion, manual BTC-fiat rates, tax treatments, third-party custody classifications and posting account remaps. Metadata survives journal rebuilds and connection deletions; inspect metadata whose source event is gone with `clams metadata list --orphaned`."
+    after_help = "Examples:\n  clams metadata list\n  clams metadata list --orphaned\n  clams metadata get '<EVENT_ID>'\n  clams metadata set '<EVENT_ID>' --note 'Invoice 42' --tag business\n  clams metadata account remap --from-account 'Uncategorized Income' --to-account 'Mining Income' --connection miner --dry-run\n  clams metadata custody set '<EVENT_ID>' --liability 'Funds Held for Others'\n  clams metadata clear '<EVENT_ID>' --all --dry-run\n  clams metadata prune --dry-run\n  clams metadata tag list\n  clams metadata bip329 import labels.jsonl --dry-run\n  clams metadata bip329 export --output labels.jsonl\n\nManages user-authored metadata attached to source events: notes, tags, report exclusion, manual BTC-fiat rates, tax treatments, third-party custody classifications and posting account remaps. Metadata survives journal rebuilds and connection deletions; inspect metadata whose source event is gone with `clams metadata list --orphaned`."
 )]
 pub(crate) struct MetadataArgs {
     #[command(subcommand)]
@@ -35,6 +36,8 @@ pub(crate) enum MetadataCommand {
     Custody(custody::CustodyArgs),
     #[doc = "List, rename or delete tags across every event in the book."]
     Tag(tag::TagArgs),
+    #[doc = "Import or export BIP-329 wallet transaction labels as JSONL."]
+    Bip329(bip329::Bip329Args),
 }
 
 #[derive(Args)]

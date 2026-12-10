@@ -87,7 +87,7 @@ pub use journal_read::{ActivitySpan, JournalChannelFacts, LightningChannel, Sqli
 pub use linked_transfers::lightning_payment_hash;
 #[doc = r" Current root-database schema version used by the `SQLite` adapter."]
 pub const SQLITE_SCHEMA_VERSION: u32 = schema::SQLITE_SCHEMA_VERSION;
-pub use read::SqliteReadView;
+pub use read::{SqliteReadView, extract_onchain_txid};
 pub use write::JournalWriteCache;
 #[doc = r" Conventional concrete `SQLite` adapter name."]
 pub type SqliteStore = SqliteStorage;

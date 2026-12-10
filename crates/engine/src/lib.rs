@@ -74,8 +74,10 @@ pub use custom::{
 pub use engine_read::{EngineRead, StalePolicy};
 pub use engine_reader::EngineReader;
 pub use event_annotations::{
+    Bip329ImportOptions, Bip329ImportSummary, Bip329OverwritePolicy, Bip329ParseError,
     EventAnnotationBatchRequest, EventAnnotationEdit, EventAnnotationError, EventAnnotationOutcome,
-    EventAnnotationPlan, EventAnnotationRequest, OrphanedEventMetadataPage, PruneMode,
+    EventAnnotationPlan, EventAnnotationRequest, OrphanedEventMetadataPage, ParsedBip329Labels,
+    PruneMode, extract_onchain_txid, format_bip329_tx_line, parse_bip329_jsonl,
 };
 pub use journal_entries::{
     JournalEntriesCsvReceipt, JournalEntriesCsvRequest, JournalEntriesPageReceipt,

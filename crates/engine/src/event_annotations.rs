@@ -11,6 +11,7 @@ use thiserror::Error;
 use crate::JournalReadError;
 
 mod account;
+mod bip329;
 mod custody;
 mod edit;
 mod orphans;
@@ -20,6 +21,10 @@ mod read;
 mod tags;
 mod target;
 
+pub use bip329::{
+    Bip329ImportOptions, Bip329ImportSummary, Bip329OverwritePolicy, Bip329ParseError,
+    ParsedBip329Labels, extract_onchain_txid, format_bip329_tx_line, parse_bip329_jsonl,
+};
 pub use orphans::OrphanedEventMetadataPage;
 pub use prune::PruneMode;
 
