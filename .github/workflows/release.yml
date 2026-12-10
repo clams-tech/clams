@@ -345,7 +345,7 @@ jobs:
     if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.publishing == 'true' && (needs.build-global-artifacts.result == 'skipped' || needs.build-global-artifacts.result == 'success') && (needs.build-local-artifacts.result == 'skipped' || needs.build-local-artifacts.result == 'success') }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    runs-on: "ubuntu-22.04"
+    runs-on: "ubuntu-24.04"
     outputs:
       val: ${{ steps.host.outputs.manifest }}
     steps:
@@ -390,6 +390,23 @@ jobs:
         run: |
           # Remove the granular manifests
           rm -f artifacts/*-dist-manifest.json
+      - name: Sign release manifest
+        shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.CLAMS_RELEASE_SIGNING_KEY }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          PUBLISHER: RWSFqVu41UN9chx9JQEE/3VXIfEqUJcjGZwitpTcOcrE52bh1VmU5ozR
+        run: |
+          set -euo pipefail
+          test -n "$SIGNING_KEY"
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          key="$RUNNER_TEMP/clams-release.key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          chmod 600 "$key"
+          minisign -S -s "$key" -t "clams-release $TAG" -m artifacts/dist-manifest.json
+          minisign -V -P "$PUBLISHER" -m artifacts/dist-manifest.json
       - name: Create GitHub Release
         env:
           PRERELEASE_FLAG: "${{ fromJson(steps.host.outputs.manifest).announcement_is_prerelease && '--prerelease' || '' }}"

@@ -65,16 +65,13 @@ pub(crate) struct InstallArgs {
 #[doc = "The Clams plugin registry."]
 const REGISTRY: &str = "https://account.clams.tech/v1/plugins/";
 
-#[doc = "The minisign public key every plugin in the Clams plugin registry is signed with."]
-const CLAMS_PUBLISHER_KEY: &str = "RWSFqVu41UN9chx9JQEE/3VXIfEqUJcjGZwitpTcOcrE52bh1VmU5ozR";
-
 #[doc = "The key the Clams plugin registry signs with: `CLAMS_PLUGIN_REGISTRY_KEY` when set, for a registry you run yourself, else the Clams publisher key."]
 pub(crate) fn clams_registry_key() -> crate::storage::CliResult<clams_engine::plugins::PublisherKey>
 {
     let key = match std::env::var("CLAMS_PLUGIN_REGISTRY_KEY") {
         Ok(value) if !value.is_empty() => value,
         Ok(_) | Err(std::env::VarError::NotPresent | std::env::VarError::NotUnicode(_)) => {
-            CLAMS_PUBLISHER_KEY.to_owned()
+            clams_engine::plugins::CLAMS_PUBLISHER_KEY.to_owned()
         }
     };
     Ok(clams_engine::plugins::PublisherKey::parse(&key)?)

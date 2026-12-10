@@ -5,6 +5,7 @@ members = ["cargo:."]
 dist = false
 cargo-dist-version = "0.30.3"
 ci = "github"
+allow-dirty = ["ci"]
 targets = [
     "aarch64-apple-darwin",
     "x86_64-apple-darwin",

@@ -34,6 +34,7 @@ mod status;
 mod storage;
 mod table;
 mod time_input;
+mod update;
 mod write_status;
 
 use std::{
@@ -44,7 +45,7 @@ use std::{
     },
 };
 
-use args::{BookCommand, Cli, Command};
+use args::{BookCommand, Cli, Command, MachineCommand};
 
 const EXIT_CANCELLED: u8 = 130;
 const EXIT_DIAGNOSTIC_LOST: u8 = 74;
@@ -169,9 +170,7 @@ fn dispatch_command(
     cancellation: &clams_engine::CancellationToken,
 ) -> storage::CliResult<CommandOutput> {
     match command {
-        Command::Config(args) => run_output(config::run(&args), json),
-        Command::Spec { depth, path } => run_output(spec::run(&path, depth), json),
-        Command::Completions { shell } => rendered(completions::run(shell)),
+        Command::Machine(command) => dispatch_machine(command, json, cancellation),
         Command::Status(_) => run_output(status::run(), json),
         Command::Balances(args) => rendered(balances::run(&args, json, cancellation)),
         Command::Setup(args) => run_output(setup::run(&args, json), json),
@@ -184,14 +183,27 @@ fn dispatch_command(
             run_output(journals::run(options.command), json)
         }
         Command::Onchain(options) => run_output(onchain::run(options.command), json),
-        Command::Plugin(options) => run_output(plugin::run(options.command), json),
         Command::Report(options) => {
             presentation::set_allow_stale(options.command.allow_stale());
             rendered(report::run(options.command, json, cancellation))
         }
         Command::Rates(options) => run_output(rates::run(options.command, cancellation), json),
-        Command::Logs(options) => run_output(logs::run(options.command), json),
         Command::Book(command) => run_output(book_command(command, cancellation), json),
+    }
+}
+
+fn dispatch_machine(
+    command: MachineCommand,
+    json: bool,
+    cancellation: &clams_engine::CancellationToken,
+) -> storage::CliResult<CommandOutput> {
+    match command {
+        MachineCommand::Config(args) => run_output(config::run(&args), json),
+        MachineCommand::Spec { depth, path } => run_output(spec::run(&path, depth), json),
+        MachineCommand::Completions { shell } => rendered(completions::run(shell)),
+        MachineCommand::Plugin(options) => run_output(plugin::run(options.command), json),
+        MachineCommand::Logs(options) => run_output(logs::run(options.command), json),
+        MachineCommand::Update(args) => run_output(update::run(&args, cancellation), json),
     }
 }
 

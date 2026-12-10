@@ -9,6 +9,8 @@ use sha2::{Digest as _, Sha256};
 
 use super::PluginStoreError;
 
+#[doc = r" The minisign public key Clams signs its official releases and plugin registry packages with."]
+pub const CLAMS_PUBLISHER_KEY: &str = "RWSFqVu41UN9chx9JQEE/3VXIfEqUJcjGZwitpTcOcrE52bh1VmU5ozR";
 #[doc = r" Extension appended to a signed file's name for its detached minisign signature."]
 pub const SIGNATURE_EXTENSION: &str = "minisig";
 #[doc = r" Largest signature file accepted, in bytes."]
@@ -119,7 +121,7 @@ fn hex_char(nibble: u8) -> char {
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut hex = String::with_capacity(64);
     for byte in digest {

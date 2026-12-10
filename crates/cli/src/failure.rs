@@ -99,6 +99,9 @@ pub(crate) fn classify(error: &(dyn Error + 'static)) -> Option<ErrorClassificat
             Some("clams rates sync --help"),
         ));
     }
+    if let Some(update) = error.downcast_ref::<clams_engine::update::UpdateError>() {
+        return Some(classify_update(update));
+    }
     if error.is::<clams_engine::connections::LiquidDescriptorConnectionError>() {
         return Some(ErrorClassification::new(
             "invalid_input",
@@ -343,4 +346,30 @@ fn classify_plugin_and_license(error: &(dyn Error + 'static)) -> Option<ErrorCla
         ));
     }
     None
+}
+
+fn classify_update(error: &clams_engine::update::UpdateError) -> ErrorClassification {
+    use clams_engine::update::UpdateError;
+    match error {
+        UpdateError::InvalidVersion { .. }
+        | UpdateError::InvalidReleaseUrl
+        | UpdateError::InvalidReleaseKey => {
+            ErrorClassification::new("invalid_input", Some("clams update --help"))
+        }
+        UpdateError::Cancelled => ErrorClassification::new("cancelled", None),
+        UpdateError::AutomaticRollback { .. } => {
+            ErrorClassification::new("rollback_rejected", Some("clams update --help"))
+        }
+        UpdateError::UnsupportedPlatform { .. }
+        | UpdateError::Download { .. }
+        | UpdateError::DownloadStatus { .. }
+        | UpdateError::Redirect { .. }
+        | UpdateError::Manifest { .. }
+        | UpdateError::Signature { .. }
+        | UpdateError::ChecksumMismatch { .. }
+        | UpdateError::Archive { .. }
+        | UpdateError::InstallPath { .. }
+        | UpdateError::Io { .. }
+        | _ => ErrorClassification::new("update_error", Some("clams update --help")),
+    }
 }

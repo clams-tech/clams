@@ -17,6 +17,7 @@ pub(crate) mod report;
 pub(crate) mod settings;
 pub(crate) mod setup;
 pub(crate) mod storage;
+pub(crate) mod update;
 
 pub(crate) use parsing::parse;
 
@@ -62,11 +63,19 @@ impl Cli {
     #[doc = "# Errors"]
     #[doc = "Returns a conflict for combined output modes or restore with an explicit --root."]
     pub(crate) fn validate(mut self) -> Result<Self, clap::Error> {
-        self.output.json |= matches!(self.command, Command::Spec { .. });
-        self.output.quiet |= matches!(self.command, Command::Completions { .. });
+        self.output.json |= matches!(self.command, Command::Machine(MachineCommand::Spec { .. }));
+        self.output.quiet |= matches!(
+            self.command,
+            Command::Machine(MachineCommand::Completions { .. })
+        );
         let conflict = if self.output.json && self.output.plain {
             Some("the argument '--json' cannot be used with '--plain'; choose one output format")
-        } else if self.output.json && matches!(self.command, Command::Completions { .. }) {
+        } else if self.output.json
+            && matches!(
+                self.command,
+                Command::Machine(MachineCommand::Completions { .. })
+            )
+        {
             Some("completions writes a shell script; remove --json")
         } else if self.root.is_some()
             && matches!(self.command, Command::Book(BookCommand::Restore(_)))
@@ -151,6 +160,33 @@ pub(crate) struct StyleFlags {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    #[command(flatten)]
+    Machine(MachineCommand),
+    #[doc = "Show book readiness, connections, journals, rates and the next recommended command without modifying anything."]
+    Status(crate::status::StatusArgs),
+    #[doc = "Show per-connection, per-asset wallet balances with fiat valuations and consolidated totals."]
+    Balances(crate::balances::BalancesArgs),
+    #[doc = "Set up Bitcoin, the standard chart, a reporting fiat and a Bitcoin data source; guides terminal users through missing choices."]
+    Setup(setup::SetupArgs),
+    #[doc = "Show, set and unset per-book reporting defaults and proxy choices."]
+    Settings(settings::SettingsArgs),
+    #[doc = r" Register, configure, sync and import connections."]
+    Connection(ConnectionArgs),
+    #[doc = r" Publish journals from synced wallets."]
+    Journals(JournalsArgs),
+    #[doc = r" Register and inspect local Bitcoin onchain data sources."]
+    Onchain(onchain::OnchainArgs),
+    #[doc = r" Generate accounting reports from the accepted journal generation."]
+    Report(ReportArgs),
+    #[doc = r" Download and inspect exchange rates used by gain reports."]
+    Rates(RatesArgs),
+    #[command(flatten)]
+    Book(BookCommand),
+}
+
+#[doc = "Machine-level commands that do not open a book; they appear among the top-level commands."]
+#[derive(Subcommand)]
+pub(crate) enum MachineCommand {
     #[doc = "Explain structured command inputs, their fields and editable examples without opening a book."]
     Config(crate::config::ConfigArgs),
     #[doc = "Write a completion script for the selected shell without opening a book."]
@@ -176,30 +212,13 @@ pub(crate) enum Command {
         #[arg(value_name = "COMMAND")]
         path: Vec<String>,
     },
-    #[doc = "Show book readiness, connections, journals, rates and the next recommended command without modifying anything."]
-    Status(crate::status::StatusArgs),
-    #[doc = "Show per-connection, per-asset wallet balances with fiat valuations and consolidated totals."]
-    Balances(crate::balances::BalancesArgs),
-    #[doc = "Set up Bitcoin, the standard chart, a reporting fiat and a Bitcoin data source; guides terminal users through missing choices."]
-    Setup(setup::SetupArgs),
-    #[doc = "Show, set and unset per-book reporting defaults and proxy choices."]
-    Settings(settings::SettingsArgs),
-    #[doc = r" Register, configure, sync and import connections."]
-    Connection(ConnectionArgs),
-    #[doc = r" Publish journals from synced wallets."]
-    Journals(JournalsArgs),
-    #[doc = r" Register and inspect local Bitcoin onchain data sources."]
-    Onchain(onchain::OnchainArgs),
     #[doc = r" Install, list and remove the connector plugins that plugin connections sync through."]
     Plugin(plugin::PluginArgs),
-    #[doc = r" Generate accounting reports from the accepted journal generation."]
-    Report(ReportArgs),
-    #[doc = r" Download and inspect exchange rates used by gain reports."]
-    Rates(RatesArgs),
     #[doc = r" Show or export this machine's redacted log files, to attach when reporting a problem."]
     Logs(logs::LogsArgs),
-    #[command(flatten)]
-    Book(BookCommand),
+    #[doc = r" Update this Clams binary to the latest or a chosen signed GitHub Release."]
+    #[command(after_help = update::AFTER_HELP)]
+    Update(update::UpdateArgs),
 }
 
 #[doc = "The commands that edit the book's assets, chart, event metadata or copy the whole book;"]

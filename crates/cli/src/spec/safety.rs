@@ -294,6 +294,14 @@ pub(super) const GROUPS: &[(CommandSafety, &[&str])] = &[
         ),
         &["logs export"],
     ),
+    (
+        CommandSafety::new(
+            CommandEffect::WritesFile,
+            BookAccess::None,
+            NetworkAccess::Network,
+        ),
+        &["update"],
+    ),
 ];
 
 const SECRET_LONG_FLAGS: &[&str] = &[

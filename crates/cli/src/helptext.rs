@@ -73,6 +73,7 @@ Output:
 Environment:
   CLAMS_HOME overrides $HOME/.clams ($USERPROFILE/.clams on Windows) for plugins, logs and default data.
   CLAMS_PLUGIN_REGISTRY overrides the registry URL and CLAMS_PLUGIN_REGISTRY_KEY overrides its minisign public key.
+  CLAMS_RELEASE_URL overrides the Clams release URL and CLAMS_RELEASE_KEY overrides its minisign public key.
   NO_COLOR or TERM=dumb disables application error color and takes precedence over FORCE_COLOR.
   Otherwise FORCE_COLOR enables color, or color follows the stderr terminal.
   COLUMNS, or else the stdout terminal's width, sets the table width; wider tables wrap their

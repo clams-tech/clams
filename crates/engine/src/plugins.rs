@@ -14,7 +14,7 @@ mod signature;
 mod source;
 mod usage;
 
-pub(super) fn fetcher(url: &str, root: ApiRoot, limits: Limits) -> Fetcher {
+pub(crate) fn fetcher(url: &str, root: ApiRoot, limits: Limits) -> Fetcher {
     let client = Fetcher::new(root, limits, Tls::WebPki);
     if is_explicit_loopback(url) {
         client.allow_private_loopback()
@@ -23,7 +23,7 @@ pub(super) fn fetcher(url: &str, root: ApiRoot, limits: Limits) -> Fetcher {
     }
 }
 
-fn is_explicit_loopback(url: &str) -> bool {
+pub(crate) fn is_explicit_loopback(url: &str) -> bool {
     let Some(rest) = url
         .split_once("://")
         .filter(|(scheme, _)| {
@@ -78,5 +78,6 @@ pub use report::{
     ExportedNetwork, ExportedReport, PolicyInForce, ReportExportError, ReportExportRequest,
     check_currency, check_options, check_policy, plugin_tax_year,
 };
-pub use signature::{PublisherKey, SIGNATURE_EXTENSION, Signer, admit};
+pub(crate) use signature::sha256_hex;
+pub use signature::{CLAMS_PUBLISHER_KEY, PublisherKey, SIGNATURE_EXTENSION, Signer, admit};
 pub use source::{PluginSource, RemotePlugin};
