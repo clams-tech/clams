@@ -1,5 +1,9 @@
 #![doc = "Reads and edits user transfer correspondences through the storage owner's atomic transactions."]
 
+mod suggest;
+
+pub use suggest::{TransferSuggestRequest, TransferSuggestionView, TransferSuggestionsView};
+
 use crate::{CancellationToken, Engine, EngineRead, JournalReadError, WriteMode};
 use clams_journal::decisions::TransferLinkStatus;
 use clams_storage_sqlite::api::{

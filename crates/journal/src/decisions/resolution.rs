@@ -157,16 +157,21 @@ pub fn resolve_transfer_link(
     }
 }
 
-fn is_bitcoin_code(code: Option<&str>) -> bool {
-    matches!(code, Some("BTC" | "L-BTC"))
+#[doc = "Asset codes eligible for cross-asset Bitcoin/Liquid peg transfer pairing."]
+pub const BITCOIN_PEG_ASSET_CODES: [&str; 2] = ["BTC", "L-BTC"];
+
+#[doc = "Returns whether an asset code participates in cross-asset Bitcoin/Liquid peg pairing."]
+#[must_use]
+pub fn is_bitcoin_peg_code(code: &str) -> bool {
+    BITCOIN_PEG_ASSET_CODES.contains(&code)
 }
 
 fn assets_compatible(from: &TransferEndpointFacts, to: &TransferEndpointFacts) -> bool {
     if from.asset == to.asset && from.network == to.network {
         return true;
     }
-    is_bitcoin_code(from.asset_code.as_deref())
-        && is_bitcoin_code(to.asset_code.as_deref())
+    from.asset_code.as_deref().is_some_and(is_bitcoin_peg_code)
+        && to.asset_code.as_deref().is_some_and(is_bitcoin_peg_code)
         && from.amount.precision() == to.amount.precision()
 }
 

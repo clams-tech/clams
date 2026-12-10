@@ -1,6 +1,7 @@
 #![doc = "Submits transfer decisions to their atomic engine operations and presents all retained links."]
 
 mod present;
+mod suggest;
 
 use crate::{
     args::journals::{TransferArgs, TransferCommand},
@@ -32,6 +33,7 @@ pub(super) fn run(args: TransferArgs) -> CliResult<Output> {
                 crate::storage::page_limit(args.limit)?,
             )?)
         }
+        TransferCommand::Suggest(args) => suggest::run(&engine, &args),
         TransferCommand::Link(args) => {
             let request = TransferLink {
                 id: TransferLinkId::try_from(uuid::Uuid::new_v4().into_bytes())?,

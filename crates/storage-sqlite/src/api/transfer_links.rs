@@ -1,7 +1,7 @@
 #![doc = "Typed mutable decisions pairing two stable source journal lines."]
 
 use clams_journal::decisions::{JournalLine, TransferEndpointFacts, TransferLinkStatus};
-use clams_ledger::Timestamp;
+use clams_ledger::{AssetId, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::TransferLinkId;
@@ -53,4 +53,15 @@ pub enum TransferLinkFilter {
     All,
     #[doc = "Include only links whose resolved status is inactive."]
     InactiveOnly,
+}
+
+#[doc = "Optional pushdown filters for reading unmatched transfer suggestion candidates."]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TransferSuggestionCandidateFilter {
+    #[doc = "Optional inclusive lower bound on journal accounting timestamp."]
+    pub from: Option<Timestamp>,
+    #[doc = "Optional exclusive upper bound on journal accounting timestamp."]
+    pub to: Option<Timestamp>,
+    #[doc = "Optional asset identities to include; empty includes every asset."]
+    pub asset_ids: Vec<AssetId>,
 }

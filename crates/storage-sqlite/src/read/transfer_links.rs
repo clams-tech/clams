@@ -1,17 +1,15 @@
 #![doc = "Reads retained transfer links and resolves their current source posting facts in SQL batches."]
 
+mod candidates;
+mod facts;
 mod filtered;
 mod sql;
 
 use std::collections::BTreeMap;
 
-use clams_chart::{AssetAccount, ChartOfAccounts, StandardAccount};
-use clams_journal::decisions::{
-    JournalLine, TransferEndpointFacts, TransferEndpointKind, resolve_transfer_link,
-};
-use clams_ledger::{AccountId, JournalId, LineId};
+use clams_journal::decisions::{JournalLine, TransferEndpointFacts, resolve_transfer_link};
+use clams_ledger::{JournalId, LineId};
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use std::collections::BTreeSet;
 
 use crate::codec::{decode_timestamp, decode_transfer_link, map_sql_error};
 use crate::{
@@ -24,7 +22,7 @@ use crate::{
 
 pub(crate) use sql::adjustments_cte;
 
-fn error(error: rusqlite::Error) -> StorageError {
+pub(super) fn error(error: rusqlite::Error) -> StorageError {
     map_sql_error("reading transfer links", error)
 }
 
@@ -149,7 +147,7 @@ fn resolve_all(
         return Ok(Vec::new());
     }
     let mut facts = endpoint_facts(connection, range)?;
-    let clearing = clearing_account(connection)?;
+    let clearing = facts::clearing_account(connection)?;
     Ok(links
         .into_iter()
         .map(|link| {
@@ -161,29 +159,12 @@ fn resolve_all(
 
 type EndpointFacts = (Option<TransferEndpointFacts>, Option<TransferEndpointFacts>);
 
-fn clearing_account(
-    connection: &Connection,
-) -> Result<Option<clams_ledger::AccountId>, StorageError> {
-    let clearing = StandardAccount::Asset(AssetAccount::InternalTransferClearing).id();
-    let exists = connection.query_row("SELECT EXISTS(SELECT 1 FROM main.catalogue_accounts WHERE id=?1 AND deleted_revision IS NULL)",
-        params![crate::codec::account_blob(clearing).to_vec()], |row| row.get::<_, bool>(0)).map_err(error)?;
-    Ok(exists.then_some(clearing))
-}
-
 #[doc = "Endpoint facts of the links whose identity lies in the inclusive range, or of every link."]
 fn endpoint_facts(
     connection: &Connection,
     range: Option<(TransferLinkId, TransferLinkId)>,
 ) -> Result<BTreeMap<TransferLinkId, EndpointFacts>, StorageError> {
-    let accounts = crate::catalogue::accounts::all_accounts(connection)?;
-    let chart = ChartOfAccounts::try_new(
-        accounts
-            .values()
-            .map(|record| record.definition.to_chart_account())
-            .collect::<Result<Vec<_>, _>>()?,
-    )
-    .map_err(StorageError::corrupt_because("invalid transfer chart"))?;
-    let owned = chart.owned_asset_accounts();
+    let (chart, owned) = facts::load_chart_and_owned(connection)?;
     let mut statement = connection
         .prepare(&format!("{} SELECT * FROM link_facts", sql::facts_cte()))
         .map_err(error)?;
@@ -198,7 +179,7 @@ fn endpoint_facts(
         let slot = facts
             .entry(id(&row.get::<_, Vec<u8>>(0).map_err(error)?)?)
             .or_default();
-        let mut endpoint = endpoint(row, &chart, &owned)?;
+        let mut endpoint = facts::decode_endpoint_facts(row, 2, &chart, &owned)?;
         let current = if row.get::<_, i64>(1).map_err(error)? == 0 {
             &mut slot.0
         } else {
@@ -240,89 +221,11 @@ pub(crate) fn resolve(
     let endpoints = endpoint_facts(connection, Some((link.id, link.id)))?
         .remove(&link.id)
         .unwrap_or_default();
-    Ok(resolved(link, endpoints, clearing_account(connection)?))
-}
-
-fn endpoint(
-    row: &Row<'_>,
-    chart: &ChartOfAccounts,
-    owned: &BTreeSet<AccountId>,
-) -> Result<Option<TransferEndpointFacts>, StorageError> {
-    if row.get::<_, Option<i64>>(2).map_err(error)?.is_none() {
-        return Ok(None);
-    }
-    let posting = crate::journal::decode_posting(row, 3)
-        .map_err(|error| StorageError::Corruption(error.to_string()))?;
-    let Some(account) = chart.get(posting.account_id()) else {
-        return Ok(None);
-    };
-    let mut custodies = Vec::new();
-    if let Some(bytes) = row.get::<_, Option<Vec<u8>>>(19).map_err(error)? {
-        let account = crate::codec::decode_account(&bytes)?;
-        if owned.contains(&account) {
-            let connection =
-                crate::codec::decode_connection(&row.get::<_, Vec<u8>>(20).map_err(error)?)?;
-            custodies.push((connection, account));
-        }
-    }
-    let unit: i64 = row.get(15).map_err(error)?;
-    let configuration: Option<crate::api::catalogue::ConnectionConfigurationRecord> = row
-        .get::<_, Option<Vec<u8>>>(22)
-        .map_err(error)?
-        .map(|bytes| crate::catalogue::decode(&bytes))
-        .transpose()?;
-    let reported = row.get::<_, Option<String>>(23).map_err(error)?;
-    let network = configuration.as_ref().and_then(|record| {
-        crate::journal_read::connection_network(record.configuration.settings.as_ref(), reported)
-    });
-    let raw_clearing = crate::codec::decode_account(&row.get::<_, Vec<u8>>(24).map_err(error)?)?
-        == StandardAccount::Asset(AssetAccount::InternalTransferClearing).id();
-    Ok(Some(TransferEndpointFacts {
-        account_id: posting.account_id(),
-        counterparty: account.kind() != clams_chart::AccountKind::Asset,
-        custodies,
-        at: decode_timestamp(
-            row.get(16).map_err(error)?,
-            row.get(17).map_err(error)?,
-            "transfer journal",
-        )?,
-        network: network.or(row.get(18).map_err(error)?),
-        side: posting.side(),
-        asset: posting.asset_id(),
-        asset_code: row.get(26).map_err(error)?,
-        amount: posting.amount(),
-        ledger_role: posting.role(),
-        excluded: row.get(13).map_err(error)?,
-        account_override: row
-            .get::<_, bool>(14)
-            .map_err(error)?
-            .then_some(posting.account_id()),
-        native_relation: (matches!(
-            unit,
-            crate::UNIT_KIND_BITCOIN_TX
-                | crate::UNIT_KIND_LIQUID_TRANSACTION
-                | crate::UNIT_KIND_LIGHTNING_HASH
-                | crate::UNIT_KIND_LIGHTNING_RECORD
-        ) && row.get::<_, bool>(21).map_err(error)?)
-            || (matches!(
-                unit,
-                crate::UNIT_KIND_STATEMENT_EVENT
-                    | crate::UNIT_KIND_BITCOIN_TX
-                    | crate::UNIT_KIND_LIGHTNING_HASH
-            ) && raw_clearing)
-            || (unit == crate::UNIT_KIND_MANAGED_BALANCE
-                && raw_clearing
-                && row.get::<_, bool>(25).map_err(error)?),
-        kind: match unit {
-            crate::UNIT_KIND_STATEMENT_EVENT | crate::UNIT_KIND_MANAGED_BALANCE => {
-                TransferEndpointKind::Statement
-            }
-            crate::UNIT_KIND_BITCOIN_TX | crate::UNIT_KIND_LIQUID_TRANSACTION => {
-                TransferEndpointKind::Onchain
-            }
-            _ => TransferEndpointKind::Other,
-        },
-    }))
+    Ok(resolved(
+        link,
+        endpoints,
+        facts::clearing_account(connection)?,
+    ))
 }
 
 impl SqliteReadView {

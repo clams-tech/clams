@@ -35,6 +35,7 @@ mod issue_resolution;
 pub use issue_resolution::{ArchivePurpose, IssueResolution};
 mod transfer_links;
 pub use effective_journal::{adjusted_journal, effective_journal};
+pub use transfer_links::{TransferSuggestRequest, TransferSuggestionView, TransferSuggestionsView};
 mod catalogue_write;
 mod event_annotations;
 pub mod journal_entries;

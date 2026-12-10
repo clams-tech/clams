@@ -11,11 +11,11 @@ pub(crate) use read::{
     ExcludedFilterArg, JournalCriteria, JournalFilters, JournalGetArgs, JournalListArgs,
     JournalOrderArg,
 };
-pub(crate) use transfer::{TransferArgs, TransferCommand};
+pub(crate) use transfer::{TransferArgs, TransferCommand, TransferSuggestArgs};
 
 #[derive(Subcommand)]
 pub(crate) enum JournalsCommand {
-    #[doc = "Assert, list and delete user transfer correspondences."]
+    #[doc = "Suggest, assert, list and delete user transfer correspondences."]
     Transfer(TransferArgs),
     #[doc = "Browse whole journals (or count matches with --count) with live event metadata and account remaps."]
     List(Box<JournalListArgs>),
