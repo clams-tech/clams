@@ -9,6 +9,7 @@ pub(crate) mod custom;
 pub(crate) mod delete;
 pub(crate) mod get;
 pub(crate) mod import;
+pub(crate) mod imports;
 pub(crate) mod node_help;
 pub(crate) mod policy;
 pub(crate) mod records;
@@ -44,6 +45,8 @@ pub(crate) enum ConnectionCommand {
     Sync(sync::SyncArgs),
     #[doc = r" Read an exported statement or wallet CSV into a registered connection."]
     Import(import::ImportArgs),
+    #[doc = r" List or roll back retained statement imports for a connection."]
+    Imports(imports::ImportsArgs),
     #[doc = r" Inspect one connection's stored summary without network access."]
     Get(get::GetArgs),
     #[doc = r" Get or replace optional accounting choices for a connection."]

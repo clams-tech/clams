@@ -25,6 +25,7 @@ CREATE TABLE statement_events(
     PRIMARY KEY(id,revision)
 ) STRICT;
 CREATE INDEX statement_events_revision ON statement_events(revision);
+CREATE INDEX statement_events_archive ON statement_events(archive_id);
 
 CREATE TABLE statement_heads(
     id TEXT PRIMARY KEY,

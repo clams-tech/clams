@@ -1,5 +1,6 @@
 #![doc = r" Source-neutral statement import outcomes and retained evidence reads."]
 pub(crate) mod chain_row;
+mod delete;
 pub(crate) mod import;
 mod original;
 mod preview;

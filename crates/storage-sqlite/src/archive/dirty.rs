@@ -6,10 +6,11 @@ use rusqlite::{Connection, params};
 
 use super::movements::ONCHAIN_TRANSACTION_ORIGIN;
 use crate::codec::{connection_blob, decode_connection, map_sql_error};
-use crate::journal::{UNIT_KIND_MANAGED_BALANCE, UNIT_KIND_STATEMENT_EVENT};
+use crate::journal::UNIT_KIND_MANAGED_BALANCE;
 use crate::{SqliteReadView, SqliteStorage};
 
 mod closure;
+mod statement;
 pub use closure::{ChangedMovement, MovementRef};
 
 #[doc = "What the last generation recorded about one connection."]
@@ -352,49 +353,4 @@ impl SqliteStorage {
         rows.map(|row| row.map_err(|error| map_sql_error("reading a journal unit", error)))
             .collect()
     }
-
-    #[doc = "The statement events whose current record was written after `revision`, and the statement units"]
-    #[doc = "of stored journals and issues whose event is no longer current."]
-    #[doc = ""]
-    #[doc = "# Errors"]
-    #[doc = "Fails on database errors."]
-    pub fn dirty_statement_units(
-        &self,
-        revision: u64,
-    ) -> Result<Vec<(i64, Vec<u8>)>, StorageError> {
-        read_dirty_statement_units(&self.connection, revision)
-    }
-}
-
-impl SqliteReadView {
-    #[doc = "The statement events of this snapshot stored after `revision`, and the units of statements that no longer exist."]
-    #[doc = ""]
-    #[doc = "# Errors"]
-    #[doc = "Fails on database errors."]
-    pub fn dirty_statement_units(
-        &self,
-        revision: u64,
-    ) -> Result<Vec<(i64, Vec<u8>)>, StorageError> {
-        read_dirty_statement_units(&self.connection, revision)
-    }
-}
-
-fn read_dirty_statement_units(
-    connection: &Connection,
-    revision: u64,
-) -> Result<Vec<(i64, Vec<u8>)>, StorageError> {
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT CAST(e.id AS BLOB) FROM statement_events e JOIN statement_heads h ON h.id = e.id AND h.revision = e.revision WHERE e.revision > ?1 \
-             UNION SELECT unit_key FROM journals j WHERE j.unit_kind = ?2 AND NOT EXISTS (SELECT 1 FROM statement_heads h WHERE h.id = CAST(j.unit_key AS TEXT)) \
-             UNION SELECT unit_key FROM issues i WHERE i.unit_kind = ?2 AND NOT EXISTS (SELECT 1 FROM statement_heads h WHERE h.id = CAST(i.unit_key AS TEXT))",
-        )
-        .map_err(|error| map_sql_error("reading dirty statement events", error))?;
-    let rows = statement
-        .query_map(params![revision, UNIT_KIND_STATEMENT_EVENT], |row| {
-            Ok((UNIT_KIND_STATEMENT_EVENT, row.get::<_, Vec<u8>>(0)?))
-        })
-        .map_err(|error| map_sql_error("reading dirty statement events", error))?;
-    rows.map(|row| row.map_err(|error| map_sql_error("reading a dirty statement event", error)))
-        .collect()
 }

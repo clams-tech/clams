@@ -2,7 +2,7 @@
 
 use super::{ConnectionId, Deserialize, Deserializer, Serializer, de};
 
-pub(super) mod connection_id_serde {
+pub(crate) mod connection_id_serde {
     use super::{ConnectionId, Deserialize, Deserializer, Serializer, de};
 
     pub(crate) fn serialize<S>(value: &ConnectionId, serializer: S) -> Result<S::Ok, S::Error>

@@ -12,6 +12,7 @@ mod delete;
 pub(crate) mod display;
 mod get;
 mod import;
+mod imports;
 mod liquid_descriptor;
 mod listing;
 mod lnd;
@@ -56,6 +57,7 @@ pub(crate) fn run(
             sync::run(&args, cancellation)
         }
         ConnectionCommand::Import(args) => import::run(&args),
+        ConnectionCommand::Imports(args) => imports::run(&args),
         ConnectionCommand::Get(args) => get::run(&args),
         ConnectionCommand::Policy(args) => policy::run(args),
     }

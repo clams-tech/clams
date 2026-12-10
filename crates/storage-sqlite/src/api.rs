@@ -28,7 +28,7 @@ use std::{
 use clams_ledger::{ConnectionId, Generation, MAX_DURABLE_COUNTER, Revision};
 use clams_source::{BitcoinNetwork, ParticipantId, SourceVersion};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
-use serialization::connection_id_serde;
+pub(crate) use serialization::connection_id_serde;
 
 mod bounded_json;
 mod connections;

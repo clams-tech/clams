@@ -152,16 +152,44 @@ pub(crate) fn nwc_owner(
     owner(db, Kind::Nwc, &nwc_identity(namespace))
 }
 
+fn statement_archive_identity(source: &str, original: &[u8]) -> String {
+    let mut digest = Sha256::new();
+    digest.update(source.as_bytes());
+    digest.update(original);
+    hex_lower(digest.finalize())
+}
+
 pub(crate) fn claim_statement_archive(
     db: &Connection,
     claimant: ConnectionId,
     source: &str,
     original: &[u8],
 ) -> Result<(), StorageError> {
-    let mut digest = Sha256::new();
-    digest.update(source.as_bytes());
-    digest.update(original);
-    claim(db, Kind::Statement, &hex_lower(digest.finalize()), claimant)
+    claim(
+        db,
+        Kind::Statement,
+        &statement_archive_identity(source, original),
+        claimant,
+    )
+}
+
+#[doc = r" Releases one statement-archive identity reservation owned by `claimant`."]
+pub(crate) fn release_statement_archive(
+    db: &Connection,
+    claimant: ConnectionId,
+    source: &str,
+    original: &[u8],
+) -> Result<(), StorageError> {
+    db.execute(
+        "DELETE FROM source_identity_reservations WHERE kind=?1 AND identity=?2 AND owner_connection_id=?3",
+        params![
+            Kind::Statement.as_str(),
+            statement_archive_identity(source, original),
+            connection_blob(claimant).as_slice()
+        ],
+    )
+    .map(|_| ())
+    .map_err(|error| map_sql_error("releasing statement archive reservation", error))
 }
 
 const fn watched_kind(source: &WatchedSource) -> Kind {

@@ -4,6 +4,8 @@ use clams_journal::statement::{StatementArchive, StatementArchiveRecord, Stateme
 use clams_ledger::Revision;
 use rusqlite::{Connection, OptionalExtension, params};
 mod apply;
+mod archives;
+mod delete;
 mod import;
 mod lifecycle;
 pub(crate) use lifecycle::delete_wallet_history;

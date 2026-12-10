@@ -154,7 +154,7 @@ pub(crate) use connection_cleanup::cleanup_connection_catalogue;
 
 pub(crate) use integrity::integrity_issues;
 pub(crate) use source_reservations::{
-    claim_node_sources, claim_statement_archive, replace_watched,
+    claim_node_sources, claim_statement_archive, release_statement_archive, replace_watched,
 };
 
 mod historical;

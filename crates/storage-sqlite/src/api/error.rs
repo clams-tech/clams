@@ -53,6 +53,26 @@ pub enum StorageError {
         #[doc = r" The first user found."]
         user: AssetUser,
     },
+    #[doc = r" A statement archive cannot be rolled back per file because its import merged into the native chain archive."]
+    #[error(
+        "statement archive {archive_id} ({statement_source}) merged into the native chain archive and cannot be rolled back per file; delete and recreate the connection with `clams connection delete` to reset"
+    )]
+    StatementArchiveNotRollbackable {
+        #[doc = r" Archive identity that cannot be rolled back per file."]
+        archive_id: String,
+        #[doc = r" Statement source identifier whose import wrote into native chain tables."]
+        statement_source: String,
+    },
+    #[doc = r" A statement archive cannot be rolled back while newer imports exist on the same connection."]
+    #[error(
+        "statement archive {archive_id} is not the newest import on this connection (newest is {newest_archive_id}); roll back newer imports first"
+    )]
+    StatementArchiveNotNewest {
+        #[doc = r" Archive identity targeted for rollback."]
+        archive_id: String,
+        #[doc = r" Newest retained archive identity on the same connection."]
+        newest_archive_id: String,
+    },
     #[doc = r" A page cursor is corrupt or belongs to another root/query/revision."]
     #[error("invalid or stale {query} cursor; restart pagination")]
     InvalidCursor {

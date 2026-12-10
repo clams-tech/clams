@@ -3,7 +3,9 @@
 use crate::{EngineRead, JournalReadError};
 use clams_journal::statement::{StatementArchiveRecord, StatementEventRecord};
 use clams_ledger::ConnectionId;
-use clams_storage_sqlite::api::statement::StatementCursor;
+use clams_storage_sqlite::api::statement::{
+    StatementArchiveCursor, StatementArchiveSummary, StatementCursor, StatementDeletionImpact,
+};
 use clams_storage_sqlite::api::{Page, PageLimit, StorageError};
 
 impl EngineRead<'_> {
@@ -78,5 +80,28 @@ impl EngineRead<'_> {
         limit: PageLimit,
     ) -> Result<Page<StatementEventRecord, StatementCursor>, StorageError> {
         self.view().statement_event_history(id, cursor, limit)
+    }
+    #[doc = r" Pages retained statement archive summaries for `connection`, newest revision first."]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns invalid cursor, bound, or storage errors."]
+    pub fn statement_archives_page(
+        &self,
+        connection: ConnectionId,
+        after: Option<&StatementArchiveCursor>,
+        limit: PageLimit,
+    ) -> Result<Page<StatementArchiveSummary, StatementArchiveCursor>, StorageError> {
+        self.view()
+            .statement_archives_page(connection, after, limit)
+    }
+    #[doc = r" Counts events, metadata and transfer links affected by deleting `archive_id` from `connection`."]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns invalid archive identity or storage errors."]
+    pub fn statement_deletion_impact(
+        &self,
+        connection: ConnectionId,
+        archive_id: &str,
+    ) -> Result<Option<StatementDeletionImpact>, StorageError> {
+        self.view()
+            .statement_deletion_impact(connection, archive_id)
     }
 }

@@ -122,7 +122,7 @@ pub(super) fn run(args: &DeleteArgs) -> CliResult<Output> {
     )
 }
 
-fn display_name(label: Option<&str>, id: ConnectionId) -> String {
+pub(super) fn display_name(label: Option<&str>, id: ConnectionId) -> String {
     match label {
         Some(label) if !label.is_empty() => format!("\"{label}\" ({id})"),
         _ => id.to_string(),

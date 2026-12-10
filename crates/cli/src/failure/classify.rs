@@ -110,6 +110,12 @@ pub(super) fn classify_storage(error: &clams_engine::api::StorageError) -> Error
         StorageError::AssetInUse { .. } => {
             ErrorClassification::new("conflict", Some("clams asset list"))
         }
+        StorageError::StatementArchiveNotRollbackable { .. } => {
+            ErrorClassification::new("invalid_input", Some("clams connection delete --help"))
+        }
+        StorageError::StatementArchiveNotNewest { .. } => {
+            ErrorClassification::new("conflict", Some("clams connection imports list"))
+        }
         StorageError::InvalidCursor { .. } => ErrorClassification::new("cursor_invalid", None),
         StorageError::LimitExceeded { .. } => ErrorClassification::new("limit_exceeded", None),
         StorageError::InvalidInput(msg) => classify_storage_input(msg),
