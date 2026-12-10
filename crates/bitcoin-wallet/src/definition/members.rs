@@ -2,7 +2,8 @@
 
 use super::derivation::derive_descriptor;
 use super::{
-    DefinitionError, DefinitionLimits, DerivationRange, DerivedScript, MemberId, member_id,
+    DefinitionError, DefinitionLimits, DerivationRange, DerivedScript, MemberId,
+    abbreviate_bip329_origin, member_id,
 };
 use bitcoin::{Address, Network};
 use miniscript::Descriptor;
@@ -49,6 +50,39 @@ impl WalletMember {
             MemberSource::Descriptor(descriptor) => Some(descriptor.to_string()),
             MemberSource::Address(_) => None,
         }
+    }
+
+    #[doc = r" Returns the BIP-329 abbreviated output descriptor origin when every key carries BIP-32 key origin metadata."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`DefinitionError::DescriptorConstruction`] if descriptor key translation fails."]
+    pub fn bip329_origin(&self) -> Result<Option<String>, DefinitionError> {
+        match &self.source {
+            MemberSource::Descriptor(descriptor) => abbreviate_bip329_origin(descriptor),
+            MemberSource::Address(_) => Ok(None),
+        }
+    }
+
+    #[doc = r" Returns the single BIP-329 abbreviated output descriptor origin shared by every supplied member, if any."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`DefinitionError::DescriptorConstruction`] if descriptor key translation fails."]
+    pub fn shared_bip329_origin<'a>(
+        members: impl IntoIterator<Item = &'a Self>,
+    ) -> Result<Option<String>, DefinitionError> {
+        let mut iter = members.into_iter();
+        let Some(first_member) = iter.next() else {
+            return Ok(None);
+        };
+        let Some(first) = first_member.bip329_origin()? else {
+            return Ok(None);
+        };
+        for member in iter {
+            if member.bip329_origin()?.as_deref() != Some(first.as_str()) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(first))
     }
 
     #[doc = r" Returns the checked fixed address, or `None` for a descriptor member."]

@@ -159,6 +159,14 @@ impl WalletDefinition {
         self.members.is_empty()
     }
 
+    #[doc = r" Returns the single BIP-329 abbreviated output descriptor origin shared by every member, if any."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r" Returns [`DefinitionError::DescriptorConstruction`] if descriptor key translation fails."]
+    pub fn bip329_origin(&self) -> Result<Option<String>, DefinitionError> {
+        WalletMember::shared_bip329_origin(&self.members)
+    }
+
     pub(super) fn from_members(
         network: Network,
         members: Vec<WalletMember>,

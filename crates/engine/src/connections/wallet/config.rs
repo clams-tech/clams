@@ -50,6 +50,28 @@ pub fn inspect_bitcoin_descriptor(
         .map_err(Into::into)
 }
 
+pub(crate) fn wallet_bip329_origin(
+    settings: &ConnectionSettings,
+) -> Result<Option<String>, clams_storage_sqlite::api::StorageError> {
+    if !matches!(
+        settings,
+        ConnectionSettings::BitcoinXpub(_) | ConnectionSettings::BitcoinDescriptor(_)
+    ) {
+        return Ok(None);
+    }
+    let normalized = normalize_settings(settings).map_err(|error| {
+        clams_storage_sqlite::api::StorageError::Corruption(format!(
+            "stored wallet configuration failed normalization: {error}"
+        ))
+    })?;
+    WalletMember::shared_bip329_origin(normalized.members.iter().map(|entry| &entry.member))
+        .map_err(|error| {
+            clams_storage_sqlite::api::StorageError::Corruption(format!(
+                "stored wallet descriptor failed BIP-329 origin derivation: {error}"
+            ))
+        })
+}
+
 pub(super) fn require_wallet(
     descriptor: ConnectionDescriptor,
 ) -> Result<(ConnectionRecord, ConnectionConfigurationRecord), WalletConnectionError> {

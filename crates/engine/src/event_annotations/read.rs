@@ -124,4 +124,11 @@ impl EngineRead<'_> {
     ) -> Result<BTreeMap<String, Vec<EventId>>, StorageError> {
         self.view().onchain_txid_event_ids_batch(txids, connection)
     }
+
+    pub(crate) fn event_connection_ids_batch(
+        &self,
+        event_ids: &[EventId],
+    ) -> Result<BTreeMap<EventId, Vec<ConnectionId>>, StorageError> {
+        self.view().event_connection_ids_batch(event_ids)
+    }
 }

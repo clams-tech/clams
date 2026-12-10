@@ -2,9 +2,12 @@
 
 use super::DefinitionError;
 use super::xpub::derivation_exceeds_bip32_depth;
-use bitcoin::Network;
+use bitcoin::{
+    Network,
+    bip32::{ChildNumber, KeySource},
+};
 use miniscript::descriptor::{DescriptorPublicKey, DescriptorXKey, Wildcard};
-use miniscript::{Descriptor, ForEachKey, TranslatePk, Translator};
+use miniscript::{Descriptor, ForEachKey, MiniscriptKey, TranslateErr, TranslatePk, Translator};
 
 pub(super) fn validate_descriptor_network_and_derivation(
     network: Network,
@@ -146,4 +149,75 @@ pub(super) fn expand_descriptor(
         expanded.push(single);
     }
     Ok(expanded)
+}
+
+struct MissingOrigin;
+
+struct OriginAbbreviator;
+
+impl Translator<DescriptorPublicKey, String, MissingOrigin> for OriginAbbreviator {
+    fn pk(&mut self, key: &DescriptorPublicKey) -> Result<String, MissingOrigin> {
+        let origin = match key {
+            DescriptorPublicKey::XPub(xpub) => xpub.origin.as_ref(),
+            DescriptorPublicKey::MultiXPub(xpub) => xpub.origin.as_ref(),
+            DescriptorPublicKey::Single(_) => None,
+        };
+        Ok(format_key_origin(origin.ok_or(MissingOrigin)?))
+    }
+
+    fn sha256(
+        &mut self,
+        sha256: &<DescriptorPublicKey as MiniscriptKey>::Sha256,
+    ) -> Result<String, MissingOrigin> {
+        Ok(sha256.to_string())
+    }
+
+    fn hash256(
+        &mut self,
+        hash256: &<DescriptorPublicKey as MiniscriptKey>::Hash256,
+    ) -> Result<String, MissingOrigin> {
+        Ok(hash256.to_string())
+    }
+
+    fn ripemd160(
+        &mut self,
+        ripemd160: &<DescriptorPublicKey as MiniscriptKey>::Ripemd160,
+    ) -> Result<String, MissingOrigin> {
+        Ok(ripemd160.to_string())
+    }
+
+    fn hash160(
+        &mut self,
+        hash160: &<DescriptorPublicKey as MiniscriptKey>::Hash160,
+    ) -> Result<String, MissingOrigin> {
+        Ok(hash160.to_string())
+    }
+}
+
+fn format_key_origin((fingerprint, path): &KeySource) -> String {
+    let mut rendered = format!("[{fingerprint}");
+    for step in path {
+        rendered.push('/');
+        match step {
+            ChildNumber::Normal { index } => rendered.push_str(&index.to_string()),
+            ChildNumber::Hardened { index } => {
+                rendered.push_str(&index.to_string());
+                rendered.push('\'');
+            }
+        }
+    }
+    rendered.push(']');
+    rendered
+}
+
+pub(super) fn abbreviate_bip329_origin(
+    descriptor: &Descriptor<DescriptorPublicKey>,
+) -> Result<Option<String>, DefinitionError> {
+    match descriptor.translate_pk(&mut OriginAbbreviator) {
+        Ok(abbreviated) => Ok(Some(format!("{abbreviated:#}"))),
+        Err(TranslateErr::TranslatorErr(MissingOrigin)) => Ok(None),
+        Err(TranslateErr::OuterError(source)) => Err(DefinitionError::DescriptorConstruction {
+            detail: source.to_string(),
+        }),
+    }
 }

@@ -4,12 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use clams_ledger::ConnectionId;
 use clams_source::EventId;
-use rusqlite::{Connection, Rows, params};
+use rusqlite::{Connection, Rows, params, params_from_iter, types::Value};
 
 use crate::{
     SqliteReadView, UNIT_KIND_BITCOIN_TX, UNIT_KIND_LIQUID_TRANSACTION,
     api::StorageError,
-    codec::{connection_blob, map_sql_error},
+    codec::{SQLITE_VARIABLE_CHUNK, connection_blob, decode_connection, map_sql_error},
 };
 
 const JOURNALS_BY_TXID_SQL: &str = "SELECT DISTINCT canonical_entity_id \
@@ -93,6 +93,68 @@ impl SqliteReadView {
         Ok(found
             .into_iter()
             .map(|(txid, events)| (txid, events.into_iter().collect()))
+            .collect())
+    }
+
+    #[doc = "Returns sorted deduplicated connection IDs referenced by journals or review issues for each requested event ID."]
+    #[doc = ""]
+    #[doc = "Events with no matching published journal or issue connection are omitted from the returned map."]
+    #[doc = ""]
+    #[doc = "# Errors"]
+    #[doc = "Returns stored-identity or SQLite read errors."]
+    pub fn event_connection_ids_batch(
+        &self,
+        event_ids: &[EventId],
+    ) -> Result<BTreeMap<EventId, Vec<ConnectionId>>, StorageError> {
+        let unique: Vec<&EventId> = event_ids
+            .iter()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if unique.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut found: BTreeMap<EventId, BTreeSet<ConnectionId>> = BTreeMap::new();
+        for chunk in unique.chunks(SQLITE_VARIABLE_CHUNK) {
+            let placeholders = (1..=chunk.len())
+                .map(|index| format!("?{index}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let values: Vec<Value> = chunk
+                .iter()
+                .map(|id| Value::Text(id.as_str().to_owned()))
+                .collect();
+            let journal_sql = format!(
+                "SELECT DISTINCT j.canonical_entity_id, i.connection_id \
+                 FROM journals j \
+                 JOIN postings p ON p.journal_key = j.journal_key \
+                 JOIN instruments i ON i.instrument_key = p.instrument_key \
+                 WHERE j.canonical_entity_id IN ({placeholders})"
+            );
+            collect_event_connections(
+                &self.connection,
+                &journal_sql,
+                &values,
+                "querying journal event connections",
+                &mut found,
+            )?;
+            let issue_sql = format!(
+                "SELECT DISTINCT event_id, connection_id \
+                 FROM issues \
+                 WHERE event_id IN ({placeholders}) \
+                   AND connection_id IS NOT NULL"
+            );
+            collect_event_connections(
+                &self.connection,
+                &issue_sql,
+                &values,
+                "querying issue event connections",
+                &mut found,
+            )?;
+        }
+        Ok(found
+            .into_iter()
+            .map(|(event_id, connections)| (event_id, connections.into_iter().collect()))
             .collect())
     }
 }
@@ -233,6 +295,38 @@ fn collect_matching_issue_events(
             "invalid on-chain event identity",
         ))?;
         found.entry(txid).or_default().insert(id);
+    }
+    Ok(())
+}
+
+fn collect_event_connections(
+    db: &Connection,
+    sql: &str,
+    values: &[Value],
+    operation: &'static str,
+    found: &mut BTreeMap<EventId, BTreeSet<ConnectionId>>,
+) -> Result<(), StorageError> {
+    let mut statement = db
+        .prepare(sql)
+        .map_err(|error| map_sql_error(operation, error))?;
+    let mut rows = statement
+        .query(params_from_iter(values.iter().cloned()))
+        .map_err(|error| map_sql_error(operation, error))?;
+    while let Some(row) = rows
+        .next()
+        .map_err(|error| map_sql_error(operation, error))?
+    {
+        let text: String = row
+            .get(0)
+            .map_err(|error| map_sql_error(operation, error))?;
+        let raw_connection: Vec<u8> = row
+            .get(1)
+            .map_err(|error| map_sql_error(operation, error))?;
+        let event_id = EventId::new(&text).map_err(StorageError::corrupt_because(
+            "invalid event identity in connection lookup",
+        ))?;
+        let connection_id = decode_connection(&raw_connection)?;
+        found.entry(event_id).or_default().insert(connection_id);
     }
     Ok(())
 }

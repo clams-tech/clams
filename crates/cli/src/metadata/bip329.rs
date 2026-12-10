@@ -196,6 +196,18 @@ fn stream_bip329_jsonl(
         let page = read
             .event_metadata_entries(filter, after.as_ref(), PageLimit::default())
             .map_err(io::Error::other)?;
+        let onchain_ids: Vec<_> = page
+            .items
+            .iter()
+            .filter(|entry| {
+                entry.metadata.note.is_some()
+                    && extract_onchain_txid(&entry.metadata.event_id).is_some()
+            })
+            .map(|entry| entry.metadata.event_id.clone())
+            .collect();
+        let origins = read
+            .event_bip329_origins(&onchain_ids)
+            .map_err(io::Error::other)?;
         for entry in &page.items {
             let Some(raw_note) = entry.metadata.note.as_deref() else {
                 continue;
@@ -205,7 +217,8 @@ fn stream_bip329_jsonl(
                 continue;
             };
             let note = EventNote::parse(raw_note).map_err(io::Error::other)?;
-            let line = format_bip329_tx_line(txid, &note).map_err(io::Error::other)?;
+            let origin = origins.get(&entry.metadata.event_id).map(String::as_str);
+            let line = format_bip329_tx_line(txid, &note, origin).map_err(io::Error::other)?;
             writeln!(buffered, "{line}")?;
             counts.exported_count = counts.exported_count.saturating_add(1);
         }

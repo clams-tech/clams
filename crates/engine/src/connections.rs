@@ -93,6 +93,7 @@ pub use liquid_descriptor::{
 };
 mod wallet;
 pub use clams_bitcoin_wallet::definition::DescriptorPaths;
+pub(crate) use wallet::wallet_bip329_origin;
 pub use wallet::{
     ConfigureDescriptorConnectionRequest, ConfigureXpubConnectionRequest, WalletConnectionError,
     inspect_bitcoin_descriptor,

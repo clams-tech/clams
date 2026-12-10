@@ -1,83 +1,26 @@
 #![doc = "BIP-329 wallet transaction label parsing, formatting and batch annotation import."]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use clams_ledger::ConnectionId;
 use clams_source::EventId;
 use clams_storage_sqlite::api::StorageError;
-use clams_storage_sqlite::api::event_metadata::{EventAnnotationTextError, EventNote};
-use serde::Serialize;
-use serde_json::{Map, Value};
-use thiserror::Error;
+use clams_storage_sqlite::api::event_metadata::EventNote;
 
 use super::{EventAnnotationBatchRequest, EventAnnotationEdit, EventAnnotationError};
 use crate::{Engine, EngineRead, WriteMode};
 
+mod origin;
+mod origin_descriptor;
+mod parse;
+
+use origin::{OriginMatch, resolve_origin_labels};
+pub use parse::{
+    Bip329FormatError, Bip329ParseError, ParsedBip329Labels, format_bip329_tx_line,
+    parse_bip329_jsonl,
+};
+
 const HYDRATE_CHUNK: usize = 500;
-
-#[doc = "Failure to parse one line of a BIP-329 JSON Lines document."]
-#[non_exhaustive]
-#[derive(Debug, Error)]
-pub enum Bip329ParseError {
-    #[doc = "The line is not valid JSON."]
-    #[error("line {line}: invalid JSON: {source}")]
-    InvalidJson {
-        #[doc = "1-based line number in the input."]
-        line: usize,
-        #[doc = "Underlying JSON parser error."]
-        #[source]
-        source: serde_json::Error,
-    },
-    #[doc = "The parsed JSON value is not an object."]
-    #[error("line {line}: BIP-329 record must be a JSON object")]
-    NotAnObject {
-        #[doc = "1-based line number in the input."]
-        line: usize,
-    },
-    #[doc = "A standard BIP-329 field is absent or has the wrong JSON type."]
-    #[error("line {line}: field `{field}` must be {expected}")]
-    MissingOrInvalidField {
-        #[doc = "1-based line number in the input."]
-        line: usize,
-        #[doc = "Name of the invalid or missing field."]
-        field: &'static str,
-        #[doc = "Expected JSON type description."]
-        expected: &'static str,
-    },
-    #[doc = "A `type: \"tx\"` record carries a `ref` that is not a 64-character hexadecimal txid."]
-    #[error("line {line}: field `ref` must be a 64-character hexadecimal txid")]
-    InvalidTxid {
-        #[doc = "1-based line number in the input."]
-        line: usize,
-    },
-    #[doc = "A `type: \"tx\"` label fails event-note validation."]
-    #[error("line {line}: invalid label: {source}")]
-    InvalidLabel {
-        #[doc = "1-based line number in the input."]
-        line: usize,
-        #[doc = "Underlying event-note validation failure."]
-        #[source]
-        source: EventAnnotationTextError,
-    },
-}
-
-#[doc = "Validated transaction labels and line counts parsed from a BIP-329 JSONL document."]
-#[non_exhaustive]
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct ParsedBip329Labels {
-    #[doc = "Total non-blank JSONL lines parsed."]
-    pub total_lines: u64,
-    #[doc = "Number of `type == \"tx\"` lines parsed."]
-    pub tx_records: u64,
-    #[doc = "Last-wins map of lowercase 64-hex txid to validated [`EventNote`]."]
-    pub tx_labels: BTreeMap<String, EventNote>,
-    #[doc = "Number of `type == \"tx\"` lines that replaced an earlier label for the same txid."]
-    pub duplicate_tx_lines: u64,
-    #[doc = "Number of `type == \"tx\"` lines skipped because `label` was absent, null or whitespace-only."]
-    pub skipped_empty_label: u64,
-    #[doc = "Number of valid BIP-329 lines skipped because `type` was not `tx`."]
-    pub skipped_unsupported_type: u64,
-}
 
 #[doc = "How BIP-329 import handles a matched event that already carries a different note."]
 #[non_exhaustive]
@@ -119,7 +62,7 @@ pub struct Bip329ImportSummary {
     pub total_lines: u64,
     #[doc = "Number of `type == \"tx\"` lines parsed."]
     pub tx_records: u64,
-    #[doc = "Number of `type == \"tx\"` lines that overwrote an earlier txid in the same input."]
+    #[doc = "Number of `type == \"tx\"` lines that overwrote an earlier txid and origin in the same input."]
     pub duplicate_tx_lines: u64,
     #[doc = "Number of unique txids matched unambiguously to one retained event."]
     pub matched: u64,
@@ -131,7 +74,7 @@ pub struct Bip329ImportSummary {
     pub skipped_existing: u64,
     #[doc = "Number of unique txids matching no retained event in the book."]
     pub unmatched: u64,
-    #[doc = "Number of unique txids matching more than one distinct retained event."]
+    #[doc = "Number of unique txids matching more than one distinct retained event or conflicting origins."]
     pub ambiguous: u64,
     #[doc = "Number of `type == \"tx\"` lines skipped because `label` was empty or absent."]
     pub skipped_empty_label: u64,
@@ -139,50 +82,7 @@ pub struct Bip329ImportSummary {
     pub skipped_unsupported_type: u64,
 }
 
-#[derive(Serialize)]
-struct Bip329TxLine<'a> {
-    #[serde(rename = "type")]
-    record_type: &'static str,
-    #[serde(rename = "ref")]
-    reference: &'a str,
-    label: &'a str,
-}
-
-#[doc = "Parses a BIP-329 JSON Lines document into validated transaction labels and summary counts."]
-#[doc = ""]
-#[doc = "Strips an optional leading UTF-8 BOM, skips blank lines, ignores unknown BIP-329 fields, counts non-`tx` types and empty labels without error,"]
-#[doc = "and uses last-wins semantics for duplicate txids in the same input."]
-#[doc = ""]
-#[doc = "# Errors"]
-#[doc = "Fails fast with a 1-based line number on malformed JSON, non-object records, invalid `type`/`ref`/`label` types, non-hex txids or invalid note text."]
-pub fn parse_bip329_jsonl(input: &str) -> Result<ParsedBip329Labels, Bip329ParseError> {
-    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
-    let mut parsed = ParsedBip329Labels::default();
-    for (index, raw_line) in input.lines().enumerate() {
-        let trimmed = raw_line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let line = index.saturating_add(1);
-        parsed.total_lines = parsed.total_lines.saturating_add(1);
-        parse_line(line, trimmed, &mut parsed)?;
-    }
-    Ok(parsed)
-}
-
 pub use clams_storage_sqlite::extract_onchain_txid;
-
-#[doc = "Formats one transaction note as a single compact BIP-329 JSONL record without a trailing newline."]
-#[doc = ""]
-#[doc = "# Errors"]
-#[doc = "Returns any JSON serialization error."]
-pub fn format_bip329_tx_line(txid: &str, note: &EventNote) -> Result<String, serde_json::Error> {
-    serde_json::to_string(&Bip329TxLine {
-        record_type: "tx",
-        reference: txid,
-        label: note.as_str(),
-    })
-}
 
 impl EngineRead<'_> {
     #[doc = "Plans a BIP-329 transaction label import against the current read snapshot without writing."]
@@ -214,25 +114,83 @@ impl EngineRead<'_> {
             skipped_unsupported_type: parsed.skipped_unsupported_type,
             ..Bip329ImportSummary::default()
         };
-        let txids: Vec<String> = parsed.tx_labels.keys().cloned().collect();
+        let txids: Vec<String> = parsed.tx_origin_labels.keys().cloned().collect();
         let events_by_txid = self.onchain_txid_event_ids_batch(&txids, options.connection)?;
-        let mut resolved = BTreeMap::<EventId, EventNote>::new();
-        for (txid, note) in &parsed.tx_labels {
-            match events_by_txid.get(txid).map(Vec::as_slice) {
-                None | Some([]) => summary.unmatched = summary.unmatched.saturating_add(1),
-                Some([event_id]) => {
-                    summary.matched = summary.matched.saturating_add(1);
-                    resolved.insert(event_id.clone(), note.clone());
-                }
-                Some(_) => summary.ambiguous = summary.ambiguous.saturating_add(1),
-            }
-        }
+        let resolved = self.resolve_matched_events(
+            &parsed.tx_origin_labels,
+            &events_by_txid,
+            options.connection,
+            &mut summary,
+        )?;
         let entries: Vec<(EventId, EventNote)> = resolved.into_iter().collect();
         let mut requests = Vec::new();
         for chunk in entries.chunks(HYDRATE_CHUNK) {
             self.queue_chunk_edits(chunk, options.overwrite, &mut summary, &mut requests)?;
         }
         Ok((summary, requests))
+    }
+
+    fn resolve_matched_events(
+        &self,
+        tx_groups: &BTreeMap<String, BTreeMap<Option<String>, EventNote>>,
+        events_by_txid: &BTreeMap<String, Vec<EventId>>,
+        connection_filter: Option<ConnectionId>,
+        summary: &mut Bip329ImportSummary,
+    ) -> Result<BTreeMap<EventId, EventNote>, StorageError> {
+        let candidate_events: Vec<EventId> = events_by_txid
+            .values()
+            .flatten()
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let candidate_origins =
+            self.load_candidate_origins(&candidate_events, connection_filter)?;
+        let mut resolved = BTreeMap::<EventId, EventNote>::new();
+        for (txid, origin_labels) in tx_groups {
+            let candidates = events_by_txid.get(txid).map_or(&[][..], Vec::as_slice);
+            match select_event_for_txid(
+                candidates,
+                origin_labels,
+                connection_filter,
+                &candidate_origins,
+            ) {
+                TxResolution::Unmatched => summary.unmatched = summary.unmatched.saturating_add(1),
+                TxResolution::Ambiguous => summary.ambiguous = summary.ambiguous.saturating_add(1),
+                TxResolution::Matched(event_id, note) => {
+                    summary.matched = summary.matched.saturating_add(1);
+                    resolved.insert(event_id, note);
+                }
+            }
+        }
+        Ok(resolved)
+    }
+
+    fn load_candidate_origins(
+        &self,
+        candidate_events: &[EventId],
+        connection_filter: Option<ConnectionId>,
+    ) -> Result<CandidateOrigins, StorageError> {
+        if let Some(connection_id) = connection_filter {
+            let origin = self.connection_bip329_origin(connection_id)?;
+            return Ok(CandidateOrigins {
+                event_connections: BTreeMap::new(),
+                connection_origins: BTreeMap::from([(connection_id, origin)]),
+            });
+        }
+        let event_connections = self.event_connection_ids_batch(candidate_events)?;
+        let unique_connections: Vec<ConnectionId> = event_connections
+            .values()
+            .flatten()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let connection_origins = self.connection_bip329_origins_map(&unique_connections)?;
+        Ok(CandidateOrigins {
+            event_connections,
+            connection_origins,
+        })
     }
 
     fn queue_chunk_edits(
@@ -287,75 +245,64 @@ impl Engine {
     }
 }
 
-fn parse_line(
-    line: usize,
-    trimmed: &str,
-    parsed: &mut ParsedBip329Labels,
-) -> Result<(), Bip329ParseError> {
-    let value: Value = serde_json::from_str(trimmed)
-        .map_err(|source| Bip329ParseError::InvalidJson { line, source })?;
-    let Some(object) = value.as_object() else {
-        return Err(Bip329ParseError::NotAnObject { line });
-    };
-    let record_type = required_string(object, line, "type")?;
-    let reference = required_string(object, line, "ref")?;
-    let label = optional_string(object, line, "label")?;
-    if record_type != "tx" {
-        parsed.skipped_unsupported_type = parsed.skipped_unsupported_type.saturating_add(1);
-        return Ok(());
-    }
-    parsed.tx_records = parsed.tx_records.saturating_add(1);
-    let Some(txid) = normalize_txid(reference) else {
-        return Err(Bip329ParseError::InvalidTxid { line });
-    };
-    let Some(raw_label) = label.filter(|text| !text.trim().is_empty()) else {
-        parsed.skipped_empty_label = parsed.skipped_empty_label.saturating_add(1);
-        return Ok(());
-    };
-    let note = EventNote::parse(raw_label)
-        .map_err(|source| Bip329ParseError::InvalidLabel { line, source })?;
-    if parsed.tx_labels.insert(txid, note).is_some() {
-        parsed.duplicate_tx_lines = parsed.duplicate_tx_lines.saturating_add(1);
-    }
-    Ok(())
+struct CandidateOrigins {
+    event_connections: BTreeMap<EventId, Vec<ConnectionId>>,
+    connection_origins: BTreeMap<ConnectionId, Option<String>>,
 }
 
-fn required_string<'a>(
-    object: &'a Map<String, Value>,
-    line: usize,
-    field: &'static str,
-) -> Result<&'a str, Bip329ParseError> {
-    object
-        .get(field)
-        .and_then(Value::as_str)
-        .ok_or(Bip329ParseError::MissingOrInvalidField {
-            line,
-            field,
-            expected: "a string",
+enum TxResolution {
+    Unmatched,
+    Ambiguous,
+    Matched(EventId, EventNote),
+}
+
+fn select_event_for_txid(
+    candidates: &[EventId],
+    origin_labels: &BTreeMap<Option<String>, EventNote>,
+    connection_filter: Option<ConnectionId>,
+    candidate_origins: &CandidateOrigins,
+) -> TxResolution {
+    let mut matched = None;
+    for event_id in candidates {
+        let origins = candidate_connection_origins(event_id, connection_filter, candidate_origins);
+        match resolve_origin_labels(origin_labels, &origins) {
+            OriginMatch::NoMatch => {}
+            OriginMatch::Ambiguous => return TxResolution::Ambiguous,
+            OriginMatch::Matched(note) => {
+                if matched.replace((event_id.clone(), note)).is_some() {
+                    return TxResolution::Ambiguous;
+                }
+            }
+        }
+    }
+    matched.map_or(TxResolution::Unmatched, |(event_id, note)| {
+        TxResolution::Matched(event_id, note)
+    })
+}
+
+fn candidate_connection_origins<'a>(
+    event_id: &EventId,
+    connection_filter: Option<ConnectionId>,
+    candidate_origins: &'a CandidateOrigins,
+) -> Vec<Option<&'a str>> {
+    if let Some(connection_id) = connection_filter {
+        let origin = candidate_origins
+            .connection_origins
+            .get(&connection_id)
+            .and_then(Option::as_deref);
+        return vec![origin];
+    }
+    candidate_origins
+        .event_connections
+        .get(event_id)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|connection_id| {
+            candidate_origins
+                .connection_origins
+                .get(connection_id)
+                .and_then(Option::as_deref)
         })
-}
-
-fn optional_string<'a>(
-    object: &'a Map<String, Value>,
-    line: usize,
-    field: &'static str,
-) -> Result<Option<&'a str>, Bip329ParseError> {
-    match object.get(field) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) => Ok(Some(text.as_str())),
-        Some(_) => Err(Bip329ParseError::MissingOrInvalidField {
-            line,
-            field,
-            expected: "a string or null",
-        }),
-    }
-}
-
-fn normalize_txid(raw: &str) -> Option<String> {
-    if raw.len() == 64 && raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        Some(raw.to_ascii_lowercase())
-    } else {
-        None
-    }
+        .collect()
 }
 

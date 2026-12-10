@@ -21,6 +21,7 @@ mod errors;
 pub use errors::{DefinitionError, NetworkKind};
 mod descriptors;
 use descriptors::{
-    descriptor_expansion_count, expand_descriptor, validate_descriptor_network_and_derivation,
+    abbreviate_bip329_origin, descriptor_expansion_count, expand_descriptor,
+    validate_descriptor_network_and_derivation,
 };
 
