@@ -559,7 +559,7 @@ dependencies = [
 
 [[package]]
 name = "clams-bitcoin"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "bitcoin",
  "clams-ledger",
@@ -571,7 +571,7 @@ dependencies = [
 
 [[package]]
 name = "clams-bitcoin-wallet"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "bitcoin",
  "miniscript",
@@ -581,7 +581,7 @@ dependencies = [
 
 [[package]]
 name = "clams-bitcoind"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.22.1",
  "clams-http",
@@ -593,7 +593,7 @@ dependencies = [
 
 [[package]]
 name = "clams-chart"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "clams-ledger",
  "serde",
@@ -602,7 +602,7 @@ dependencies = [
 
 [[package]]
 name = "clams-cli"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "anstyle-query",
  "bitcoin",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "clams-cln"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.22.1",
  "clams-dns",
@@ -652,7 +652,7 @@ dependencies = [
 
 [[package]]
 name = "clams-core"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "bitcoin",
  "clams-bitcoin",
@@ -667,11 +667,11 @@ dependencies = [
 
 [[package]]
 name = "clams-dns"
-version = "2.0.0"
+version = "2.1.0"
 
 [[package]]
 name = "clams-electrum"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "clams-dns",
  "clams-source",
@@ -684,7 +684,7 @@ dependencies = [
 
 [[package]]
 name = "clams-engine"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "bitcoin",
  "clams-bitcoin",
@@ -729,7 +729,7 @@ dependencies = [
 
 [[package]]
 name = "clams-esplora"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "clams-http",
  "clams-source",
@@ -738,7 +738,7 @@ dependencies = [
 
 [[package]]
 name = "clams-http"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "clams-dns",
  "reqwest",
@@ -749,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "clams-journal"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "bitcoin",
  "clams-ledger",
@@ -760,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "clams-ledger"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "clams-liquid-wallet"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "elements 0.26.2",
  "elements-miniscript",
@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "clams-lnd"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.22.1",
  "bitcoin",
@@ -810,7 +810,7 @@ dependencies = [
 
 [[package]]
 name = "clams-lots"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "clams-ledger",
  "serde",
@@ -819,7 +819,7 @@ dependencies = [
 
 [[package]]
 name = "clams-nwc"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "clams-dns",
  "clams-source",
@@ -839,7 +839,7 @@ dependencies = [
 
 [[package]]
 name = "clams-phoenixd"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.22.1",
  "clams-http",
@@ -850,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "clams-plugin-host"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "clams-http",
  "clams-journal",
@@ -867,7 +867,7 @@ dependencies = [
 
 [[package]]
 name = "clams-rates"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "clams-http",
  "clams-ledger",
@@ -877,7 +877,7 @@ dependencies = [
 
 [[package]]
 name = "clams-ratesd"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "bytes",
  "chrono",
@@ -896,7 +896,7 @@ dependencies = [
 
 [[package]]
 name = "clams-reports"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "clams-chart",
  "clams-ledger",
@@ -909,7 +909,7 @@ dependencies = [
 
 [[package]]
 name = "clams-source"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.22.1",
  "bitcoin",
@@ -929,7 +929,7 @@ dependencies = [
 
 [[package]]
 name = "clams-storage-sqlite"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "bitcoin",
  "clams-bitcoin",

@@ -40,8 +40,9 @@ computes balances, financial statements and lot-level capital gains locally.
 - **Liquid wallets:** Watch-only confidential descriptors (`liquid-descriptor`)
   via Electrum or Esplora.
 - **Exchanges and custom exports:** Built-in River CSV importer, bundled
-  templates (`gemini`, `kraken`, `node-invoices`), and user-defined CSV/JSON
-  mappings.
+  templates (`gemini`, `kraken`, `node-invoices`), user-defined CSV/JSON
+  mappings, and per-statement import listing and rollback
+  (`clams connection imports`).
 - **Banks, cards and third-party accounts:** Sandboxed WebAssembly connector
   plugins.
 
@@ -52,15 +53,18 @@ Clams ships with 10 built-in reports under `clams report`: `balance-sheet`,
 `journal-entries`, `holdings`, `realized-gains`, `lightning-pnl`, and `export`
 (for tax-year report plugins). You can customize your chart of accounts
 (`clams chart`), attach notes, tags, exclusions, manual rates, custody
-classifications and account remaps (`clams metadata`), designate specific lots
-(`clams designation`), and choose from 9 cost-basis methods (`fifo`, `lifo`,
-`hifo`, `lofo`, `specific-identification`, `average-cost`, `periodic-average`,
-`portfolio-proportional`, `tax-optimized`) with configurable holding-period and
-loss-deferral rules.
+classifications and account remaps (`clams metadata`), import or export on-chain
+transaction labels as BIP-329 JSONL (`clams metadata bip329`), discover and link
+unmatched cross-connection transfers (`clams journals transfer suggest` and
+`link`), designate specific lots (`clams designation`), and choose from 9
+cost-basis methods (`fifo`, `lifo`, `hifo`, `lofo`, `specific-identification`,
+`average-cost`, `periodic-average`, `portfolio-proportional`, `tax-optimized`)
+with configurable holding-period and loss-deferral rules.
 
 Every command supports `--json` and `--plain` output, `clams config COMMAND`
 prints structured input schemas and examples, and `clams spec COMMAND` exposes
-machine-readable command trees for scripts and AI agents.
+machine-readable command trees—including read-only/mutation, book, network,
+`--dry-run`/`--yes` and secret-flag metadata—for scripts and AI agents.
 
 ## Install
 
@@ -82,6 +86,14 @@ Then run:
 
 ```sh
 clams --help
+```
+
+To update an existing installation to a newer signed release (or check first with
+`--dry-run`):
+
+```sh
+clams update --dry-run
+clams update
 ```
 
 Your book lives in `~/.clams/data` (or `$CLAMS_HOME/data`) unless you pass
@@ -130,7 +142,15 @@ from this repository:
 gh attestation verify clams-cli-x86_64-unknown-linux-gnu.tar.xz --repo clams-tech/clams
 ```
 
-Each archive also has a `.sha256` file next to it.
+Each archive also has a `.sha256` file next to it, and each release publishes a
+minisign-signed `dist-manifest.json.minisig` (trusted comment
+`clams-release v<VERSION>`) that `clams update` verifies against the Clams
+release key (`RWSFqVu41UN9chx9JQEE/3VXIfEqUJcjGZwitpTcOcrE52bh1VmU5ozR`) before
+checking the archive's SHA-256 and replacing the binary:
+
+```sh
+minisign -V -P RWSFqVu41UN9chx9JQEE/3VXIfEqUJcjGZwitpTcOcrE52bh1VmU5ozR -m dist-manifest.json
+```
 
 ## Build from source
 
