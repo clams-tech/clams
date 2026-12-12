@@ -1,7 +1,7 @@
 #![doc = "Selects the existing archive reader for one connection and requested record collection."]
 
 use super::ConnectionRecordKind;
-use crate::connections::ConnectionDescriptor;
+use crate::{EngineRead, connections::ConnectionDescriptor};
 use clams_storage_sqlite::{
     LndRecordKind,
     api::{ConnectionKind, ConnectionState, StorageError, catalogue::ConnectionSettings},
@@ -18,6 +18,7 @@ pub(super) enum Reader {
 
 impl Reader {
     pub(super) fn select(
+        read: &EngineRead<'_>,
         descriptor: &ConnectionDescriptor,
         kind: ConnectionRecordKind,
     ) -> Result<Self, StorageError> {
@@ -35,7 +36,7 @@ impl Reader {
                 | ConnectionKind::XPub
                 | ConnectionKind::Descriptor,
                 ConnectionRecordKind::Transactions,
-            ) => Ok(Self::Bitcoin(bitcoin_network(descriptor)?)),
+            ) => Ok(Self::Bitcoin(bitcoin_network(read, descriptor)?)),
             (ConnectionKind::CoreLn | ConnectionKind::Lnd, kind) => lightning(family, kind),
             (ConnectionKind::Nwc, ConnectionRecordKind::Transactions) => Ok(Self::Nwc),
             (ConnectionKind::Phoenixd, ConnectionRecordKind::Payments) => Ok(Self::Phoenixd),
@@ -65,13 +66,19 @@ fn lightning(family: ConnectionKind, kind: ConnectionRecordKind) -> Result<Reade
     Ok(Reader::Lightning(native))
 }
 
-fn bitcoin_network(descriptor: &ConnectionDescriptor) -> Result<bitcoin::Network, StorageError> {
+fn bitcoin_network(
+    read: &EngineRead<'_>,
+    descriptor: &ConnectionDescriptor,
+) -> Result<bitcoin::Network, StorageError> {
     match settings(descriptor) {
         Some(ConnectionSettings::CoreLn(settings)) => Ok(settings.network),
         Some(ConnectionSettings::Lnd(settings)) => Ok(settings.network),
         Some(ConnectionSettings::BitcoinAddress(settings)) => Ok(settings.network),
         Some(ConnectionSettings::BitcoinXpub(settings)) => Ok(settings.network),
         Some(ConnectionSettings::BitcoinDescriptor(settings)) => Ok(settings.network),
+        None => read
+            .stored_bitcoin_network(descriptor.connection.id)?
+            .ok_or_else(unconfigured),
         _ => Err(unconfigured()),
     }
 }

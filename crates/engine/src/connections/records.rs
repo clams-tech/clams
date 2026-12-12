@@ -242,13 +242,11 @@ impl Engine {
         connection: ConnectionId,
         kind: ConnectionRecordKind,
     ) -> Result<Reader, StorageError> {
-        let descriptor = self
-            .read()?
-            .connection_descriptor(connection)?
-            .ok_or_else(|| {
-                StorageError::MissingDependency("connection is not registered".into())
-            })?;
-        Reader::select(&descriptor, kind)
+        let read = self.read()?;
+        let descriptor = read.connection_descriptor(connection)?.ok_or_else(|| {
+            StorageError::MissingDependency("connection is not registered".into())
+        })?;
+        Reader::select(&read, &descriptor, kind)
     }
 }
 
