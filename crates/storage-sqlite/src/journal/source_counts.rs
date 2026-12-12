@@ -58,40 +58,33 @@ impl SqliteStorage {
             return Ok(sets);
         }
         let mut counts = HashMap::<Vec<[u8; 16]>, u64>::new();
-        {
-            let mut single = self
-                .connection
-                .prepare_cached(
-                    "SELECT min_c, COUNT(*) FROM (SELECT MIN(i.connection_id) AS min_c, MAX(i.connection_id) AS max_c FROM postings p CROSS JOIN instruments i ON i.instrument_key=p.instrument_key GROUP BY p.journal_key) WHERE min_c=max_c GROUP BY min_c",
-                )
-                .map_err(sql)?;
-            let mut rows = single.query([]).map_err(sql)?;
-            while let Some(row) = rows.next().map_err(sql)? {
-                let connection = connection_bytes(row.get_ref(0).map_err(sql)?)?;
-                let count: u64 = row.get(1).map_err(sql)?;
-                if count != 0 {
-                    let slot = counts.entry(vec![connection]).or_insert(0);
-                    *slot = slot.saturating_add(count);
-                }
-            }
-        }
+        let mut select = self
+            .connection
+            .prepare_cached(
+                "SELECT p.journal_key, i.connection_id FROM postings p CROSS JOIN instruments i ON i.instrument_key=p.instrument_key ORDER BY p.journal_key",
+            )
+            .map_err(sql)?;
+        let mut rows = select.query([]).map_err(sql)?;
+        let mut open = None;
+        let mut sole = Vec::new();
         let mut shared = Vec::new();
-        {
-            let mut multi = self
-                .connection
-                .prepare_cached(
-                    "SELECT p.journal_key FROM postings p CROSS JOIN instruments i ON i.instrument_key=p.instrument_key GROUP BY p.journal_key HAVING MIN(i.connection_id)<>MAX(i.connection_id)",
-                )
-                .map_err(sql)?;
-            let mut rows = multi.query([]).map_err(sql)?;
-            while let Some(row) = rows.next().map_err(sql)? {
-                shared.push(row.get(0).map_err(sql)?);
+        while let Some(row) = rows.next().map_err(sql)? {
+            let key: i64 = row.get(0).map_err(sql)?;
+            let connection = connection_bytes(row.get_ref(1).map_err(sql)?)?;
+            if open != Some(key) {
+                tally(&mut counts, &mut sole);
+                open = Some(key);
+                sole.push(connection);
+            } else if sole.first().is_some_and(|first| *first != connection) {
+                sole.clear();
+                shared.push(key);
                 if shared.len() == SQLITE_VARIABLE_CHUNK {
                     count_departures(&self.connection, &mut counts, &shared)?;
                     shared.clear();
                 }
             }
         }
+        tally(&mut counts, &mut sole);
         count_departures(&self.connection, &mut counts, &shared)?;
         decoded_counts(counts)
     }
@@ -215,7 +208,9 @@ fn ordered_counts(
             tally(counts, &mut current);
             open = Some(key);
         }
-        current.push(connection);
+        if !current.contains(&connection) {
+            current.push(connection);
+        }
     }
     tally(counts, &mut current);
     Ok(())
@@ -234,14 +229,6 @@ fn tally(counts: &mut HashMap<Vec<[u8; 16]>, u64>, connections: &mut Vec<[u8; 16
     if connections.is_empty() {
         return;
     }
-    let mut seen = Vec::with_capacity(connections.len());
-    connections.retain(|connection| {
-        let first = !seen.contains(connection);
-        if first {
-            seen.push(*connection);
-        }
-        first
-    });
     if let Some(count) = counts.get_mut(connections.as_slice()) {
         *count = count.saturating_add(1);
     } else {
