@@ -9,7 +9,7 @@ use clams_source::liquid_electrum::DecodeError;
 use rustls::ClientConfig;
 use std::{
     io::{Read, Write},
-    net::TcpStream,
+    net::{SocketAddr, TcpStream},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -150,14 +150,30 @@ impl Connection {
 }
 
 fn connect_socket(host: &str, port: u16, deadline: Instant) -> Result<TcpStream, Error> {
-    let address = clams_dns::resolve(host, port, deadline).map_err(map_dns_error)?;
+    let addresses = clams_dns::resolve_all(host, port, deadline).map_err(map_dns_error)?;
+    connect_addresses(&addresses, deadline)
+}
+
+fn connect_addresses(addresses: &[SocketAddr], deadline: Instant) -> Result<TcpStream, Error> {
+    let mut last_error = Error::Transport;
+    for address in addresses {
+        let connect_timeout = remaining(deadline)?;
+        match TcpStream::connect_timeout(address, connect_timeout) {
+            Ok(stream) => {
+                stream.set_nodelay(true).map_err(|error| map_io(&error))?;
+                apply_timeouts(&stream, deadline)?;
+                return Ok(stream);
+            }
+            Err(error) => {
+                last_error = map_io(&error);
+                if last_error == Error::Timeout {
+                    return Err(Error::Timeout);
+                }
+            }
+        }
+    }
     ensure_unexpired(deadline)?;
-    let connect_timeout = remaining(deadline)?;
-    let stream =
-        TcpStream::connect_timeout(&address, connect_timeout).map_err(|error| map_io(&error))?;
-    stream.set_nodelay(true).map_err(|error| map_io(&error))?;
-    apply_timeouts(&stream, deadline)?;
-    Ok(stream)
+    Err(last_error)
 }
 
 fn write_payloads(stream: &mut impl Write, payloads: &[Vec<u8>]) -> Result<(), Error> {
@@ -329,3 +345,4 @@ fn map_io(error: &std::io::Error) -> Error {
         Error::Transport
     }
 }
+
