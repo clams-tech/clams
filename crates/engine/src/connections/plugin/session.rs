@@ -1,17 +1,22 @@
 #![doc = r" One plugin connection's sync: re-maps stored records under a new mapping version, then pages the plugin into one checkpoint per page."]
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clams_journal::plugin::PluginId;
-use clams_ledger::ConnectionId;
+use clams_ledger::{AssetId, ConnectionId};
 use clams_plugin_host::{
-    CallControl, CatalogueAsset, ConnectorInput, Credential, License, PageRequest, Plugin,
+    CallControl, CatalogueAsset, ConnectorInput, Credential, License, Page, PageRequest, Plugin,
     PluginError, RemapBatch, SyncMode, UserEndpoint,
 };
-use clams_storage_sqlite::api::catalogue::AssetCursor;
+use clams_rates::SUPPORTED_FIAT_CODES;
+use clams_storage_sqlite::api::catalogue::{
+    AssetCursor, AssetDefinition, AssetReference, CatalogueChangeSet, CatalogueMutation,
+};
 use clams_storage_sqlite::api::{PageLimit, StorageError};
 use clams_storage_sqlite::{PLUGIN_STREAM, RemapAction, StoredPluginRecord};
+use uuid::Uuid;
 
 use crate::Engine;
 use crate::connections::SyncStop;
@@ -64,21 +69,85 @@ pub(crate) struct PluginSession<'p> {
     input: ConnectorInput,
     endpoint: Option<UserEndpoint>,
     license: Option<License>,
-    assets: BTreeMap<String, CatalogueAsset>,
+    assets: KnownAssets,
 }
 
-fn catalogue_assets(engine: &Engine) -> Result<BTreeMap<String, CatalogueAsset>, StorageError> {
+#[doc = r" Live catalogue assets indexed by code, plus fiat codes already claimed as references."]
+struct KnownAssets {
+    by_code: BTreeMap<String, CatalogueAsset>,
+    fiat_references: BTreeSet<String>,
+}
+
+#[doc = r" Missing supported fiat assets staged while validating one sync page, committed only if the page validates."]
+#[derive(Default)]
+struct StagedFiats {
+    definitions: BTreeMap<String, AssetDefinition>,
+    error: Option<StorageError>,
+}
+
+impl StagedFiats {
+    fn resolve(&mut self, known: &KnownAssets, code: &str) -> Option<CatalogueAsset> {
+        if let Some(asset) = known.by_code.get(code) {
+            return Some(*asset);
+        }
+        if let Some(definition) = self.definitions.get(code) {
+            return Some(CatalogueAsset::new(definition.id, definition.precision));
+        }
+        if self.error.is_some()
+            || known.fiat_references.contains(code)
+            || !SUPPORTED_FIAT_CODES.contains(&code)
+        {
+            return None;
+        }
+        match new_fiat_definition(code) {
+            Ok(definition) => {
+                let asset = CatalogueAsset::new(definition.id, definition.precision);
+                self.definitions.insert(code.to_owned(), definition);
+                Some(asset)
+            }
+            Err(error) => {
+                self.error = Some(error);
+                None
+            }
+        }
+    }
+
+    fn finish(self) -> Result<Vec<AssetDefinition>, StorageError> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        Ok(self.definitions.into_values().collect())
+    }
+}
+
+fn new_fiat_definition(code: &str) -> Result<AssetDefinition, StorageError> {
+    let id = AssetId::try_from_bytes(Uuid::new_v4().into_bytes())
+        .map_err(|error| StorageError::InvalidInput(error.to_string()))?;
+    AssetDefinition::reporting_fiat(id, code)
+}
+
+fn catalogue_assets(engine: &Engine) -> Result<KnownAssets, StorageError> {
     let read = engine.read()?;
-    let mut assets = BTreeMap::new();
+    let mut by_code = BTreeMap::new();
+    let mut fiat_references = BTreeSet::new();
     let mut cursor: Option<AssetCursor> = None;
     loop {
         let page = read.assets(cursor.as_ref(), PageLimit::default())?;
         for record in page.items {
-            let asset = CatalogueAsset::new(record.definition.id, record.definition.precision);
-            assets.insert(record.definition.code, asset);
+            let definition = record.definition;
+            for reference in definition.reference.iter().chain(definition.aliases.iter()) {
+                if let AssetReference::Fiat { code } = reference {
+                    fiat_references.insert(code.clone());
+                }
+            }
+            let asset = CatalogueAsset::new(definition.id, definition.precision);
+            by_code.insert(definition.code, asset);
         }
         let Some(next) = page.next else {
-            return Ok(assets);
+            return Ok(KnownAssets {
+                by_code,
+                fiat_references,
+            });
         };
         cursor = Some(next);
     }
@@ -121,7 +190,7 @@ impl<'p> PluginSession<'p> {
         mapping_version: u32,
         control: &CallControl,
     ) -> Result<Vec<RemapAction>, PluginSyncError> {
-        let assets = &self.assets;
+        let assets = &self.assets.by_code;
         let records: Vec<(&str, &[u8])> = page
             .iter()
             .map(|stored| (stored.provider_id.as_str(), stored.record.as_slice()))
@@ -178,6 +247,46 @@ impl<'p> PluginSession<'p> {
         }
     }
 
+    fn fetch_page(
+        &self,
+        request: &PageRequest,
+        control: &CallControl,
+    ) -> Result<(Page, Vec<AssetDefinition>), PluginSyncError> {
+        let staged = RefCell::new(StagedFiats::default());
+        let result = self.plugin.sync_page_with(
+            request,
+            self.endpoint.as_ref(),
+            self.connection_id,
+            &|code: &str| staged.borrow_mut().resolve(&self.assets, code),
+            control,
+        );
+        let fiats = staged.into_inner().finish()?;
+        let page = result?;
+        Ok((page, fiats))
+    }
+
+    fn register_fiats(
+        &mut self,
+        engine: &mut Engine,
+        definitions: Vec<AssetDefinition>,
+    ) -> Result<(), StorageError> {
+        if definitions.is_empty() {
+            return Ok(());
+        }
+        let changes = definitions
+            .iter()
+            .cloned()
+            .map(|definition| CatalogueMutation::PutAsset { definition })
+            .collect();
+        engine.apply_catalogue(&CatalogueChangeSet { changes })?;
+        for definition in definitions {
+            let asset = CatalogueAsset::new(definition.id, definition.precision);
+            self.assets.fiat_references.insert(definition.code.clone());
+            self.assets.by_code.insert(definition.code, asset);
+        }
+        Ok(())
+    }
+
     #[doc = r" Pages the plugin from the stored cursor, or from the start when `full`, committing each page"]
     #[doc = r" as one checkpoint, until the plugin is done or `stop` reports a reason, which it returns."]
     #[doc = r""]
@@ -219,18 +328,15 @@ impl<'p> PluginSession<'p> {
                 .with_session_state(session_state.take())
                 .with_options(self.input.options.clone())
                 .with_license(self.license.clone());
-            let assets = &self.assets;
-            let page = match self.plugin.sync_page_with(
-                &request,
-                self.endpoint.as_ref(),
-                self.connection_id,
-                &|code: &str| assets.get(code).copied(),
-                control,
-            ) {
-                Ok(page) => page,
-                Err(PluginError::Cancelled { .. }) => return Ok(Some(SyncStop::Cancelled)),
-                Err(PluginError::WallTime { .. }) if stop().is_some() => return Ok(stop()),
-                Err(error) => return Err(error.into()),
+            let (page, new_fiats) = match self.fetch_page(&request, control) {
+                Ok(fetched) => fetched,
+                Err(PluginSyncError::Plugin(PluginError::Cancelled { .. })) => {
+                    return Ok(Some(SyncStop::Cancelled));
+                }
+                Err(PluginSyncError::Plugin(PluginError::WallTime { .. })) if stop().is_some() => {
+                    return Ok(stop());
+                }
+                Err(error) => return Err(error),
             };
             if page.full_resync_required {
                 if pass.is_some() {
@@ -243,6 +349,7 @@ impl<'p> PluginSession<'p> {
                 session_state = page.session_state;
                 continue;
             }
+            self.register_fiats(engine, new_fiats)?;
             let completed_at = page
                 .done
                 .then(|| u64::try_from(now_ms / 1000).or(Err(PluginSyncError::Clock)))

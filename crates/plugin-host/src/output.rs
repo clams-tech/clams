@@ -294,7 +294,7 @@ impl Validation<'_> {
     fn asset(&self, code: &str) -> Result<CatalogueAsset, String> {
         (self.assets)(code).ok_or_else(|| {
             format!(
-                "asset {} is not in the book's catalogue",
+                "asset {} is not in the book's catalogue; add it with `clams asset add` and sync again",
                 plugin_text(code, self.secrets)
             )
         })
