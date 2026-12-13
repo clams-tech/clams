@@ -292,18 +292,19 @@ pub(crate) enum HoldingsBy {
     after_help = "Example:\n  clams report balance-sheet --by connection --fiat USD --json\n\nJSON schema: clams.balance-sheet.v1 (CSV receipt: clams.balance-sheet-csv.v1, PDF receipt: clams.balance-sheet-pdf.v1). Run with --help for details.",
     after_long_help = r#"Examples:
   clams report balance-sheet --by connection --json
-  clams report balance-sheet --as-of 2026-11-07 --consolidate --fiat USD,EUR --json
+  clams report balance-sheet --as-of 2026-11-07 --fiat AUD,USD --json
+  clams report balance-sheet --by-network
   clams report balance-sheet --from 2026-11-01 --as-of 2026-11-30T23:59:59Z --detail
   clams report balance-sheet --output balance-sheet.pdf --paper letter
 
-Computes native-unit account balances and statement totals through inclusive --as-of (default: now) offline (pass --allow-stale to read the last published generation when stale). Supply --from for period activity without closing balances.
+Computes native-unit account balances and statement totals through inclusive --as-of (default: now) offline (pass --allow-stale to read the last published generation when stale). Compatible real-money networks (`bitcoin`, `liquid` and off-chain/fiat `unscoped`) are unified into one `mainnet` balance sheet by default while `testnet` and `regtest` remain separate. Pass --by-network for separate per-network sections or --network NAME to filter to one network. Supply --from for period activity without closing balances.
 
---fiat defaults to the saved reporting currency and accepts comma-separated codes (e.g. USD,EUR) to value BTC/L-BTC balances at --as-of using cached rates. Pass --by connection or --by instrument for per-wallet/channel breakdowns, --detail for lifetime debits/credits and income/expense breakdown, and --consolidate for cross-network tier summaries (for a compact wallet summary, see `clams balances`).
+--fiat defaults to the saved reporting currency and accepts comma-separated codes (e.g. AUD,USD) to value BTC/L-BTC and supported fiat currencies at --as-of using cached rates (foreign fiats convert offline via BTC-<HOME> / BTC-<ASSET>). Pass --by connection or --by instrument for per-wallet/channel breakdowns, and --detail for lifetime debits/credits and income/expense breakdown (for a compact wallet summary, see `clams balances`).
 
 Filters (--account by UUID/key/label, --connection, --asset) restrict counted postings. JSON uses schema clams.balance-sheet.v1; --output writes CSV or PDF."#
 )]
 pub(crate) struct BalanceSheetArgs {
-    #[doc = r" Select one retained source network; omitted reports each network separately."]
+    #[doc = r" Select one retained source network (e.g. bitcoin, liquid, unscoped, regtest)."]
     #[arg(long, value_name = "NETWORK")]
     pub network: Option<String>,
     #[command(flatten)]
@@ -320,15 +321,15 @@ pub(crate) struct BalanceSheetArgs {
     #[doc = r" Include lifetime debits, credits, opening balances and the income and expense breakdown behind unclosed earnings."]
     #[arg(long)]
     pub detail: bool,
-    #[doc = r" Optional comma-separated fiat currency codes (e.g. USD,EUR) to value BTC/L-BTC balances at --as-of."]
+    #[doc = r" Optional comma-separated fiat currency codes (e.g. AUD,USD) to value balances at --as-of; defaults to the book's home currency."]
     #[arg(long, value_delimiter = ',', value_name = "CODES")]
     pub fiat: Vec<String>,
     #[doc = r" Display unit for Bitcoin quantities in human and PDF output (default: sat)."]
     #[arg(long, value_enum, value_name = "UNIT", default_value_t = BtcDisplayUnit::Sat)]
     pub btc_unit: BtcDisplayUnit,
-    #[doc = r" Consolidate compatible networks (e.g. bitcoin + liquid) into a tier summary alongside per-network sections."]
+    #[doc = r" Keep each retained source network (bitcoin, liquid, unscoped, etc.) in its own section instead of unifying mainnet."]
     #[arg(long)]
-    pub consolidate: bool,
+    pub by_network: bool,
     #[doc = r" Allow running on the last published journal generation when stale."]
     #[arg(long)]
     pub allow_stale: bool,

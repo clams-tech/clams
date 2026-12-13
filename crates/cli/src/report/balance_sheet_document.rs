@@ -2,8 +2,8 @@
 
 mod detail;
 mod statement;
+mod summary;
 
-use clams_chart::NormalBalance;
 use clams_engine::EngineRead;
 use clams_engine::balance_sheet::{BalanceSheetReceipt, NetworkBalanceSheet};
 use clams_rates::FiatCode;
@@ -14,12 +14,13 @@ use clams_reports::{
 };
 
 use super::balance_sheet_json::network_fiat_valuations;
-use super::balance_text::{asset_balance, asset_label, origin_text, rows_have_sub_satoshi};
+use super::balance_text::{asset_label, origin_text, rows_have_sub_satoshi};
 use super::document::{fields, issues, push_fractional_sat_note, section, table};
 use super::fiat::FiatPricer;
 use super::{balance_status, journal_coverage};
 use crate::args::report::BtcDisplayUnit;
 use crate::storage::CliResult;
+use summary::HomeValuation;
 
 #[doc = "The document title of a balance sheet."]
 pub(super) const TITLE: &str = "Balance sheet";
@@ -120,14 +121,30 @@ fn network_section(
 ) -> CliResult<Section> {
     let balances = network.report.account_balances();
     let totals = network.report.totals();
-    let summary_fields = header_fields(receipt, assets, balances, totals, display.btc_unit);
-    let mut blocks = vec![
-        fields(summary_fields),
-        Block::Heading("Summary".to_owned()),
-        summary_table(totals, display),
-    ];
-    if !fiats.is_empty() {
-        let valuations = network_fiat_valuations(read, pricer, balances.as_of(), totals, fiats)?;
+    let as_of = balances.as_of();
+    let summary_fields = header_fields(
+        receipt,
+        assets,
+        network,
+        balances,
+        totals,
+        fiats,
+        display.btc_unit,
+    );
+    let mut blocks = vec![fields(summary_fields), Block::Heading("Summary".to_owned())];
+    let home_fiat = fiats.first();
+    blocks.extend(summary::summary_blocks(
+        totals,
+        display,
+        home_fiat.map(|fiat| HomeValuation {
+            read,
+            pricer,
+            fiat,
+            as_of,
+        }),
+    )?);
+    if fiats.len() > 1 {
+        let valuations = network_fiat_valuations(read, pricer, as_of, totals, fiats)?;
         blocks.push(Block::Heading("Fiat valuation".to_owned()));
         blocks.push(fiat_summary_table(&valuations, fiats));
     }
@@ -135,7 +152,7 @@ fn network_section(
         blocks.push(Block::Heading("Warnings".to_owned()));
         blocks.push(warnings_table(&network.warnings));
     }
-    let scopes = crate::connection::scan_scope::for_network(read, &network.network)?;
+    let scopes = crate::connection::scan_scope::for_networks(read, &network.included_networks)?;
     if !scopes.is_empty() {
         blocks.push(Block::Heading("Scan scope".to_owned()));
         blocks.push(table(
@@ -148,7 +165,18 @@ fn network_section(
     }
     match display.mode {
         BalanceSheetMode::Standard => {
-            statement::append_blocks(&mut blocks, balances, totals, display.btc_unit);
+            statement::append_blocks(
+                &mut blocks,
+                balances,
+                totals,
+                display.btc_unit,
+                home_fiat.map(|fiat| HomeValuation {
+                    read,
+                    pricer,
+                    fiat,
+                    as_of,
+                }),
+            )?;
         }
         BalanceSheetMode::Detail => {
             detail::append_blocks(&mut blocks, balances, display.btc_unit);
@@ -159,7 +187,20 @@ fn network_section(
         display.btc_unit,
         rows_have_sub_satoshi(balances.accounts()),
     );
-    Ok(section(format!("Network: {}", network.network), blocks))
+    Ok(section(section_title(network), blocks))
+}
+
+fn section_title(network: &NetworkBalanceSheet) -> String {
+    if network.included_networks.len() > 1 {
+        match network.network.as_str() {
+            "mainnet" => "Mainnet".to_owned(),
+            "testnet" => "Testnet".to_owned(),
+            "regtest" => "Regtest".to_owned(),
+            other => format!("Network: {other}"),
+        }
+    } else {
+        format!("Network: {}", network.network)
+    }
 }
 
 fn fiat_summary_table(
@@ -212,12 +253,17 @@ fn fiat_summary_table(
 fn header_fields(
     receipt: &BalanceSheetReceipt,
     assets: &[AssetMetadata],
+    network: &NetworkBalanceSheet,
     balances: &clams_reports::account_balances::AccountBalancesReport,
     totals: &[BalanceSheetAssetTotals],
+    fiats: &[FiatCode],
     btc_unit: BtcDisplayUnit,
 ) -> Vec<(&'static str, String)> {
-    let mut pairs = vec![
-        ("Cutoff (inclusive)", crate::display::utc(balances.as_of())),
+    let mut pairs = vec![("Cutoff (inclusive)", crate::display::utc(balances.as_of()))];
+    if network.included_networks.len() > 1 {
+        pairs.push(("Networks", network.included_networks.join(", ")));
+    }
+    pairs.extend([
         ("Status", balance_status(balances.status()).to_owned()),
         ("Coverage", journal_coverage(balances.coverage()).to_owned()),
         ("Origin", origin_text(balances.origin())),
@@ -229,7 +275,19 @@ fn header_fields(
                 .collect::<Vec<_>>()
                 .join(", "),
         ),
-    ];
+    ]);
+    if let [home] = fiats {
+        pairs.push(("Home currency", home.as_str().to_owned()));
+    } else if !fiats.is_empty() {
+        pairs.push((
+            "Fiat currencies",
+            fiats
+                .iter()
+                .map(FiatCode::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+        ));
+    }
     if !totals.is_empty() {
         let text = if totals.iter().all(|total| total.residual().is_zero()) {
             "balanced (Assets = Liabilities + Equity)"
@@ -242,75 +300,6 @@ fn header_fields(
         pairs.push(("Excluded journals", receipt.excluded_journals.to_string()));
     }
     pairs
-}
-
-fn summary_table(totals: &[BalanceSheetAssetTotals], display: BalanceSheetDisplay) -> Block {
-    if totals.is_empty() {
-        return Block::Paragraph("No asset has a balance.".to_owned());
-    }
-    let show_residual = totals.iter().any(|total| !total.residual().is_zero());
-    let mut headings = match display.mode {
-        BalanceSheetMode::Standard => vec!["Asset", "Assets", "Liabilities", "Total Equity"],
-        BalanceSheetMode::Detail => vec![
-            "Asset",
-            "Assets",
-            "Liabilities",
-            "Equity",
-            "Unclosed earnings",
-            "Total Equity",
-        ],
-    };
-    if show_residual {
-        headings.push("Residual");
-    }
-    let rows = totals
-        .iter()
-        .map(|total| summary_row(total, display, show_residual))
-        .collect();
-    table(&headings, rows)
-}
-
-fn summary_row(
-    total: &BalanceSheetAssetTotals,
-    display: BalanceSheetDisplay,
-    show_residual: bool,
-) -> Vec<String> {
-    let asset = total.asset();
-    let unit = display.btc_unit;
-    let mut cells = vec![
-        asset_label(asset, unit),
-        asset_balance(total.assets(), NormalBalance::Debit, asset, unit),
-        asset_balance(total.liabilities(), NormalBalance::Credit, asset, unit),
-    ];
-    if matches!(display.mode, BalanceSheetMode::Detail) {
-        cells.push(asset_balance(
-            total.equity(),
-            NormalBalance::Credit,
-            asset,
-            unit,
-        ));
-        cells.push(asset_balance(
-            total.unclosed_earnings(),
-            NormalBalance::Credit,
-            asset,
-            unit,
-        ));
-    }
-    cells.push(asset_balance(
-        total.total_equity(),
-        NormalBalance::Credit,
-        asset,
-        unit,
-    ));
-    if show_residual {
-        cells.push(asset_balance(
-            total.residual(),
-            NormalBalance::Debit,
-            asset,
-            unit,
-        ));
-    }
-    cells
 }
 
 fn warnings_table(warnings: &[clams_engine::balance_sheet::BalanceSheetWarning]) -> Block {

@@ -51,7 +51,7 @@ pub(crate) struct RateRangeArgs {
   clams rates sync --fiat USD,EUR --json
   clams rates sync --server http://127.0.0.1:8080 --fiat USD
 
-Uses the public Clams rate server unless --server overrides it. No login is required. --fiat defaults to the reporting currency selected by setup; supply one or more distinct 3-letter fiat codes (any 3 uppercase ASCII letters other than BTC). Each code selects a BTC-to-fiat pair.
+Uses the public Clams rate server unless --server overrides it. No login is required. When --fiat is omitted, syncs the reporting currency selected by setup plus every supported fiat currency in the book's catalogue; supply one or more distinct 3-letter fiat codes (any 3 uppercase ASCII letters other than BTC) to override. Each code selects a BTC-to-fiat pair.
 
 Downloads bulk archives and recent data beyond locally stored coverage for the selected pairs. Already stored rates remain available offline. Requests depend on currency selection, stored coverage and the current UTC hour, never wallet transactions. Each request has a 60-second timeout and a 64 MiB archive or 1 MiB recent-response limit.
 

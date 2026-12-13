@@ -171,6 +171,7 @@ pub(super) fn balance_sheet(
                 account_options: AccountBalanceOptions::new(ConnectionBreakdown::Omit),
                 postings: clams_reports::account_balances::PostingSelection::default(),
                 read_limits: JournalReadLimits::default(),
+                grouping: crate::balance_sheet::BalanceSheetGrouping::ByNetwork,
             },
             cancellation,
         )

@@ -21,6 +21,17 @@ use clams_storage_sqlite::api::journal::JournalReadLimits;
 use clams_storage_sqlite::api::{JournalIssue, PublishedGeneration, StorageError};
 use thiserror::Error;
 
+#[doc = r" How connection movements are partitioned into balance-sheet sections."]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BalanceSheetGrouping {
+    #[doc = r" Combines compatible environment tiers (`bitcoin`, `liquid` and `unscoped` into `mainnet`; `testnet` variants together; `regtest` separately)."]
+    #[default]
+    Tier,
+    #[doc = r" Keeps every retained source network (`bitcoin`, `liquid`, `unscoped`, etc.) in its own section."]
+    ByNetwork,
+}
+
 #[doc = r" Explicit opening, inclusive cutoff and resource budgets for one report."]
 #[doc = r""]
 #[doc = r" The opening and already-materialized chart/metadata are caller-authorized"]
@@ -40,10 +51,12 @@ pub struct BalanceSheetRequest<'a> {
     pub postings: PostingSelection,
     #[doc = r" Per-page whole-journal bounds."]
     pub read_limits: JournalReadLimits,
+    #[doc = r" Whether compatible real-money networks are unified into one tier or kept separate per network."]
+    pub grouping: BalanceSheetGrouping,
 }
 
 impl<'a> BalanceSheetRequest<'a> {
-    #[doc = "Creates a balance-sheet request with default posting selection and read limits."]
+    #[doc = "Creates a balance-sheet request with default posting selection, tier grouping and read limits."]
     #[must_use]
     pub fn new(
         as_of: Timestamp,
@@ -57,6 +70,7 @@ impl<'a> BalanceSheetRequest<'a> {
             account_options,
             postings: PostingSelection::default(),
             read_limits: JournalReadLimits::default(),
+            grouping: BalanceSheetGrouping::Tier,
         }
     }
 
@@ -87,19 +101,28 @@ impl<'a> BalanceSheetRequest<'a> {
         self.read_limits = read_limits;
         self
     }
+
+    #[doc = "Overrides how compatible source networks are grouped into balance-sheet sections."]
+    #[must_use]
+    pub const fn with_grouping(mut self, grouping: BalanceSheetGrouping) -> Self {
+        self.grouping = grouping;
+        self
+    }
 }
 
-#[doc = r" One source network's independently accumulated balance sheet."]
+#[doc = r" One source network or unified environment tier's independently accumulated balance sheet."]
 #[non_exhaustive]
 #[derive(Debug)]
 pub struct NetworkBalanceSheet {
-    #[doc = r" Source network, or unscoped when no retained source network exists."]
+    #[doc = r" Source network (when single) or environment tier (`mainnet`, `testnet`, `regtest`) when multiple compatible networks are unified."]
     pub network: String,
-    #[doc = r" Quantities accumulated only from this network's connections."]
+    #[doc = r" Retained source networks folded into this section, in lexical order."]
+    pub included_networks: Vec<String>,
+    #[doc = r" Quantities accumulated only from this section's connections."]
     pub report: BalanceSheetReport,
     #[doc = r" Actionable warnings naming wallets with negative balances or partial coverage."]
     pub warnings: Vec<BalanceSheetWarning>,
-    #[doc = r" Retained accounting issues attributable to this network (plus unattributed book issues)."]
+    #[doc = r" Retained accounting issues attributable to this section's networks (plus unattributed book issues)."]
     pub issues: Vec<JournalIssue>,
 }
 

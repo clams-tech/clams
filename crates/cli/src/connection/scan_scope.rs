@@ -88,10 +88,10 @@ pub(crate) fn for_settings(settings: &ConnectionSettings) -> Option<(Value, Stri
     }
 }
 
-#[doc = "Collects non-secret scan scopes for active wallet connections belonging to `network`."]
-pub(crate) fn for_network(
+#[doc = "Collects non-secret scan scopes for active wallet connections belonging to any network in `networks`."]
+pub(crate) fn for_networks(
     read: &EngineRead<'_>,
-    network: &str,
+    networks: &[String],
 ) -> CliResult<Vec<ConnectionScanScope>> {
     let mut scopes = Vec::new();
     let mut cursor = None;
@@ -107,7 +107,14 @@ pub(crate) fn for_network(
             let Some(settings) = config.configuration.settings.as_ref() else {
                 continue;
             };
-            if !matches_network(read, descriptor.connection.id, settings, network)? {
+            let mut matched = false;
+            for network in networks {
+                if matches_network(read, descriptor.connection.id, settings, network)? {
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
                 continue;
             }
             if let Some((scope, summary, bounded)) = for_settings(settings) {

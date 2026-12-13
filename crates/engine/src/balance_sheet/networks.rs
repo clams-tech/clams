@@ -13,13 +13,40 @@ use clams_reports::balance_sheet::build_balance_sheet_report;
 use clams_storage_sqlite::api::JournalIssue;
 
 use super::{
-    BalanceSheetReadError, BalanceSheetReceipt, NetworkBalanceSheet, PreparedBalanceSheetRead,
-    check_cancelled, evidence,
+    BalanceSheetGrouping, BalanceSheetReadError, BalanceSheetReceipt, NetworkBalanceSheet,
+    PreparedBalanceSheetRead, check_cancelled, evidence,
 };
 use crate::{CancellationToken, EngineJournalRead};
 
+#[doc = "Compatible environment tier ordering: mainnet before testnet before regtest."]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum TierOrder {
+    Mainnet,
+    Testnet,
+    Regtest,
+}
+
+impl TierOrder {
+    fn of(network: &str) -> Self {
+        match network {
+            "bitcoin" | "liquid" | "unscoped" => Self::Mainnet,
+            "testnet" | "testnet4" | "signet" | "liquid-testnet" => Self::Testnet,
+            _ => Self::Regtest,
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Mainnet => "mainnet",
+            Self::Testnet => "testnet",
+            Self::Regtest => "regtest",
+        }
+    }
+}
+
 pub(crate) struct Partition {
     pub(crate) network: String,
+    pub(crate) included_networks: BTreeSet<String>,
     pub(crate) movements: Vec<BalanceMovement>,
     opening: Vec<OpeningBalanceEntry>,
 }
@@ -36,14 +63,17 @@ pub(super) fn calculate(
     let (mut movements, scanned, excluded) = prepared.movements(&reader, cancellation)?;
     movements.retain(|movement| request.postings.includes(chart, movement.key));
     let networks = evidence::build_connection_networks(prepared.read, &reader, &evidence.issues)?;
-    let partitions = partition(&networks, movements, request.basis);
+    let partitions = partition_with_grouping(&networks, movements, request.basis, request.grouping);
     let mut reports = Vec::new();
     let mut summary =
         BalanceStreamSummary::new(scanned.checked_sub(excluded).ok_or_else(overflow)?, 0, 0, 0);
     for partition in partitions {
         check_cancelled(cancellation)?;
-        let partition_issues =
-            evidence::issues_for_network(&evidence.issues, &networks, &partition.network);
+        let partition_issues = evidence::issues_for_networks(
+            &evidence.issues,
+            &networks,
+            &partition.included_networks,
+        );
         let (report, stream) = build(
             partition,
             prepared,
@@ -83,35 +113,85 @@ pub(crate) fn partition(
     movements: Vec<BalanceMovement>,
     basis: BalanceBasis<'_>,
 ) -> Vec<Partition> {
-    let mut partitions = BTreeMap::<String, Partition>::new();
+    partition_with_grouping(networks, movements, basis, BalanceSheetGrouping::ByNetwork)
+}
+
+fn partition_with_grouping(
+    networks: &BTreeMap<ConnectionId, String>,
+    movements: Vec<BalanceMovement>,
+    basis: BalanceBasis<'_>,
+    grouping: BalanceSheetGrouping,
+) -> Vec<Partition> {
+    match grouping {
+        BalanceSheetGrouping::ByNetwork => {
+            collect_partitions(networks, movements, basis, str::to_owned)
+                .into_values()
+                .collect()
+        }
+        BalanceSheetGrouping::Tier => collect_partitions(networks, movements, basis, TierOrder::of)
+            .into_iter()
+            .map(|(tier, mut part)| {
+                part.network = if part.included_networks.len() == 1 {
+                    part.included_networks
+                        .iter()
+                        .next()
+                        .cloned()
+                        .unwrap_or_else(|| tier.as_str().to_owned())
+                } else {
+                    tier.as_str().to_owned()
+                };
+                part
+            })
+            .collect(),
+    }
+}
+
+fn collect_partitions<K: Ord>(
+    networks: &BTreeMap<ConnectionId, String>,
+    movements: Vec<BalanceMovement>,
+    basis: BalanceBasis<'_>,
+    key_of: impl Fn(&str) -> K,
+) -> BTreeMap<K, Partition> {
+    let mut partitions = BTreeMap::<K, Partition>::new();
+    let resolve = |id: ConnectionId| {
+        networks
+            .get(&id)
+            .map_or(clams_reports::UNSCOPED_NETWORK, String::as_str)
+    };
     for movement in movements {
-        let network = networks
-            .get(&movement.key.connection_id())
-            .map_or(clams_reports::UNSCOPED_NETWORK, String::as_str);
-        group(&mut partitions, network).movements.push(movement);
+        let network = resolve(movement.key.connection_id());
+        insert_partition(&mut partitions, key_of(network), network)
+            .movements
+            .push(movement);
     }
     if let BalanceBasis::Opening(opening) = basis {
         for entry in opening.entries() {
-            let network = networks
-                .get(&entry.key().connection_id())
-                .map_or(clams_reports::UNSCOPED_NETWORK, String::as_str);
-            group(&mut partitions, network).opening.push(*entry);
+            let network = resolve(entry.key().connection_id());
+            insert_partition(&mut partitions, key_of(network), network)
+                .opening
+                .push(*entry);
         }
     }
     if partitions.is_empty() {
-        group(&mut partitions, clams_reports::UNSCOPED_NETWORK);
+        let unscoped = clams_reports::UNSCOPED_NETWORK;
+        insert_partition(&mut partitions, key_of(unscoped), unscoped);
     }
-    partitions.into_values().collect()
+    partitions
 }
 
-fn group<'a>(partitions: &'a mut BTreeMap<String, Partition>, network: &str) -> &'a mut Partition {
-    partitions
-        .entry(network.to_owned())
-        .or_insert_with(|| Partition {
-            network: network.to_owned(),
-            movements: Vec::new(),
-            opening: Vec::new(),
-        })
+fn insert_partition<'a, K: Ord>(
+    partitions: &'a mut BTreeMap<K, Partition>,
+    key: K,
+    network: &str,
+) -> &'a mut Partition {
+    let entry = partitions.entry(key).or_insert_with(|| Partition {
+        network: network.to_owned(),
+        included_networks: BTreeSet::new(),
+        movements: Vec::new(),
+        opening: Vec::new(),
+    });
+    entry.included_networks.insert(network.to_owned());
+    entry
 }
 
 fn build(
@@ -171,6 +251,7 @@ fn build(
     Ok((
         NetworkBalanceSheet {
             network: partition.network,
+            included_networks: partition.included_networks.into_iter().collect(),
             report,
             warnings,
             issues,

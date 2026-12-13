@@ -1,9 +1,11 @@
 #![doc = "Standard balance-sheet statement sections (Assets, Liabilities and Equity) with multi-asset column pivoting."]
 
+mod render;
+
 use std::collections::BTreeMap;
 
 use clams_chart::{AccountKind, NormalBalance};
-use clams_ledger::{AssetId, ConnectionId, Instrument, balances::NetBalance};
+use clams_ledger::{AssetId, ConnectionId, Decimal, Instrument, balances::NetBalance};
 use clams_reports::{
     AssetMetadata,
     account_balances::{
@@ -14,33 +16,29 @@ use clams_reports::{
 };
 
 use super::BREAKDOWN_NOTE;
+use super::summary::HomeValuation;
 use crate::args::report::BtcDisplayUnit;
-use crate::report::balance_text::{
-    OWN_POSTINGS, asset_balance, asset_label, connection_text, indented, tree,
-};
-use crate::report::document::table;
+use crate::report::balance_text::{OWN_POSTINGS, asset_balance, connection_text, indented, tree};
+use crate::report::fiat::signed_net;
+use crate::storage::CliResult;
+use render::render_lines;
 
-#[doc = "Most assets shown side-by-side as columns before switching to per-asset rows."]
-const MAX_PIVOT_ASSETS: usize = 4;
-
-#[doc = "Placeholder cell where an account has no postings in that column's asset."]
-const EMPTY_CELL: &str = "-";
-
-#[doc = "One rendered balance line carrying its formatted balance per asset ID."]
-struct Line {
-    label: String,
-    values: BTreeMap<AssetId, String>,
+#[doc = "One rendered balance line carrying its formatted balance and signed decimal per asset ID."]
+pub(super) struct Line {
+    pub(super) label: String,
+    pub(super) values: BTreeMap<AssetId, (String, Decimal)>,
 }
 
-#[doc = "Appends Assets, Liabilities and Equity sections to `blocks`."]
+#[doc = "Appends Assets, Liabilities and Equity sections to `blocks`, including a home-currency column when `home` is present."]
 pub(super) fn append_blocks(
     blocks: &mut Vec<Block>,
     balances: &AccountBalancesReport,
     totals: &[BalanceSheetAssetTotals],
     btc_unit: BtcDisplayUnit,
-) {
+    mut home: Option<HomeValuation<'_>>,
+) -> CliResult<()> {
     if totals.is_empty() {
-        return;
+        return Ok(());
     }
     let assets = totals
         .iter()
@@ -64,6 +62,7 @@ pub(super) fn append_blocks(
         totals,
         &assets,
         btc_unit,
+        home.as_mut(),
         SectionSpec {
             heading: "Assets",
             kind: AccountKind::Asset,
@@ -73,13 +72,14 @@ pub(super) fn append_blocks(
             select: BalanceSheetAssetTotals::assets,
             normal: NormalBalance::Debit,
         },
-    );
+    )?;
     append_standard_section(
         blocks,
         balances,
         totals,
         &assets,
         btc_unit,
+        home.as_mut(),
         SectionSpec {
             heading: "Liabilities",
             kind: AccountKind::Liability,
@@ -89,8 +89,8 @@ pub(super) fn append_blocks(
             select: BalanceSheetAssetTotals::liabilities,
             normal: NormalBalance::Credit,
         },
-    );
-    append_equity_section(blocks, balances, totals, &assets, btc_unit);
+    )?;
+    append_equity_section(blocks, balances, totals, &assets, btc_unit, home.as_mut())
 }
 
 #[doc = "Parameters for one Assets or Liabilities balance-sheet section."]
@@ -111,13 +111,14 @@ fn append_standard_section(
     totals: &[BalanceSheetAssetTotals],
     assets: &[&AssetMetadata],
     btc_unit: BtcDisplayUnit,
+    home: Option<&mut HomeValuation<'_>>,
     spec: SectionSpec,
-) {
+) -> CliResult<()> {
     blocks.push(Block::Heading(spec.heading.to_owned()));
-    let mut lines = kind_lines(balances, spec.kind, spec.root_key, btc_unit);
+    let mut lines = kind_lines(balances, spec.kind, spec.root_key, btc_unit)?;
     if lines.is_empty() && totals.iter().all(|total| (spec.select)(total).is_zero()) {
         blocks.push(Block::Paragraph(spec.empty_message.to_owned()));
-        return;
+        return Ok(());
     }
     lines.push(total_line(
         spec.total_label,
@@ -125,8 +126,9 @@ fn append_standard_section(
         spec.select,
         spec.normal,
         btc_unit,
-    ));
-    blocks.push(render_lines(&lines, assets, btc_unit));
+    )?);
+    blocks.push(render_lines(&lines, assets, btc_unit, home)?);
+    Ok(())
 }
 
 fn append_equity_section(
@@ -135,9 +137,10 @@ fn append_equity_section(
     totals: &[BalanceSheetAssetTotals],
     assets: &[&AssetMetadata],
     btc_unit: BtcDisplayUnit,
-) {
+    home: Option<&mut HomeValuation<'_>>,
+) -> CliResult<()> {
     blocks.push(Block::Heading("Equity".to_owned()));
-    let mut lines = kind_lines(balances, AccountKind::Equity, "equity", btc_unit);
+    let mut lines = kind_lines(balances, AccountKind::Equity, "equity", btc_unit)?;
     let has_earnings = totals
         .iter()
         .any(|total| !total.unclosed_earnings().is_zero());
@@ -148,7 +151,7 @@ fn append_equity_section(
             BalanceSheetAssetTotals::unclosed_earnings,
             NormalBalance::Credit,
             btc_unit,
-        ));
+        )?);
     }
     lines.push(total_line(
         "Total Equity",
@@ -156,15 +159,16 @@ fn append_equity_section(
         BalanceSheetAssetTotals::total_equity,
         NormalBalance::Credit,
         btc_unit,
-    ));
+    )?);
     lines.push(total_line(
         "Total Liabilities & Equity",
         totals,
         BalanceSheetAssetTotals::total_liabilities_and_equity,
         NormalBalance::Credit,
         btc_unit,
-    ));
-    blocks.push(render_lines(&lines, assets, btc_unit));
+    )?);
+    blocks.push(render_lines(&lines, assets, btc_unit, home)?);
+    Ok(())
 }
 
 fn kind_lines(
@@ -172,7 +176,7 @@ fn kind_lines(
     kind: AccountKind,
     root_key: &str,
     btc_unit: BtcDisplayUnit,
-) -> Vec<Line> {
+) -> CliResult<Vec<Line>> {
     let matching = balances
         .accounts()
         .iter()
@@ -188,7 +192,7 @@ fn kind_lines(
     for (row, depth) in ordered {
         let is_standard_root = root_id.is_some_and(|id| id == row.account().id());
         if is_standard_root {
-            append_direct_root_lines(&mut lines, row, btc_unit);
+            append_direct_root_lines(&mut lines, row, btc_unit)?;
             continue;
         }
         let adjusted_depth = if root_id.is_some() && depth > 0 {
@@ -196,35 +200,45 @@ fn kind_lines(
         } else {
             depth
         };
-        append_account_lines(&mut lines, row, adjusted_depth, btc_unit);
+        append_account_lines(&mut lines, row, adjusted_depth, btc_unit)?;
     }
-    lines
+    Ok(lines)
+}
+
+fn cell_pair(
+    net: NetBalance,
+    normal: NormalBalance,
+    asset: &AssetMetadata,
+    btc_unit: BtcDisplayUnit,
+) -> CliResult<(String, Decimal)> {
+    Ok((
+        asset_balance(net, normal, asset, btc_unit),
+        signed_net(net, normal)?,
+    ))
 }
 
 fn append_direct_root_lines(
     lines: &mut Vec<Line>,
     row: &AccountBalanceRow,
     btc_unit: BtcDisplayUnit,
-) {
+) -> CliResult<()> {
     let normal = row.account().normal_balance();
-    let direct_values = row
-        .assets()
-        .iter()
-        .filter_map(|asset| {
-            let direct = asset.direct()?;
-            Some((
+    let mut direct_values = BTreeMap::new();
+    for asset in row.assets() {
+        if let Some(direct) = asset.direct() {
+            direct_values.insert(
                 asset.asset().id(),
-                asset_balance(direct.observed_net(), normal, asset.asset(), btc_unit),
-            ))
-        })
-        .collect::<BTreeMap<_, _>>();
+                cell_pair(direct.observed_net(), normal, asset.asset(), btc_unit)?,
+            );
+        }
+    }
     if !direct_values.is_empty() {
         lines.push(Line {
             label: OWN_POSTINGS.to_owned(),
             values: direct_values,
         });
     }
-    append_connection_lines(lines, row.assets(), normal, 1, btc_unit);
+    append_connection_lines(lines, row.assets(), normal, 1, btc_unit)
 }
 
 fn append_account_lines(
@@ -232,46 +246,41 @@ fn append_account_lines(
     row: &AccountBalanceRow,
     depth: usize,
     btc_unit: BtcDisplayUnit,
-) {
+) -> CliResult<()> {
     let normal = row.account().normal_balance();
-    let subtree_values = row
-        .assets()
-        .iter()
-        .map(|asset| {
-            (
-                asset.asset().id(),
-                asset_balance(
-                    asset.subtree().observed_net(),
-                    normal,
-                    asset.asset(),
-                    btc_unit,
-                ),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
+    let mut subtree_values = BTreeMap::new();
+    for asset in row.assets() {
+        subtree_values.insert(
+            asset.asset().id(),
+            cell_pair(
+                asset.subtree().observed_net(),
+                normal,
+                asset.asset(),
+                btc_unit,
+            )?,
+        );
+    }
     lines.push(Line {
         label: indented(row.account().label().as_str(), depth),
         values: subtree_values,
     });
     let child_depth = depth.saturating_add(1);
-    let own_values = row
-        .assets()
-        .iter()
-        .filter_map(|asset| {
-            let direct = asset.direct().filter(|direct| *direct != asset.subtree())?;
-            Some((
+    let mut own_values = BTreeMap::new();
+    for asset in row.assets() {
+        if let Some(direct) = asset.direct().filter(|direct| *direct != asset.subtree()) {
+            own_values.insert(
                 asset.asset().id(),
-                asset_balance(direct.observed_net(), normal, asset.asset(), btc_unit),
-            ))
-        })
-        .collect::<BTreeMap<_, _>>();
+                cell_pair(direct.observed_net(), normal, asset.asset(), btc_unit)?,
+            );
+        }
+    }
     if !own_values.is_empty() {
         lines.push(Line {
             label: indented(OWN_POSTINGS, child_depth),
             values: own_values,
         });
     }
-    append_connection_lines(lines, row.assets(), normal, child_depth, btc_unit);
+    append_connection_lines(lines, row.assets(), normal, child_depth, btc_unit)
 }
 
 fn append_connection_lines(
@@ -280,9 +289,10 @@ fn append_connection_lines(
     normal: NormalBalance,
     depth: usize,
     btc_unit: BtcDisplayUnit,
-) {
+) -> CliResult<()> {
     type BreakdownKey = (ConnectionId, Option<Instrument>);
-    let mut grouped = BTreeMap::<BreakdownKey, (String, BTreeMap<AssetId, String>)>::new();
+    type ValueMap = BTreeMap<AssetId, (String, Decimal)>;
+    let mut grouped = BTreeMap::<BreakdownKey, (String, ValueMap)>::new();
     for asset_row in asset_rows {
         for connection in asset_row.connections() {
             let key = (
@@ -294,18 +304,19 @@ fn append_connection_lines(
                 .or_insert_with(|| (breakdown_label(connection, depth), BTreeMap::new()));
             entry.1.insert(
                 asset_row.asset().id(),
-                asset_balance(
+                cell_pair(
                     connection.quantities().observed_net(),
                     normal,
                     asset_row.asset(),
                     btc_unit,
-                ),
+                )?,
             );
         }
     }
     for (_, (label, values)) in grouped {
         lines.push(Line { label, values });
     }
+    Ok(())
 }
 
 fn breakdown_label(connection: &AccountConnectionRow, depth: usize) -> String {
@@ -318,66 +329,16 @@ fn total_line(
     select: fn(&BalanceSheetAssetTotals) -> NetBalance,
     normal: NormalBalance,
     btc_unit: BtcDisplayUnit,
-) -> Line {
-    let values = totals
-        .iter()
-        .map(|total| {
-            (
-                total.asset().id(),
-                asset_balance(select(total), normal, total.asset(), btc_unit),
-            )
-        })
-        .collect();
-    Line {
+) -> CliResult<Line> {
+    let mut values = BTreeMap::new();
+    for total in totals {
+        values.insert(
+            total.asset().id(),
+            cell_pair(select(total), normal, total.asset(), btc_unit)?,
+        );
+    }
+    Ok(Line {
         label: label.to_owned(),
         values,
-    }
-}
-
-fn render_lines(lines: &[Line], assets: &[&AssetMetadata], btc_unit: BtcDisplayUnit) -> Block {
-    if assets.len() <= MAX_PIVOT_ASSETS {
-        render_pivoted(lines, assets, btc_unit)
-    } else {
-        render_by_asset(lines, assets, btc_unit)
-    }
-}
-
-fn render_pivoted(lines: &[Line], assets: &[&AssetMetadata], btc_unit: BtcDisplayUnit) -> Block {
-    let asset_headings = assets
-        .iter()
-        .map(|asset| asset_label(asset, btc_unit))
-        .collect::<Vec<_>>();
-    let mut headings = Vec::with_capacity(1_usize.saturating_add(asset_headings.len()));
-    headings.push("Account");
-    headings.extend(asset_headings.iter().map(String::as_str));
-    let rows = lines
-        .iter()
-        .map(|line| {
-            let mut cells = Vec::with_capacity(headings.len());
-            cells.push(line.label.clone());
-            for asset in assets {
-                cells.push(
-                    line.values
-                        .get(&asset.id())
-                        .cloned()
-                        .unwrap_or_else(|| EMPTY_CELL.to_owned()),
-                );
-            }
-            cells
-        })
-        .collect();
-    table(&headings, rows)
-}
-
-fn render_by_asset(lines: &[Line], assets: &[&AssetMetadata], btc_unit: BtcDisplayUnit) -> Block {
-    let mut rows = Vec::new();
-    for asset in assets {
-        let label = asset_label(asset, btc_unit);
-        for line in lines {
-            if let Some(value) = line.values.get(&asset.id()) {
-                rows.push(vec![line.label.clone(), label.clone(), value.clone()]);
-            }
-        }
-    }
-    table(&["Account", "Asset", "Balance"], rows)
+    })
 }

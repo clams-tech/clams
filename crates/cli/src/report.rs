@@ -111,6 +111,11 @@ fn balance_sheet(
     let engine = crate::book::open()?;
     let read = engine.read()?;
     let fiats = fiat::parse_or_configured(&read, &args.fiat)?;
+    let grouping = if args.by_network || args.network.is_some() {
+        clams_engine::balance_sheet::BalanceSheetGrouping::ByNetwork
+    } else {
+        clams_engine::balance_sheet::BalanceSheetGrouping::Tier
+    };
     let request = clams_engine::balance_sheet::BalanceSheetRequest::new(
         as_of,
         basis,
@@ -118,7 +123,8 @@ fn balance_sheet(
     )
     .with_from(from)
     .with_postings(postings::selection(&args.postings, &engine, &read)?)
-    .with_read_limits(JournalReadLimits::default());
+    .with_read_limits(JournalReadLimits::default())
+    .with_grouping(grouping);
     let prepared = read.prepare_balance_sheet(&request, cancellation)?;
     let generation_metadata = prepared.generation_report_metadata()?;
     let chart = persisted_chart_with_history(&read, &generation_metadata.account_definitions)?;
@@ -160,7 +166,7 @@ fn balance_sheet(
         None => {}
     }
     if json_output || crate::presentation::plain() {
-        let mut doc = balance_sheet_json::receipt(
+        let doc = balance_sheet_json::receipt(
             &read,
             &receipt,
             &other_network_issues,
@@ -168,14 +174,6 @@ fn balance_sheet(
             &fiats,
             from,
         )?;
-        if args.consolidate
-            && let Some(obj) = doc.as_object_mut()
-        {
-            obj.insert(
-                "consolidated".to_owned(),
-                Value::Array(consolidate::balance_sheet_json(&read, &receipt, &fiats)?),
-            );
-        }
         return if json_output {
             Ok(crate::presentation::format_json(&doc)?)
         } else {
@@ -201,21 +199,14 @@ fn build_balance_sheet_sections(
     fiats: &[clams_rates::FiatCode],
     args: &BalanceSheetArgs,
 ) -> CliResult<Vec<clams_reports::document::Section>> {
-    let mut sections = balance_sheet_document::sections(
+    balance_sheet_document::sections(
         read,
         receipt,
         other_network_issues,
         assets,
         fiats,
         balance_sheet_display(args),
-    )?;
-    if args.consolidate {
-        sections.splice(
-            0..0,
-            consolidate::balance_sheet_sections(read, receipt, fiats, args.btc_unit)?,
-        );
-    }
-    Ok(sections)
+    )
 }
 
 #[doc = "Loads an inception balance sheet broken down by connection for `clams balances`."]
@@ -233,7 +224,8 @@ pub(crate) fn load_balance_sheet_by_connection(
         BalanceBasis::Inception,
         account_options(Some(BalanceBy::Connection)),
     )
-    .with_read_limits(JournalReadLimits::default());
+    .with_read_limits(JournalReadLimits::default())
+    .with_grouping(clams_engine::balance_sheet::BalanceSheetGrouping::ByNetwork);
     let prepared = read.prepare_balance_sheet(&request, cancellation)?;
     let generation_metadata = prepared.generation_report_metadata()?;
     let chart = persisted_chart_with_history(read, &generation_metadata.account_definitions)?;

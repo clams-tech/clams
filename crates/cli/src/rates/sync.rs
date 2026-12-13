@@ -3,10 +3,16 @@
 use std::time::Duration;
 
 use clams_engine::{
-    CancellationToken,
+    CancellationToken, EngineRead,
+    api::{
+        PageLimit,
+        catalogue::{AssetClass, AssetCursor},
+    },
     rates::{RateSyncReceipt, RateSyncRequest},
 };
-use clams_rates::{Endpoints, Limits, Outcome, Request};
+use clams_rates::{
+    CurrencyPair, Endpoints, FiatCode, Limits, Outcome, Request, SUPPORTED_FIAT_CODES,
+};
 use serde_json::{Value, json};
 
 use super::{coverage_json, coverage_text, now_unix_seconds, pair_for};
@@ -28,9 +34,7 @@ pub(super) fn run(args: &SyncRatesArgs, cancellation: &CancellationToken) -> Cli
         .collect::<CliResult<Vec<_>>>()?;
     if pairs.is_empty() {
         let engine = crate::book::open()?;
-        pairs.push(clams_rates::CurrencyPair::btc_to(
-            crate::setup::reporting_fiat(&engine.read()?, None)?,
-        ));
+        pairs = default_sync_pairs(&engine.read()?)?;
     }
     let server = args.server.as_str();
     let request = RateSyncRequest::new(
@@ -44,6 +48,29 @@ pub(super) fn run(args: &SyncRatesArgs, cancellation: &CancellationToken) -> Cli
     let mut engine = crate::book::open()?;
     let receipt = engine.sync_rates(&request, cancellation, None)?;
     render(server, &receipt)
+}
+
+fn default_sync_pairs(read: &EngineRead<'_>) -> CliResult<Vec<CurrencyPair>> {
+    let mut pairs = vec![CurrencyPair::btc_to(crate::setup::reporting_fiat(
+        read, None,
+    )?)];
+    let mut cursor: Option<AssetCursor> = None;
+    loop {
+        let page = read.assets(cursor.as_ref(), PageLimit::default())?;
+        for record in page.items {
+            let def = record.definition;
+            if def.class == AssetClass::Fiat && SUPPORTED_FIAT_CODES.contains(&def.code.as_str()) {
+                let pair = CurrencyPair::btc_to(FiatCode::parse(&def.code)?);
+                if !pairs.contains(&pair) {
+                    pairs.push(pair);
+                }
+            }
+        }
+        let Some(next) = page.next else {
+            return Ok(pairs);
+        };
+        cursor = Some(next);
+    }
 }
 
 fn render(server: &str, receipt: &RateSyncReceipt) -> CliResult<Output> {

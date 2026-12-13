@@ -81,11 +81,27 @@ pub(crate) fn issues_for_network(
     networks: &BTreeMap<ConnectionId, String>,
     target_network: &str,
 ) -> Vec<JournalIssue> {
+    filter_issues(all_issues, networks, |network| network == target_network)
+}
+
+pub(crate) fn issues_for_networks(
+    all_issues: &[JournalIssue],
+    networks: &BTreeMap<ConnectionId, String>,
+    included: &BTreeSet<String>,
+) -> Vec<JournalIssue> {
+    filter_issues(all_issues, networks, |network| included.contains(network))
+}
+
+fn filter_issues(
+    all_issues: &[JournalIssue],
+    networks: &BTreeMap<ConnectionId, String>,
+    matches: impl Fn(&str) -> bool,
+) -> Vec<JournalIssue> {
     all_issues
         .iter()
         .filter(
             |issue| match issue.connection_id.and_then(|id| networks.get(&id)) {
-                Some(network) => network == target_network,
+                Some(network) => matches(network),
                 None => true,
             },
         )

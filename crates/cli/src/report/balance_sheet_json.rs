@@ -77,9 +77,24 @@ fn network_json(
 ) -> CliResult<Value> {
     let report = &section.report;
     let balances = report.account_balances();
+    let as_of = balances.as_of();
+    let accounts = balances
+        .accounts()
+        .iter()
+        .map(|row| account_json(read, pricer, as_of, row, fiats))
+        .collect::<CliResult<Vec<_>>>()?;
+    let totals = report
+        .totals()
+        .iter()
+        .map(|total| total_json(read, pricer, as_of, total, fiats))
+        .collect::<CliResult<Vec<_>>>()?;
     let mut map = Map::from_iter([
         ("network".to_owned(), json!(section.network)),
-        ("as_of".to_owned(), json!(balances.as_of().to_rfc3339())),
+        (
+            "included_networks".to_owned(),
+            json!(section.included_networks),
+        ),
+        ("as_of".to_owned(), json!(as_of.to_rfc3339())),
         (
             "status".to_owned(),
             json!(balance_status(balances.status())),
@@ -90,20 +105,8 @@ fn network_json(
         ),
         ("origin".to_owned(), origin_json(balances.origin())),
         ("views_overlap".to_owned(), json!(true)),
-        (
-            "accounts".to_owned(),
-            json!(
-                balances
-                    .accounts()
-                    .iter()
-                    .map(account_json)
-                    .collect::<Vec<_>>()
-            ),
-        ),
-        (
-            "totals".to_owned(),
-            json!(report.totals().iter().map(total_json).collect::<Vec<_>>()),
-        ),
+        ("accounts".to_owned(), Value::Array(accounts)),
+        ("totals".to_owned(), Value::Array(totals)),
         (
             "warnings".to_owned(),
             json!(
@@ -117,7 +120,7 @@ fn network_json(
         (
             "scan_scopes".to_owned(),
             json!(
-                crate::connection::scan_scope::for_network(read, &section.network)?
+                crate::connection::scan_scope::for_networks(read, &section.included_networks)?
                     .into_iter()
                     .map(|item| json!({
                         "connection_id": item.connection_id.to_string(),
@@ -136,7 +139,7 @@ fn network_json(
             Value::Object(network_fiat_valuations(
                 read,
                 pricer,
-                balances.as_of(),
+                as_of,
                 report.totals(),
                 fiats,
             )?),
@@ -197,18 +200,59 @@ fn warning_json(warning: &BalanceSheetWarning) -> Value {
     })
 }
 
-fn account_json(row: &AccountBalanceRow) -> Value {
+fn account_json(
+    read: &clams_engine::EngineRead<'_>,
+    pricer: &mut FiatPricer,
+    as_of: clams_ledger::Timestamp,
+    row: &AccountBalanceRow,
+    fiats: &[FiatCode],
+) -> CliResult<Value> {
     let account = row.account();
-    json!({
-        "id": account.id().to_string(),
-        "key": account.key().as_str(),
-        "label": account.label().as_str(),
-        "kind": account_kind(account.kind()),
-        "normal_balance": normal_balance(account.normal_balance()),
-        "provenance": provenance(account.provenance()),
-        "parent_id": account.parent_id().map(|id| id.to_string()),
-        "assets": row.assets().iter().map(account_asset_json).collect::<Vec<_>>(),
-    })
+    let mut map = Map::from_iter([
+        ("id".to_owned(), json!(account.id().to_string())),
+        ("key".to_owned(), json!(account.key().as_str())),
+        ("label".to_owned(), json!(account.label().as_str())),
+        ("kind".to_owned(), json!(account_kind(account.kind()))),
+        (
+            "normal_balance".to_owned(),
+            json!(normal_balance(account.normal_balance())),
+        ),
+        (
+            "provenance".to_owned(),
+            json!(provenance(account.provenance())),
+        ),
+        (
+            "parent_id".to_owned(),
+            json!(account.parent_id().map(|id| id.to_string())),
+        ),
+        (
+            "assets".to_owned(),
+            json!(
+                row.assets()
+                    .iter()
+                    .map(account_asset_json)
+                    .collect::<Vec<_>>()
+            ),
+        ),
+    ]);
+    if !fiats.is_empty() && !row.assets().is_empty() {
+        let normal = account.normal_balance();
+        let items = row
+            .assets()
+            .iter()
+            .map(|asset| {
+                Ok((
+                    Some(asset.asset().code()),
+                    signed_net(asset.subtree().observed_net(), normal)?,
+                ))
+            })
+            .collect::<CliResult<Vec<_>>>()?;
+        map.insert(
+            "fiat_valuations".to_owned(),
+            Value::Object(pricer.value_items(read, fiats, as_of, &items, None)?),
+        );
+    }
+    Ok(Value::Object(map))
 }
 
 fn account_asset_json(row: &AccountAssetRow) -> Value {
@@ -244,17 +288,56 @@ pub(super) fn account_connection_json(row: &AccountConnectionRow) -> Value {
     })
 }
 
-fn total_json(total: &BalanceSheetAssetTotals) -> Value {
-    json!({
-        "asset": asset_json(total.asset()),
-        "assets": net_json(total.assets()),
-        "liabilities": net_json(total.liabilities()),
-        "equity": net_json(total.equity()),
-        "unclosed_earnings": net_json(total.unclosed_earnings()),
-        "total_equity": net_json(total.total_equity()),
-        "total_liabilities_and_equity": net_json(total.total_liabilities_and_equity()),
-        "residual": net_json(total.residual()),
-    })
+fn total_json(
+    read: &clams_engine::EngineRead<'_>,
+    pricer: &mut FiatPricer,
+    as_of: clams_ledger::Timestamp,
+    total: &BalanceSheetAssetTotals,
+    fiats: &[FiatCode],
+) -> CliResult<Value> {
+    let mut map = Map::from_iter([
+        ("asset".to_owned(), asset_json(total.asset())),
+        ("assets".to_owned(), net_json(total.assets())),
+        ("liabilities".to_owned(), net_json(total.liabilities())),
+        ("equity".to_owned(), net_json(total.equity())),
+        (
+            "unclosed_earnings".to_owned(),
+            net_json(total.unclosed_earnings()),
+        ),
+        ("total_equity".to_owned(), net_json(total.total_equity())),
+        (
+            "total_liabilities_and_equity".to_owned(),
+            net_json(total.total_liabilities_and_equity()),
+        ),
+        ("residual".to_owned(), net_json(total.residual())),
+    ]);
+    if !fiats.is_empty() {
+        let code = Some(total.asset().code());
+        let assets = [(code, signed_net(total.assets(), NormalBalance::Debit)?)];
+        let liabilities = [(
+            code,
+            signed_net(total.liabilities(), NormalBalance::Credit)?,
+        )];
+        let total_equity = [(
+            code,
+            signed_net(total.total_equity(), NormalBalance::Credit)?,
+        )];
+        let mut valuations = Map::new();
+        for fiat in fiats {
+            let f = fiat.as_str();
+            let single = std::slice::from_ref(fiat);
+            valuations.insert(
+                f.to_owned(),
+                json!({
+                    "assets": pricer.value_items(read, single, as_of, &assets, None)?.remove(f),
+                    "liabilities": pricer.value_items(read, single, as_of, &liabilities, None)?.remove(f),
+                    "total_equity": pricer.value_items(read, single, as_of, &total_equity, None)?.remove(f),
+                }),
+            );
+        }
+        map.insert("fiat_valuations".to_owned(), Value::Object(valuations));
+    }
+    Ok(Value::Object(map))
 }
 
 fn provenance_json(receipt: &BalanceSheetReceipt) -> Value {
