@@ -2,10 +2,9 @@
 
 use std::fmt::Write as _;
 
-use clams_engine::Engine;
+use clams_engine::DeletionRevocation;
+use clams_engine::api::ConnectionState;
 use clams_engine::api::event_metadata::ConnectionDeletionImpact;
-use clams_engine::api::{ConnectionKind, ConnectionState};
-use clams_engine::connections::Revocation;
 use clams_engine::plugins::InstalledPlugins;
 use clams_ledger::ConnectionId;
 use serde_json::json;
@@ -17,49 +16,26 @@ use crate::{
     write_status::WriteStatus,
 };
 
-#[doc = "What revoking a plugin connection's saved credential before deletion did."]
-enum Revoke {
-    NotApplicable,
-    Revoked,
-    ProviderManaged,
-    Failed(String),
-}
-
-impl Revoke {
-    fn attempt(engine: &Engine, id: ConnectionId) -> Self {
-        let mut plugins = InstalledPlugins::new(crate::args::plugins_dir());
-        match engine.revoke_plugin_credential(id, &mut plugins) {
-            Ok(Revocation::Revoked) => Self::Revoked,
-            Ok(Revocation::ProviderManaged) => Self::ProviderManaged,
-            Ok(Revocation::NotAuthorized | _) => Self::NotApplicable,
-            Err(error) => Self::Failed(error.to_string()),
-        }
-    }
-
-    fn sentence(&self) -> String {
-        match self {
-            Self::NotApplicable => String::new(),
-            Self::ProviderManaged => " Revoke the API key at the provider.".to_owned(),
-            Self::Revoked => " Its server-side authorization was revoked.".to_owned(),
-            Self::Failed(reason) => format!(
-                " Its server-side authorization could not be revoked ({reason}); revoke it at the account server."
-            ),
-        }
+fn revocation_sentence(revocation: &DeletionRevocation) -> String {
+    match revocation {
+        DeletionRevocation::ProviderManaged => " Revoke the API key at the provider.".to_owned(),
+        DeletionRevocation::Revoked => " Its server-side authorization was revoked.".to_owned(),
+        DeletionRevocation::Failed(reason) => format!(
+            " Its server-side authorization could not be revoked ({reason}); revoke it at the account server."
+        ),
+        DeletionRevocation::NotApplicable | _ => String::new(),
     }
 }
 
 pub(super) fn run(args: &DeleteArgs) -> CliResult<Output> {
     let mut engine = crate::book::open()?;
     let id = super::selector::resolve_connection(&engine, &args.connection)?;
-    let (already_deleted, plugin, label, impact) = {
+    let (already_deleted, label, impact) = {
         let read = engine.read()?;
         let descriptor = read.connection_descriptor(id)?;
         let already_deleted = descriptor
             .as_ref()
             .is_some_and(|item| item.connection.state == ConnectionState::Deleted);
-        let plugin = descriptor
-            .as_ref()
-            .is_some_and(|item| item.connection.kind == ConnectionKind::Plugin);
         let label = descriptor
             .as_ref()
             .and_then(|item| item.configuration.as_ref())
@@ -69,7 +45,7 @@ pub(super) fn run(args: &DeleteArgs) -> CliResult<Output> {
         } else {
             read.connection_deletion_impact(id)?
         };
-        (already_deleted, plugin, label, impact)
+        (already_deleted, label, impact)
     };
     let name = display_name(label.as_deref(), id);
     if !args.removal.dry_run
@@ -83,27 +59,29 @@ pub(super) fn run(args: &DeleteArgs) -> CliResult<Output> {
         args.removal,
         &format!("deleting connection {name} and its archive"),
     )?;
-    let mut revoke = Revoke::NotApplicable;
-    let (revision, status) = if args.removal.dry_run {
+    let (revision, status, revocation) = if args.removal.dry_run {
         let revision = engine.preview_connection_deletion(id)?;
         (
             revision,
             WriteStatus::DryRun {
                 would_change: !already_deleted,
             },
+            DeletionRevocation::NotApplicable,
         )
     } else {
-        if plugin && !already_deleted {
-            revoke = Revoke::attempt(&engine, id);
-        }
-        let revision = engine.delete_connection(id)?;
-        (revision, WriteStatus::committed(!already_deleted))
+        let mut plugins = InstalledPlugins::new(crate::args::plugins_dir());
+        let deletion = engine.delete_connection(id, Some(&mut plugins))?;
+        (
+            deletion.revision,
+            WriteStatus::committed(!already_deleted),
+            deletion.revocation,
+        )
     };
-    let message = format_message(&name, status, already_deleted, &revoke, impact)?;
-    let (revoked, revoke_error) = match revoke {
-        Revoke::NotApplicable | Revoke::ProviderManaged => (None, None),
-        Revoke::Revoked => (Some(true), None),
-        Revoke::Failed(reason) => (Some(false), Some(reason)),
+    let message = format_message(&name, status, already_deleted, &revocation, impact)?;
+    let (revoked, revoke_error) = match revocation {
+        DeletionRevocation::Revoked => (Some(true), None),
+        DeletionRevocation::Failed(reason) => (Some(false), Some(reason)),
+        DeletionRevocation::NotApplicable | DeletionRevocation::ProviderManaged | _ => (None, None),
     };
     let next = (!args.removal.dry_run && !already_deleted).then_some("clams journals process");
     record_output(
@@ -160,7 +138,7 @@ fn format_message(
     name: &str,
     status: WriteStatus,
     already_deleted: bool,
-    revoke: &Revoke,
+    revocation: &DeletionRevocation,
     impact: ConnectionDeletionImpact,
 ) -> CliResult<String> {
     if already_deleted {
@@ -177,7 +155,7 @@ fn format_message(
     }
     let mut text = format!(
         "Deleted connection {name} and its archive.{} Run clams journals process next.",
-        revoke.sentence()
+        revocation_sentence(revocation)
     );
     if impact.has_connection_policy {
         text.push_str("\nIts saved connection policy was also deleted.");

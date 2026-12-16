@@ -41,3 +41,4 @@ mod lifecycle;
 mod mutations;
 
 pub use error::EngineError;
+pub use mutations::{ConnectionDeletion, DeletionRevocation};

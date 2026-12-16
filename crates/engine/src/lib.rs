@@ -110,7 +110,7 @@ pub use river::{
     RiverImportError, RiverImportRequest, RiverStatementPolicy, StandardRiverImportRequest,
 };
 pub use root::{EngineKind, Root, RootError, RootManifest, RootMode};
-pub use runtime::{Engine, EngineError};
+pub use runtime::{ConnectionDeletion, DeletionRevocation, Engine, EngineError};
 pub use statement::{
     BoundedEncodeError, PreviewEvent, StatementEventCorrection, StatementEventDisposition,
     StatementImportOutcome, StatementImportReceipt, StatementPreview, StatementPreviewRow,
