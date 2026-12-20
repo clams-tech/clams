@@ -32,10 +32,6 @@ struct Resolver {
 
 static PROCESS_RESOLVER: OnceLock<Result<Resolver, Error>> = OnceLock::new();
 
-pub(super) fn resolve(host: &str, port: u16, deadline: Instant) -> Result<SocketAddr, Error> {
-    first_address(resolve_all(host, port, deadline)?)
-}
-
 pub(super) fn resolve_all(
     host: &str,
     port: u16,
@@ -185,10 +181,6 @@ fn bound_addresses(
         return Err(Error::Lookup);
     }
     Ok(bounded)
-}
-
-fn first_address(addresses: Vec<SocketAddr>) -> Result<SocketAddr, Error> {
-    addresses.into_iter().next().ok_or(Error::Lookup)
 }
 
 fn is_onion_host(host: &str) -> bool {

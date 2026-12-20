@@ -32,7 +32,7 @@ pub struct LncGrpcClient {
 pub struct PreparedLncRequest {
     request: Request,
     deadline: Instant,
-    resolved_address: Option<SocketAddr>,
+    resolved_addresses: Vec<SocketAddr>,
     authority: Arc<()>,
     expectation: LncPeerExpectation,
 }

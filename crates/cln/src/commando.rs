@@ -1,18 +1,15 @@
 #![doc = r" Commando client that tunnels CLN RPC requests over a Lightning peer connection."]
-use std::{fmt, net::SocketAddr, time::Instant};
+use std::{fmt, time::Instant};
 
 use clams_http::{bounded_deadline, ensure_unexpired};
 use clams_source::cln_rest::Request;
-use lnsocket::{
-    LNSocket,
-    bitcoin::secp256k1::{SecretKey, rand},
-    commando::CommandoCommand,
-};
+use lnsocket::{LNSocket, commando::CommandoCommand};
 use tokio::{runtime::Runtime, time::error::Elapsed};
 
 use crate::{ClnRuneCredential, Limits};
 
 mod access;
+mod dial;
 mod reply;
 mod types;
 pub use access::CommandoAccess;
@@ -132,14 +129,7 @@ impl CommandoClient {
         if onion && self.proxy.is_none() {
             return Err(CommandoError::TorProxyRequired);
         }
-        let resolved_address = if self.socket.is_none() && !onion {
-            Some(
-                clams_dns::resolve(self.endpoint.host(), self.endpoint.port(), deadline)
-                    .map_err(map_dns_error)?,
-            )
-        } else {
-            None
-        };
+        let addresses = self.dial_targets(onion, deadline)?;
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .filter(|duration| !duration.is_zero())
@@ -149,11 +139,10 @@ impl CommandoClient {
         let credential = &self.credential;
         let max_response_bytes = self.limits.max_response_bytes();
         let socket = &mut self.socket;
-        let proxy = self.proxy.as_ref();
         let result = runtime.block_on(async {
             tokio::time::timeout(remaining, async {
                 if socket.is_none() {
-                    *socket = Some(connect(endpoint, resolved_address, proxy).await?);
+                    *socket = Some(dial::connect(endpoint, &addresses).await?);
                 }
                 fetch_inner(
                     credential,
@@ -176,6 +165,23 @@ impl CommandoClient {
             self.socket = None;
         }
         result
+    }
+
+    fn dial_targets(
+        &self,
+        onion: bool,
+        deadline: Instant,
+    ) -> Result<Vec<std::net::SocketAddr>, CommandoError> {
+        if self.socket.is_some() {
+            return Ok(Vec::new());
+        }
+        let (host, port) = if onion {
+            let proxy = self.proxy.as_ref().ok_or(CommandoError::TorProxyRequired)?;
+            (proxy.host(), proxy.port())
+        } else {
+            (self.endpoint.host().to_owned(), self.endpoint.port())
+        };
+        dial::resolved_addresses(&host, port, deadline)
     }
 }
 
@@ -211,40 +217,7 @@ async fn fetch_inner(
     })
 }
 
-async fn connect(
-    endpoint: &CommandoEndpoint,
-    address: Option<SocketAddr>,
-    proxy: Option<&clams_source::proxy::TorProxy>,
-) -> Result<LNSocket, CommandoError> {
-    let secret = SecretKey::new(&mut rand::thread_rng());
-    if crate::is_onion_host(endpoint.host()) {
-        let proxy = proxy.ok_or(CommandoError::TorProxyRequired)?;
-        let host = proxy.host();
-        let host = if host.contains(':') {
-            format!("[{host}]")
-        } else {
-            host
-        };
-        LNSocket::connect_and_init_with_tor_config(
-            secret,
-            endpoint.node_id(),
-            &format!("{}:{}", endpoint.host(), endpoint.port()),
-            Some(lnsocket::TorConfig::new(host, proxy.port())),
-        )
-        .await
-        .or(Err(CommandoError::Transport))
-    } else {
-        LNSocket::connect_and_init(
-            secret,
-            endpoint.node_id(),
-            &address.ok_or(CommandoError::Transport)?.to_string(),
-        )
-        .await
-        .or(Err(CommandoError::Transport))
-    }
-}
-
-const fn map_dns_error(error: clams_dns::Error) -> CommandoError {
+pub(super) const fn map_dns_error(error: clams_dns::Error) -> CommandoError {
     match error {
         clams_dns::Error::OnionAddressBlocked => CommandoError::TorProxyRequired,
         clams_dns::Error::Expired => CommandoError::Timeout,

@@ -13,7 +13,8 @@ use super::{LncGrpcClient, PreparedLncRequest, authenticated_peer, handshake_mac
 impl LncGrpcClient {
     #[doc = r" Fetch one prepared request without retry or authority fallback."]
     #[doc = r""]
-    #[doc = r" The first connection validates the actual Noise-handshake macaroon before"]
+    #[doc = r" The initial dial tries each resolved mailbox address once. The connection"]
+    #[doc = r" that accepts the socket validates the actual Noise-handshake macaroon before"]
     #[doc = r" creating an RPC service. No file-supplied macaroon is used to mask or"]
     #[doc = r" replace the handshake authority. A failed exchange closes and discards the"]
     #[doc = r" mailbox session; a later caller step may explicitly retry."]
@@ -32,14 +33,14 @@ impl LncGrpcClient {
         let PreparedLncRequest {
             request,
             deadline: std_deadline,
-            resolved_address,
+            resolved_addresses,
             authority: _,
             expectation,
         } = prepared;
         let deadline = tokio::time::Instant::from_std(std_deadline);
         let result = match tokio::time::timeout_at(
             deadline,
-            self.fetch_inner(&request, expectation, resolved_address, std_deadline),
+            self.fetch_inner(&request, expectation, &resolved_addresses, std_deadline),
         )
         .await
         {
@@ -83,33 +84,17 @@ impl LncGrpcClient {
         &mut self,
         request: &Request,
         expectation: LncPeerExpectation,
-        resolved_address: Option<SocketAddr>,
+        resolved_addresses: &[SocketAddr],
         deadline: Instant,
     ) -> Result<LncGrpcResponse, GrpcError> {
         let was_connected = self.connected;
         self.connected = false;
-        let mut transport = if let Some(transport) = self.transport.take() {
-            transport
+        let mut transport = if was_connected {
+            self.transport.take().ok_or(GrpcError::ChannelSetup)?
         } else {
-            let transport = MailboxTransport::new(Some(self.endpoint.clone()))
-                .with_resolved_address(resolved_address.ok_or(GrpcError::ChannelSetup)?);
-            match &self.tls_config {
-                Some(config) => transport.with_tls_config(Arc::clone(config)),
-                None => transport,
-            }
+            self.connect_mailbox(resolved_addresses).await?
         };
         let result = async {
-            if !was_connected {
-                transport
-                    .connect(
-                        &self.credentials.server_host,
-                        &self.credentials.pairing_phrase,
-                        &self.credentials.local_key,
-                        &self.credentials.remote_key,
-                    )
-                    .await
-                    .or(Err(GrpcError::ChannelSetup))?;
-            }
             perform_authenticated_request(
                 &mut transport,
                 &self.endpoint,
@@ -138,6 +123,35 @@ impl LncGrpcClient {
                 Err(error)
             }
         }
+    }
+
+    async fn connect_mailbox(
+        &self,
+        addresses: &[SocketAddr],
+    ) -> Result<MailboxTransport, GrpcError> {
+        let mut last = GrpcError::ChannelSetup;
+        for address in addresses {
+            let transport =
+                MailboxTransport::new(Some(self.endpoint.clone())).with_resolved_address(*address);
+            let mut transport = match &self.tls_config {
+                Some(config) => transport.with_tls_config(Arc::clone(config)),
+                None => transport,
+            };
+            match transport
+                .connect(
+                    &self.credentials.server_host,
+                    &self.credentials.pairing_phrase,
+                    &self.credentials.local_key,
+                    &self.credentials.remote_key,
+                )
+                .await
+                .or(Err(GrpcError::ChannelSetup))
+            {
+                Ok(()) => return Ok(transport),
+                Err(error) => last = error,
+            }
+        }
+        Err(last)
     }
 }
 

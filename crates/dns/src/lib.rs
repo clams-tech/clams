@@ -56,35 +56,20 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-#[doc = r" Resolve one host under a single caller deadline, returning the first address."]
+#[doc = r" Resolve one host under a single caller deadline, returning every bounded address in order."]
 #[doc = r""]
 #[doc = r" Literal IP addresses bypass the worker pool but still validate the port, input,"]
 #[doc = r" and deadline. Onion hostnames are rejected immediately without contacting any"]
 #[doc = r" worker. Hostname lookups share a process-lived bounded worker pool and bounded"]
 #[doc = r" queue. Callers return at their deadline even if an operating-system lookup is"]
 #[doc = r" still active; that lookup remains owned by its worker and is never detached"]
-#[doc = r" per request."]
+#[doc = r" per request. The result has at most [`MAX_RESOLVED_ADDRESSES`] addresses."]
 #[doc = r""]
 #[doc = r" # Errors"]
 #[doc = r" Returns [`Error::InvalidInput`] for malformed host or port values,"]
 #[doc = r" [`Error::OnionAddressBlocked`] for `.onion` hostnames,"]
 #[doc = r" [`Error::Expired`] when the deadline is reached, [`Error::Busy`] when the"]
 #[doc = r" bounded queue is full, and explicit worker, resolver, or result-bound errors."]
-pub fn resolve(host: &str, port: u16, deadline: Instant) -> Result<SocketAddr, Error> {
-    resolver::resolve(host, port, deadline)
-}
-
-#[doc = r" Resolve one host under a single caller deadline, returning all bounded addresses in order."]
-#[doc = r""]
-#[doc = r" Literal IP addresses bypass the worker pool. Onion hostnames are rejected"]
-#[doc = r" immediately. Hostname lookups share the same process-lived bounded resolver"]
-#[doc = r" pool as [`resolve`]. The result has at most [`MAX_RESOLVED_ADDRESSES`]"]
-#[doc = r" addresses so a transport can try each address without performing another DNS"]
-#[doc = r" lookup."]
-#[doc = r""]
-#[doc = r" # Errors"]
-#[doc = r" Returns the same validation, `.onion` rejection, deadline, worker, resolver,"]
-#[doc = r" and result-bound errors as [`resolve`]."]
 pub fn resolve_all(host: &str, port: u16, deadline: Instant) -> Result<Vec<SocketAddr>, Error> {
     resolver::resolve_all(host, port, deadline)
 }

@@ -9,7 +9,7 @@ use super::super::types::{GrpcError, LncPeerExpectation};
 use super::{LncGrpcClient, PreparedLncRequest};
 
 impl LncGrpcClient {
-    #[doc = r" Resolves the mailbox endpoint outside the async runtime and starts one"]
+    #[doc = r" Resolves every mailbox address outside the async runtime and starts one"]
     #[doc = r" monotonic deadline for DNS, connect, handshake and RPC."]
     #[doc = r""]
     #[doc = r" The returned opaque request must be passed to [`Self::fetch`]. When a"]
@@ -69,10 +69,10 @@ impl LncGrpcClient {
         expectation: LncPeerExpectation,
         deadline: Instant,
     ) -> Result<PreparedLncRequest, GrpcError> {
-        let resolved_address = if self.connected {
-            None
+        let resolved_addresses = if self.connected {
+            Vec::new()
         } else {
-            Some(resolve_endpoint(&self.endpoint, deadline)?)
+            resolve_endpoint(&self.endpoint, deadline)?
         };
         if Instant::now() >= deadline {
             return Err(GrpcError::Timeout);
@@ -80,14 +80,14 @@ impl LncGrpcClient {
         Ok(PreparedLncRequest {
             request: *request,
             deadline,
-            resolved_address,
+            resolved_addresses,
             authority: Arc::clone(&self.authority),
             expectation,
         })
     }
 }
 
-fn resolve_endpoint(endpoint: &str, deadline: Instant) -> Result<SocketAddr, GrpcError> {
+fn resolve_endpoint(endpoint: &str, deadline: Instant) -> Result<Vec<SocketAddr>, GrpcError> {
     let uri: Uri = format!("http://{endpoint}").parse().map_err(Failure::Uri)?;
     let host = uri.host().ok_or(GrpcError::InvalidEndpoint)?;
     let host = host
@@ -98,7 +98,7 @@ fn resolve_endpoint(endpoint: &str, deadline: Instant) -> Result<SocketAddr, Grp
     if crate::is_onion_host(host) {
         return Err(GrpcError::TorProxyRequired);
     }
-    clams_dns::resolve(host, port, deadline).map_err(|error| match error {
+    clams_dns::resolve_all(host, port, deadline).map_err(|error| match error {
         clams_dns::Error::OnionAddressBlocked => GrpcError::TorProxyRequired,
         clams_dns::Error::Expired => GrpcError::Timeout,
         clams_dns::Error::InvalidInput
