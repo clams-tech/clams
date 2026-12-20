@@ -127,11 +127,8 @@ fn add_search_predicate(search: &str, parameters: &mut Vec<Value>, clauses: &mut
         format!("instr(lower(j.canonical_entity_id),?{lower_param})=1"),
         format!("instr(lower(j.journal_id),?{lower_param})=1"),
         format!(
-            "(lower(COALESCE(j.memo,'')) NOT LIKE 'lnbc%' \
-              AND lower(COALESCE(j.memo,'')) NOT LIKE 'lntb%' \
-              AND lower(COALESCE(j.memo,'')) NOT LIKE 'lnbcrt%' \
-              AND lower(COALESCE(j.memo,'')) NOT LIKE 'lno1%' \
-              AND instr(lower(COALESCE(j.memo,'')),?{lower_param})>0)"
+            "({} AND instr(lower(COALESCE(j.memo,'')),?{lower_param})>0)",
+            clams_source::raw_lightning_invoice_sql_exclusion("lower(COALESCE(j.memo,''))")
         ),
         format!("instr(lower(COALESCE(j.label,'')),?{lower_param})>0"),
         format!("instr(lower(COALESCE(j.counterparty_address,'')),?{lower_param})=1"),

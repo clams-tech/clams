@@ -326,7 +326,7 @@ fn matches_search(
     if details
         .memo
         .as_deref()
-        .filter(|text| !is_raw_lightning_invoice(text))
+        .filter(|text| !clams_source::is_raw_lightning_invoice(text))
         .is_some_and(|text| normalize_event_note_search(text).contains(&normalized))
         || details
             .label
@@ -355,18 +355,6 @@ fn matches_identifier_search(lower_needle: &str, id: &str) -> bool {
 
 fn is_hex_search(lower: &str) -> bool {
     lower.len() >= 4 && lower.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-fn is_raw_lightning_invoice(text: &str) -> bool {
-    let trimmed = text.trim();
-    if trimmed.contains(char::is_whitespace) || trimmed.len() < 32 {
-        return false;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    lower.starts_with("lnbc")
-        || lower.starts_with("lntb")
-        || lower.starts_with("lnbcrt")
-        || lower.starts_with("lno1")
 }
 
 fn cursor_is_malformed(cursor: &JournalPageCursor) -> bool {

@@ -18,6 +18,7 @@ mod host_endpoint;
 mod identity;
 mod json_fault;
 pub mod lightning_csv;
+mod lightning_invoice;
 #[cfg(feature = "liquid")]
 mod liquid_consensus;
 #[cfg(feature = "liquid")]
@@ -61,6 +62,7 @@ pub use identity::{
     ParticipantId, ParticipantIdTag, SourceRecordId, SourceRecordIdTag, TextId, TextIdTag,
 };
 pub use json_fault::JsonFault;
+pub use lightning_invoice::{is_raw_lightning_invoice, raw_lightning_invoice_sql_exclusion};
 pub use model::{
     AttributionRole, BitcoinNetwork, DatasetKind, EntityKind, EntityStatus, ExactAmount,
     NormalizationContext, NormalizationVersion, OriginalPayload, RecordEncoding, SourceOrdering,
