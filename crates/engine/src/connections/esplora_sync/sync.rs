@@ -3,7 +3,7 @@
 use bitcoin::Network;
 use clams_esplora::Client;
 use clams_ledger::ConnectionId;
-use clams_storage_sqlite::{ChainTip, Coverage, SqliteStorage, StopReason};
+use clams_storage_sqlite::{ChainTip, SqliteStorage, StopReason};
 
 use super::{
     error::EsploraSyncError,
@@ -100,21 +100,6 @@ impl<'a> EsploraSyncSpec<'a> {
     }
 }
 
-pub(super) fn finished(
-    kind: ChainSyncKind,
-    coverage: Coverage,
-    stop_reason: StopReason,
-    tip: ChainTip,
-    stats: SyncStats,
-) -> ChainSyncOutcome {
-    let outcome = ChainSyncOutcome::new(kind, coverage, stop_reason, tip, stats);
-    if coverage == Coverage::Partial {
-        outcome.stopped_by(stop_reason)
-    } else {
-        outcome
-    }
-}
-
 fn validate(spec: &EsploraSyncSpec<'_>) -> Result<(), EsploraSyncError> {
     if spec.limits.scripts_per_round == 0
         || spec.limits.in_flight == 0
@@ -204,7 +189,7 @@ pub fn sync_esplora(
     };
     let (tip, relation) = session.observe_tip(complete.frontier.tip)?;
     let probed = match relation {
-        TipRelation::Unchanged => finished(
+        TipRelation::Unchanged => ChainSyncOutcome::new(
             ChainSyncKind::Refresh,
             complete.frontier.coverage,
             complete.frontier.stop_reason,

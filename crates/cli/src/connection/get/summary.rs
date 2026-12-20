@@ -44,13 +44,26 @@ pub(super) fn safe_settings(
             value.addresses.len(),
             settings,
         )?,
-        ConnectionSettings::BitcoinXpub(value) => wallet_safe_settings(
-            read,
-            value.source_id,
-            "definition_count",
-            value.definitions.len(),
-            settings,
-        )?,
+        ConnectionSettings::BitcoinXpub(value) => {
+            let mut settings_obj = wallet_safe_settings(
+                read,
+                value.source_id,
+                "definition_count",
+                value.definitions.len(),
+                settings,
+            )?;
+            let mut script_types: Vec<&str> = Vec::new();
+            for def in &value.definitions {
+                let name = def.script_type.as_str();
+                if !script_types.contains(&name) {
+                    script_types.push(name);
+                }
+            }
+            if let Some(map) = settings_obj.as_object_mut() {
+                map.insert("script_types".to_owned(), json!(script_types));
+            }
+            settings_obj
+        }
         ConnectionSettings::BitcoinDescriptor(value) => wallet_safe_settings(
             read,
             value.source_id,

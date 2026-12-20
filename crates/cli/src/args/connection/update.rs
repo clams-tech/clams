@@ -1,5 +1,6 @@
 #![doc = "Arguments of connection update: label, provider settings, credentials and dry-run."]
 
+use super::add::ScriptTypeArg;
 use super::{Args, PathBuf};
 
 #[derive(Args)]
@@ -17,6 +18,8 @@ use super::{Args, PathBuf};
     "password",
     "ca",
     "policy_asset",
+    "script_type",
+    "xpub_file",
 ])))]
 #[command(
     after_help = "Examples:\n  clams connection update 'My wallet' --label 'Savings wallet'\n  clams connection update 'My node' --rune-file new-rune.txt\n  clams connection update Home --option account=treasury --dry-run\n\nUpdates label, settings or saved credentials offline. Run `clams connection update --help` for per-kind details.",
@@ -42,8 +45,23 @@ pub(crate) struct UpdateArgs {
     #[arg(long = "option", value_name = "NAME=VALUE", conflicts_with_all = ["config", "pairing_file", "mapping", "template"])]
     pub options: Vec<String>,
     #[doc = "liquid-descriptor only: replace the native policy asset ID for a custom Liquid network (64 hex chars)."]
-    #[arg(long, value_name = "ASSET_ID", conflicts_with_all = ["config", "pairing_file", "endpoint", "options", "mapping", "template"])]
+    #[arg(long, value_name = "ASSET_ID", conflicts_with_all = ["config", "pairing_file", "endpoint", "options", "mapping", "template", "script_type", "xpub_file"])]
     pub policy_asset: Option<String>,
+    #[doc = "xpub only: script types to scan (`pkh`, `sh-wpkh`, `wpkh`, `tr`). Without --xpub-file, sets the script types scanned on the saved xpub while keeping existing matching branches in place. With --xpub-file, adds the supplied account key with these script types."]
+    #[arg(
+        long,
+        value_enum,
+        value_delimiter = ',',
+        conflicts_with_all = ["config", "pairing_file", "endpoint", "options", "mapping", "template", "policy_asset"]
+    )]
+    pub script_type: Vec<ScriptTypeArg>,
+    #[doc = "xpub only: UTF-8 file containing an additional account extended public key (`xpub`, `ypub`, `zpub`, `tpub`, `upub`, `vpub`, or `-` for stdin) to add to this xpub connection on receive (m/0) and change (m/1) with gap limit 20."]
+    #[arg(
+        long,
+        value_name = "FILE",
+        conflicts_with_all = ["config", "pairing_file", "endpoint", "options", "mapping", "template", "policy_asset"]
+    )]
+    pub xpub_file: Option<PathBuf>,
     #[command(flatten)]
     pub mapping: super::custom::MappingArgs,
     #[command(flatten)]
@@ -84,7 +102,7 @@ custom:
   Updated with --mapping FILE or --template ID to replace the saved statement mapping. Later imports read the new mapping.
 
 address, xpub, descriptor:
-  Settings JSON requires network, public definitions/addresses and optional source_id (defaults to the only live Bitcoin source).
+  Settings JSON requires network, public definitions/addresses and optional source_id (defaults to the only live Bitcoin source). For xpub connections, use --script-type to update the script types scanned on the saved key (keeping existing matching branches in place), or --xpub-file (with optional --script-type) to add another account key to the connection.
 
 liquid-descriptor:
   Settings JSON contains 1..=4 watch-only confidential ct(slip77(...),elwpkh(...)), elsh(wpkh(...)) or eltr(...) descriptor members (include every receive and change member), optional source_id (liquid electrum or esplora) and optional policy_asset. Use --policy-asset ASSET_ID to update the policy asset without replacing descriptors. Public settings and private viewing material are stored separately (excluded from backups unless --include-credentials is selected). The first sync reads the genesis block hash and registers L-BTC automatically unless already present."

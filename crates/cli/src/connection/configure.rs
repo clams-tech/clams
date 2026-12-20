@@ -252,13 +252,13 @@ pub(super) fn run(args: &UpdateArgs) -> CliResult<Output> {
         engine.preview_rename_connection(connection, label)?;
     }
     let effective_label = args.label.as_deref().unwrap_or(&current_label).to_owned();
+    endpoint::reject_kind_only_flags(kind, args)?;
     if kind == ConnectionKind::Custom {
         return super::custom::settings::update(engine, connection, &effective_label, args);
     }
     if kind == ConnectionKind::Plugin {
         return super::plugin::update(engine, connection, &effective_label, args);
     }
-    endpoint::reject_kind_only_flags(kind, args)?;
     if args.policy_asset.is_some() {
         return super::liquid_descriptor::update_policy_asset(
             engine,
@@ -268,12 +268,7 @@ pub(super) fn run(args: &UpdateArgs) -> CliResult<Output> {
         );
     }
     check_flags(kind, args.pairing_file.is_some(), &args.credentials)?;
-    let settings = if let Some(url) = args.endpoint.as_deref() {
-        Some(endpoint::replace_endpoint(&descriptor, url)?)
-    } else {
-        let input = input_file(kind, args.config.as_deref(), args.pairing_file.as_deref())?;
-        input.map(|input| setup(&engine, kind, input)).transpose()?
-    };
+    let settings = resolve_settings(&engine, &descriptor, args)?;
     let credentials = credential_files::read(&args.credentials, kind)?;
     if args.dry_run {
         let root_revision =
@@ -328,6 +323,26 @@ pub(super) fn run(args: &UpdateArgs) -> CliResult<Output> {
     )
 }
 
+fn resolve_settings(
+    engine: &Engine,
+    descriptor: &ConnectionDescriptor,
+    args: &UpdateArgs,
+) -> CliResult<Option<ConnectionSetup>> {
+    if let Some(url) = args.endpoint.as_deref() {
+        return Ok(Some(endpoint::replace_endpoint(descriptor, url)?));
+    }
+    if !args.script_type.is_empty() || args.xpub_file.is_some() {
+        return Ok(Some(wallet::update_xpub(
+            descriptor,
+            &args.script_type,
+            args.xpub_file.as_deref(),
+        )?));
+    }
+    let kind = descriptor.connection.kind;
+    let input = input_file(kind, args.config.as_deref(), args.pairing_file.as_deref())?;
+    input.map(|input| setup(engine, kind, input)).transpose()
+}
+
 fn has_config_edits(args: &UpdateArgs) -> bool {
     args.config.is_some()
         || args.pairing_file.is_some()
@@ -340,4 +355,6 @@ fn has_config_edits(args: &UpdateArgs) -> bool {
         || args.credentials.password.is_some()
         || args.credentials.ca.is_some()
         || args.policy_asset.is_some()
+        || !args.script_type.is_empty()
+        || args.xpub_file.is_some()
 }

@@ -118,7 +118,7 @@ impl Session<'_> {
             completed_at: spec.completed_at,
         });
         self.commit(&mut checkpoint)?;
-        Ok(ChainSyncOutcome::finished(
+        Ok(ChainSyncOutcome::new(
             ChainSyncKind::Reorg,
             stored.frontier.coverage,
             stored.frontier.stop_reason,

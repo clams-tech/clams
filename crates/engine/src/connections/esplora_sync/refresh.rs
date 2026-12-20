@@ -59,7 +59,7 @@ impl Session<'_> {
             });
             self.commit(&mut checkpoint)?;
         }
-        Ok(Refreshed::Done(ChainSyncOutcome::finished(
+        Ok(Refreshed::Done(ChainSyncOutcome::new(
             ChainSyncKind::Refresh,
             stored.frontier.coverage,
             stored.frontier.stop_reason,

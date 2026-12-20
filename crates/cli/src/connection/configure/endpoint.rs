@@ -91,7 +91,7 @@ pub(super) fn credential_next_command(kind: ConnectionKind, label: &str) -> Stri
 
 #[doc = "Rejects kind-specific update flags that do not apply to `kind`."]
 pub(super) fn reject_kind_only_flags(kind: ConnectionKind, args: &UpdateArgs) -> CliResult<()> {
-    if args.mapping.is_given() {
+    if args.mapping.is_given() && kind != ConnectionKind::Custom {
         let flag = if args.mapping.mapping.is_some() {
             "--mapping"
         } else {
@@ -99,13 +99,16 @@ pub(super) fn reject_kind_only_flags(kind: ConnectionKind, args: &UpdateArgs) ->
         };
         return Err(not_accepted(flag, &[ConnectionKind::Custom], kind));
     }
-    if !args.options.is_empty() {
+    if !args.options.is_empty() && kind != ConnectionKind::Plugin {
         return Err(not_accepted("--option", &[ConnectionKind::Plugin], kind));
     }
     if args.endpoint.is_some()
         && !matches!(
             kind,
-            ConnectionKind::CoreLn | ConnectionKind::Lnd | ConnectionKind::Phoenixd
+            ConnectionKind::CoreLn
+                | ConnectionKind::Lnd
+                | ConnectionKind::Phoenixd
+                | ConnectionKind::Plugin
         )
     {
         return Err(not_accepted(
@@ -125,6 +128,12 @@ pub(super) fn reject_kind_only_flags(kind: ConnectionKind, args: &UpdateArgs) ->
             &[ConnectionKind::LiquidDescriptor],
             kind,
         ));
+    }
+    if !args.script_type.is_empty() && kind != ConnectionKind::XPub {
+        return Err(not_accepted("--script-type", &[ConnectionKind::XPub], kind));
+    }
+    if args.xpub_file.is_some() && kind != ConnectionKind::XPub {
+        return Err(not_accepted("--xpub-file", &[ConnectionKind::XPub], kind));
     }
     Ok(())
 }

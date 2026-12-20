@@ -23,12 +23,7 @@ pub(super) fn setup(engine: &Engine, args: XpubArgs) -> CliResult<ConnectionSetu
     let path = args
         .xpub_file
         .ok_or("pass --xpub-file with an account extended public key")?;
-    let raw = config_file::read_text(&path, "Bitcoin xpub", MAX_WALLET_DEFINITION_BYTES)?;
-    let key = raw.trim();
-    if key.is_empty() || key.lines().count() != 1 {
-        return Err("Bitcoin xpub file must contain one extended public key on one line".into());
-    }
-    let shape = inspect_bitcoin_xpub(key)?;
+    let (key, shape) = read_xpub_key(&path)?;
     let network = match args.network.map(Into::into) {
         Some(network) => network,
         None if shape.mainnet_key => Network::Bitcoin,
@@ -45,26 +40,8 @@ pub(super) fn setup(engine: &Engine, args: XpubArgs) -> CliResult<ConnectionSetu
         args.source.as_deref(),
         OnchainChain::Bitcoin,
     )?;
-    let key = key.to_owned();
-    let mut definitions = Vec::with_capacity(script_types.len().saturating_mul(2));
-    for script_type in script_types {
-        for suffix in ["m/0", "m/1"] {
-            definitions.push(XpubWalletDefinition {
-                xpub: key.clone(),
-                origin: None,
-                suffix: suffix.to_owned(),
-                script_type,
-                wildcard: XpubWildcard::Unhardened,
-                target: WalletDiscoveryTarget {
-                    start: 0,
-                    end: super::bitcoin::UNHARDENED_END,
-                    policy: WalletDiscoveryPolicy::GapLimited {
-                        gap_limit: super::bitcoin::DEFAULT_GAP,
-                    },
-                },
-            });
-        }
-    }
+    let target = default_target();
+    let definitions = branch_definitions(&key, &script_types, &target);
     Ok(ConnectionSetup::XPub(BitcoinXpubConnectionConfiguration {
         network,
         definitions,
@@ -72,7 +49,50 @@ pub(super) fn setup(engine: &Engine, args: XpubArgs) -> CliResult<ConnectionSetu
     }))
 }
 
-fn resolve_script_types(
+pub(in crate::connection) fn read_xpub_key(
+    path: &std::path::Path,
+) -> CliResult<(String, clams_engine::connections::BitcoinXpubShape)> {
+    let raw = config_file::read_text(path, "Bitcoin xpub", MAX_WALLET_DEFINITION_BYTES)?;
+    let key = raw.trim();
+    if key.is_empty() || key.lines().count() != 1 {
+        return Err("Bitcoin xpub file must contain one extended public key on one line".into());
+    }
+    let shape = inspect_bitcoin_xpub(key)?;
+    Ok((key.to_owned(), shape))
+}
+
+pub(in crate::connection) const fn default_target() -> WalletDiscoveryTarget {
+    WalletDiscoveryTarget {
+        start: 0,
+        end: super::bitcoin::UNHARDENED_END,
+        policy: WalletDiscoveryPolicy::GapLimited {
+            gap_limit: super::bitcoin::DEFAULT_GAP,
+        },
+    }
+}
+
+pub(in crate::connection) fn branch_definitions(
+    key: &str,
+    script_types: &[WalletScriptType],
+    target: &WalletDiscoveryTarget,
+) -> Vec<XpubWalletDefinition> {
+    let mut definitions = Vec::with_capacity(script_types.len().saturating_mul(2));
+    for &script_type in script_types {
+        for suffix in ["m/0", "m/1"] {
+            definitions.push(XpubWalletDefinition {
+                xpub: key.to_owned(),
+                origin: None,
+                suffix: suffix.to_owned(),
+                script_type,
+                wildcard: XpubWildcard::Unhardened,
+                target: target.clone(),
+            });
+        }
+    }
+    definitions
+}
+
+pub(in crate::connection) fn resolve_script_types(
     selected: Vec<ScriptTypeArg>,
     implied: Option<WalletScriptType>,
 ) -> CliResult<Vec<WalletScriptType>> {

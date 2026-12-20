@@ -4,11 +4,19 @@ use crate::api::StorageError;
 use crate::api::catalogue::{
     ConnectionConfiguration, ConnectionConfigurationRecord, ConnectionSettings, WatchedSources,
 };
-use rusqlite::Transaction;
+use crate::codec::{connection_blob, map_sql_error};
+use rusqlite::{Transaction, params};
 
 use crate::catalogue::{
     active_connection_identity, configuration, next_revision, write_configuration,
 };
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum BitcoinScopeChange {
+    Unchanged,
+    Appended,
+    Replaced,
+}
 
 pub(super) fn put(
     tx: &Transaction<'_>,
@@ -37,6 +45,14 @@ pub(super) fn put(
             revision,
         },
     )?;
+    if let Some(previous) = old.as_ref() {
+        reconcile_bitcoin_wallet_archive(
+            tx,
+            definition.connection_id,
+            previous.configuration.settings.as_ref(),
+            definition.settings.as_ref(),
+        )?;
+    }
     let changed_rpc_source = old
         .as_ref()
         .is_some_and(|old| only_lnd_source_differs(&old.configuration, definition));
@@ -53,6 +69,109 @@ pub(super) fn put(
         crate::connection_material::clear_connection_rpc(tx, definition.connection_id)?;
     }
     Ok(())
+}
+
+fn reconcile_bitcoin_wallet_archive(
+    tx: &Transaction<'_>,
+    connection_id: clams_ledger::ConnectionId,
+    old: Option<&ConnectionSettings>,
+    new: Option<&ConnectionSettings>,
+) -> Result<(), StorageError> {
+    match bitcoin_scope_change(old, new) {
+        BitcoinScopeChange::Unchanged => Ok(()),
+        BitcoinScopeChange::Appended => {
+            tx.execute(
+                "UPDATE scan_frontier SET coverage = 1 WHERE connection_id = ?1",
+                params![connection_blob(connection_id)],
+            )
+            .map_err(|error| map_sql_error("reopening appended wallet scan frontier", error))?;
+            Ok(())
+        }
+        BitcoinScopeChange::Replaced => {
+            let id = connection_blob(connection_id);
+            for (context, sql) in [
+                (
+                    "clearing replaced wallet scan frontier",
+                    "DELETE FROM scan_frontier WHERE connection_id = ?1",
+                ),
+                (
+                    "clearing replaced wallet watched scripts",
+                    "DELETE FROM watched_scripts WHERE connection_id = ?1",
+                ),
+                (
+                    "clearing replaced wallet chain transactions",
+                    "DELETE FROM connection_transactions WHERE connection_id = ?1 AND statement_hash IS NULL",
+                ),
+                (
+                    "clearing replaced wallet source cursors",
+                    "DELETE FROM source_cursors WHERE connection_id = ?1",
+                ),
+            ] {
+                tx.execute(sql, params![id])
+                    .map_err(|error| map_sql_error(context, error))?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn bitcoin_scope_change(
+    old: Option<&ConnectionSettings>,
+    new: Option<&ConnectionSettings>,
+) -> BitcoinScopeChange {
+    match (old, new) {
+        (
+            Some(ConnectionSettings::BitcoinXpub(prev)),
+            Some(ConnectionSettings::BitcoinXpub(curr)),
+        ) => classify_slice_scope(
+            prev.network,
+            &prev.definitions,
+            curr.network,
+            &curr.definitions,
+            same_xpub_scan_definition,
+        ),
+        (
+            Some(ConnectionSettings::BitcoinDescriptor(prev)),
+            Some(ConnectionSettings::BitcoinDescriptor(curr)),
+        ) => classify_slice_scope(
+            prev.network,
+            &prev.definitions,
+            curr.network,
+            &curr.definitions,
+            PartialEq::eq,
+        ),
+        _ => BitcoinScopeChange::Unchanged,
+    }
+}
+
+fn same_xpub_scan_definition(
+    prev: &crate::api::catalogue::XpubWalletDefinition,
+    curr: &crate::api::catalogue::XpubWalletDefinition,
+) -> bool {
+    prev.xpub == curr.xpub
+        && prev.suffix == curr.suffix
+        && prev.script_type == curr.script_type
+        && prev.wildcard == curr.wildcard
+        && prev.target == curr.target
+}
+
+fn classify_slice_scope<T>(
+    prev_network: bitcoin::Network,
+    prev: &[T],
+    curr_network: bitcoin::Network,
+    curr: &[T],
+    same: impl Fn(&T, &T) -> bool,
+) -> BitcoinScopeChange {
+    if prev_network != curr_network {
+        return BitcoinScopeChange::Replaced;
+    }
+    if prev.len() == curr.len() && prev.iter().zip(curr).all(|(a, b)| same(a, b)) {
+        return BitcoinScopeChange::Unchanged;
+    }
+    if curr.len() > prev.len() && prev.iter().zip(curr).all(|(a, b)| same(a, b)) {
+        return BitcoinScopeChange::Appended;
+    }
+    BitcoinScopeChange::Replaced
 }
 
 fn only_endpoint_differs(old: &ConnectionConfiguration, new: &ConnectionConfiguration) -> bool {

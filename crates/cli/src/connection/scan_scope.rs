@@ -42,9 +42,38 @@ pub(crate) fn for_settings(settings: &ConnectionSettings) -> Option<(Value, Stri
             Some(targets_scope("bitcoin_descriptor", &targets))
         }
         ConnectionSettings::BitcoinXpub(value) => {
-            let targets: Vec<&WalletDiscoveryTarget> =
-                value.definitions.iter().map(|def| &def.target).collect();
-            Some(targets_scope("bitcoin_xpub", &targets))
+            let mut branches = Vec::with_capacity(value.definitions.len());
+            let mut bounded = false;
+            for (index, def) in value.definitions.iter().enumerate() {
+                let (rule, gap_limit) = policy_fields(def.target.policy);
+                if gap_limit.is_none() {
+                    bounded = true;
+                }
+                branches.push(json!({
+                    "definition": index,
+                    "suffix": def.suffix,
+                    "script_type": def.script_type.as_str(),
+                    "start": def.target.start,
+                    "end_exclusive": def.target.end,
+                    "stopping_rule": rule,
+                    "gap_limit": gap_limit,
+                }));
+            }
+            let summary = format_ranges(
+                value.definitions.len(),
+                value
+                    .definitions
+                    .iter()
+                    .map(|def| (def.target.start, def.target.end, def.target.policy)),
+                bounded,
+            );
+            let scope = json!({
+                "kind": "bitcoin_xpub",
+                "definition_count": value.definitions.len(),
+                "branches": branches,
+                "bounded": bounded,
+            });
+            Some((scope, summary, bounded))
         }
         ConnectionSettings::LiquidDescriptor(value) => {
             let mut branches = Vec::with_capacity(value.members.len());

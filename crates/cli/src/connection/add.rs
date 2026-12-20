@@ -3,7 +3,7 @@
 mod bitcoin;
 mod lightning;
 mod liquid;
-mod xpub;
+pub(super) mod xpub;
 
 use clams_engine::api::ConnectionKind;
 use clams_engine::{
