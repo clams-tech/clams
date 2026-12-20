@@ -27,7 +27,9 @@ pub(super) fn check_decoded_cardinality(
     object: &Map<String, Value>,
     limits: SourceLimits,
 ) -> Result<(), NormalizeError> {
-    let fields: &[&str] = if protocol == SourceProtocol::Lnd && dataset == DatasetKind::Payments {
+    let fields: &[&str] = if protocol == SourceProtocol::Lnd
+        && matches!(dataset, DatasetKind::Payments | DatasetKind::Invoices)
+    {
         &["inputs", "previous_outpoints", "outputs", "output_details"]
     } else {
         &[

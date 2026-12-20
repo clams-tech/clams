@@ -91,7 +91,7 @@ fn decode_lnd_object(
     match dataset {
         DatasetKind::Forwards => decode_lnd_forward(object),
         DatasetKind::Payments => decode_lnd_payment(object, limits),
-        DatasetKind::Invoices => decode_lnd_invoice(object),
+        DatasetKind::Invoices => decode_lnd_invoice(object, limits),
         DatasetKind::Channels => decode_channel(object, protocol),
         DatasetKind::Transactions => {
             super::transaction::decode_lnd_transaction(object, bytes, limits)

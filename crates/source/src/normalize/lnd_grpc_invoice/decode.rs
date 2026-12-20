@@ -59,7 +59,7 @@ pub(super) fn decode_row(
     reject_amp(&invoice)?;
     enforce_limit(
         "nested records",
-        invoice.htlcs.len(),
+        active_invoice_htlc_count(&invoice.htlcs),
         u64::try_from(limits.max_edges).unwrap_or(u64::MAX),
     )?;
     let created_at = proto_seconds(invoice.creation_date)?;
@@ -104,6 +104,14 @@ pub(super) fn decode_row(
             htlcs,
         }),
     })
+}
+
+#[doc = "Counts invoice HTLCs that are not canceled. Canceled HTLCs have no accounting effect."]
+fn active_invoice_htlc_count(htlcs: &[InvoiceHtlc]) -> usize {
+    htlcs
+        .iter()
+        .filter(|htlc| htlc.state != i32::from(InvoiceHtlcState::Canceled))
+        .count()
 }
 
 #[doc = r" Rejects AMP aggregates and AMP evidence inside a non-AMP invoice."]

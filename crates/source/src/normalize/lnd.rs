@@ -1,10 +1,10 @@
 #![doc = "Normalization of LND forwards."]
 use super::{
     Amount, DatasetKind, DecodedFact, DecodedRecord, EntityStatus, ExactAmount, ForwardFact,
-    InvoiceFact, InvoiceSettlementRail, Map, NormalizeError, SourceOrdering, SourceProtocol,
-    SourceRecordId, Value, decode_lnd_invoice_htlcs, decoder_description, hash_field, invalid,
-    optional_hash_field, optional_msat_field, optional_timestamp, optional_u64, status,
-    timestamp_from_nanos, u64_field,
+    InvoiceFact, InvoiceSettlementRail, Map, NormalizeError, SourceLimits, SourceOrdering,
+    SourceProtocol, SourceRecordId, Value, decode_lnd_invoice_htlcs, decoder_description,
+    hash_field, invalid, optional_hash_field, optional_msat_field, optional_timestamp,
+    optional_u64, status, timestamp_from_nanos, u64_field,
 };
 
 pub(super) fn decode_lnd_forward(
@@ -131,6 +131,7 @@ fn validate_deprecated_forward_fields(
 
 pub(super) fn decode_lnd_invoice(
     object: &Map<String, Value>,
+    limits: SourceLimits,
 ) -> Result<DecodedRecord, NormalizeError> {
     let protocol = SourceProtocol::Lnd;
     let dataset = DatasetKind::Invoices;
@@ -163,7 +164,7 @@ pub(super) fn decode_lnd_invoice(
         validated_lnd_settlement(object, entity_status, settle_index)?;
     let zero = ExactAmount::new(Amount::from_msats(0));
     let amount = lnd_invoice_msat(object, "value_msat")?.filter(|amount| *amount != zero);
-    let htlcs = decode_lnd_invoice_htlcs(object, protocol, dataset)?;
+    let htlcs = decode_lnd_invoice_htlcs(object, protocol, dataset, limits)?;
     Ok(DecodedRecord {
         source_id: SourceRecordId::new(&format!("lnd-invoice-index:{add_index}"))?,
 
