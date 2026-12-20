@@ -26,7 +26,7 @@ pub(crate) struct FileArgs {
 
 #[derive(Args)]
 pub(crate) struct XpubArgs {
-    #[doc = "UTF-8 file containing one single-signature account xpub or tpub (`-` for stdin). Supply --script-type. Derives the receive and change branches. Use --config for other paths, gaps or multiple script types."]
+    #[doc = "UTF-8 file containing one single-signature account xpub or tpub (`-` for stdin). Supply one or more --script-type flags. Derives receive (m/0) and change (m/1) branches for each script type. Use --config for custom paths, gaps, or distinct xpubs per script type."]
     #[arg(
         long,
         requires = "script_type",
@@ -34,9 +34,9 @@ pub(crate) struct XpubArgs {
         value_name = "FILE"
     )]
     pub xpub_file: Option<PathBuf>,
-    #[doc = "Required with --xpub-file. Choose `pkh` for legacy, `sh-wpkh` for wrapped segwit, `wpkh` for native segwit or `tr` for Taproot."]
-    #[arg(long, value_enum, requires = "xpub_file")]
-    pub script_type: Option<ScriptTypeArg>,
+    #[doc = "Required with --xpub-file. Choose `pkh` for legacy, `sh-wpkh` for wrapped segwit, `wpkh` for native segwit or `tr` for Taproot. Repeat (or pass comma-separated values) to scan the same xpub with multiple script types; distinct BIP44/49/84/86 account xpubs need --config."]
+    #[arg(long, value_enum, value_delimiter = ',', requires = "xpub_file")]
+    pub script_type: Vec<ScriptTypeArg>,
     #[doc = "Bitcoin network for --xpub-file. Mainnet keys select bitcoin automatically; tpub requires testnet, testnet4, signet or regtest."]
     #[arg(long, value_enum, requires = "xpub_file")]
     pub network: Option<NetworkArg>,
@@ -46,7 +46,7 @@ pub(crate) struct XpubArgs {
 }
 
 #[doc = "Bitcoin script types accepted by `connection add xpub --script-type`."]
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, Eq, PartialEq, ValueEnum)]
 pub(crate) enum ScriptTypeArg {
     #[doc = "Legacy pay-to-pubkey-hash (BIP 44)."]
     Pkh,
@@ -56,6 +56,19 @@ pub(crate) enum ScriptTypeArg {
     Wpkh,
     #[doc = "Taproot pay-to-taproot (BIP 86)."]
     Tr,
+}
+
+impl ScriptTypeArg {
+    #[doc = "CLI flag spelling for this script type."]
+    #[must_use]
+    pub(crate) const fn cli_name(self) -> &'static str {
+        match self {
+            Self::Pkh => "pkh",
+            Self::ShWpkh => "sh-wpkh",
+            Self::Wpkh => "wpkh",
+            Self::Tr => "tr",
+        }
+    }
 }
 
 impl From<ScriptTypeArg> for WalletScriptType {
@@ -158,7 +171,7 @@ pub(crate) enum AddKind {
     #[doc = "Bitcoin wallet from an extended public key."]
     #[command(
         group(clap::ArgGroup::new("xpub_input").required(true).args(["config", "xpub_file"])),
-        after_help = "Example:\n  clams connection add xpub --label Savings --xpub-file xpub.txt --script-type wpkh\n\nPass `-` to --xpub-file to read the key from stdin. The account shortcut starts at index 0 on receive (m/0) and change (m/1), with a discovery gap of 20 consecutive unused addresses per branch. Run clams config connection add xpub for custom paths, script types and scan ranges. After registration, run clams connection sync Savings. JSON uses schema clams.connection-add.v1."
+        after_help = "Examples:\n  clams connection add xpub --label Savings --xpub-file xpub.txt --script-type wpkh\n  clams connection add xpub --label Savings --xpub-file xpub.txt --script-type wpkh --script-type sh-wpkh\n\nPass `-` to --xpub-file to read the key from stdin. The account shortcut starts at index 0 on receive (m/0) and change (m/1), with a discovery gap of 20 consecutive unused addresses per branch for each selected --script-type. Repeat --script-type (or separate values with commas) only when the same xpub is used across multiple script types; wallets with distinct BIP44/49/84/86 account xpubs need --config. Run clams config connection add xpub for custom paths, multiple xpubs and scan ranges. After registration, run clams connection sync Savings. JSON uses schema clams.connection-add.v1."
     )]
     Xpub {
         #[command(flatten)]

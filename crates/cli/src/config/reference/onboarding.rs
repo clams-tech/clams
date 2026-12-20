@@ -130,7 +130,7 @@ fn wallet_onboarding(kind: ConnectionKind) -> Option<Onboarding> {
                 "None (watch-only public key; never supply private extended keys or seed phrases).",
             ],
             optional_customizations: &[
-                "Use `--config FILE` for multi-branch or multi-script-type wallets (e.g. receive `m/0` + change `m/1`, custom gap limits).",
+                "Repeat `--script-type` (or pass comma-separated values) to scan one xpub across multiple script types; use `--config FILE` for distinct account xpubs per script type, custom paths, or custom gap limits.",
                 "Inspect derived transactions with `clams connection records list <id> --kind transactions`.",
             ],
         },

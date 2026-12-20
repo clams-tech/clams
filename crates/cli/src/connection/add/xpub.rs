@@ -27,31 +27,45 @@ pub(super) fn setup(engine: &Engine, args: XpubArgs) -> CliResult<ConnectionSetu
         None if key.starts_with("tpub") => return Err("a tpub can represent several networks; pass --network testnet, testnet4, signet or regtest".into()),
         None => return Err("invalid xpub; provide an account extended public key beginning with xpub or tpub".into()),
     };
-    let script_type = args
-        .script_type
-        .map(Into::into)
-        .ok_or("pass --script-type with --xpub-file")?;
+    if args.script_type.is_empty() {
+        return Err("pass at least one --script-type with --xpub-file".into());
+    }
+    let mut script_types = Vec::with_capacity(args.script_type.len());
+    for selected in args.script_type {
+        if script_types.contains(&selected) {
+            return Err(format!(
+                "duplicate --script-type '{}'; pass each script type at most once",
+                selected.cli_name()
+            )
+            .into());
+        }
+        script_types.push(selected);
+    }
     let source_id = crate::connection::config_file::source_flag(
         engine,
         args.source.as_deref(),
         OnchainChain::Bitcoin,
     )?;
-    let definitions = ["m/0", "m/1"]
-        .map(|suffix| XpubWalletDefinition {
-            xpub: key.clone(),
-            origin: None,
-            suffix: suffix.to_owned(),
-            script_type,
-            wildcard: XpubWildcard::Unhardened,
-            target: WalletDiscoveryTarget {
-                start: 0,
-                end: super::bitcoin::UNHARDENED_END,
-                policy: WalletDiscoveryPolicy::GapLimited {
-                    gap_limit: super::bitcoin::DEFAULT_GAP,
+    let mut definitions = Vec::with_capacity(script_types.len().saturating_mul(2));
+    for selected in script_types {
+        let script_type = selected.into();
+        for suffix in ["m/0", "m/1"] {
+            definitions.push(XpubWalletDefinition {
+                xpub: key.clone(),
+                origin: None,
+                suffix: suffix.to_owned(),
+                script_type,
+                wildcard: XpubWildcard::Unhardened,
+                target: WalletDiscoveryTarget {
+                    start: 0,
+                    end: super::bitcoin::UNHARDENED_END,
+                    policy: WalletDiscoveryPolicy::GapLimited {
+                        gap_limit: super::bitcoin::DEFAULT_GAP,
+                    },
                 },
-            },
-        })
-        .into();
+            });
+        }
+    }
     Ok(ConnectionSetup::XPub(BitcoinXpubConnectionConfiguration {
         network,
         definitions,
