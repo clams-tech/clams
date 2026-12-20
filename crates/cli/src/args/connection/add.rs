@@ -26,18 +26,13 @@ pub(crate) struct FileArgs {
 
 #[derive(Args)]
 pub(crate) struct XpubArgs {
-    #[doc = "UTF-8 file containing one single-signature account xpub or tpub (`-` for stdin). Supply one or more --script-type flags. Derives receive (m/0) and change (m/1) branches for each script type. Use --config for custom paths, gaps, or distinct xpubs per script type."]
-    #[arg(
-        long,
-        requires = "script_type",
-        conflicts_with = "config",
-        value_name = "FILE"
-    )]
+    #[doc = "UTF-8 file containing one single-signature account extended public key (`xpub`, `ypub`, `zpub`, `tpub`, `upub`, `vpub`, or `-` for stdin). `ypub`/`upub` default to `sh-wpkh` and `zpub`/`vpub` default to `wpkh`; supply one or more --script-type flags for `xpub`/`tpub` or to override. Derives receive (m/0) and change (m/1) branches for each script type. Use --config for custom paths, gaps, or distinct xpubs per script type."]
+    #[arg(long, conflicts_with = "config", value_name = "FILE")]
     pub xpub_file: Option<PathBuf>,
-    #[doc = "Required with --xpub-file. Choose `pkh` for legacy, `sh-wpkh` for wrapped segwit, `wpkh` for native segwit or `tr` for Taproot. Repeat (or pass comma-separated values) to scan the same xpub with multiple script types; distinct BIP44/49/84/86 account xpubs need --config."]
+    #[doc = "Required with --xpub-file for `xpub`/`tpub`; optional for `ypub`/`upub` (defaults to `sh-wpkh`) and `zpub`/`vpub` (defaults to `wpkh`). Choose `pkh` for legacy, `sh-wpkh` for wrapped segwit, `wpkh` for native segwit or `tr` for Taproot. Repeat (or pass comma-separated values) to scan the same key with multiple script types; distinct BIP44/49/84/86 account xpubs need --config."]
     #[arg(long, value_enum, value_delimiter = ',', requires = "xpub_file")]
     pub script_type: Vec<ScriptTypeArg>,
-    #[doc = "Bitcoin network for --xpub-file. Mainnet keys select bitcoin automatically; tpub requires testnet, testnet4, signet or regtest."]
+    #[doc = "Bitcoin network for --xpub-file. Mainnet keys (`xpub`/`ypub`/`zpub`) select bitcoin automatically; test-network keys (`tpub`/`upub`/`vpub`) require testnet, testnet4, signet or regtest."]
     #[arg(long, value_enum, requires = "xpub_file")]
     pub network: Option<NetworkArg>,
     #[doc = "Bitcoin source UUID or exact label for --xpub-file, from onchain list. Omit when the book has one Bitcoin source."]
@@ -171,7 +166,7 @@ pub(crate) enum AddKind {
     #[doc = "Bitcoin wallet from an extended public key."]
     #[command(
         group(clap::ArgGroup::new("xpub_input").required(true).args(["config", "xpub_file"])),
-        after_help = "Examples:\n  clams connection add xpub --label Savings --xpub-file xpub.txt --script-type wpkh\n  clams connection add xpub --label Savings --xpub-file xpub.txt --script-type wpkh --script-type sh-wpkh\n\nPass `-` to --xpub-file to read the key from stdin. The account shortcut starts at index 0 on receive (m/0) and change (m/1), with a discovery gap of 20 consecutive unused addresses per branch for each selected --script-type. Repeat --script-type (or separate values with commas) only when the same xpub is used across multiple script types; wallets with distinct BIP44/49/84/86 account xpubs need --config. Run clams config connection add xpub for custom paths, multiple xpubs and scan ranges. After registration, run clams connection sync Savings. JSON uses schema clams.connection-add.v1."
+        after_help = "Examples:\n  clams connection add xpub --label Savings --xpub-file zpub.txt\n  clams connection add xpub --label Savings --xpub-file xpub.txt --script-type wpkh\n  clams connection add xpub --label Savings --xpub-file xpub.txt --script-type wpkh --script-type sh-wpkh\n\nPass `-` to --xpub-file to read the key from stdin. Mainnet keys (`xpub`, `ypub`, `zpub`) select bitcoin automatically; `ypub`/`upub` default to `sh-wpkh` and `zpub`/`vpub` default to `wpkh`. The account shortcut starts at index 0 on receive (m/0) and change (m/1), with a discovery gap of 20 consecutive unused addresses per branch for each selected --script-type. Repeat --script-type (or separate values with commas) only when the same key is used across multiple script types; wallets with distinct BIP44/49/84/86 account xpubs need --config. Run clams config connection add xpub for custom paths, multiple xpubs and scan ranges. After registration, run clams connection sync Savings. JSON uses schema clams.connection-add.v1."
     )]
     Xpub {
         #[command(flatten)]

@@ -2,8 +2,18 @@
 
 use clams_ledger::ConnectionId;
 use clams_storage_sqlite::api::catalogue::{
-    BitcoinDescriptorConnectionConfiguration, BitcoinXpubConnectionConfiguration,
+    BitcoinDescriptorConnectionConfiguration, BitcoinXpubConnectionConfiguration, WalletScriptType,
 };
+
+#[doc = r" Non-secret network and script-type hints read from an extended public key."]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BitcoinXpubShape {
+    #[doc = r" Whether the key version bytes encode Bitcoin mainnet (`false` for test networks)."]
+    pub mainnet_key: bool,
+    #[doc = r" Single-signature script type implied by `ypub`/`upub` or `zpub`/`vpub`, if any."]
+    pub implied_script_type: Option<WalletScriptType>,
+}
 
 #[doc = r" Replaces one `XPub` connection's typed public-wallet settings."]
 #[non_exhaustive]

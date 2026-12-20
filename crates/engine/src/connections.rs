@@ -95,8 +95,8 @@ mod wallet;
 pub use clams_bitcoin_wallet::definition::DescriptorPaths;
 pub(crate) use wallet::wallet_bip329_origin;
 pub use wallet::{
-    ConfigureDescriptorConnectionRequest, ConfigureXpubConnectionRequest, WalletConnectionError,
-    inspect_bitcoin_descriptor,
+    BitcoinXpubShape, ConfigureDescriptorConnectionRequest, ConfigureXpubConnectionRequest,
+    WalletConnectionError, inspect_bitcoin_descriptor, inspect_bitcoin_xpub,
 };
 
 use crate::{Engine, EngineRead};

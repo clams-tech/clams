@@ -1,9 +1,161 @@
-#![doc = r" Xpub."]
+#![doc = r" Extended public key parsing (BIP-32 and SLIP-132) and descriptor specifications."]
 
-use super::DefinitionError;
+use std::fmt;
+use std::str::FromStr;
+
+use super::{DefinitionError, NetworkKind};
 use bitcoin::bip32::{DerivationPath, KeySource, Xpub};
 use miniscript::Descriptor;
 use miniscript::descriptor::{DescriptorPublicKey, DescriptorXKey, Wildcard};
+
+#[doc = r" BIP-32 serialized extended key payload length before `Base58Check` encoding."]
+const XPUB_PAYLOAD_LEN: usize = 78;
+
+#[doc = r" Upper bound on `Base58Check` characters for a 78-byte extended public key payload."]
+const MAX_ENCODED_XPUB_BYTES: usize = 128;
+
+#[doc = r" BIP-32 mainnet extended public key prefix (`xpub`)."]
+const XPUB_VERSION: [u8; 4] = [0x04, 0x88, 0xB2, 0x1E];
+
+#[doc = r" SLIP-132 mainnet wrapped-SegWit single-signature prefix (`ypub`)."]
+const YPUB_VERSION: [u8; 4] = [0x04, 0x9D, 0x7C, 0xB2];
+
+#[doc = r" SLIP-132 mainnet native-SegWit single-signature prefix (`zpub`)."]
+const ZPUB_VERSION: [u8; 4] = [0x04, 0xB2, 0x47, 0x46];
+
+#[doc = r" SLIP-132 mainnet wrapped-SegWit multisig prefix (`Ypub`)."]
+const YPUB_MULTISIG_VERSION: [u8; 4] = [0x02, 0x95, 0xB4, 0x3F];
+
+#[doc = r" SLIP-132 mainnet native-SegWit multisig prefix (`Zpub`)."]
+const ZPUB_MULTISIG_VERSION: [u8; 4] = [0x02, 0xAA, 0x7E, 0xD3];
+
+#[doc = r" BIP-32 test-network extended public key prefix (`tpub`)."]
+const TPUB_VERSION: [u8; 4] = [0x04, 0x35, 0x87, 0xCF];
+
+#[doc = r" SLIP-132 test-network wrapped-SegWit single-signature prefix (`upub`)."]
+const UPUB_VERSION: [u8; 4] = [0x04, 0x4A, 0x52, 0x62];
+
+#[doc = r" SLIP-132 test-network native-SegWit single-signature prefix (`vpub`)."]
+const VPUB_VERSION: [u8; 4] = [0x04, 0x5F, 0x1C, 0xF6];
+
+#[doc = r" SLIP-132 test-network wrapped-SegWit multisig prefix (`Upub`)."]
+const UPUB_MULTISIG_VERSION: [u8; 4] = [0x02, 0x42, 0x89, 0xEF];
+
+#[doc = r" SLIP-132 test-network native-SegWit multisig prefix (`Vpub`)."]
+const VPUB_MULTISIG_VERSION: [u8; 4] = [0x02, 0x57, 0x54, 0x83];
+
+#[doc = r" Canonical extended public key parsed from a BIP-32 or SLIP-132 encoding."]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ParsedXpub {
+    xpub: Xpub,
+    network: NetworkKind,
+    implied_script_type: Option<ScriptType>,
+}
+
+impl fmt::Debug for ParsedXpub {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("ParsedXpub(<redacted>)")
+    }
+}
+
+impl ParsedXpub {
+    #[doc = r" Parses a BIP-32 (`xpub`/`tpub`) or SLIP-132 (`ypub`/`zpub`/`Ypub`/`Zpub`/`upub`/`vpub`/`Upub`/`Vpub`) extended public key."]
+    #[doc = r""]
+    #[doc = r" SLIP-132 version bytes are normalized to the matching canonical `xpub` or `tpub` prefix"]
+    #[doc = r" while preserving the implied network class and any single-signature script type."]
+    #[doc = r""]
+    #[doc = r" # Errors"]
+    #[doc = r""]
+    #[doc = r" Returns [`DefinitionError::InvalidXpub`] when the input is empty, oversized, fails"]
+    #[doc = r" `Base58Check` decoding, has a payload length other than 78 bytes, uses a private or"]
+    #[doc = r" unsupported version prefix, or does not encode a valid BIP-32 public key."]
+    pub fn parse(encoded: &str) -> Result<Self, DefinitionError> {
+        if encoded.is_empty() || encoded.len() > MAX_ENCODED_XPUB_BYTES {
+            return Err(DefinitionError::InvalidXpub {
+                detail: "encoded extended public key length is out of bounds".to_owned(),
+            });
+        }
+        let mut payload = bitcoin::base58::decode_check(encoded).map_err(|source| {
+            DefinitionError::InvalidXpub {
+                detail: source.to_string(),
+            }
+        })?;
+        if payload.len() != XPUB_PAYLOAD_LEN {
+            return Err(DefinitionError::InvalidXpub {
+                detail: format!(
+                    "expected {XPUB_PAYLOAD_LEN} payload bytes, got {}",
+                    payload.len()
+                ),
+            });
+        }
+        let Some((prefix_slice, _)) = payload.split_at_mut_checked(4) else {
+            return Err(DefinitionError::InvalidXpub {
+                detail: "extended public key payload is shorter than its version prefix".to_owned(),
+            });
+        };
+        let version =
+            <[u8; 4]>::try_from(&*prefix_slice).map_err(|source| DefinitionError::InvalidXpub {
+                detail: source.to_string(),
+            })?;
+        let Some((canonical_version, network, implied_script_type)) = map_xpub_version(version)
+        else {
+            return Err(DefinitionError::InvalidXpub {
+                detail: "unsupported extended public key version prefix".to_owned(),
+            });
+        };
+        prefix_slice.copy_from_slice(&canonical_version);
+        let xpub = Xpub::decode(&payload).map_err(|source| DefinitionError::InvalidXpub {
+            detail: source.to_string(),
+        })?;
+        Ok(Self {
+            xpub,
+            network,
+            implied_script_type,
+        })
+    }
+
+    #[doc = r" Returns the canonical BIP-32 extended public key (`xpub` or `tpub`)."]
+    #[must_use]
+    pub const fn xpub(&self) -> Xpub {
+        self.xpub
+    }
+
+    #[doc = r" Returns the main or test network class implied by the key's version bytes."]
+    #[must_use]
+    pub const fn network(&self) -> NetworkKind {
+        self.network
+    }
+
+    #[doc = r" Returns the single-signature script type implied by `ypub`/`upub` (`ShWpkh`) or `zpub`/`vpub` (`Wpkh`)."]
+    #[must_use]
+    pub const fn implied_script_type(&self) -> Option<ScriptType> {
+        self.implied_script_type
+    }
+}
+
+impl FromStr for ParsedXpub {
+    type Err = DefinitionError;
+
+    fn from_str(encoded: &str) -> Result<Self, Self::Err> {
+        Self::parse(encoded)
+    }
+}
+
+const fn map_xpub_version(version: [u8; 4]) -> Option<([u8; 4], NetworkKind, Option<ScriptType>)> {
+    match version {
+        XPUB_VERSION | YPUB_MULTISIG_VERSION | ZPUB_MULTISIG_VERSION => {
+            Some((XPUB_VERSION, NetworkKind::Main, None))
+        }
+        YPUB_VERSION => Some((XPUB_VERSION, NetworkKind::Main, Some(ScriptType::ShWpkh))),
+        ZPUB_VERSION => Some((XPUB_VERSION, NetworkKind::Main, Some(ScriptType::Wpkh))),
+        TPUB_VERSION | UPUB_MULTISIG_VERSION | VPUB_MULTISIG_VERSION => {
+            Some((TPUB_VERSION, NetworkKind::Test, None))
+        }
+        UPUB_VERSION => Some((TPUB_VERSION, NetworkKind::Test, Some(ScriptType::ShWpkh))),
+        VPUB_VERSION => Some((TPUB_VERSION, NetworkKind::Test, Some(ScriptType::Wpkh))),
+        _ => None,
+    }
+}
 
 #[doc = r" Script form used to turn an explicitly configured extended public key into a descriptor."]
 #[non_exhaustive]

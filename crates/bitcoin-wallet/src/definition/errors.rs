@@ -57,6 +57,12 @@ pub enum DefinitionError {
         #[doc = r" Sanitized parse failure detail."]
         detail: String,
     },
+    #[doc = r" An extended public key was malformed or used an unsupported version prefix."]
+    #[error("extended public key is invalid: {detail}")]
+    InvalidXpub {
+        #[doc = r" Sanitized parse failure detail."]
+        detail: String,
+    },
     #[doc = r" A descriptor included private key material."]
     #[error("descriptor at position {position} contains secret key material")]
     SecretKey {

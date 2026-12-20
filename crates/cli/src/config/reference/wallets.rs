@@ -77,7 +77,7 @@ pub(super) fn bitcoin(xpub: bool) -> Reference {
     ];
     let (description, example) = if xpub {
         fields.extend([
-            field("definitions[].xpub", "string", true, "Account or branch extended public key exported by your wallet. Use the key for this script type and branch."),
+            field("definitions[].xpub", "string", true, "Account or branch extended public key (xpub, ypub, zpub, Ypub, Zpub, tpub, upub, vpub, Upub or Vpub) exported by your wallet. SLIP-132 keys are normalized to canonical xpub/tpub. Use the key for this script type and branch."),
             choice("definitions[].script_type", &["pkh", "sh_wpkh", "wpkh", "tr"], "Choose the address format used by the wallet: legacy, wrapped SegWit, native SegWit or Taproot, respectively. Add another definition for each other format."),
             field("definitions[].suffix", "derivation path", true, "Path relative to this extended key. For a conventional account xpub, m/0 selects receive and m/1 selects change. Use m to select the key itself."),
             choice("definitions[].wildcard", &["unhardened", "none"], "Use unhardened to derive successive child addresses after the suffix. Use none for a fixed key."),

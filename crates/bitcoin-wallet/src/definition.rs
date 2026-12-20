@@ -7,7 +7,7 @@ mod bounds;
 use bounds::check_encoded_len;
 pub use bounds::{DefinitionLimits, DerivationRange};
 mod xpub;
-pub use xpub::{ScriptType, XpubSpec, XpubWildcard};
+pub use xpub::{ParsedXpub, ScriptType, XpubSpec, XpubWildcard};
 mod members;
 pub use members::WalletMember;
 mod derivation;

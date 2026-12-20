@@ -3,13 +3,14 @@
 mod validation;
 use validation::{definition_limits, reject_overlapping_ranges, validate_definition_inputs};
 
-use super::types::WalletConnectionError;
+use super::types::{BitcoinXpubShape, WalletConnectionError};
 use crate::connections::ConnectionDescriptor;
 use crate::connections::{ConfigurationRejection, reject};
-use bitcoin::bip32::{DerivationPath, Fingerprint, Xpub};
+use bitcoin::bip32::{DerivationPath, Fingerprint};
 use clams_bitcoin_wallet::{
     definition::{
-        ScriptType, WalletDefinition, WalletMember, XpubSpec, XpubWildcard as CoreWildcard,
+        NetworkKind, ParsedXpub, ScriptType, WalletDefinition, WalletMember, XpubSpec,
+        XpubWildcard as CoreWildcard,
     },
     discovery::{DiscoveryTarget, GapLimit},
 };
@@ -48,6 +49,17 @@ pub fn inspect_bitcoin_descriptor(
             "a public Bitcoin output descriptor",
         )))
         .map_err(Into::into)
+}
+
+#[doc = "Reads the network class and implied script type of a BIP-32 or SLIP-132 extended public key."]
+#[doc = "# Errors"]
+#[doc = "Rejects malformed keys and private extended keys without disclosing their contents."]
+pub fn inspect_bitcoin_xpub(encoded: &str) -> Result<BitcoinXpubShape, WalletConnectionError> {
+    let parsed = parse_xpub(encoded)?;
+    Ok(BitcoinXpubShape {
+        mainnet_key: parsed.network() == NetworkKind::Main,
+        implied_script_type: parsed.implied_script_type().and_then(wallet_script_type),
+    })
 }
 
 pub(crate) fn wallet_bip329_origin(
@@ -147,9 +159,7 @@ pub(super) fn normalize_xpub(
     let mut members = Vec::with_capacity(input.definitions.len());
     let mut ids = BTreeSet::new();
     for raw_definition in &input.definitions {
-        let xpub = Xpub::from_str(&raw_definition.xpub).map_err(ConfigurationRejection::caused(
-            format("definitions.xpub", "a public extended key (xpub or tpub)"),
-        ))?;
+        let xpub = parse_xpub(&raw_definition.xpub)?.xpub();
         let suffix = DerivationPath::from_str(&raw_definition.suffix).map_err(
             ConfigurationRejection::caused(format(
                 "definitions.suffix",
@@ -330,6 +340,25 @@ fn parse_origin(
             "a derivation path such as m/84h/1h/0h",
         )))?,
     ))
+}
+
+fn parse_xpub(encoded: &str) -> Result<ParsedXpub, WalletConnectionError> {
+    ParsedXpub::parse(encoded)
+        .map_err(ConfigurationRejection::caused(format(
+            "definitions.xpub",
+            "a public extended key (xpub, ypub, zpub, tpub, upub or vpub)",
+        )))
+        .map_err(Into::into)
+}
+
+const fn wallet_script_type(value: ScriptType) -> Option<WalletScriptType> {
+    match value {
+        ScriptType::Pkh => Some(WalletScriptType::Pkh),
+        ScriptType::ShWpkh => Some(WalletScriptType::ShWpkh),
+        ScriptType::Wpkh => Some(WalletScriptType::Wpkh),
+        ScriptType::Tr => Some(WalletScriptType::Tr),
+        _ => None,
+    }
 }
 
 fn script_type(value: WalletScriptType) -> Result<ScriptType, WalletConnectionError> {
