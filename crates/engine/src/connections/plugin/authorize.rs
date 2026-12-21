@@ -111,7 +111,6 @@ pub struct AuthorizationOutcome {
 }
 
 #[doc = r" What revoking a plugin connection's credential did."]
-#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Revocation {
     #[doc = r" No credential was saved, so nothing was revoked or changed."]

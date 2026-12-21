@@ -11,7 +11,6 @@ use super::{
 };
 
 #[doc = "What revoking a plugin connection's saved credential during deletion did."]
-#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeletionRevocation {
     #[doc = "No active authorized plugin credential applied."]

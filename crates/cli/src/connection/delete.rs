@@ -23,7 +23,7 @@ fn revocation_sentence(revocation: &DeletionRevocation) -> String {
         DeletionRevocation::Failed(reason) => format!(
             " Its server-side authorization could not be revoked ({reason}); revoke it at the account server."
         ),
-        DeletionRevocation::NotApplicable | _ => String::new(),
+        DeletionRevocation::NotApplicable => String::new(),
     }
 }
 
@@ -81,7 +81,7 @@ pub(super) fn run(args: &DeleteArgs) -> CliResult<Output> {
     let (revoked, revoke_error) = match revocation {
         DeletionRevocation::Revoked => (Some(true), None),
         DeletionRevocation::Failed(reason) => (Some(false), Some(reason)),
-        DeletionRevocation::NotApplicable | DeletionRevocation::ProviderManaged | _ => (None, None),
+        DeletionRevocation::NotApplicable | DeletionRevocation::ProviderManaged => (None, None),
     };
     let next = (!args.removal.dry_run && !already_deleted).then_some("clams journals process");
     record_output(

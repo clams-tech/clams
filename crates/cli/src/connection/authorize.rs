@@ -266,7 +266,7 @@ pub(super) fn deauthorize(args: &DeauthorizeArgs) -> CliResult<Output> {
                     "Connection {id}: credential cleared locally; records are kept. Revoke the key at the provider."
                 ),
             ),
-            Ok(Revocation::NotAuthorized | _) => (
+            Ok(Revocation::NotAuthorized) => (
                 WriteStatus::Unchanged,
                 format!("Connection {id} is not authorized; nothing changed."),
             ),
