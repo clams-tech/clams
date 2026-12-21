@@ -58,7 +58,7 @@ pub fn inspect_bitcoin_xpub(encoded: &str) -> Result<BitcoinXpubShape, WalletCon
     let parsed = parse_xpub(encoded)?;
     Ok(BitcoinXpubShape {
         mainnet_key: parsed.network() == NetworkKind::Main,
-        implied_script_type: parsed.implied_script_type().and_then(wallet_script_type),
+        implied_script_type: parsed.implied_script_type().map(wallet_script_type),
     })
 }
 
@@ -175,8 +175,8 @@ pub(super) fn normalize_xpub(
             xpub,
             origin.clone(),
             suffix.clone(),
-            script_type(raw_definition.script_type)?,
-            wildcard(raw_definition.wildcard)?,
+            script_type(raw_definition.script_type),
+            wildcard(raw_definition.wildcard),
         );
         let spec = spec.map_err(ConfigurationRejection::caused(
             ConfigurationRule::UnsupportedXpubDerivation,
@@ -351,29 +351,27 @@ fn parse_xpub(encoded: &str) -> Result<ParsedXpub, WalletConnectionError> {
         .map_err(Into::into)
 }
 
-const fn wallet_script_type(value: ScriptType) -> Option<WalletScriptType> {
+const fn wallet_script_type(value: ScriptType) -> WalletScriptType {
     match value {
-        ScriptType::Pkh => Some(WalletScriptType::Pkh),
-        ScriptType::ShWpkh => Some(WalletScriptType::ShWpkh),
-        ScriptType::Wpkh => Some(WalletScriptType::Wpkh),
-        ScriptType::Tr => Some(WalletScriptType::Tr),
-        _ => None,
+        ScriptType::Pkh => WalletScriptType::Pkh,
+        ScriptType::ShWpkh => WalletScriptType::ShWpkh,
+        ScriptType::Wpkh => WalletScriptType::Wpkh,
+        ScriptType::Tr => WalletScriptType::Tr,
     }
 }
 
-fn script_type(value: WalletScriptType) -> Result<ScriptType, WalletConnectionError> {
+const fn script_type(value: WalletScriptType) -> ScriptType {
     match value {
-        WalletScriptType::Pkh => Ok(ScriptType::Pkh),
-        WalletScriptType::ShWpkh => Ok(ScriptType::ShWpkh),
-        WalletScriptType::Wpkh => Ok(ScriptType::Wpkh),
-        WalletScriptType::Tr => Ok(ScriptType::Tr),
-        _ => Err(WalletConnectionError::InvalidConfiguration),
+        WalletScriptType::Pkh => ScriptType::Pkh,
+        WalletScriptType::ShWpkh => ScriptType::ShWpkh,
+        WalletScriptType::Wpkh => ScriptType::Wpkh,
+        WalletScriptType::Tr => ScriptType::Tr,
     }
 }
-fn wildcard(value: XpubWildcard) -> Result<CoreWildcard, WalletConnectionError> {
+
+const fn wildcard(value: XpubWildcard) -> CoreWildcard {
     match value {
-        XpubWildcard::None => Ok(CoreWildcard::None),
-        XpubWildcard::Unhardened => Ok(CoreWildcard::Unhardened),
-        _ => Err(WalletConnectionError::InvalidConfiguration),
+        XpubWildcard::None => CoreWildcard::None,
+        XpubWildcard::Unhardened => CoreWildcard::Unhardened,
     }
 }

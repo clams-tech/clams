@@ -75,35 +75,34 @@ impl ParsedXpub {
                 detail: "encoded extended public key length is out of bounds".to_owned(),
             });
         }
-        let mut payload = bitcoin::base58::decode_check(encoded).map_err(|source| {
+        let payload = bitcoin::base58::decode_check(encoded).map_err(|source| {
             DefinitionError::InvalidXpub {
                 detail: source.to_string(),
             }
         })?;
-        if payload.len() != XPUB_PAYLOAD_LEN {
-            return Err(DefinitionError::InvalidXpub {
-                detail: format!(
-                    "expected {XPUB_PAYLOAD_LEN} payload bytes, got {}",
-                    payload.len()
-                ),
-            });
-        }
-        let Some((prefix_slice, _)) = payload.split_at_mut_checked(4) else {
-            return Err(DefinitionError::InvalidXpub {
-                detail: "extended public key payload is shorter than its version prefix".to_owned(),
-            });
-        };
-        let version =
-            <[u8; 4]>::try_from(&*prefix_slice).map_err(|source| DefinitionError::InvalidXpub {
-                detail: source.to_string(),
-            })?;
+        let mut payload: [u8; XPUB_PAYLOAD_LEN] =
+            payload
+                .try_into()
+                .map_err(|found: Vec<u8>| DefinitionError::InvalidXpub {
+                    detail: format!(
+                        "expected {XPUB_PAYLOAD_LEN} payload bytes, got {}",
+                        found.len()
+                    ),
+                })?;
+        let [v0, v1, v2, v3, ..] = payload;
+        let version = [v0, v1, v2, v3];
         let Some((canonical_version, network, implied_script_type)) = map_xpub_version(version)
         else {
             return Err(DefinitionError::InvalidXpub {
                 detail: "unsupported extended public key version prefix".to_owned(),
             });
         };
-        prefix_slice.copy_from_slice(&canonical_version);
+        let [c0, c1, c2, c3] = canonical_version;
+        let [p0, p1, p2, p3, ..] = &mut payload;
+        *p0 = c0;
+        *p1 = c1;
+        *p2 = c2;
+        *p3 = c3;
         let xpub = Xpub::decode(&payload).map_err(|source| DefinitionError::InvalidXpub {
             detail: source.to_string(),
         })?;
@@ -158,7 +157,6 @@ const fn map_xpub_version(version: [u8; 4]) -> Option<([u8; 4], NetworkKind, Opt
 }
 
 #[doc = r" Script form used to turn an explicitly configured extended public key into a descriptor."]
-#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ScriptType {
@@ -173,7 +171,6 @@ pub enum ScriptType {
 }
 
 #[doc = r" Whether an [`XpubSpec`] describes one fixed script or an unhardened series."]
-#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum XpubWildcard {
