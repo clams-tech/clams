@@ -14,7 +14,7 @@ use super::{
 #[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeletionRevocation {
-    #[doc = "No active authorized plugin credential applied, or no plugin store was supplied."]
+    #[doc = "No active authorized plugin credential applied."]
     NotApplicable,
     #[doc = "The server revoked the saved browser credential before local deletion."]
     Revoked,
@@ -72,9 +72,9 @@ impl Engine {
     #[doc = r" Deletes a connection in one transaction: its archive rows, metadata ownership and source claims"]
     #[doc = r" go, and its journals drop on the next process. Deleting a deleted connection changes nothing."]
     #[doc = r""]
-    #[doc = r" When `plugins` is provided and the connection is an active plugin connection with a saved"]
-    #[doc = r" browser credential, the engine attempts to revoke that credential at the server before"]
-    #[doc = r" deleting locally. A revocation failure does not prevent local deletion and is reported in"]
+    #[doc = r" When the connection is an active plugin connection with a saved browser credential, the"]
+    #[doc = r" engine attempts to revoke that credential at the server before deleting locally. A"]
+    #[doc = r" revocation failure does not prevent local deletion and is reported in"]
     #[doc = r" [`ConnectionDeletion::revocation`]."]
     #[doc = r""]
     #[doc = r" # Errors"]
@@ -83,7 +83,7 @@ impl Engine {
     pub fn delete_connection(
         &mut self,
         connection_id: ConnectionId,
-        plugins: Option<&mut InstalledPlugins>,
+        plugins: &mut InstalledPlugins,
     ) -> Result<ConnectionDeletion, StorageError> {
         let active_plugin = self
             .read()?
@@ -92,9 +92,10 @@ impl Engine {
                 desc.connection.state != ConnectionState::Deleted
                     && desc.connection.kind == ConnectionKind::Plugin
             });
-        let revocation = match (active_plugin, plugins) {
-            (true, Some(plugins)) => self.attempt_plugin_revocation(connection_id, plugins),
-            _ => DeletionRevocation::NotApplicable,
+        let revocation = if active_plugin {
+            self.attempt_plugin_revocation(connection_id, plugins)
+        } else {
+            DeletionRevocation::NotApplicable
         };
         let revision = self.store.delete_connection(connection_id)?;
         Ok(ConnectionDeletion {

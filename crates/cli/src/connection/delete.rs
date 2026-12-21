@@ -70,7 +70,7 @@ pub(super) fn run(args: &DeleteArgs) -> CliResult<Output> {
         )
     } else {
         let mut plugins = InstalledPlugins::new(crate::args::plugins_dir());
-        let deletion = engine.delete_connection(id, Some(&mut plugins))?;
+        let deletion = engine.delete_connection(id, &mut plugins)?;
         (
             deletion.revision,
             WriteStatus::committed(!already_deleted),
