@@ -90,13 +90,13 @@ fn main() -> ExitCode {
     if std::env::args_os().len() == 1 {
         return presentation::concise_help_exit();
     }
-    let (cli, matches) = args::parse();
-    execute(cli, &matches).into_exit_code()
+    let (cli, command, matches) = args::parse();
+    execute(cli, &command, &matches).into_exit_code()
 }
 
-fn execute(cli: Cli, matches: &clap::ArgMatches) -> ExecutionResult {
+fn execute(cli: Cli, command: &clap::Command, matches: &clap::ArgMatches) -> ExecutionResult {
     let _session = presentation::install(&cli, matches);
-    let log = match logging::start(&cli, matches) {
+    let log = match logging::start(&cli, command, matches) {
         Ok(log) => log,
         Err(error) => return setting_error(&error),
     };

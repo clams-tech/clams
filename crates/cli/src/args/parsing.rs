@@ -2,20 +2,21 @@
 
 use std::ffi::{OsStr, OsString};
 
-use clap::{ArgMatches, CommandFactory as _, FromArgMatches as _};
+use clap::{ArgMatches, Command, CommandFactory as _, FromArgMatches as _};
 
 use super::Cli;
 
 #[doc = "Parses one invocation, keeping help/version human and --json argument errors structured."]
-pub(crate) fn parse() -> (Cli, ArgMatches) {
+pub(crate) fn parse() -> (Cli, Command, ArgMatches) {
     let arguments: Vec<OsString> = std::env::args_os().collect();
-    let matches = Cli::command()
-        .try_get_matches_from(&arguments)
+    let mut command = Cli::command();
+    let matches = command
+        .try_get_matches_from_mut(&arguments)
         .unwrap_or_else(|error| exit(&error, &arguments));
     let cli = Cli::from_arg_matches(&matches)
         .and_then(Cli::validate)
         .unwrap_or_else(|error| exit(&error, &arguments));
-    (cli, matches)
+    (cli, command, matches)
 }
 
 fn wants_json_error(arguments: &[OsString]) -> bool {

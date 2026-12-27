@@ -70,11 +70,15 @@ fn warn(verbose: bool, json: bool, message: &str) -> io::Result<()> {
 #[doc = r""]
 #[doc = r" # Errors"]
 #[doc = r" Returns [`UnsupportedLogLevel`] for an unsupported `CLAMS_LOG`; the command must not run."]
-pub(crate) fn start(cli: &Cli, matches: &clap::ArgMatches) -> Result<Session, UnsupportedLogLevel> {
+pub(crate) fn start(
+    cli: &Cli,
+    command: &clap::Command,
+    matches: &clap::ArgMatches,
+) -> Result<Session, UnsupportedLogLevel> {
     let level = level::from_setting(std::env::var_os("CLAMS_LOG").as_deref())?;
     let started = Instant::now();
     let typed = typed::TypedValues::from_matches(
-        &<Cli as clap::CommandFactory>::command(),
+        command,
         matches,
         &[&crate::args::data_root(), &crate::args::clams_home()],
     );

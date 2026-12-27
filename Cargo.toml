@@ -78,49 +78,8 @@ inherits = "release"
 lto = "thin"
 
 [profile.dev]
-debug = "line-tables-only"
+debug = 0
 
-[profile.dev.package."bitcoin_hashes:0.14.101"]
+[profile.dev.package."*"]
 opt-level = 2
-
-[profile.dev.package."bitcoin_hashes:1.2.0"]
-opt-level = 2
-
-[profile.dev.package."elements:0.26.2"]
-opt-level = 1
-
-[profile.dev.package.itoa]
-opt-level = 1
-
-[profile.dev.package.k256]
-opt-level = 2
-
-[profile.dev.package.libsqlite3-sys]
-opt-level = 2
-
-[profile.dev.package.ring]
-opt-level = 2
-
-[profile.dev.package."scrypt:0.11.0"]
-opt-level = 3
-
-[profile.dev.package."scrypt:0.12.0"]
-opt-level = 3
-
-[profile.dev.package.secp256k1-sys]
-opt-level = 3
-
-[profile.dev.package.secp256k1-zkp-sys]
-opt-level = 3
-
-[profile.dev.package.serde_core]
-opt-level = 1
-
-[profile.dev.package.serde_json]
-opt-level = 1
-
-[profile.dev.package."sha2:0.10.9"]
-opt-level = 3
-
-[profile.dev.package."sha2:0.11.0"]
-opt-level = 3
+debug = 0
