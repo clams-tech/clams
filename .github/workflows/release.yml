@@ -216,7 +216,17 @@ jobs:
               echo "checksum mismatch: expected ${EXPECTED_SHA256}, got ${ACTUAL_SHA256}"
               exit 1
           fi
-          unzip -q "$TEMP_DIR/protoc.zip" -d "$TEMP_DIR/protoc"
+          if command -v unzip >/dev/null 2>&1; then
+              unzip -q "$TEMP_DIR/protoc.zip" -d "$TEMP_DIR/protoc"
+          elif [ "$OS" = "win64" ]; then
+              mkdir -p "$TEMP_DIR/protoc"
+              ZIP_WIN_PATH=$(cygpath -w "$TEMP_DIR/protoc.zip")
+              DEST_WIN_PATH=$(cygpath -w "$TEMP_DIR/protoc")
+              powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '${ZIP_WIN_PATH}' -DestinationPath '${DEST_WIN_PATH}' -Force"
+          else
+              echo "unzip is required to extract ${FILENAME}"
+              exit 1
+          fi
 
           # Install to a platform-appropriate location
           if [ "$OS" = "win64" ]; then
